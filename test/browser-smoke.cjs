@@ -1,98 +1,96 @@
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
-
-(async () => {
-  const browser = await chromium.launch({
-    headless: true,
-    ...(process.env.CHROME_BINARY ? {executablePath: process.env.CHROME_BINARY} : {}),
-  });
-  const base=process.env.TEST_URL || 'http://127.0.0.1:8091/';
+const http = process.env.TEST_URL || 'http://127.0.0.1:8091/';
+const storage='summoning-prototype-v01';
+(async()=>{
+  const browser=await chromium.launch({headless:true,
+    ...(process.env.CHROME_BINARY?{executablePath:process.env.CHROME_BINARY}:{}),
+    args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   try {
-    const page=await browser.newPage({ viewport:{width:1440,height:980} });
+    const page=await browser.newPage({viewport:{width:1440,height:810}});
     const errors=[];
-    page.on('pageerror',err=>errors.push(err.message));
-    page.on('response',r=>{ if (r.status()>=400) errors.push(r.status()+' '+r.url()); });
-    await page.goto(base,{waitUntil:'networkidle'});
-    const click = id => page.locator('[data-action="'+id+'"]').click();
-    const time = () => page.locator('#time').textContent();
-    const journal = () => page.locator('#journal-button').click();
-    const identify = async (suspect,proof) => {
-      await journal();
-      await page.locator('select[name=suspect]').selectOption(suspect);
-      await page.locator('select[name=evidence]').selectOption(proof);
-      await page.getByRole('button',{name:'提交身份'}).click();
+    page.on('pageerror',e=>errors.push(e.message));
+    page.on('console',m=>{if(m.type()==='error') errors.push(m.text());});
+    await page.goto(http,{waitUntil:'networkidle'});
+    await page.waitForFunction(()=>document.querySelector('canvas').width>300);
+    assert.deepEqual(await page.locator('body > *').evaluateAll(es=>es.map(e=>e.tagName)),['CANVAS']);
+    assert.ok(await page.evaluate(()=>document.querySelector('canvas').getContext('webgl') instanceof WebGLRenderingContext));
+    const tick=()=>page.waitForTimeout(125);
+    const click=async(x,y)=>{await page.mouse.click(x,y);await tick();};
+    const saved=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)),storage);
+    const targets=async(selectedItem)=>page.evaluate(async({key,selectedItem})=>{
+      const [{hotspots},{SCENE},{view,loadSave}]=await Promise.all([import('/scene-gl.mjs'),import('/hud-gl.mjs'),import('/game.mjs')]);
+      return hotspots(SCENE,view(loadSave(localStorage.getItem(key))),selectedItem);
+    },{key:storage,selectedItem});
+    const obj=async(id,item=null)=>(await targets(item)).find(h=>h.id===id);
+    const center=h=>[h.x+h.w/2,h.y+h.h/2];
+    const select=async h=>{assert.ok(h);await click(...center(h));};
+    const confirm=async(h,index=0)=>{
+      const raised=h.y>=103+593*.6&&!h.dialogue;
+      await click(index===0?500:820,raised?432:562);
     };
-    await page.getByRole('button',{name:'进入钟楼广场'}).click();
-    assert.equal(await time(),'30');
-    assert.doesNotMatch(await page.locator('#actions').textContent(),/残响吻合|未检出吻合/);
-    if (process.env.SCREENSHOTS) await page.screenshot({path:process.env.SCREENSHOTS+'/opening.png'});
-    await journal();
-    assert.equal(await time(),'30');
-    await page.keyboard.press('Escape');
-    await click('go-tower');
-    await page.locator('[data-item=clamp]').click();
-    assert.match(await page.locator('#selection').textContent(),/已选中/);
-    await click('scan-echo');
-    await click('go-square');
-    await click('compare-miya');
-    assert.equal(await time(),'25');
-    assert.match(await page.locator('#log').textContent(),/残响/);
-    await identify('ino','match');
-    assert.equal(await time(),'24');
-    assert.equal(await page.locator('[data-action=compromise]').count(),0);
-    await page.reload({waitUntil:'networkidle'});
-    assert.equal(await time(),'24');
-    assert.equal(await page.locator('#dialog').evaluate(el=>el.open),false);
-    await identify('miya','match');
-    await click('go-office');
-    await click('inspect-register');
-    await click('take-key');
-    await click('go-square');
-    await click('talk-miya');
-    await click('ideal');
-    assert.equal(await page.locator('.case-report .report-badge').textContent(),'S');
-    await page.reload({waitUntil:'networkidle'});
-    assert.equal(await page.locator('.case-report .report-badge').textContent(),'S');
-    await click('exchange');
-    await page.getByRole('button',{name:'返回比较'}).click();
-    assert.match(await page.locator('#scene-title').textContent(),/补给/);
-    await click('exchange');
-    await page.getByRole('button',{name:'确认回局并兑换开锁器'}).click();
-    assert.equal(await time(),'30');
-    assert.equal(await page.locator('[data-item=lockpick]').count(),1);
-    assert.equal(await page.locator('[data-item=key]').count(),0);
-    await click('go-store');
-    await click('scan-echo');
-    await click('go-pier');
-    await click('compare-shipwright');
-    await identify('shipwright','match');
-    await click('compromise');
-    assert.equal(await page.locator('#balance').textContent(),'7');
-    await page.reload({waitUntil:'networkidle'});
-    assert.equal(await page.locator('#balance').textContent(),'7');
-    await page.reload({waitUntil:'networkidle'});
-    assert.equal(await page.locator('#balance').textContent(),'7');
+    const back=()=>click(480,592);
+    await click(500,540);
+    assert.equal((await saved()).time,30);
+    if(process.env.SCREENSHOTS) await page.screenshot({path:process.env.SCREENSHOTS+'/webgl-plaza.png'});
+    const door=await obj('office-door');
+    await select(door);assert.equal((await saved()).time,30);
+    await confirm(door);assert.equal((await saved()).area,'office');
+    const key=await obj('copper-key');
+    assert.equal(key.mode,'hidden');
+    const [kx,ky]=center(key);
+    await page.mouse.move(kx,ky);
+    assert.equal(await page.locator('canvas').evaluate(el=>el.style.cursor),'default');
+    await select(key);assert.ok(!(await saved()).items.includes('key'));
+    if(process.env.SCREENSHOTS) await page.screenshot({path:process.env.SCREENSHOTS+'/webgl-hidden-popup.png'});
+    await confirm(key);assert.ok((await saved()).items.includes('key'));
+    await back();
+    const exit=await obj('square-door');await select(exit);await confirm(exit);
+    assert.equal((await saved()).area,'square');
+    const tower=await obj('tower-door');await select(tower);await confirm(tower);
+    assert.equal((await saved()).area,'tower');
+    assert.equal(await obj('tower-echo'),undefined);
+    const echo=await obj('tower-echo','clamp'); assert.equal(echo.mode,'tool');
+    const [ex,ey]=center(echo);
+    await page.mouse.move(ex,ey);
+    assert.equal(await page.locator('canvas').evaluate(el=>el.style.cursor),'default');
+    const t=(await saved()).time;
+    await click(ex,ey);assert.equal((await saved()).time,t);
+    const before=await page.screenshot({clip:{x:Math.floor(ex-35),y:Math.floor(ey-35),width:70,height:70}});
+    await click(1209,540);
+    await page.mouse.move(ex,ey);await tick();
+    assert.equal(await page.locator('canvas').evaluate(el=>el.style.cursor),'pointer');
+    const after=await page.screenshot({clip:{x:Math.floor(ex-35),y:Math.floor(ey-35),width:70,height:70}});
+    assert.notDeepEqual(before,after);
+    await select(echo);await confirm(echo);
+    assert.ok((await saved()).evidence.includes('echo'));
+    await back();
+    await page.reload({waitUntil:'networkidle'});await tick();
+    assert.equal((await saved()).area,'tower');
+    assert.ok((await saved()).evidence.includes('echo'));
+    const fromTower=await obj('square-door');await select(fromTower);await confirm(fromTower);
+    assert.equal((await saved()).area,'square');
+    await click(1209,540);
+    const miya=await obj('miya','clamp');
+    await select(miya);await confirm(miya,1);
+    assert.ok((await saved()).evidence.includes('match'));
+    await back();
+    await click(135,643);
+    await click(458,545);
+    await click(963,610);
+    assert.equal((await saved()).identity,'miya');
+    await back();
+    const file=await obj('case-table');await select(file);await confirm(file,1);
+    assert.equal((await saved()).phase,'resupply');
     assert.deepEqual(errors,[]);
-    console.log('Desktop: investigate, item targeting, wrong identity, reload, S, cancelled handoff, exchange, next case and final reward passed.');
-    if (process.env.SCREENSHOTS) {
-      await page.screenshot({path:process.env.SCREENSHOTS+'/desktop.png'});
-    }
-    const mobile = await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
-    const mobileErrors=[];
-    mobile.on('pageerror',e=>mobileErrors.push(e.message));
-    await mobile.goto(base,{waitUntil:'networkidle'});
-    await mobile.getByRole('button',{name:'证物换位版'}).click();
-    await mobile.locator('[data-action=inspect-register]').click();
-    await mobile.locator('#journal-button').click();
-    await mobile.locator('select[name=suspect]').selectOption('miya');
-    await mobile.locator('select[name=evidence]').selectOption('register');
-    await mobile.getByRole('button',{name:'提交身份'}).click();
-    assert.equal(await mobile.locator('[data-action=compromise]').count(),1);
-    assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
-    assert.deepEqual(mobileErrors,[]);
-    if (process.env.SCREENSHOTS) {
-      await mobile.screenshot({path:process.env.SCREENSHOTS+'/mobile.png',fullPage:true});
-    }
-    console.log('Mobile: alternate evidence location, journal and width passed.');
+    console.log('WebGL single canvas, visible confirmation, hidden no hover yet clickable, clamp reveal texture/hit activation, evidence, identity, closure, reload: passed');
+    const small=await browser.newPage({viewport:{width:844,height:390},deviceScaleFactor:2,hasTouch:true,isMobile:true});
+    await small.goto(http,{waitUntil:'networkidle'});
+    const client=await small.locator('canvas').boundingBox();
+    const scale=Math.min(client.width/1440,client.height/810);
+    await small.touchscreen.tap(client.x+(client.width-1440*scale)/2+500*scale,client.y+(client.height-810*scale)/2+540*scale);
+    await small.waitForTimeout(250);
+    assert.equal(await small.evaluate(key=>JSON.parse(localStorage.getItem(key)).time,storage),30);
+    console.log('Touch targeting remains correct at non-native aspect ratio and 2× DPR.');
   } finally { await browser.close(); }
-})().catch(err=>{ console.error(err); process.exitCode=1; });
+})().catch(e=>{console.error(e); process.exitCode=1;});
