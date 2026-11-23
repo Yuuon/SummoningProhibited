@@ -1,0 +1,9 @@
+.DS_Store
+._*
+*.log
+*.tgz
+*.tar.gz
+node_modules/
+artifacts/
+test-results/
+outputs/

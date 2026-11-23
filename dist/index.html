@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#141724">
+  <meta name="description" content="时空管理局调查档案。记录凭证，确认被召唤者，然后决定如何收尾。">
+  <link rel="icon" href="./assets/portrait.svg" type="image/svg+xml">
+  <title>异世界召唤？禁止！</title>
+  <link rel="stylesheet" href="./game.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#scene-title">跳到当前场景</a>
+  <div class="workbench">
+    <header class="masthead">
+      <div class="masthead-brand">
+        <span class="crest" aria-hidden="true">✦</span>
+        <div>
+          <p class="eyebrow bureau">时空管理局 <span>／</span> 现场调查科</p>
+          <h1>异世界召唤<span class="title-accent">？禁止！</span></h1>
+        </div>
+      </div>
+      <div class="masthead-tools">
+        <p class="currency"><span aria-hidden="true">◈</span><span>局外货币</span><strong id="balance">0</strong></p>
+        <button type="button" class="subtle small-button" id="help-button">操作说明</button>
+      </div>
+    </header>
+    <div class="case-strip" aria-label="当前案号">
+      <p id="case-number">出征档案</p>
+      <h2 id="case-title">现场调查</h2>
+      <p id="case-subtitle"></p>
+    </div>
+    <main class="game-grid" id="game">
+      <aside class="agent-column" aria-label="调查员状态">
+        <section class="panel agent-panel">
+          <h2 class="panel-title"><span aria-hidden="true">✦</span> 调查员</h2>
+          <div class="portrait-frame">
+            <div class="portrait-placeholder" aria-hidden="true">✦</div>
+            <img id="portrait" alt="调查员立绘" hidden>
+          </div>
+          <div class="agent-details">
+            <p class="eyebrow">管理局 · 派驻专员</p>
+            <p id="health" class="health-pill">无碍</p>
+            <p id="status-copy" class="quiet"></p>
+          </div>
+        </section>
+        <section class="panel journal-panel" aria-label="案件记录">
+          <button type="button" id="journal-button" class="journal-button"><span aria-hidden="true">▤</span><span>调查案卷</span></button>
+        </section>
+      </aside>
+      <div class="active-column">
+        <section class="panel scene-panel" aria-labelledby="scene-title">
+          <div id="scene" class="scene" aria-label="场景插画">
+            <div class="scene-letterbox">
+              <p id="scene-kicker" class="eyebrow">现场</p>
+              <h2 id="scene-title" tabindex="-1">选择行动</h2>
+              <div id="scene-tags" class="scene-tags"></div>
+            </div>
+          </div>
+          <div class="scene-body">
+            <p id="scene-description" class="scene-description"></p>
+            <p id="selection" class="selection" hidden></p>
+            <div id="actions" class="actions" aria-label="现场行动"></div>
+          </div>
+        </section>
+        <section class="panel log-panel" aria-labelledby="log-heading">
+          <h2 class="panel-title" id="log-heading"><span aria-hidden="true">▱</span> 现场记录</h2>
+          <div id="log" class="log" aria-live="polite"></div>
+        </section>
+      </div>
+      <aside class="utility-column" aria-label="随身工具">
+        <section class="panel clock-panel" aria-labelledby="clock-heading">
+          <h2 class="panel-title" id="clock-heading"><span aria-hidden="true">◴</span> 行动钟</h2>
+          <div class="clock-body">
+            <div class="clock-reading"><strong id="time">30</strong><div><span>行动时间</span><strong id="day-phase">日间</strong></div></div>
+            <progress id="clock" value="30" max="30" aria-label="剩余行动时间"></progress>
+          </div>
+        </section>
+        <section class="panel map-panel" aria-labelledby="map-heading">
+          <h2 class="panel-title" id="map-heading"><span aria-hidden="true">◈</span> 地区图</h2>
+          <div id="map" class="map"></div>
+        </section>
+        <section class="panel bag-panel" aria-labelledby="bag-heading">
+          <h2 class="panel-title" id="bag-heading"><span aria-hidden="true">▣</span> 随身手提箱</h2>
+          <div id="inventory" class="inventory"></div>
+        </section>
+      </aside>
+    </main>
+    <footer class="footline">
+      <p>时空管理局 · 调查终端</p>
+      <p>WEB 原型 <span>v0.1</span></p>
+    </footer>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <header class="dialog-header">
+      <h2 id="dialog-title">调查案卷</h2>
+      <button type="button" id="dialog-close" class="subtle small-button" aria-label="关闭弹窗">关闭</button>
+    </header>
+    <div id="dialog-content" class="dialog-content"></div>
+  </dialog>
+  <div id="toast" class="toast" role="status"></div>
+  <noscript><p class="noscript">本原型需要浏览器启用 JavaScript。</p></noscript>
+</body>
+</html>
