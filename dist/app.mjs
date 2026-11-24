@@ -115,7 +115,7 @@ function commit(what, obj=null) {
   else if (['complete','failed','resupply'].includes(last.phase)) { item=null; change({kind:last.phase}); }
   else if (what.type==='identify') change({kind:'result',title:'案卷更新',text:last.notice});
   else if (what.id==='roll') { change({kind:'result',title:'交锋记录',text:last.notice}); }
-  else if (what.id.startsWith('go-') || what.id==='ride-lift' || prior.phase==='resupply') { item=null; change(null); }
+  else if (last.area.id!==prior.area.id || prior.phase==='resupply') { item=null; change(null); }
   else if (what.id==='wait') change(null);
   else {
     item=null;
@@ -177,12 +177,12 @@ function reportText(reports){return reports.map(o=>o.title+'：'+o.grade).join('
 function drawJournal(a,d){
   const x=a.x+26,w=a.w-52;
   const proof=last.evidence[d.index];
-  para(last.identity?'身份已确认，可回到主要区域选择收尾。':last.identitySourcesRequired===2?'选择人选和一条身份事实，案卷须能从两处独立来源佐证。':'选择一条已收录的证据，再选择被召唤者。',x,a.y+96,w,18,COLORS.muted);
+  para(last.identity?'身份已确认，可回到主要区域选择收尾。':last.identitySourcesRequired>1?'选择人选和一条身份事实，案卷须能从 '+last.identitySourcesRequired+' 处独立来源佐证。':'选择一条已收录的证据，再选择被召唤者。',x,a.y+96,w,18,COLORS.muted);
   sRect(RECT(x,a.y+132,w,159),'#1e1c27');
   oRect(RECT(x,a.y+132,w,159),COLORS.cut,1);
   if(proof) {
     const badge=proof.kind==='fact'?'确定事实':'人物说法';
-    const source=proof.source?{'works-board':'工务会公告',intake:'接收环',watch:'值班员',loader:'装卸员',instrument:'回声夹比对','echo-capture':'回声夹采集',eve:'伊芙','pressure-strip':'独立试纸','offline-loop':'离线回路'}[proof.source]:null;
+    const source=proof.sourceLabel;
     r.text(badge+(source?' · 来源：'+source:'')+'  '+(d.index+1)+'／'+last.evidence.length,x+16,a.y+143,tOptions(14,COLORS.brass,650));
     r.text(proof.title,x+16,a.y+165,tOptions(21,COLORS.cream,700,{maxWidth:w-32}));
     para(proof.text,x+16,a.y+198,w-32,17);

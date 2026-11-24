@@ -30,15 +30,15 @@ python3 -m http.server 8091 --bind 127.0.0.1 --directory dist
 
 ## 项目结构
 
-- `dist/game.mjs`、`dist/reform.mjs`：案件内容、规则与状态转移。
+- `dist/game.mjs`、`dist/case-data.mjs`、`dist/reform.mjs`：案件数据、数据校验与状态转移。
 - `dist/index.html`：只挂载一张游戏画布。
 - `dist/app.mjs`、`dist/webgl.mjs`、`dist/hud-gl.mjs`、`dist/scene-gl.mjs`、`dist/ui-logic.mjs`：画布交互、WebGL 渲染器、主题 HUD、场景热点和弹层几何。
 - `dist/assets/`：占位插画。
 - `test/engine.test.mjs`：身份查证、评分、战斗、补给、时钟、奖励和旧存档验证。
-- `docs/PROTOTYPE.md`：第一版原型设计；`docs/REFORM.md`：v0.2 第一关的规则、玩法与测试口径。
+- `docs/PROTOTYPE.md`：第一版原型设计；`docs/REFORM.md`：v0.2 第一关的规则、玩法与测试口径；`docs/CASE-AUTHORING.md` 记录现有数据接口与待定挑战规范。
 
 ```sh
-node --test test/engine.test.mjs
+node --test test/*.test.mjs
 ```
 
 可用项目已有的 Playwright 与 Chromium 环境运行 `node test/browser-smoke.cjs`，覆盖单画布、命中区域和显形前后的表现。
