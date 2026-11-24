@@ -6,17 +6,29 @@ const P=Object.freeze({
   brass:'#e0ae79', dim:'#957054', line:'#684f46', pale:'#f7e6d2', note:'#cbb8a6',
   blue:'#a9c5c8', jade:'#a2c2ae', red:'#edaba0', worn:'#bda17f'
 });
-export const SCENE=Object.freeze({x:268,y:103,w:868,h:593});
+export const SCENE=Object.freeze({x:0,y:0,w:1440,h:810});
+export const SAFE_SCENE=Object.freeze({x:325,y:72,w:775,h:680});
 export const LAYOUT=Object.freeze({
-  width:W,height:H,scene:SCENE,
-  left:Object.freeze({x:24,y:103,w:228,h:593}),
-  right:Object.freeze({x:1152,y:103,w:264,h:593}),
-  clock:Object.freeze({x:1152,y:103,w:264,h:162}),
-  map:Object.freeze({x:1152,y:279,w:264,h:169}),
-  suitcase:Object.freeze({x:1152,y:462,w:264,h:234}),
-  dialogue:Object.freeze({x:288,y:552,w:824,h:132}),
-  npc:Object.freeze({x:962,y:233,w:148,h:300})
+  width:W,height:H,scene:SCENE,safeScene:SAFE_SCENE,
+  left:Object.freeze({x:3,y:149,w:300,h:738}),
+  right:Object.freeze({x:1120,y:0,w:320,h:810}),
+  clock:Object.freeze({x:1140,y:76,w:275,h:139}),
+  map:Object.freeze({x:1143,y:238,w:264,h:169}),
+  weapon:Object.freeze({x:1144,y:431,w:261,h:68}),
+  suitcase:Object.freeze({x:1142,y:529,w:264,h:234}),
+  menu:Object.freeze({x:1297,y:18,w:117,h:38}),
+  journal:Object.freeze({x:22,y:93,w:120,h:38}),
+  dialogue:Object.freeze({x:324,y:548,w:720,h:132}),
+  npc:Object.freeze({x:940,y:223,w:144,h:285})
 });
+const THEMES=Object.freeze({
+  investigator:Object.freeze({
+    railShadow:'#30201c',rail:'#654437',railHi:'#8a6046',grain:'#a17451',
+    metal:'#b79562',leather:'#63463c',leatherHi:'#8b6051',umbrella:'#384047',
+    weaponName:'万用雨伞',portrait:'./assets/portrait-investigator.svg'
+  })
+});
+const themeFor=(view,ui)=>THEMES[ui.roleId ?? view.roleId]??THEMES.investigator;
 const f=(r,value,x,y,{size=19,color=P.pale,weight=500,align='left',maxWidth,lineHeight}={}) =>
   r.text(value == null ? '' : String(value),x,y,{size,color,weight,align,maxWidth,lineHeight});
 const fill=(r,b,c)=>r.rect(b.x,b.y,b.w,b.h,c);
@@ -85,54 +97,40 @@ function symbol(r,id,x,y,c=P.brass) {
     diamond(r,x+13,y+14,7,c);
   }
 }
-function leftPanel(r,v,ui,hit) {
-  const b=LAYOUT.left;
-  woodFrame(r,b,'#211f2b');
-  heading(r,b,'外勤调查员');
-  const img=rr(b.x+18,b.y+56,b.w-36,325);
-  fill(r,img,'#131a25');
-  const injured=(v.health??6)<5, grave=(v.health??6)<4;
-  r.rect(img.x+7,img.y+7,img.w-14,img.h-14,grave?'#402c38':injured?'#342b39':'#1c2833');
-  r.rect(img.x+12,img.y+17,img.w-24,2,grave?'#724d4d':'#4d565c');
-  r.rect(img.x+12,img.y+img.h-19,img.w-24,2,grave?'#724d4d':'#4d565c');
-  r.image(ui.portrait||'./assets/portrait.svg',img.x+8,img.y+18,img.w-16,img.h-32,{fit:'contain',alpha:grave?.72:injured?.88:1});
-  if(injured) {
-    r.rect(img.x+7,img.y+8,3,img.h-16,grave?'#ad6b65':'#957054');
-    r.rect(img.x+img.w-10,img.y+8,3,img.h-16,grave?'#ad6b65':'#957054');
-  }
-  stroke(r,img,P.line);
-  trim(r,img,grave?'#b1766d':P.dim,2,12);
-  const theX=b.x+20, cy=b.y+400;
-  f(r,'现场状态',theX,cy,{size:14,color:P.note,weight:630});
-  const hcol=grave?P.red:injured?P.brass:P.jade;
-  r.circle(theX+8,cy+35,4,hcol);
-  f(r,v.healthLabel||'无碍',theX+23,cy+21,{size:24,color:hcol,weight:780});
-  f(r,grave?'伤势严重，请留出撤退时间。':injured?'受伤，仍可继续调查。':'状态稳定，可以继续调查。',theX,cy+60,{size:16,maxWidth:b.w-39,color:P.note});
-  horizontal(r,theX,b.y+501,b.w-40);
-  button(r,rr(theX,b.y+516,b.w-40,50),ui,hit,'journal','调查案卷', {accent:true,kind:'journal'});
+function leftPortrait(r,v,ui,hit,theme) {
+  const box=LAYOUT.left;
+  const wounded=(v.health??6)<5, grave=(v.health??6)<4;
+  r.image(ui.portrait||theme.portrait,box.x,box.y,box.w,box.h,
+    {fit:'contain',sourceWidth:100,sourceHeight:246,alpha:grave?.75:wounded?.88:1});
+  const state=grave?P.red:wounded?P.brass:P.jade;
+  r.circle(29,68,4,state);
+  f(r,v.healthLabel||'无碍',40,57,{size:16,color:state,weight:720});
+  button(r,LAYOUT.journal,ui,hit,'journal','调查案卷',{accent:true,compact:true,kind:'journal'});
 }
-function clockPanel(r,v,ui,hit) {
-  const b=LAYOUT.clock;
-  woodFrame(r,b,'#252534');
-  heading(r,b,'行动钟',v.moment||'日间');
-  const x=b.x+67, y=b.y+102, n=Math.min(30,Math.max(0,v.time??30));
+function clockPanel(r,v,ui,hit,theme) {
+  const b=LAYOUT.clock, x=b.x+67, y=b.y+66, n=Math.min(30,Math.max(0,v.time??30));
   const tone=n<=6?P.red:n<=12?P.brass:P.jade;
-  const pulse=n<=6 && Math.floor((ui.now||0)/550)%2===1;
-  r.circle(x,y,42,'#1c1a22');
-  r.ring(x,y,43,P.brass,2);
-  r.ring(x,y,38,P.line);
+  const pulse=!ui.reducedMotion&&n<=6&&Math.floor((ui.now||0)*1.82)%2===1;
+  r.line(x,y-77,x+15,y-61,theme.metal,2);
+  r.line(x,y-77,x-15,y-61,theme.metal,2);
+  r.circle(x+3,y+5,67,'#0d0a0b',.6);
+  r.circle(x,y,65,theme.railShadow);
+  r.ring(x,y,62,theme.railHi,5);
+  r.ring(x,y,54,P.brass,2);
+  r.circle(x,y,50,'#202630');
   for(let i=0;i<12;i++){
-    const t=i*Math.PI/6-Math.PI*.5;
-    const a=i%3===0?29:32;
-    r.line(x+Math.cos(t)*a,y+Math.sin(t)*a,x+Math.cos(t)*35,y+Math.sin(t)*35,i%3===0?P.brass:P.dim,i%3===0?2:1);
+    const t=i*Math.PI/6-Math.PI*.5, a=i%3===0?39:43;
+    r.line(x+Math.cos(t)*a,y+Math.sin(t)*a,x+Math.cos(t)*47,y+Math.sin(t)*47,i%3===0?P.brass:P.dim,i%3===0?2:1);
   }
   const t=(30-n)*Math.PI*2/30-Math.PI/2;
-  r.line(x,y,x+Math.cos(t)*26,y+Math.sin(t)*26,pulse?P.pale:tone,3);
+  r.line(x,y,x+Math.cos(t)*33,y+Math.sin(t)*33,pulse?P.pale:tone,3);
   r.circle(x,y,4,P.brass);
-  f(r,String(n).padStart(2,'0'),b.x+124,b.y+45,{size:38,color:pulse?P.pale:tone,weight:800});
-  f(r,'剩余行动时间',b.x+126,b.y+91,{size:15,color:P.note});
+  r.rect(b.x+140,b.y+13,113,67,'#2a2020',.92);
+  f(r,String(n).padStart(2,'0'),b.x+151,b.y+17,{size:34,color:pulse?P.pale:tone,weight:800});
+  f(r,v.moment||'日间',b.x+244,b.y+30,{size:15,color:P.note,align:'right'});
+  f(r,'剩余行动时间',b.x+151,b.y+55,{size:14,color:P.note});
   const wait=(v.actions??[]).find(a=>a.id==='wait'&&!a.disabled);
-  if(wait)button(r,rr(b.x+124,b.y+117,123,28),ui,hit,'action:wait','原地等候',
+  if(wait)button(r,rr(1285,177,115,31),ui,hit,'action:wait','原地等候',
     {kind:'wait',compact:true,props:{actionId:wait.id}});
 }
 function mapArrangement(areas,b) {
@@ -165,9 +163,23 @@ function mapPanel(r,v,ui,hit) {
     if(goto)reg(hit,n,id,a.name,'navigate',{actionId:goto.id});
   }
 }
-function suitcasePanel(r,v,ui,hit) {
+function suitcasePanel(r,v,ui,hit,theme) {
   const b=LAYOUT.suitcase, used=Array(9).fill(false), cx=b.x+20, cy=b.y+55, sw=73, sh=49, dx=76, dy=51;
-  woodFrame(r,b,'#30272e');
+  r.rect(b.x+4,b.y+6,b.w-4,b.h,'#120d13',.65);
+  r.rect(b.x+101,b.y-13,62,18,'#493137');
+  r.outline(b.x+100,b.y-15,64,18,P.dim,3);
+  r.rect(b.x,b.y,b.w,b.h,'#37252a');
+  r.rect(b.x+3,b.y+3,b.w-6,b.h-6,theme.leather);
+  r.rect(b.x+7,b.y+7,b.w-14,b.h-14,'#30272e');
+  stroke(r,rr(b.x+7,b.y+7,b.w-14,b.h-14),P.dim);
+  for(const dx of [10,b.w-16]) {
+    r.rect(b.x+dx,b.y+31,6,b.h-43,theme.leatherHi);
+    r.rect(b.x+dx-1,b.y+b.h-26,8,12,'#a17c56');
+  }
+  for(const dx of [15,b.w-32]){
+    r.rect(b.x+dx,b.y+2,16,8,'#846145');
+    rivet(r,b.x+dx+8,b.y+6);
+  }
   heading(r,b,'随身手提箱','3 × 3');
   for(let i=0;i<9;i++){
     const x=cx+(i%3)*dx, y=cy+Math.floor(i/3)*dy;
@@ -199,38 +211,67 @@ function suitcasePanel(r,v,ui,hit) {
   rivet(r,b.x+12,b.y+b.h-13);rivet(r,b.x+b.w-12,b.y+b.h-13);
   f(r,ui.selectedItem?'使用中 · 再点道具取消':'选择道具后，点击场景目标',b.x+b.w/2,b.y+b.h-24,{size:15,color:ui.selectedItem?P.jade:P.note,align:'center'});
 }
+function hangingRack(r,theme) {
+  // Solid post and projecting branches connect the individual physical objects.
+  r.rect(1406,72,26,708,'#110e16',.65);
+  r.rect(1400,65,28,715,theme.railShadow);
+  r.rect(1405,72,18,706,theme.rail);
+  r.rect(1407,80,5,691,theme.railHi);
+  for(let i=0;i<16;i++){
+    const at=97+i*41;
+    r.rect(1417+(i%3),at,2,12+i%5,theme.grain);
+  }
+  r.rect(1396,65,36,12,theme.railHi);
+  r.rect(1402,58,24,6,theme.railShadow);
+  r.rect(1387,777,50,16,theme.railShadow);
+  r.rect(1377,791,61,8,theme.railHi);
+  for(const [yy,xx] of [[69,1207],[228,1175],[414,1162],[777,1151]]){
+    r.rect(xx+4,yy+6,1421-xx,10,'#160d16',.65);
+    r.rect(xx,yy,1423-xx,10,theme.rail);
+    r.rect(xx,yy+1,1423-xx,3,theme.railHi);
+    r.rect(xx,yy+1,11,7,theme.railShadow);
+    rivet(r,xx+7,yy+5);
+  }
+  r.line(1163,237,1257,226,theme.metal,1.4);
+  r.line(1394,237,1257,226,theme.metal,1.4);
+  r.circle(1257,228,3,theme.metal);
+}
+function umbrella(r,ui,hit,theme){
+  const b=LAYOUT.weapon, over=isHot(ui,'weapon');
+  r.line(1192,414,1192,450,theme.metal,2);
+  r.ring(1192,450,5,theme.metal,2);
+  r.line(1201,447,1191,447,over?P.brass:'#c1916b',5);
+  r.line(1191,447,1187,453,over?P.brass:'#c1916b',5);
+  r.line(1187,453,1193,460,over?P.brass:'#c1916b',5);
+  r.line(1193,460,1205,461,'#c1916b',4);
+  r.line(1204,460,1356,463,'#171721',6);
+  r.line(1234,451,1346,462,theme.umbrella,9);
+  r.line(1228,460,1347,463,over?'#647c81':theme.umbrella,14);
+  r.line(1234,468,1346,463,'#272e35',9);
+  r.line(1261,451,1264,471,'#987365',6);
+  r.line(1348,463,1368,463,theme.metal,3);
+  r.rect(1240,476,104,23,'#281f26',.94);
+  if(over)stroke(r,rr(1240,476,104,23),P.brass);
+  f(r,theme.weaponName,1292,479,{size:15,align:'center',weight:680,color:over?P.pale:P.brass});
+  reg(hit,b,'weapon',theme.weaponName,'weapon');
+}
 export function drawHud(r,v,ui={},hit,now=0) {
-  const head=rr(24,23,1392,65);
-  r.rect(0,0,W,H,P.edge);
-  r.rect(12,12,W-24,H-24,'#161925');
-  stroke(r,rr(12,12,W-24,H-24),'#3d3340');
-  fill(r,head,P.woodLo);
-  r.rect(head.x+2,head.y+2,head.w-4,head.h-4,P.woodHi);
-  r.rect(head.x+6,head.y+6,head.w-12,head.h-12,'#262430');
-  trim(r,head,P.dim,2,15);
-  diamond(r,56,54,13);
-  vertical(r,87,35,40);
-  f(r,'时空管理局  /  外勤调查科',108,33,{size:14,color:P.brass,weight:650});
-  f(r,'异世界召唤？禁止！',108,50,{size:26,weight:800});
-  vertical(r,434,35,40);
-  f(r,'案件 '+String((v.caseIndex??0)+1).padStart(2,'0')+' / 02',457,34,{size:15,color:P.brass,weight:660});
-  f(r,v.title||'外勤工作台',457,53,{size:24,weight:730});
-  diamond(r,1135,55,7);
-  f(r,'局外货币  '+(v.wallet??0),1150,42,{size:18,color:P.brass,weight:660});
-  button(r,rr(1290,35,106,40),ui,hit,'help','操作说明',{compact:true,kind:'help'});
-  leftPanel(r,v,ui,hit);
-  fill(r,SCENE,'#111722');
-  const c=LAYOUT.scene;
-  stroke(r,rr(c.x-2,c.y-2,c.w+4,c.h+4),P.dim);
-  clockPanel(r,v,{...ui,now},hit);
+  const theme=themeFor(v,ui);
+  const name=v.title||'外勤现场';
+  r.rect(16,17,296,32,'#181821',.85);
+  f(r,'外勤 '+String((v.caseIndex??0)+1).padStart(2,'0')+' / 02  ·  '+name,25,22,
+    {size:18,color:P.pale,weight:660,maxWidth:281});
+  f(r,'局外货币 '+(v.wallet??0),157,67,{size:15,color:P.brass,weight:650});
+  leftPortrait(r,v,ui,hit,theme);
+  hangingRack(r,theme);
+  clockPanel(r,v,{...ui,now},hit,theme);
   mapPanel(r,v,ui,hit);
-  suitcasePanel(r,v,ui,hit);
-  const memo=rr(24,711,1392,75);
-  woodFrame(r,memo,'#222431');
-  f(r,'现场记录',memo.x+22,memo.y+19,{size:17,color:P.brass,weight:700});
-  vertical(r,memo.x+120,memo.y+15,44);
-  f(r,ui.notice??v.notice??v.area?.description??'',memo.x+140,memo.y+17,{
-    size:17,color:P.pale,maxWidth:memo.w-162,lineHeight:22});
+  umbrella(r,ui,hit,theme);
+  suitcasePanel(r,v,ui,hit,theme);
+  drawMainMenu(r,ui,hit);
+}
+export function drawMainMenu(r,ui={},hit) {
+  button(r,LAYOUT.menu,ui,hit,'menu','主菜单',{accent:true,compact:true,kind:'menu'});
 }
 export function drawDialoguePortrait(r,ui={}) {
   if(!ui.inDialogue||!ui.dialogueLabel)return;

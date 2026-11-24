@@ -155,16 +155,16 @@ export function drawWorldPortrait(r,bounds,kind) {
 }
 
 const GOLD='#efba72', TOOL='#8eeadb';
-export function drawScene(r, bounds, view, selectedItem, t=0, hover=null) {
+// Screen coverage and authored interactive placements are independent.
+export function drawScene(r, bounds, view, selectedItem, t=0, hover=null, playBounds=bounds, settings={}) {
   const {x,y,w,h}=bounds, area=view.area?.id;
   r.rect(x,y,w,h,'#233447');
   if (imageURLs[area]) r.image(imageURLs[area],x,y,w,h,{fit:'cover'});
   if (view.moment==='黄昏') r.rect(x,y,w,h,'#362447',.21);
-  r.rect(x,y+h*.89,w,h*.11,'#141c28',.80);
-  const active = hotspots(bounds,view,selectedItem);
+  const active = hotspots(playBounds,view,selectedItem);
   const hoverId=typeof hover==='string'?hover:hover?.id;
   for (const obj of sceneObjects(view)) {
-    const {cx,cy,unit}=boundsOf(bounds,obj);
+    const {cx,cy,unit}=boundsOf(playBounds,obj);
     const target=active.find(a=>a.id===obj.id);
     if (obj.mode==='hidden' || (obj.mode==='tool' && !target)) continue;
     // Seed-specific desk/board and post-identification document don't exist in the other state.
@@ -172,7 +172,7 @@ export function drawScene(r, bounds, view, selectedItem, t=0, hover=null) {
         !(view.actions ?? []).some(a=>obj.actions.includes(a.id))) continue;
     const col=target?.mode==='tool'?TOOL:GOLD;
     const over=target?.id===hoverId;
-    const pulse=.72+.22*Math.sin(t*4+obj.u*10);
+    const pulse=settings.reducedMotion?.78:.72+.22*Math.sin(t*4+obj.u*10);
     if(target) {
       r.circle(cx,cy-6*unit,28*unit,col,over?.27:.10*pulse);
       r.ring(cx,cy-7*unit,28*unit,col,over?2*unit:unit,over?.85:.49*pulse);
@@ -185,10 +185,6 @@ export function drawScene(r, bounds, view, selectedItem, t=0, hover=null) {
       r.outline(cx-chipW/2,top,chipW,23*unit,col,unit,over?1:.73);
       r.text(obj.label,cx,top+2*unit,{size:14*unit,weight:700,color:col,align:'center'});
     }
-  }
-  if (view.phase==='explore' || view.phase==='combat') {
-    r.text(view.area?.name ?? '',x+Math.min(20,w*.035),y+h*.911,
-      {size:Math.min(18,h*.035),color:'#f5d8a4',weight:800});
   }
   return active;
 }

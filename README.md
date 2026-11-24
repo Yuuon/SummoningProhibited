@@ -18,12 +18,14 @@ python3 -m http.server 8091 --bind 127.0.0.1 --directory dist
 - 在调查案卷提交被召唤者及相关证据，再决定如何收尾。
 - 首案结案后可回局补给或携物直行。点选后需确认。
 - 开局的「证物换位版」改变首案登记簿的位置，不改案底。
+- 按 `H` 显示或隐藏角色立绘和现场功能叠层，不消耗行动时间。按 `M` 或点右上角「主菜单」，可存档返回、调整减少光效动画设置，或确认放弃本轮。已结算的局外货币会保留。
+- 点箱子上方的万用雨伞查看致命／非致命武器攻击、技能和魔法分类。条目是暂不能使用的占位，不影响现有战斗。
 
 ## 项目结构
 
 - `dist/game.mjs`：案件内容、规则与状态转移。
 - `dist/index.html`：只挂载一张游戏画布。
-- `dist/app.mjs`、`dist/webgl.mjs`、`dist/hud-gl.mjs`、`dist/scene-gl.mjs`：画布交互、WebGL 渲染器、HUD 和场景热点。
+- `dist/app.mjs`、`dist/webgl.mjs`、`dist/hud-gl.mjs`、`dist/scene-gl.mjs`、`dist/ui-logic.mjs`：画布交互、WebGL 渲染器、主题 HUD、场景热点和弹层几何。
 - `dist/assets/`：占位插画。
 - `test/engine.test.mjs`：两案、评分、战斗、补给、时钟与奖励验证。
 - `docs/PROTOTYPE.md`：第一版原型设计。
