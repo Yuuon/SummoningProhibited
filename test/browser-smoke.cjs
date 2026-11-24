@@ -9,11 +9,12 @@ const inside=(a,b)=>a.x>=b.x&&a.y>=b.y&&a.x+a.w<=b.x+b.w&&a.y+a.h<=b.y+b.h;
 
 async function geometry(page,name,args={}) {
   return page.evaluate(async({key,name,args})=>{
-    const [{hotspots},{drawHud,SCENE,SAFE_SCENE,LAYOUT},{view,loadSave,createRun},
+    const [{hotspots},{drawHud,SCENE,SAFE_SCENE,LAYOUT},{view,loadSave,createRun,saveKeyForProfile},
       {overlayBounds,mainMenuButton}]=await Promise.all([
         import('/scene-gl.mjs'),import('/hud-gl.mjs'),import('/game.mjs'),import('/ui-logic.mjs'),
       ]);
-    const state=loadSave(localStorage.getItem(key))||createRun();
+    const profile=new URL(location.href).searchParams.get('reform');
+    const state=loadSave(localStorage.getItem(saveKeyForProfile(profile)))||createRun(0,0,profile);
     const v=view(state);
     if(name==='layout')return {scene:SCENE,safe:SAFE_SCENE,layout:LAYOUT};
     if(name==='targets')return hotspots(SAFE_SCENE,v,args.selectedItem);
@@ -30,7 +31,10 @@ async function geometry(page,name,args={}) {
 
 function interact(page) {
   const tick=()=>page.waitForTimeout(110);
-  const saved=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)),storage);
+  const saved=()=>page.evaluate(async()=>{
+    const {saveKeyForProfile}=await import('/game.mjs');
+    return JSON.parse(localStorage.getItem(saveKeyForProfile(new URL(location.href).searchParams.get('reform'))));
+  });
   const settings=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)),settingsKey);
   const click=async(x,y)=>{await page.mouse.click(x,y);await tick();};
   const keypress=async(key)=>{await page.keyboard.press(key);await tick();};
@@ -239,6 +243,105 @@ function interact(page) {
     assert.equal((await saved()).time,preLoss.time-1,'restored confirmation executes exactly once');
     assert.deepEqual(errors,[]);
 
+    // Fresh profiles follow both Reform variants through the same WebGL entry points.
+    // Verify on the canvas that a duplicate cannot unlock closure, then distinguish the
+    // two routes by the actual evidence, remedy and its persistent downstream effect.
+    for(const profile of ['justice','wary']){
+      const reform=await browser.newPage({viewport:{width:1440,height:810}});
+      try {
+        reform.on('pageerror',e=>errors.push(e.message));
+        reform.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+        await reform.goto(http,{waitUntil:'networkidle'});
+        const p=interact(reform);
+        const use=async(h,id=null,selected=null)=>{
+          const target=await p.open(h,selected);
+          await p.confirm(target,id);
+          await p.keypress('Escape');
+          return target;
+        };
+        if(profile==='justice'){
+          await p.menu('home','new');
+          await use('office-door');
+          await p.keypress('m');await p.menu('menu','save-home');
+        }
+        const original=await reform.evaluate(key=>localStorage.getItem(key),storage);
+        await p.menu('home','reform-'+profile);
+        await reform.waitForURL(u=>u.searchParams.get('reform')===profile);
+        await reform.waitForLoadState('networkidle');
+        assert.equal((await p.saved()).area,'works');
+        assert.equal((await p.saved()).reform,profile);
+        assert.deepEqual(await reform.locator('body > *').evaluateAll(es=>es.map(e=>e.tagName)),['CANVAS']);
+        const exposed=await geometry(reform,'hud');
+        for(const h of await geometry(reform,'targets')){
+          assert.ok(inside(h,scene),'Reform target within full viewport: '+h.id);
+          for(const ui of [layout.left,layout.right,...exposed]) assert.ok(!overlaps(h,ui),h.id+' overlaps '+(ui.id??'HUD silhouette'));
+        }
+        if(profile==='justice'){
+          await use('reform-poster','reform-poster');
+          await use('reform-poster','reform-repeat');
+        }
+        await use('reform-copy');
+        await use('control-door');
+        await use('reform-arrival');
+        await use('works-door');
+        await p.identity();
+        assert.equal((await p.saved()).identity,null,'copy and original do not open closure through real UI');
+        assert.ok(!(await geometry(reform,'targets')).some(h=>h.id==='case-table'));
+        const witness=await use('reform-witness');
+        assert.equal(witness.actions[0].label,profile==='justice'?'请值班员出示交接签底':'核对装卸员的封袋底片');
+        await p.identity();
+        assert.equal((await p.saved()).identity,'eve');
+        const options=(await geometry(reform,'targets')).find(x=>x.id==='case-table').actions;
+        assert.ok(options.find(a=>a.id==='ideal').disabled);
+        if(profile==='justice'){
+          await use('eve','reform-wish');
+          await use('control-door');
+          const condition=await use('reform-condition');
+          assert.equal(condition.actions[0].label,'验证独立试纸');
+          await use('works-door');
+          await p.confirm(await p.open('case-table'),'ideal');
+          assert.equal((await p.saved()).reports[0].grade,'S');
+          assert.equal((await p.saved()).exposure,3);
+          const trialResult=await p.saved();
+          await p.keypress('m'); await p.menu('menu','legacy');
+          await reform.waitForURL(u=>!u.searchParams.has('reform')); await reform.waitForLoadState('networkidle');
+          assert.equal(await reform.evaluate(key=>localStorage.getItem(key),storage),original);
+          await p.menu('home','continue');
+          assert.equal((await p.saved()).area,'office');
+          await p.keypress('m'); await p.menu('menu','save-home');
+          await p.menu('home','reform-justice');
+          await reform.waitForURL(u=>u.searchParams.get('reform')==='justice'); await reform.waitForLoadState('networkidle');
+          assert.deepEqual(await p.saved(),trialResult);
+        }else{
+          await p.confirm(await p.open('case-table'),'assist-repair');
+          assert.equal((await p.saved()).reports[0].grade,'A');
+          assert.ok((await p.saved()).items.includes('gauge'));
+          // Reload with no prior popup: resupply must be restored, not an inert map.
+          await reform.reload({waitUntil:'networkidle'});await p.tick();
+          const a=await geometry(reform,'overlay',{kind:'resupply'});
+          await p.click(a.x+150,a.y+360);
+          await p.click(a.x+145,a.y+370);
+          assert.equal((await p.saved()).area,'pier');
+          assert.ok(!(await geometry(reform,'targets')).some(x=>x.id==='old-lift'),'uncalibrated lift requires selecting the gauge');
+          await p.hud('item:gauge');
+          await use('old-lift','diagnose-lift','gauge');
+          assert.ok((await p.saved()).evidence.includes('bypass'));
+          await use('old-lift','ride-lift');
+          assert.equal((await p.saved()).area,'store');
+          await p.hud('item:clamp');
+          await use('warehouse-echo','scan-echo','clamp');
+          await use('old-lift','ride-lift');
+          await p.hud('item:clamp');
+          await use('shipwright','compare-shipwright','clamp');
+          await p.identity();
+          await p.confirm(await p.open('case-table'),'compromise');
+          assert.equal((await p.saved()).phase,'complete');
+          assert.equal((await p.saved()).reports[1].elapsed,10);
+        }
+      }finally {await reform.close();}
+    }
+    assert.deepEqual(errors,[]);
+
     const small=await browser.newPage({viewport:{width:844,height:390},deviceScaleFactor:2,hasTouch:true,isMobile:true});
     await small.goto(http,{waitUntil:'networkidle'});
     const client=await small.locator('canvas').boundingBox();
@@ -247,6 +350,6 @@ function interact(page) {
     await small.touchscreen.tap(client.x+(client.width-1440*scale)/2+x*scale,client.y+(client.height-810*scale)/2+y*scale);
     await small.waitForTimeout(250);
     assert.equal(await small.evaluate(key=>JSON.parse(localStorage.getItem(key)).time,storage),30);
-    console.log('Full-stage WebGL scene, clear hotspot bounds, clamped reveal, hidden clue, keyboard-only HUD, umbrella preview, persistent settings and save/resume, cancel/confirm discard, preserved wallet, context-loss gating and restoration, and 2× landscape touch: passed.');
+    console.log('Full-stage WebGL scene, clear hotspot bounds, clamped reveal, hidden clue, keyboard-only HUD, umbrella preview, persistent settings and save/resume, cancel/confirm discard, preserved wallet, context-loss gating and restoration, 2× landscape touch, and both Reform routes including corroboration, reload at handoff and the usable lift: passed.');
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e); process.exitCode=1;});

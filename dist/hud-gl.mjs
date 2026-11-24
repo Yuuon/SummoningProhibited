@@ -90,6 +90,9 @@ function symbol(r,id,x,y,c=P.brass) {
   } else if(id==='key') {
     r.ring(x+10,y+10,6,c,2); r.rect(x+13,y+12,11,4,c);
     r.rect(x+20,y+15,3,7,c); r.rect(x+16,y+15,2,4,c);
+  } else if(id==='gauge') {
+    r.rect(x+3,y+11,23,8,c); r.rect(x+4,y+13,21,4,'#4e8585');
+    for(let i=7;i<24;i+=4)r.rect(x+i,y+11,1,5,P.ink);
   } else if(id==='lockpick') {
     r.rect(x+4,y+15,22,3,c); r.rect(x+5,y+15,7,8,c);
     r.rect(x+23,y+9,3,6,c); r.rect(x+20,y+8,6,3,c);

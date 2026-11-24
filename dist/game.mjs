@@ -1,3 +1,5 @@
+import {reformCases} from './reform.mjs';
+
 export const VERSION = 1;
 export const STORAGE_KEY = 'summoning-prototype-v01';
 export const MAX_TIME = 30;
@@ -5,6 +7,7 @@ export const MAX_HEALTH = 6;
 
 const items = {
   clamp: {id:'clamp', name:'回声夹', detail:'先采集召唤残响，再对在场人物使用，辨认召唤留下的联系。', width:2, height:1},
+  gauge: {id:'gauge', name:'旁通标尺', detail:'泵站的便携工具。可读取渡口仓房旧货梯的旁通刻度。', width:1, height:1},
   key: {id:'key', name:'铜纹钥', detail:'异世界取得。渡口仓房近门可用，交回管理局值 1 点。', width:1, height:1},
   lockpick: {id:'lockpick', name:'制式开锁器', detail:'管理局补给。可打开渡口仓房近门。', width:1, height:1},
 };
@@ -50,6 +53,7 @@ const ferry = {
     echo:ev('仓房召唤残响','回声夹在手推车旁采得残响，能与渡口的人比对。'),
     match:ev('修船人：残响吻合','修船人身上的读数与仓房召唤残响一致。'),
     mismatch:ev('货主：未检出吻合','回声夹没有检出货主与这次召唤有联系。'),
+    bypass:ev('旧货梯已校准','旁通标尺记录了货梯的平衡刻度：现在可以用吊篮直接下到仓房。'),
   },
   proof:['match'],
 };
@@ -58,31 +62,36 @@ const badgeTable = {S:{bonus:3,reward:4}, A:{bonus:2,reward:3}, B:{bonus:1,rewar
 const integer = (x,min,max) => Number.isSafeInteger(x) && x>=min && x<=max;
 const has = (s,id) => s.items.includes(id);
 const knows = (s,id) => s.evidence.includes(id);
-const current = (s) => cases[s.caseIndex];
+export const knownProfile = id => typeof id==='string' && Object.hasOwn(reformCases,id);
+export const saveKeyForProfile = profile => knownProfile(profile)?STORAGE_KEY+':reform:'+profile:STORAGE_KEY;
+const isReform = s => s.caseIndex===0 && knownProfile(s.reform);
+const caseAt = (s,index) => index===0 && knownProfile(s.reform)?reformCases[s.reform]:cases[index];
+const current = s => caseAt(s,s.caseIndex);
 const phaseSet = new Set(['explore','combat','resupply','complete','failed']);
 
 function initCase(s,caseIndex,health,inventory) {
-  const c = cases[caseIndex];
+  const c = caseAt(s,caseIndex);
   return {...s, phase:'explore',caseIndex,time:MAX_TIME,health,area:c.start,items:inventory,evidence:[],
     identity:null,exposure:0,relation:0,fights:0,guard:4,notice:c.intro};
 }
-export function createRun(seed=0,wallet=0) {
+export function createRun(seed=0,wallet=0,reform) {
   const normalized = (Number.isFinite(Number(seed)) ? Number(seed) : 0) >>> 0;
   const balance = integer(wallet,0,Number.MAX_SAFE_INTEGER-8) ? wallet : 0;
   return initCase({version:VERSION,seed:normalized,rng:(normalized^0x9e3779b9)>>>0||1,
-    wallet:balance, reports:[], award:0, paid:false, resupply:null},0,MAX_HEALTH,['clamp']);
+    ...(knownProfile(reform)?{reform}:{}),wallet:balance, reports:[], award:0, paid:false, resupply:null},0,MAX_HEALTH,['clamp']);
 }
 export function loadSave(raw) {
   try {
     const s=typeof raw==='string'?JSON.parse(raw):raw;
     if (!s || s.version!==VERSION || !phaseSet.has(s.phase) || !integer(s.caseIndex,0,1) ||
+        (Object.hasOwn(s,'reform')&&!knownProfile(s.reform)) ||
         !integer(s.seed,0,0xffffffff) || !integer(s.rng,1,0xffffffff) ||
         !integer(s.time,0,30) || !integer(s.health,0,6) || !integer(s.guard,0,4) ||
         !integer(s.wallet,0,Number.MAX_SAFE_INTEGER) || !integer(s.exposure,0,200) ||
         !integer(s.fights,0,30) || !integer(s.relation,-50,50) || !integer(s.award,0,8) ||
         !Object.hasOwn(current(s).places,s.area) || typeof s.paid!=='boolean' || typeof s.notice!=='string' ||
         !Array.isArray(s.items) || s.items.length>3 || !s.items.includes('clamp') ||
-        !s.items.every(x=>Object.hasOwn(items,x)) ||
+        !s.items.every(x=>Object.hasOwn(items,x)&&(x!=='gauge'||knownProfile(s.reform))) ||
         !Array.isArray(s.evidence) || !s.evidence.every(x=>Object.hasOwn(current(s).evidence,x)) ||
         !(s.identity===null || s.identity===current(s).truth) ||
         !Array.isArray(s.reports) || s.reports.length>2 || !s.reports.every(r=>r&&Object.hasOwn(badgeTable,r.grade)&&
@@ -136,7 +145,7 @@ function seal(s,optimal,summary,notice) {
 }
 function budgetOf(s) {
   const grade=s.reports[0]?.grade;
-  return grade?(badgeTable[grade].bonus+(has(s,'key')?1:0)):0;
+  return grade?(badgeTable[grade].bonus+(has(s,'key')||has(s,'gauge')?1:0)):0;
 }
 function compromise(s) {
   return s.caseIndex===0 ? seal({...s,relation:s.relation+1},false,
@@ -182,8 +191,10 @@ function caseActions(s) {
     return out;
   }
   if(s.phase==='resupply') {
-    const budget=budgetOf(s), carry=has(s,'key'), info=carry?'交回铜纹钥；': '无当地物品上交；';
-    add('continue','带物直行',0,carry?'保留铜纹钥和当前健康，进入渡口。':'保留当前健康，不兑换装备。','resupply',
+    const budget=budgetOf(s);
+    const local=items[has(s,'gauge')?'gauge':has(s,'key')?'key':''];
+    const info=local?'交回'+local.name+'；':'无当地物品上交；';
+    add('continue','带物直行',0,local?'保留'+local.name+'和当前健康，进入渡口。':'保留当前健康，不兑换装备。','resupply',
       n=>tell({...initCase(n,1,n.health,[...n.items]),resupply:'carry'},ferry.intro));
     add('refill','回局补给',0,info+'健康恢复，不兑换道具。','resupply',
       n=>({...initCase(n,1,MAX_HEALTH,['clamp']),resupply:'refill'}));
@@ -199,7 +210,22 @@ function caseActions(s) {
     n=>tell(collect(n,key),c.evidence[key].text),{...extra,disabled:knows(s,key)||!!extra.disabled});
   const directlyAtStart=s.area===c.start;
   const matching=knows(s,'echo');
-  if(s.caseIndex===0) {
+  if(isReform(s)) {
+    const p=c.profile;
+    if(s.area==='works') {
+      move('control',1);
+      note('reform-poster','阅读工务会公告',1,'poster');
+      note('reform-copy','查看接收记录副印',2,'arrival-copy');
+      note('reform-repeat','请领班说明公告来历',1,'repetition','talk');
+      note('reform-wish','询问伊芙想怎么处理',2,'wish','talk');
+      note('reform-witness',p.witnessAction,2,'witness');
+    } else {
+      move('works',1);
+      note('reform-arrival','读取接收环原始记录',2,'arrival');
+      note('scan-echo','对接收环使用回声夹',2,'echo','item',{itemId:'clamp',target:'接收环'});
+      note('reform-condition',p.conditionAction,s.reform==='justice'?2:3,'condition');
+    }
+  } else if(s.caseIndex===0) {
     if(s.area==='square') {
       move('office',1); move('tower',1);
       note('talk-official','与执政官交谈',2,'official','talk');
@@ -225,9 +251,19 @@ function caseActions(s) {
     const other=s.area==='pier'?'store':'pier';
     move(other,key?1:4,key?'使用手提箱里的工具走仓房近门。':'没有近门工具，沿栈桥绕行。');
     if(s.area==='pier') {
+      if(has(s,'gauge')) {
+        note('diagnose-lift','对旧货梯使用旁通标尺',2,'bypass','item',{itemId:'gauge',target:'旧货梯'});
+        add('ride-lift','乘已校准的旧货梯',1,'搭乘吊篮从码头下降到仓房。','navigate',
+          n=>tell({...n,area:'store'},'你沿吊索下降，抵达仓房。'),{disabled:!knows(s,'bypass')});
+      }
       note('inspect-sign','阅读渡口告示',2,'sign');
       note('talk-shipwright','与修船人交谈',2,'wish','talk');
-    } else note('scan-echo','对召唤痕迹使用回声夹',2,'echo','item',{itemId:'clamp',target:'召唤痕迹'});
+    } else {
+      if(has(s,'gauge') && knows(s,'bypass'))
+        add('ride-lift','乘已校准的旧货梯',1,'搭乘吊篮回到码头。','navigate',
+          n=>tell({...n,area:'pier'},'你沿吊索上行，回到渡口。'));
+      note('scan-echo','对召唤痕迹使用回声夹',2,'echo','item',{itemId:'clamp',target:'召唤痕迹'});
+    }
   }
   if(directlyAtStart) {
     for(const [id,p] of Object.entries(c.people)) {
@@ -235,7 +271,18 @@ function caseActions(s) {
         {itemId:'clamp',target:p.name,disabled:!matching});
     }
     if(s.identity) {
-      if(s.caseIndex===0) {
+      if(isReform(s)) {
+        add('ideal',c.profile.remedy,5,c.profile.remedyDetail,'close',
+          n=>seal({...n,relation:n.relation-2,exposure:n.exposure+(n.reform==='justice'?3:0)},true,
+            c.profile.resolution,'已按伊芙的意愿完成交接。'),
+          {disabled:!(knows(s,'wish')&&knows(s,'condition'))});
+        add('compromise','停机解约，立即送返',3,'先关闭压力机并安全送返，不处理新工约或既有登记。','close',
+          n=>seal(n,false,'你停机解除召唤，当场送返伊芙。新工约与召唤登记仍由工务会处置。','伊芙已安全送返。'));
+        add('assist-repair','接受工务会的检修交换',4,'协助工务会修正旁通阀。委员会会解除召唤，并交给你旁通标尺。既有工约和登记不变。','close',
+          n=>seal({...n,relation:n.relation+1,items:[...n.items,'gauge']},false,
+            '旁通阀恢复安全，工务会按约解除召唤并交给你一把旁通标尺。既有工约和登记未被修改。',
+            '伊芙已安全送返。旁通标尺已放入手提箱。'));
+      } else if(s.caseIndex===0) {
         add('ideal','公开撤契，由弥娅决定返程',5,'需要知道弥娅的意愿和契约条款；执政官可能反对。','close',ideal,
           {disabled:!(knows(s,'wish')&&knows(s,'register'))});
         add('compromise','私下中止契约，立即送返',3,'不公开交涉，不等当前工班结束。','close',compromise);
@@ -264,6 +311,10 @@ export function dispatch(state, event) {
     if(!c.proof.includes(event.evidenceId)) {
       return tell(s,'这条材料不能单独支持身份判断。尝试查找登记记录或比对召唤残响。');
     }
+    if(isReform(s)) {
+      const sources=new Set(c.proof.filter(id=>knows(s,id)&&c.evidence[id].kind==='fact').map(id=>c.evidence[id].source).filter(Boolean));
+      if(sources.size<2) return tell(s,'需两份来源独立的身份事实：同一记录的不同抄本只算一份。可找现场见证或用回声夹复核。');
+    }
     if(event.suspectId!==c.truth) {
       const n=takeTime(s,1);
       return n.phase==='failed'?n:tell(n,'身份确认没有通过。现有案卷尚不能支持你把此人列为被召唤者。');
@@ -281,7 +332,7 @@ export function view(s) {
   const evidence=s.evidence.map(id=>({id,...c.evidence[id]}));
   const area=c.places[s.area];
   return {
-    phase:s.phase,caseIndex:s.caseIndex,title:c.name,
+    phase:s.phase,caseIndex:s.caseIndex,title:c.name,reform:s.reform,identitySourcesRequired:isReform(s)?2:1,
     area:{id:s.area,...area,description:area.description+(evening&&s.area==='square'?' 黄昏了，围观人群散去，钟楼仍有人值班。':'')},
     areas:Object.entries(c.places).map(([id,p])=>({id,name:p.name,current:s.area===id})),
     time:s.time, health:s.health, healthLabel:s.health>=5?'无碍':s.health>=4?'受伤':'重伤',

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" shape-rendering="crispEdges">
+<defs>
+<pattern id="brick" width="12" height="8" patternUnits="userSpaceOnUse"><rect width="12" height="8" fill="#544649"/><path d="M0 0h12M0 4h12M0 0v4M6 4v4" stroke="#463c42" fill="none"/></pattern>
+<pattern id="deck" width="16" height="6" patternUnits="userSpaceOnUse"><rect width="16" height="6" fill="#5a5556"/><path d="M0 0h16M3 3h9" stroke="#4b4850" fill="none"/></pattern>
+</defs>
+<rect width="320" height="180" fill="#72878b"/>
+<path fill="#8e9b91" d="M0 33h50v5h74v4h35v3h85v-4h76v5H0z"/>
+<path fill="#586570" d="M0 76h18V64h31v10h13V48h19v16h20v14h34V53h22v12h30v14h28V60h22v5h34v17h49v23H0z"/>
+<path fill="#353844" d="M4 89h12V62h21v9h23v11h23V53h10V23h6v30h9v22h40v15h35V72h6V36h7v36h8v9h43V67h17V24h5v43h10v17h23v-9h18v54H0z"/>
+<path fill="#a5aaa0" opacity=".52" d="M101 20h17v-4h19v2h18v4h-20v3h-34zm97 12h21v-6h17v3h-12v5h-26zm72-16h15v-4h28v5h-28v3h-15z"/>
+<path fill="url(#brick)" d="M29 77h81V61h53v24h60V65h66v61H29z"/>
+<path fill="#857262" d="M29 74h81v4H29zm78-16h60v5h-60zm111 3h71v5h-71z"/>
+<path fill="#363f49" d="M83 96h19v25H83zm58-24h15v36h-15zm99 10h32v44h-32z"/>
+<path fill="#baa279" d="M86 100h5v17h-5zm8 0h5v17h-5zm50-24h9v10h-9zm3 14h3v13h-3zm96-4h26v5h-26z"/>
+<path fill="#554451" d="M0 117h320v63H0z"/>
+<path fill="url(#deck)" d="M0 137h320v43H0z"/>
+<path stroke="#2c2f38" stroke-width="6" fill="none" d="M0 127h207v-16h94V96h19"/>
+<path stroke="#b17d5b" stroke-width="3" fill="none" d="M0 126h207v-16h94V95h19"/>
+<path stroke="#c59b73" fill="none" d="M0 125h207v-16h94V94h19"/>
+<path fill="#8d6d5b" d="M14 123h3v8h-3zm29 0h3v8h-3zm100 0h3v8h-3zm31 0h3v8h-3zm57-16h4v9h-4zm43 0h4v9h-4z"/>
+<path fill="#36343d" d="M0 152h86v4H0zm235 0h85v4h-85zm-221 12h90v2H14zm200 0h106v2H214z"/>
+</svg>

@@ -1,4 +1,4 @@
-import { STORAGE_KEY, createRun, loadSave, view, dispatch } from './game.mjs';
+import { STORAGE_KEY, saveKeyForProfile, knownProfile, createRun, loadSave, view, dispatch } from './game.mjs';
 import { createRenderer } from './webgl.mjs';
 import { SCENE, SAFE_SCENE, drawHud, drawDialoguePortrait, drawMainMenu } from './hud-gl.mjs';
 import { drawScene } from './scene-gl.mjs';
@@ -7,16 +7,20 @@ import { overlayBounds, mainMenuButton } from './ui-logic.mjs';
 const canvas = document.getElementById('game');
 const COLORS = { cream:'#f9e7cb', brass:'#edbf82', line:'#9c7350', cut:'#5b4442', muted:'#cbb8a8', paper:'#272331', ink:'#181721', shadow:'#100f15' };
 const W=1440, H=810;
-const HOME_KEY=STORAGE_KEY+':home', SETTINGS_KEY=STORAGE_KEY+':settings';
+const profileParam=new URL(location.href).searchParams.get('reform');
+const routeProfile=knownProfile(profileParam)?profileParam:undefined;
+const SAVE_KEY=saveKeyForProfile(routeProfile), HOME_KEY=SAVE_KEY+':home', SETTINGS_KEY=STORAGE_KEY+':settings';
 let initial, homeMode=null, settings={reducedMotion:false}, saveAvailable=true;
 try {
-  initial=loadSave(localStorage.getItem(STORAGE_KEY));
+  const stored=loadSave(localStorage.getItem(SAVE_KEY));
+  if(stored?.reform===routeProfile) initial=stored;
   homeMode=localStorage.getItem(HOME_KEY);
   const savedSettings=JSON.parse(localStorage.getItem(SETTINGS_KEY));
   if(savedSettings?.reducedMotion===true) settings.reducedMotion=true;
 } catch { saveAvailable=false; }
-let state=initial??createRun(), last=view(state), item=null, hits=[], hover=null, keyboard=null,
-  dialog=homeMode||!initial?{kind:'home'}:null, lastPaint=0, scheduled=false, hudHidden=false, inputReady=false;
+let state=initial??createRun(0,0,routeProfile), last=view(state), item=null, hits=[], hover=null, keyboard=null,
+  dialog=homeMode||(!initial&&!routeProfile)?{kind:'home'}:phaseDialog(), lastPaint=0, scheduled=false, hudHidden=false, inputReady=false;
+if(!initial&&routeProfile&&!homeMode) persist();
 const ui={selectedItem:null,hover:null,notice:null,inDialogue:false};
 const RECT=(x,y,w,h)=>({x,y,w,h});
 const pick=(p,list=hits)=>p&&list.findLast(h=>p.x>=h.x&&p.y>=h.y&&p.x<h.x+h.w&&p.y<h.y+h.h);
@@ -40,14 +44,24 @@ const P = {
 const aLabels={help:'外勤手册',journal:'调查案卷',combat:'现场交手',resupply:'关间交接与补给',complete:'本轮外勤已结',failed:'本轮外勤中止'};
 function change(next) { dialog=next; hits=[]; clearFocus(); canvas.style.cursor='default'; queue(); }
 function phaseDialog() { return last.phase==='explore'?null:{kind:last.phase}; }
+function visitProfile(profile) {
+  if(profile===routeProfile) {
+    if(homeMode==='saved') continueRun(dialog);
+    else reset(0);
+    return;
+  }
+  const next=new URL(location.href);
+  if(profile) next.searchParams.set('reform',profile); else next.searchParams.delete('reform');
+  location.assign(next.href);
+}
 function reset(seed) {
-  state=createRun(seed,last.wallet); last=view(state); item=null; hudHidden=false;
+  state=createRun(seed,last.wallet,routeProfile); last=view(state); item=null; hudHidden=false;
   persist();
   setHome(null);
   change(null);
 }
 function persist(value=state) {
-  try { localStorage.setItem(STORAGE_KEY,JSON.stringify(value)); saveAvailable=true; return true; }
+  try { localStorage.setItem(SAVE_KEY,JSON.stringify(value)); saveAvailable=true; return true; }
   catch { saveAvailable=false; return false; }
 }
 function setHome(mode) {
@@ -67,7 +81,7 @@ function continueRun(home) {
   change(phaseDialog());
 }
 function abandonRun(back) {
-  const cleared=createRun(0,last.wallet);
+  const cleared=createRun(0,last.wallet,routeProfile);
   if(!persist(cleared)||!setHome('idle')) { change({kind:'menu',back,error:'没能保存更改。'}); return; }
   state=cleared; last=view(state); item=null; hudHidden=false;
   change({kind:'home'});
@@ -101,7 +115,7 @@ function commit(what, obj=null) {
   else if (['complete','failed','resupply'].includes(last.phase)) { item=null; change({kind:last.phase}); }
   else if (what.type==='identify') change({kind:'result',title:'案卷更新',text:last.notice});
   else if (what.id==='roll') { change({kind:'result',title:'交锋记录',text:last.notice}); }
-  else if (what.id.startsWith('go-') || prior.phase==='resupply') { item=null; change(null); }
+  else if (what.id.startsWith('go-') || what.id==='ride-lift' || prior.phase==='resupply') { item=null; change(null); }
   else if (what.id==='wait') change(null);
   else {
     item=null;
@@ -163,12 +177,13 @@ function reportText(reports){return reports.map(o=>o.title+'：'+o.grade).join('
 function drawJournal(a,d){
   const x=a.x+26,w=a.w-52;
   const proof=last.evidence[d.index];
-  para(last.identity?'身份已确认，可回到主要区域选择收尾。':'选择一条已收录的证据，再选择被召唤者。',x,a.y+96,w,18,COLORS.muted);
+  para(last.identity?'身份已确认，可回到主要区域选择收尾。':last.identitySourcesRequired===2?'选择人选和一条身份事实，案卷须能从两处独立来源佐证。':'选择一条已收录的证据，再选择被召唤者。',x,a.y+96,w,18,COLORS.muted);
   sRect(RECT(x,a.y+132,w,159),'#1e1c27');
   oRect(RECT(x,a.y+132,w,159),COLORS.cut,1);
   if(proof) {
     const badge=proof.kind==='fact'?'确定事实':'人物说法';
-    r.text(badge+'  '+(d.index+1)+'／'+last.evidence.length,x+16,a.y+143,tOptions(14,COLORS.brass,650));
+    const source=proof.source?{'works-board':'工务会公告',intake:'接收环',watch:'值班员',loader:'装卸员',instrument:'回声夹比对','echo-capture':'回声夹采集',eve:'伊芙','pressure-strip':'独立试纸','offline-loop':'离线回路'}[proof.source]:null;
+    r.text(badge+(source?' · 来源：'+source:'')+'  '+(d.index+1)+'／'+last.evidence.length,x+16,a.y+143,tOptions(14,COLORS.brass,650));
     r.text(proof.title,x+16,a.y+165,tOptions(21,COLORS.cream,700,{maxWidth:w-32}));
     para(proof.text,x+16,a.y+198,w-32,17);
   } else para('还没有材料。你可以调查场景中的物件、与人物交谈，或对需要比对的目标使用回声夹。',x+16,a.y+155,w-32,18,COLORS.muted);
@@ -199,11 +214,16 @@ function popup(current) {
   panel(a,title,context?'现场交互':undefined,canClose);
   const x=a.x+26,w=a.w-52,y=a.y+96;
   if(k==='home') {
-    para('两起工单还等着你。出发查清谁被召来，再决定怎么处理。',x,y+15,w,23);
+    para(routeProfile?'《改革》试玩：每个版本各自保存，不会替换原型 0.1 的调查。':'外勤工单等着你。查清谁被召来，再决定怎么处理。',x,y+15,w,23);
     para(current.error??'点发光的目标展开行动；有些线索只在选中回声夹后显形。',x,y+76,w,17,current.error?'#efb6a8':COLORS.muted);
-    if(homeMode==='saved')button(mainMenuButton(k,'continue'),'继续调查','home-continue',()=>continueRun(current));
+    for(const [p,name] of [['justice','正义感'],['wary','多疑']]) {
+      const own=routeProfile===p, label=own?(homeMode==='saved'?'继续试玩 · ':'重新试玩 · '):'试办改革 · ';
+      button(mainMenuButton(k,'reform-'+p),label+name,'home-reform-'+p,()=>visitProfile(p),{chosen:own});
+    }
+    if(routeProfile) button(mainMenuButton(k,'new'),'返回原型 0.1','home-legacy',()=>visitProfile(),{quiet:true});
+    else if(homeMode==='saved')button(mainMenuButton(k,'continue'),'继续调查','home-continue',()=>continueRun(current));
     else {
-      button(mainMenuButton(k,'new'),'开始调查','home-new',()=>reset(0));
+      button(mainMenuButton(k,'new'),'原型 0.1 · 开始调查','home-new',()=>reset(0));
       button(mainMenuButton(k,'alternate'),'证物换位版','home-alternate',()=>reset(1),{quiet:true});
     }
     button(mainMenuButton(k,'settings'),'设置','home-settings',()=>change({kind:'settings',returnTo:current}),{quiet:true});
@@ -214,6 +234,10 @@ function popup(current) {
     button(mainMenuButton(k,'settings'),'设置','menu-settings',()=>change({kind:'settings',returnTo:current}),{quiet:true});
     button(mainMenuButton(k,'abandon'),'放弃本轮','menu-abandon',()=>change({kind:'abandon',returnTo:current}),{quiet:true,disabled:last.phase==='complete'||last.phase==='failed'});
     para('H 显示／隐藏现场界面　·　Esc 关闭当前浮窗',x,y+231,w,18,COLORS.muted);
+    if(routeProfile) button(mainMenuButton(k,'legacy'),'返回原型 0.1','menu-legacy',()=>{
+      if(!persist()){change({...current,error:'没能保存试玩进度，尚未离开。'});return;}
+      visitProfile();
+    },{quiet:true});
   } else if(k==='settings') {
     para(current.error??'关闭脉动后，互动目标仍保留光环与标签。',x,y+16,w,20,COLORS.muted);
     button(mainMenuButton(k,'reduced-motion'),'减少光效动画：'+(settings.reducedMotion?'开':'关'),'settings-reduced-motion',()=>toggleMotion(current),{chosen:settings.reducedMotion});
@@ -261,8 +285,9 @@ function popup(current) {
     para(reportText(last.reports)||'本轮没有结案。',x,y+12,w,22,COLORS.brass);
     para(k==='failed'?'行动时间耗尽，未结案件不计奖励。':'两起召唤事件已处理。',x,y+61,w,20);
     para('本轮入账：'+(last.award??0)+'　局外货币余额：'+last.wallet,x,y+128,w,21);
-    button(RECT(x,y+258,246,50),'再次出征','restart',()=>reset(0));
-    button(RECT(x+258,y+258,246,50),'试试证物换位版','alt-restart',()=>reset(1),{quiet:true});
+    button(RECT(x,y+258,207,50),'再次出征','restart',()=>reset(last.seed));
+    if(!last.reform)button(RECT(x+222,y+258,207,50),'试试证物换位版','alt-restart',()=>reset(1),{quiet:true});
+    button(RECT(x+444,y+258,207,50),'返回主菜单','finish-home',()=>{setHome('idle');change({kind:'home'});},{quiet:true});
   }
 }
 function paint(now) {
