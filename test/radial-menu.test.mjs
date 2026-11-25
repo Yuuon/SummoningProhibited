@@ -129,3 +129,29 @@ test('visible hotspots show grayed-out reasons, omit completed actions, and keep
   const withoutGauge = step(identify(step(createRun(0, 0, 'wary'), ['reform-copy', 'reform-witness']), 'eve', 'witness'), ['assist-repair', 'refill']);
   assert.equal(hotspots(SAFE_SCENE, view(withoutGauge), null).find(h => h.id === 'old-lift'), undefined);
 });
+
+test('radialMenuLayout accommodates longest wary closure label and 2-line fallback for future long labels', () => {
+  // Wary closure (both locked and active) has 13-char label '隔离回路，不登记去向，送返' + '5 时'
+  const waryLocked = identify(step(createRun(0, 0, 'wary'), ['reform-copy', 'reform-witness']), 'eve', 'witness');
+  const waryReady = step(waryLocked, ['reform-wish', 'go-control', 'reform-condition', 'go-works']);
+  for (const state of [waryLocked, waryReady]) {
+    const table = hotspots(SAFE_SCENE, view(state), null).find(h => h.id === 'case-table');
+    const layout = radialMenuLayout(table, table.actions, SCENE);
+    const idealItem = layout.items.find(it => it.action.id === 'ideal');
+    assert.ok(idealItem && inside(idealItem.rect, SCENE));
+    // 195px measured label + >=48px cost/padding reserve must fit without clipping
+    assert.ok(idealItem.rect.w >= 260, 'wary closure row widens for longest label + cost column');
+    assert.ok(idealItem.rect.w - 58 >= 195, 'label column leaves room for 195px label before 5 时');
+  }
+
+  // Future very long label falls back to 2-line row height while staying inside canvas
+  const futureLong = [
+    { id: 'long-1', label: '这是一条用于测试超长换行的未来自定义行动描述文本', cost: 5 },
+    { id: 'short-2', label: '常规确认', cost: 1 },
+    { id: 'short-3', label: '立即返回', cost: 0 },
+  ];
+  const longLayout = radialMenuLayout({ x: 994, y: 562, w: 72, h: 80 }, futureLong, SCENE);
+  assert.ok(longLayout.items[0].rect.h >= 48, 'future long label allocates 2-line height');
+  for (const it of longLayout.items) assert.ok(inside(it.rect, SCENE));
+  assert.ok(longLayout.items[1].rect.x > longLayout.items[0].rect.x, 'arc curve preserved with wider rows');
+});

@@ -252,10 +252,28 @@ function drawRadial(target) {
     oRect(b,disabled?(active?'#a78e80':'#564751'):active?COLORS.brass:isTool?'#8eeadb':COLORS.line,active?2:1.5);
     r.rect(b.x+1,b.y+1,3,b.h-2,disabled?'#6d5c62':active?COLORS.brass:isTool?'#8eeadb':'#c69362');
     const costText=action.cost>0?action.cost+' 时':'';
-    const fontSize=b.h<34?13:15;
-    const textY=b.y+Math.max(4,Math.floor((b.h-fontSize*1.35)/2));
-    r.text(action.label,b.x+12,textY,tOptions(fontSize,disabled?'#9d9093':COLORS.cream,650,{maxWidth:b.w-(costText?62:20),maxLines:1}));
-    if(costText) r.text(costText,b.x+b.w-10,textY+1,tOptions(Math.max(12,fontSize-2),disabled?'#7f7175':COLORS.brass,650,{align:'right'}));
+    const baseSize=b.h<34?13:15;
+    const costSize=Math.max(12,baseSize-2);
+    const costOpts=tOptions(costSize,disabled?'#7f7175':COLORS.brass,650,{align:'right'});
+    const costW=costText?Math.ceil(r.measure(costText,costOpts)):0;
+    const labelMaxW=Math.max(48,b.w-12-(costText?costW+22:12));
+    const labelColor=disabled?'#9d9093':COLORS.cream;
+    let labelSize=baseSize;
+    while(labelSize>13&&r.measure(action.label,tOptions(labelSize,labelColor,650))>labelMaxW) labelSize--;
+    const singleLine=r.measure(action.label,tOptions(labelSize,labelColor,650))<=labelMaxW;
+    if(singleLine) {
+      const textY=b.y+Math.max(4,Math.floor((b.h-labelSize*1.35)/2));
+      r.text(action.label,b.x+12,textY,tOptions(labelSize,labelColor,650,{maxWidth:labelMaxW,maxLines:1}));
+    } else {
+      const wrapSize=b.h>=48?14:13;
+      const lh=b.h>=48?18:16;
+      const textY=b.y+Math.max(3,Math.floor((b.h-lh*2)/2));
+      r.text(action.label,b.x+12,textY,tOptions(wrapSize,labelColor,650,{maxWidth:labelMaxW,lineHeight:lh,maxLines:2}));
+    }
+    if(costText) {
+      const costY=b.y+Math.max(4,Math.floor((b.h-costSize*1.35)/2));
+      r.text(costText,b.x+b.w-10,costY,costOpts);
+    }
     bind({
       ...b,id,label:action.label,kind:'radial-action',actionId:action.id,disabled,
       disabledReason:action.disabledReason??null,keepFocus:disabled,
