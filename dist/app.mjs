@@ -2,7 +2,7 @@ import { STORAGE_KEY, saveKeyForProfile, knownProfile, createRun, loadSave, view
 import { createRenderer } from './webgl.mjs';
 import { SCENE, SAFE_SCENE, drawHud, drawDialoguePortrait, drawMainMenu } from './hud-gl.mjs';
 import { drawScene } from './scene-gl.mjs';
-import { overlayBounds, mainMenuButton } from './ui-logic.mjs';
+import { overlayBounds, mainMenuButton, radialMenuLayout, confirmLayout } from './ui-logic.mjs';
 
 const canvas = document.getElementById('game');
 const COLORS = { cream:'#f9e7cb', brass:'#edbf82', line:'#9c7350', cut:'#5b4442', muted:'#cbb8a8', paper:'#272331', ink:'#181721', shadow:'#100f15' };
@@ -19,7 +19,8 @@ try {
   if(savedSettings?.reducedMotion===true) settings.reducedMotion=true;
 } catch { saveAvailable=false; }
 let state=initial??createRun(0,0,routeProfile), last=view(state), item=null, hits=[], hover=null, keyboard=null,
-  dialog=homeMode||(!initial&&!routeProfile)?{kind:'home'}:phaseDialog(), lastPaint=0, scheduled=false, hudHidden=false, inputReady=false;
+  dialog=homeMode||(!initial&&!routeProfile)?{kind:'home'}:phaseDialog(), radial=null, radialReasonText=null,
+  lastPaint=0, scheduled=false, hudHidden=false, inputReady=false;
 if(!initial&&routeProfile&&!homeMode) persist();
 const ui={selectedItem:null,hover:null,notice:null,inDialogue:false};
 const RECT=(x,y,w,h)=>({x,y,w,h});
@@ -42,7 +43,11 @@ const P = {
   corners:(a)=>[[a.x,a.y,1,1],[a.x+a.w,a.y,-1,1],[a.x,a.y+a.h,1,-1],[a.x+a.w,a.y+a.h,-1,-1]]
 };
 const aLabels={help:'外勤手册',journal:'调查案卷',combat:'现场交手',resupply:'关间交接与补给',complete:'本轮外勤已结',failed:'本轮外勤中止'};
-function change(next) { dialog=next; hits=[]; clearFocus(); canvas.style.cursor='default'; queue(); }
+function change(next) {
+  dialog=next;
+  if(next){radial=null;radialReasonText=null;}
+  hits=[]; clearFocus(); canvas.style.cursor='default'; queue();
+}
 function phaseDialog() { return last.phase==='explore'?null:{kind:last.phase}; }
 function visitProfile(profile) {
   if(profile===routeProfile) {
@@ -55,7 +60,7 @@ function visitProfile(profile) {
   location.assign(next.href);
 }
 function reset(seed) {
-  state=createRun(seed,last.wallet,routeProfile); last=view(state); item=null; hudHidden=false;
+  state=createRun(seed,last.wallet,routeProfile); last=view(state); item=null; hudHidden=false; radial=null; radialReasonText=null;
   persist();
   setHome(null);
   change(null);
@@ -74,7 +79,7 @@ function setHome(mode) {
 }
 function pauseToHome(back) {
   if(!persist()||!setHome('saved')) { change({kind:'menu',back,error:'没能写入存档，尚未离开现场。'}); return; }
-  item=null; hudHidden=false; change({kind:'home'});
+  item=null; hudHidden=false; radial=null; radialReasonText=null; change({kind:'home'});
 }
 function continueRun(home) {
   if(!setHome(null)) { change({...home,error:'没能更新本地存档。请检查浏览器设置。'}); return; }
@@ -83,7 +88,7 @@ function continueRun(home) {
 function abandonRun(back) {
   const cleared=createRun(0,last.wallet,routeProfile);
   if(!persist(cleared)||!setHome('idle')) { change({kind:'menu',back,error:'没能保存更改。'}); return; }
-  state=cleared; last=view(state); item=null; hudHidden=false;
+  state=cleared; last=view(state); item=null; hudHidden=false; radial=null; radialReasonText=null;
   change({kind:'home'});
 }
 function toggleMotion(screen) {
@@ -94,22 +99,61 @@ function toggleMotion(screen) {
     change({...screen,error:null});
   } catch { change({...screen,error:'设置仅在当前页面生效。'}); }
 }
+function closeMenu(screen) {
+  const backRadial=screen?.backRadial??null;
+  change(screen?.back??null);
+  if(!dialog&&backRadial&&last.phase==='explore'){radial={targetId:backRadial,inspectedId:null};queue();}
+}
 function openMenu() {
   if(dialog?.kind==='home')return;
-  if(dialog?.kind==='menu') { change(dialog.back); return; }
+  if(dialog?.kind==='menu') { closeMenu(dialog); return; }
   if(dialog?.kind==='settings'||dialog?.kind==='abandon') { change(dialog.returnTo); return; }
-  change({kind:'menu',back:dialog??phaseDialog()});
+  const backRadial=!dialog&&radial?radial.targetId:null;
+  change({kind:'menu',back:dialog??phaseDialog(),backRadial});
+}
+function closeRadial() {
+  radial=null; radialReasonText=null; clearFocus(); canvas.style.cursor='default'; queue();
+}
+function openRadial(target) {
+  if(!target?.actions?.length) return;
+  if(radial?.targetId===target.id) { closeRadial(); return; }
+  radial={targetId:target.id,inspectedId:null}; radialReasonText=null; clearFocus(); canvas.style.cursor='default'; queue();
+}
+function actionUsable(a) {
+  if(!a) return false;
+  const live=currentAction(a.id);
+  return !!live&&(live.group!=='item'||item===live.itemId);
+}
+function openConfirm(target, action, returnRadial=null) {
+  if(!actionUsable(action)) return;
+  const live=currentAction(action.id);
+  change({kind:'confirm',target,action:live,actionId:live.id,returnRadial,committed:false});
+}
+function cancelConfirm(current) {
+  const backId=current?.returnRadial??null;
+  change(null);
+  if(backId&&last.phase==='explore'){radial={targetId:backId,inspectedId:null};queue();}
+}
+function confirmExecute(current) {
+  if(!inputAllowed()||current.committed) return;
+  const live=currentAction(current.actionId);
+  if(!live||(live.group==='item'&&item!==live.itemId)) { cancelConfirm(current); return; }
+  current.committed=true;
+  commit({type:'act',id:live.id},current.target);
 }
 function dismiss() {
-  if(dialog?.kind==='menu')change(dialog.back);
+  if(dialog?.kind==='menu') closeMenu(dialog);
   else if(dialog?.kind==='settings'||dialog?.kind==='abandon')change(dialog.returnTo);
   else if(dialog?.kind==='handoff')change({kind:'resupply'});
+  else if(dialog?.kind==='confirm')cancelConfirm(dialog);
   else if(dialog&&!['home','resupply','complete','failed','combat'].includes(dialog.kind))change(null);
+  else if(radial)closeRadial();
   else if(item){item=null;clearFocus();queue();}
 }
 function inputAllowed() { return inputReady&&!r?.lost&&!r?.gl?.isContextLost(); }
 function commit(what, obj=null) {
   const prior=last;
+  radial=null; radialReasonText=null;
   state=dispatch(state,what); last=view(state); persist();
   if (last.phase==='combat') { item=null; change({kind:'combat'}); }
   else if (['complete','failed','resupply'].includes(last.phase)) { item=null; change({kind:last.phase}); }
@@ -153,10 +197,6 @@ function actionButtons(actions,a,y,idPrefix,run) {
   actions.forEach((s,i)=>button(RECT(a.x+26+(ww+12)*(i%cols),y+47*Math.floor(i/cols),ww,40),
     s.label+(s.cost?' · '+s.cost+' 时':''),idPrefix+s.id,()=>run(s),{disabled:s.disabled}));
 }
-function hotspot(target){
-  if(!target.actions?.length) return;
-  change({kind:'inspect', target});
-}
 function showJournal() { change({kind:'journal',index:Math.max(0,last.evidence.length-1),suspect:null}); }
 function doHud(h) {
   if(h.id==='journal') { if(last.phase==='explore') showJournal(); return; }
@@ -170,8 +210,88 @@ function doHud(h) {
   const id=h.actionId??(h.id.startsWith('action:')?h.id.slice(7):'');
   if(!id) return;
   const a=currentAction(id); if(!a)return;
-  if(id==='wait') change({kind:'inspect',target:{label:'行动钟',description:'暂留原处，时间会继续向前走。',actions:[a]}});
-  else if(a.group==='navigate') change({kind:'inspect',target:{label:a.label,description:a.detail,actions:[a]}});
+  if(id==='wait') openConfirm({label:'行动钟',description:'暂留原处，时间会继续向前走。'},a,null);
+  else if(a.group==='navigate') openConfirm({label:a.label,description:a.detail},a,null);
+}
+function drawRadial(target) {
+  const layout=radialMenuLayout(target,target.actions,SCENE);
+  if(!layout) { radialReasonText=null; return; }
+  const {anchor,header,reasonBox,items,railPoints,railMid}=layout;
+  r.ring(anchor.x,anchor.y,target.mode==='hidden'?20:32,COLORS.brass,2,.85);
+  if(railPoints.length>1) {
+    const startX=Math.min(railMid.x,Math.max(anchor.x,target.x+target.w-4));
+    r.line(startX,anchor.y,railMid.x,railMid.y,COLORS.brass,1.5,.55);
+    for(let i=0;i<railPoints.length-1;i++) {
+      r.line(railPoints[i].x,railPoints[i].y,railPoints[i+1].x,railPoints[i+1].y,COLORS.brass,2,.72);
+    }
+    r.circle(railPoints[0].x,railPoints[0].y,3,COLORS.brass,.85);
+    r.circle(railPoints[railPoints.length-1].x,railPoints[railPoints.length-1].y,3,COLORS.brass,.85);
+  }
+  r.rect(header.x+3,header.y+4,header.w,header.h,'#0d0b0f',.65);
+  sRect(header,'#1b1824',.96);
+  oRect(header,COLORS.line,1.5);
+  r.rect(header.x+1,header.y+1,3,header.h-2,COLORS.brass);
+  r.text(target.label||'现场目标',header.x+12,header.y+5,tOptions(14,COLORS.brass,700,{maxWidth:header.w-20,maxLines:1}));
+  bind({...header,id:'radial:header',label:target.label||'现场目标',kind:'radial-header',hidden:true,tabSkip:true,run:()=>{}});
+
+  const focusedId=hover??keyboard;
+  const focusedItem=items.find(it=>'radial:'+it.action.id===focusedId)??null;
+  const reasonItem=focusedItem
+    ?(focusedItem.action.disabled?focusedItem:null)
+    :items.find(it=>it.action.disabled&&it.action.id===radial?.inspectedId)??null;
+
+  for(const {action,rect:b} of items) {
+    const id='radial:'+action.id;
+    const disabled=!!action.disabled;
+    const active=which(id)||(disabled&&reasonItem?.action.id===action.id);
+    const isTool=action.group==='item';
+    const tickX=Math.max(4,b.x-10);
+    r.line(tickX,b.y+b.h/2,b.x,b.y+b.h/2,disabled?'#6a5a60':COLORS.brass,1.5,disabled?.55:.8);
+    r.rect(b.x+4,b.y+5,b.w,b.h,'#0d0b0f',.68);
+    sRect(b,disabled?(active?'#342c39':'#25212d'):active?'#6b4a3a':isTool?'#2a3f44':'#3a2934',.97);
+    oRect(b,disabled?(active?'#a78e80':'#564751'):active?COLORS.brass:isTool?'#8eeadb':COLORS.line,active?2:1.5);
+    r.rect(b.x+1,b.y+1,3,b.h-2,disabled?'#6d5c62':active?COLORS.brass:isTool?'#8eeadb':'#c69362');
+    const costText=action.cost>0?action.cost+' 时':'';
+    const baseSize=b.h<34?13:15;
+    const costSize=Math.max(12,baseSize-2);
+    const costOpts=tOptions(costSize,disabled?'#7f7175':COLORS.brass,650,{align:'right'});
+    const costW=costText?Math.ceil(r.measure(costText,costOpts)):0;
+    const labelMaxW=Math.max(48,b.w-12-(costText?costW+22:12));
+    const labelColor=disabled?'#9d9093':COLORS.cream;
+    let labelSize=baseSize;
+    while(labelSize>13&&r.measure(action.label,tOptions(labelSize,labelColor,650))>labelMaxW) labelSize--;
+    const singleLine=r.measure(action.label,tOptions(labelSize,labelColor,650))<=labelMaxW;
+    if(singleLine) {
+      const textY=b.y+Math.max(4,Math.floor((b.h-labelSize*1.35)/2));
+      r.text(action.label,b.x+12,textY,tOptions(labelSize,labelColor,650,{maxWidth:labelMaxW,maxLines:1}));
+    } else {
+      const wrapSize=b.h>=48?14:13;
+      const lh=b.h>=48?18:16;
+      const textY=b.y+Math.max(3,Math.floor((b.h-lh*2)/2));
+      r.text(action.label,b.x+12,textY,tOptions(wrapSize,labelColor,650,{maxWidth:labelMaxW,lineHeight:lh,maxLines:2}));
+    }
+    if(costText) {
+      const costY=b.y+Math.max(4,Math.floor((b.h-costSize*1.35)/2));
+      r.text(costText,b.x+b.w-10,costY,costOpts);
+    }
+    bind({
+      ...b,id,label:action.label,kind:'radial-action',actionId:action.id,disabled,
+      disabledReason:action.disabledReason??null,keepFocus:disabled,
+      run:disabled?()=>{if(radial)radial.inspectedId=action.id;}:()=>openConfirm(target,action,target.id),
+    });
+  }
+
+  if(reasonItem?.action.disabledReason) {
+    radialReasonText=reasonItem.action.disabledReason;
+    r.rect(reasonBox.x+3,reasonBox.y+4,reasonBox.w,reasonBox.h,'#0d0b0f',.68);
+    sRect(reasonBox,'#1b1824',.97);
+    oRect(reasonBox,'#a78e80',1.5);
+    r.rect(reasonBox.x+1,reasonBox.y+1,3,reasonBox.h-2,'#c69362');
+    r.text(radialReasonText,reasonBox.x+12,reasonBox.y+7,tOptions(13,'#e8d0bc',550,{maxWidth:reasonBox.w-20,lineHeight:17,maxLines:2}));
+    bind({...reasonBox,id:'radial:reason',label:radialReasonText,kind:'radial-reason',hidden:true,tabSkip:true,run:()=>{}});
+  } else {
+    radialReasonText=null;
+  }
 }
 function reportText(reports){return reports.map(o=>o.title+'：'+o.grade).join('　');}
 function drawJournal(a,d){
@@ -202,16 +322,17 @@ function popup(current) {
   if(!current)return;
   const k=current.kind;
   const phase=['resupply','complete','failed','combat'].includes(k);
-  const context=k==='inspect'||k==='result';
+  const context=k==='inspect'||k==='confirm'||k==='result';
   const a=overlayBounds(k,current);
   r.rect(0,0,W,H,'#100e16',context?.32:.63);
   if(current.eye || current.target?.dialogue) {
     drawDialoguePortrait(r,{inDialogue:true,dialogueLabel:current.eye??current.target.label,dialoguePortrait:current.portrait??current.target?.portrait,portraitKind:current.portraitKind??current.target?.portraitKind});
   }
   hits=[];
-  const title=k==='inspect'?current.target.label:k==='result'?current.title:k==='handoff'?'确认关间安排':({home:'异世界召唤？禁止！',menu:'主菜单',settings:'设置',abandon:'放弃本轮？',weapon:'万用雨伞'})[k]??aLabels[k]??'外勤记录';
+  const liveConfirm=k==='confirm'?(currentAction(current.actionId)??current.action):null;
+  const title=k==='confirm'?(liveConfirm?.label??'确认行动'):k==='inspect'?current.target.label:k==='result'?current.title:k==='handoff'?'确认关间安排':({home:'异世界召唤？禁止！',menu:'主菜单',settings:'设置',abandon:'放弃本轮？',weapon:'万用雨伞'})[k]??aLabels[k]??'外勤记录';
   const canClose=!phase&&k!=='home';
-  panel(a,title,context?'现场交互':undefined,canClose);
+  panel(a,title,k==='confirm'?'行动确认':context?'现场交互':undefined,canClose);
   const x=a.x+26,w=a.w-52,y=a.y+96;
   if(k==='home') {
     para(routeProfile?'《改革》试玩：每个版本各自保存，不会替换原型 0.1 的调查。':'外勤工单等着你。查清谁被召来，再决定怎么处理。',x,y+15,w,23);
@@ -229,7 +350,7 @@ function popup(current) {
     button(mainMenuButton(k,'settings'),'设置','home-settings',()=>change({kind:'settings',returnTo:current}),{quiet:true});
   } else if(k==='menu') {
     para(current.error??'现场已暂停。返回调查不会消耗行动时间。',x,y+14,w,21,current.error?'#efb6a8':COLORS.muted);
-    button(mainMenuButton(k,'resume'),'返回调查','menu-resume',()=>change(current.back),{quiet:true});
+    button(mainMenuButton(k,'resume'),'返回调查','menu-resume',()=>closeMenu(current),{quiet:true});
     button(mainMenuButton(k,'save-home'),'保存并返回主菜单','menu-save-home',()=>pauseToHome(current.back));
     button(mainMenuButton(k,'settings'),'设置','menu-settings',()=>change({kind:'settings',returnTo:current}),{quiet:true});
     button(mainMenuButton(k,'abandon'),'放弃本轮','menu-abandon',()=>change({kind:'abandon',returnTo:current}),{quiet:true,disabled:last.phase==='complete'||last.phase==='failed'});
@@ -253,6 +374,27 @@ function popup(current) {
       button(RECT(x+(i%2)*348,y+84+Math.floor(i/2)*57,330,46),label+' · 待定','weapon-category-'+i,()=>{}, {disabled:true});
     });
     para('仅显示分类。具体动作与规则待定。',x,y+231,w,19,COLORS.muted);
+  } else if(k==='confirm') {
+    const obj=current.target, live=liveConfirm;
+    const unavailable=!actionUsable(current.action);
+    const layout=confirmLayout(current);
+    const targetName=live?.meta?.target||obj?.label||'现场';
+    const costLabel=(live?.cost??0)>0?live.cost+' 行动时间':'不消耗行动时间';
+    const tools=live?.meta?.tools??[];
+    const consumes=live?.meta?.consumes??[];
+    const toolLabel=tools.length?'使用工具（不消耗）：'+tools.join('、'):'使用工具：无';
+    const consumeLabel='物品消耗：'+(consumes.length
+      ?consumes.map(c=>c.amount!=null?`${c.label} × ${c.amount}${c.unit??''}`:c.label).join('、')
+      :'无');
+    sRect(RECT(x,y-4,w,92),'#1e1c27');
+    oRect(RECT(x,y-4,w,92),COLORS.cut,1);
+    r.text('目标：'+targetName,x+14,y+6,tOptions(16,COLORS.cream,650,{maxWidth:w-180,maxLines:1}));
+    r.text('耗时：'+costLabel,x+w-14,y+6,tOptions(16,COLORS.brass,700,{align:'right'}));
+    r.text(toolLabel,x+14,y+34,tOptions(15,tools.length?'#8eeadb':COLORS.muted,600,{maxWidth:w-28,maxLines:1}));
+    r.text(consumeLabel,x+14,y+60,tOptions(15,consumes.length?'#efb6a8':COLORS.muted,600,{maxWidth:w-28,maxLines:1}));
+    para(live?.detail||obj?.description||'确认后执行该行动；取消不消耗时间。',x,y+102,w,18,COLORS.cream);
+    button(layout.confirm,'确定','confirm-ok',()=>confirmExecute(current),{disabled:unavailable});
+    button(layout.cancel,'取消','confirm-cancel',()=>cancelConfirm(current),{quiet:true});
   } else if(k==='inspect') {
     const obj=current.target, filtered=obj.actions.map(a=>currentAction(a.id)??{...a,disabled:true});
     para(obj.description||'确认后执行互动；离开不消耗时间。',x,y+6,w,21);
@@ -291,14 +433,32 @@ function popup(current) {
   }
 }
 function paint(now) {
-  if(!r||r.lost||r.gl?.isContextLost()) { hits=[]; inputReady=false; return; }
+  if(!r||r.lost||r.gl?.isContextLost()) { hits=[]; radialReasonText=null; inputReady=false; return; }
   inputReady=false; hits=[];
   if(!r.begin('#15131a'))return;
   const viewHover=dialog?null:(hover??keyboard);
-  Object.assign(ui,{selectedItem:item,hover:viewHover,notice:last.notice,inDialogue:!!(dialog?.target?.dialogue||dialog?.eye),reducedMotion:settings.reducedMotion});
-  const world=drawScene(r,SCENE,last,item,now,viewHover?.startsWith('scene:')?viewHover.slice(6):viewHover,SAFE_SCENE,settings)??[];
-  if(last.phase==='explore') for(const obj of world) bind({...obj,id:'scene:'+obj.id,label:obj.label,hidden:obj.mode==='hidden',run:()=>hotspot(obj)});
-  if(!hudHidden&&dialog?.kind!=='home')drawHud(r,last,ui,bind,now);
+  const worldHover=viewHover?.startsWith('scene:')?viewHover.slice(6):viewHover;
+  Object.assign(ui,{selectedItem:item,hover:radial?null:viewHover,notice:last.notice,inDialogue:!!(dialog?.target?.dialogue||dialog?.eye),reducedMotion:settings.reducedMotion});
+  const world=drawScene(r,SCENE,last,item,now,worldHover,SAFE_SCENE,settings)??[];
+  const activeRadialTarget=!dialog&&last.phase==='explore'&&radial
+    ?world.find(h=>h.id===radial.targetId)??null
+    :null;
+  if(radial&&!dialog&&!activeRadialTarget) { radial=null; radialReasonText=null; }
+  if(last.phase==='explore'&&!activeRadialTarget) {
+    for(const obj of world) bind({...obj,id:'scene:'+obj.id,label:obj.label,kind:'scene',hidden:obj.mode==='hidden',run:()=>openRadial(obj)});
+  }
+  if(!hudHidden&&dialog?.kind!=='home') drawHud(r,last,ui,activeRadialTarget?null:bind,now);
+  if(activeRadialTarget) {
+    bind({x:0,y:0,w:W,h:H,id:'radial:dismiss',label:'关闭菜单',kind:'radial-dismiss',hidden:true,tabSkip:true,run:closeRadial});
+    for(const obj of world) {
+      const same=obj.id===activeRadialTarget.id;
+      bind({...obj,id:'scene:'+obj.id,label:obj.label,kind:'scene',hidden:obj.mode==='hidden',tabSkip:true,
+        run:()=>(same?closeRadial():openRadial(obj))});
+    }
+    drawRadial(activeRadialTarget);
+  } else {
+    radialReasonText=null;
+  }
   if(!dialog&&last.phase!=='explore') dialog=phaseDialog();
   if(dialog) {
     popup(dialog);
@@ -319,21 +479,47 @@ function frame(ms){
   queue();
 }
 function keyStep(dir) {
-  const visible=hits.filter(h=>!h.hidden);
+  const visible=hits.filter(h=>!h.hidden&&!h.tabSkip);
   if(!visible.length)return;
   const n=visible.findIndex(h=>h.id===keyboard);
   keyboard=visible[(n<0?(dir===1?0:visible.length-1):(n+dir+visible.length)%visible.length)].id;
   hover=null;
+  queue();
 }
-function fire(h){ if(h&&inputAllowed()){keyboard=null; hover=null; if(h.run) h.run(); else doHud(h); queue();} }
+function fire(h){
+  if(h&&inputAllowed()){
+    if(!h.keepFocus){keyboard=null; hover=null;}
+    if(h.run) h.run(); else doHud(h);
+    queue();
+  }
+}
+if(typeof globalThis!=='undefined') {
+  globalThis.__uiHitDebug=()=>({
+    inputReady:inputAllowed(),
+    hudHidden,
+    dialogKind:dialog?.kind??null,
+    radialTarget:radial?.targetId??null,
+    radialReason:radialReasonText,
+    hover,
+    keyboard,
+    hits:hits.map(({x,y,w,h,id,label,kind,hidden,disabled,disabledReason,actionId})=>({
+      x,y,w,h,id,label,
+      ...(kind?{kind}:{}),
+      ...(hidden?{hidden:true}:{}),
+      ...(disabled?{disabled:true}:{}),
+      ...(disabledReason?{disabledReason}:{}),
+      ...(actionId?{actionId}:{}),
+    })),
+  });
+}
 canvas.addEventListener('pointermove',e=>{
   if(!inputAllowed())return;
   const h=pick(r.toLogical(e));
   hover=h?.hidden?null:h?.id??null;
-  canvas.style.cursor=hover?'pointer':'default';
+  canvas.style.cursor=!hover?'default':h?.disabled?'not-allowed':'pointer';
 });
 canvas.addEventListener('pointerleave',()=>{hover=null;canvas.style.cursor='default';});
-canvas.addEventListener('pointerup',e=>{if(inputAllowed()&&e.button===0){canvas.focus({preventScroll:true});fire(pick(r.toLogical(e)));}});
+canvas.addEventListener('pointerup',e=>{if(inputAllowed()&&(e.button===0||e.pointerType==='touch')){canvas.focus({preventScroll:true});fire(pick(r.toLogical(e)));}});
 window.addEventListener('keydown',e=>{
   if(!inputAllowed())return;
   if(e.key.toLowerCase()==='h'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
@@ -343,6 +529,6 @@ window.addEventListener('keydown',e=>{
   else if(e.key==='Enter'||e.key===' '){const h=hits.find(k=>k.id===keyboard); if(h){e.preventDefault();fire(h);}}
   else if(e.key==='Escape')dismiss();
 });
-canvas.addEventListener('webglcontextlost',()=>{inputReady=false;hits=[];clearFocus();canvas.style.cursor='default';});
+canvas.addEventListener('webglcontextlost',()=>{inputReady=false;hits=[];radialReasonText=null;clearFocus();canvas.style.cursor='default';});
 
 if(r){canvas.focus({preventScroll:true});queue();}

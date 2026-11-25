@@ -80,6 +80,16 @@ export function validateCase(c,items) {
 export const meets=(s,r={})=>(!r.identity||!!s.identity)&&
   (r.items??[]).every(id=>s.items.includes(id))&&(r.evidence??[]).every(id=>s.evidence.includes(id));
 
+export function missingRequirements(s,r={},c=null,items={}) {
+  const missing=[];
+  if(r.identity&&!s.identity) missing.push('需先确认被召唤者身份');
+  const needItems=(r.items??[]).filter(id=>!s.items.includes(id));
+  if(needItems.length) missing.push('需携带'+needItems.map(id=>items[id]?.name??id).join('、'));
+  const needEvidence=(r.evidence??[]).filter(id=>!s.evidence.includes(id));
+  if(needEvidence.length) missing.push('需先取得：'+needEvidence.map(id=>c?.evidence?.[id]?.title??id).join('、'));
+  return missing;
+}
+
 export function availableAt(s,c) {
   return (c.actions?.[s.area]??[]).flatMap(a=>{
     if(!meets(s,a.visibleIf)||(a.op==='finish'&&!s.identity)) return [];

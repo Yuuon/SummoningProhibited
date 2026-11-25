@@ -1,5 +1,5 @@
 import {reformCases,liftExtension} from './reform.mjs';
-import {availableAt,validateCase} from './case-data.mjs';
+import {availableAt,missingRequirements,validateCase} from './case-data.mjs';
 
 export const VERSION = 1;
 export const STORAGE_KEY = 'summoning-prototype-v01';
@@ -188,7 +188,14 @@ function combat(s) {
     tell({...n,phase:'explore',health:3,area:current(n).start},note+' 你倒地，消耗 8 行动时间后在广场恢复至重伤状态。');
 }
 function action(out,id,label,cost,detail,group,apply,extra={}) {
-  out.push({id,label,cost,detail,group,apply,disabled:false,...extra});
+  const disabled=!!extra.disabled;
+  const posture=extra.posture??(disabled?'locked':'available');
+  const toolName=extra.itemId?(items[extra.itemId]?.name??null):null;
+  const tools=extra.meta?.tools??(toolName?[toolName]:[]);
+  const consumes=extra.meta?.consumes??[];
+  const meta={target:extra.meta?.target??extra.target??null,tools,consumes};
+  out.push({id,label,cost,detail,group,apply,disabled:false,...extra,posture,
+    disabledReason:posture==='locked'?(extra.disabledReason??null):null,toolName,meta});
 }
 function caseActions(s) {
   const c=current(s), out=[];
@@ -207,31 +214,51 @@ function caseActions(s) {
     add('refill','回局补给',0,info+'健康恢复，不兑换道具。','resupply',
       n=>({...initCase(n,1,MAX_HEALTH,['clamp']),resupply:'refill'}));
     add('exchange','回局并兑换开锁器',0,info+'健康恢复，消耗 2 补给点兑换。','resupply',
-      n=>({...initCase(n,1,MAX_HEALTH,['clamp','lockpick']),resupply:'exchange'}),{disabled:budget<2});
+      n=>({...initCase(n,1,MAX_HEALTH,['clamp','lockpick']),resupply:'exchange'}),
+      {disabled:budget<2,disabledReason:budget<2?'补给点数不足（需 2 点）':null,
+        meta:{consumes:[{label:'补给点',amount:2}]}});
     return out;
   }
-  const move=(to,cost,detail='')=>add('go-'+to,'前往'+c.places[to].name,cost,detail||c.places[to].description,'navigate',
-    n=>tell({...n,area:to},'已到达'+c.places[to].name+'。'),{target:to});
-  const note=(id,label,cost,key,group='inspect',extra={})=>add(id,label,cost,
-    knows(s,key)?'已记录，见调查案卷。':group==='item'?(id.startsWith('compare-')?'比对召唤残响。':'记录现场痕迹。'):
-    group==='talk'?'了解当事人的说法。':'查看现场记录。',group,
-    n=>tell(collect(n,key),c.evidence[key].text),{...extra,disabled:knows(s,key)||!!extra.disabled});
+  const move=(to,cost,detail='',extra={})=>add('go-'+to,'前往'+c.places[to].name,cost,detail||c.places[to].description,'navigate',
+    n=>tell({...n,area:to},'已到达'+c.places[to].name+'。'),{target:to,...extra,meta:{target:c.places[to].name,...(extra.meta??{})}});
+  const note=(id,label,cost,key,group='inspect',extra={})=>{
+    const done=knows(s,key);
+    const disabled=done||!!extra.disabled;
+    return add(id,label,cost,
+      done?'已记录，见调查案卷。':group==='item'?(id.startsWith('compare-')?'比对召唤残响。':'记录现场痕迹。'):
+      group==='talk'?'了解当事人的说法。':'查看现场记录。',group,
+      n=>tell(collect(n,key),c.evidence[key].text),
+      {...extra,disabled,posture:done?'completed':disabled?'locked':'available'});
+  };
   const directlyAtStart=s.area===c.start;
   const matching=knows(s,'echo');
   const authored=()=> {
     for(const a of availableAt(s,c)) {
       const disabled=!a.ready||(a.itemId&&!has(s,a.itemId));
+      const reasons=missingRequirements(s,a.requires,c,items);
+      if(a.itemId&&!has(s,a.itemId)) {
+        const need='需携带'+(items[a.itemId]?.name??a.itemId);
+        if(!reasons.includes(need)) reasons.push(need);
+      }
+      const reqTools=[...(a.itemId?[a.itemId]:[]),...(a.requires?.items??[])]
+        .filter((id,i,arr)=>arr.indexOf(id)===i)
+        .map(id=>items[id]?.name??id);
       if(a.op==='collect') note(a.id,a.label,a.cost,a.evidence,a.group,
-        {...(a.itemId?{itemId:a.itemId,target:a.target}:{}),disabled});
+        {...(a.itemId?{itemId:a.itemId,target:a.target}:{}),disabled,
+          disabledReason:reasons.join('；')||null,meta:{target:a.target??null,tools:reqTools,consumes:[]}});
       else if(a.op==='travel') add(a.id,a.label??'前往'+c.places[a.to].name,a.cost,a.detail??c.places[a.to].description,'navigate',
         n=>tell({...n,area:a.to},a.notice??'已到达'+c.places[a.to].name+'。'),
-        {...(a.map===false?{}:{target:a.to}),disabled:!!disabled});
+        {...(a.map===false?{}:{target:a.to}),disabled:!!disabled,
+          disabledReason:reasons.join('；')||null,meta:{target:c.places[a.to].name,tools:reqTools,consumes:[]}});
       else if(a.op==='finish') {
         const reward=(a.rewards??[]).filter(id=>!has(s,id));
+        const bagFull=s.items.length+reward.length>maxItems;
+        if(bagFull) reasons.push('手提箱空间不足');
         add(a.id,a.label,a.cost,a.detail,'close',n=>seal({...n,items:[...n.items,...reward],
           relation:Math.max(-50,Math.min(50,n.relation+(a.deltas?.relation??0))),
           exposure:Math.min(200,n.exposure+(a.deltas?.exposure??0))},!!a.optimal,a.summary,a.notice),
-          {disabled:!!disabled||s.items.length+reward.length>maxItems});
+          {disabled:!!disabled||bagFull,disabledReason:reasons.join('；')||null,
+            meta:{target:c.people[c.truth]?.name??null,tools:reqTools,consumes:[]}});
       }
     }
   };
@@ -252,7 +279,8 @@ function caseActions(s) {
       if(s.seed%2===0) note('inspect-register','阅读召唤登记簿',2,'register');
       else note('inspect-note','查看交接便条',1,'note');
       add('take-key','拾取铜纹钥',1,'可携带到下一关，或交给管理局。','inspect',
-        n=>tell({...n,items:[...n.items,'key']},'铜纹钥已放入手提箱。'),{disabled:has(s,'key')});
+        n=>tell({...n,items:[...n.items,'key']},'铜纹钥已放入手提箱。'),
+        {disabled:has(s,'key'),posture:has(s,'key')?'completed':'available'});
     }
     if(s.area==='tower') {
       move('square',1);
@@ -260,8 +288,10 @@ function caseActions(s) {
     }
   } else {
     const key=has(s,'key')||has(s,'lockpick');
+    const shortcutTool=has(s,'key')?[items.key.name]:has(s,'lockpick')?[items.lockpick.name]:[];
     const other=s.area==='pier'?'store':'pier';
-    move(other,key?1:4,key?'使用手提箱里的工具走仓房近门。':'没有近门工具，沿栈桥绕行。');
+    move(other,key?1:4,key?'使用手提箱里的工具走仓房近门。':'没有近门工具，沿栈桥绕行。',
+      {meta:{tools:shortcutTool,consumes:[]}});
     authored();
     if(s.area==='pier') {
       note('inspect-sign','阅读渡口告示',2,'sign');
@@ -273,19 +303,24 @@ function caseActions(s) {
   if(legacy&&directlyAtStart) {
     for(const [id,p] of Object.entries(c.people)) {
       note('compare-'+id,'对'+p.name+'使用回声夹',1,id===c.truth?'match':'mismatch','item',
-        {itemId:'clamp',target:p.name,disabled:!matching});
+        {itemId:'clamp',target:p.name,disabled:!matching,disabledReason:!matching?'需先采集召唤残响':null});
     }
     if(s.identity) {
       if(s.caseIndex===0) {
+        const missingIdeal=[];
+        if(!knows(s,'wish')) missingIdeal.push('了解弥娅的意愿');
+        if(!knows(s,'register')) missingIdeal.push('查看召唤登记簿');
         add('ideal','公开撤契，由弥娅决定返程',5,'需要知道弥娅的意愿和契约条款；执政官可能反对。','close',ideal,
-          {disabled:!(knows(s,'wish')&&knows(s,'register'))});
+          {disabled:!(knows(s,'wish')&&knows(s,'register')),
+            disabledReason:missingIdeal.length?'需先'+missingIdeal.join('并'):null});
         add('compromise','私下中止契约，立即送返',3,'不公开交涉，不等当前工班结束。','close',compromise);
         if(s.guard===0)
           add('forced','正式终止召唤',2,'守卫已败退；此行动会让当地关系紧张。','close',forced);
         else add('fight','强制终止：与守卫交手',0,'先战胜守卫，再决定是否强制终止。','close',
           n=>tell({...n,fights:n.fights+1,phase:'combat'},'守卫挡住了召唤台。先掷骰决定交手结果。'));
       } else {
-        add('ideal','安排安全落脚，随后自愿返程',4,'先听听修船人想怎么处理。','close',ideal,{disabled:!knows(s,'wish')});
+        add('ideal','安排安全落脚，随后自愿返程',4,'先听听修船人想怎么处理。','close',ideal,
+          {disabled:!knows(s,'wish'),disabledReason:!knows(s,'wish')?'需先了解修船人的请求':null});
         add('compromise','立即送返修船人',3,'立即送返，留在渡口的工具不另作安排。','close',compromise);
       }
     }

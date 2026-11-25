@@ -50,16 +50,37 @@ function boundsOf(bounds, obj) {
   return {cx:x+obj.u*w, cy:y+obj.v*h,
     unit:Math.min(w/800, h/500) || 1};
 }
+function presentAction(a, selectedItem) {
+  if (a.group === 'item' && selectedItem !== a.itemId) {
+    if (a.disabled) return a;
+    return {
+      ...a,
+      disabled: true,
+      posture: 'select-tool',
+      disabledReason: '请先在随身手提箱选中' + (a.toolName || '对应道具'),
+    };
+  }
+  return a;
+}
 function getActions(obj, view, selectedItem) {
-  return (view.actions ?? []).filter(a =>
-    obj.actions.includes(a.id) &&
-    (a.group !== 'item' || selectedItem === a.itemId)
-  );
+  const matched = (view.actions ?? []).filter(a => obj.actions.includes(a.id));
+  if (obj.mode === 'tool' || obj.mode === 'hidden') {
+    return matched.filter(a =>
+      a.posture !== 'completed' &&
+      (a.group !== 'item' || selectedItem === a.itemId)
+    );
+  }
+  return matched
+    .filter(a => a.posture !== 'completed')
+    .map(a => presentAction(a, selectedItem));
 }
 function hittable(obj, actions) {
-  // Continue showing unavailable resolutions next to available ones, but don't create
-  // a hit region if all ordinary actions have already been collected.
-  return actions.some(a => !a.disabled);
+  // Tool-revealed and hidden objects require an immediately executable action;
+  // visible hotspots stay interactive whenever they have available or meaningfully locked actions.
+  if (obj.mode === 'tool' || obj.mode === 'hidden') {
+    return actions.some(a => !a.disabled);
+  }
+  return actions.length > 0;
 }
 function markerMode(obj, actions) {
   if (obj.mode !== 'visible') return obj.mode;
@@ -154,7 +175,7 @@ export function drawWorldPortrait(r,bounds,kind) {
   return true;
 }
 
-const GOLD='#efba72', TOOL='#8eeadb';
+const GOLD='#efba72', TOOL='#8eeadb', LOCKED='#b7a598';
 // Screen coverage and authored interactive placements are independent.
 export function drawScene(r, bounds, view, selectedItem, t=0, hover=null, playBounds=bounds, settings={}) {
   const {x,y,w,h}=bounds, area=view.area?.id;
@@ -171,19 +192,20 @@ export function drawScene(r, bounds, view, selectedItem, t=0, hover=null, playBo
     // Seed-specific desk/board and post-identification document don't exist in the other state.
     if ((obj.liveOnly||['case-table','register-board','register-desk','transfer-note'].includes(obj.id)) &&
         !(view.actions ?? []).some(a=>obj.actions.includes(a.id))) continue;
-    const col=target?.mode==='tool'?TOOL:GOLD;
+    const ready=target?.actions?.some(a=>!a.disabled);
+    const col=!ready?LOCKED:target?.mode==='tool'?TOOL:GOLD;
     const over=target?.id===hoverId;
     const pulse=settings.reducedMotion?.78:.72+.22*Math.sin(t*4+obj.u*10);
     if(target) {
-      r.circle(cx,cy-6*unit,28*unit,col,over?.27:.10*pulse);
-      r.ring(cx,cy-7*unit,28*unit,col,over?2*unit:unit,over?.85:.49*pulse);
+      r.circle(cx,cy-6*unit,28*unit,col,over?.27:(ready?.10:.06)*pulse);
+      r.ring(cx,cy-7*unit,28*unit,col,over?2*unit:unit,over?.85:(ready?.49:.36)*pulse);
     }
     sprite(r,obj.kind,cx,cy,unit);
     if(target) {
       const top = ['official','worker','clerk','guard'].includes(obj.kind)?cy-96*unit:cy-56*unit;
       const chipW=Math.min(135,Math.max(55,[...obj.label].length*14+14))*unit;
       r.rect(cx-chipW/2,top,chipW,23*unit,'#17202d',.95);
-      r.outline(cx-chipW/2,top,chipW,23*unit,col,unit,over?1:.73);
+      r.outline(cx-chipW/2,top,chipW,23*unit,col,unit,over?1:(ready?.73:.55));
       r.text(obj.label,cx,top+2*unit,{size:14*unit,weight:700,color:col,align:'center'});
     }
   }
