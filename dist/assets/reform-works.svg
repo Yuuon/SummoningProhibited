@@ -1,22 +1,167 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" shape-rendering="crispEdges">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
 <defs>
-<pattern id="brick" width="12" height="8" patternUnits="userSpaceOnUse"><rect width="12" height="8" fill="#544649"/><path d="M0 0h12M0 4h12M0 0v4M6 4v4" stroke="#463c42" fill="none"/></pattern>
-<pattern id="deck" width="16" height="6" patternUnits="userSpaceOnUse"><rect width="16" height="6" fill="#5a5556"/><path d="M0 0h16M3 3h9" stroke="#4b4850" fill="none"/></pattern>
+  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#2c3a44"/>
+    <stop offset="48%" stop-color="#4e6166"/>
+    <stop offset="100%" stop-color="#7c877f"/>
+  </linearGradient>
+  <linearGradient id="mist" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#9ca69d" stop-opacity="0"/>
+    <stop offset="100%" stop-color="#9ca69d" stop-opacity="0.32"/>
+  </linearGradient>
+  <linearGradient id="brickWall" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#584340"/>
+    <stop offset="100%" stop-color="#3a2d30"/>
+  </linearGradient>
+  <pattern id="bricks" width="36" height="18" patternUnits="userSpaceOnUse">
+    <rect width="36" height="18" fill="none"/>
+    <path d="M0 0h36M0 9h36M0 0v9M18 9v9" stroke="#2a2024" stroke-width="1.2" opacity="0.55"/>
+  </pattern>
+  <linearGradient id="deck" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#4b474d"/>
+    <stop offset="35%" stop-color="#36353d"/>
+    <stop offset="100%" stop-color="#202229"/>
+  </linearGradient>
+  <linearGradient id="copperPipe" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#e3b17c"/>
+    <stop offset="45%" stop-color="#a86d48"/>
+    <stop offset="100%" stop-color="#5a3625"/>
+  </linearGradient>
+  <radialGradient id="lampGlow" cx="50%" cy="50%" r="50%">
+    <stop offset="0%" stop-color="#ffda8e" stop-opacity="0.72"/>
+    <stop offset="45%" stop-color="#e09242" stop-opacity="0.22"/>
+    <stop offset="100%" stop-color="#e09242" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="winGlow" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#f3c57c"/>
+    <stop offset="100%" stop-color="#a8693d"/>
+  </linearGradient>
 </defs>
-<rect width="320" height="180" fill="#72878b"/>
-<path fill="#8e9b91" d="M0 33h50v5h74v4h35v3h85v-4h76v5H0z"/>
-<path fill="#586570" d="M0 76h18V64h31v10h13V48h19v16h20v14h34V53h22v12h30v14h28V60h22v5h34v17h49v23H0z"/>
-<path fill="#353844" d="M4 89h12V62h21v9h23v11h23V53h10V23h6v30h9v22h40v15h35V72h6V36h7v36h8v9h43V67h17V24h5v43h10v17h23v-9h18v54H0z"/>
-<path fill="#a5aaa0" opacity=".52" d="M101 20h17v-4h19v2h18v4h-20v3h-34zm97 12h21v-6h17v3h-12v5h-26zm72-16h15v-4h28v5h-28v3h-15z"/>
-<path fill="url(#brick)" d="M29 77h81V61h53v24h60V65h66v61H29z"/>
-<path fill="#857262" d="M29 74h81v4H29zm78-16h60v5h-60zm111 3h71v5h-71z"/>
-<path fill="#363f49" d="M83 96h19v25H83zm58-24h15v36h-15zm99 10h32v44h-32z"/>
-<path fill="#baa279" d="M86 100h5v17h-5zm8 0h5v17h-5zm50-24h9v10h-9zm3 14h3v13h-3zm96-4h26v5h-26z"/>
-<path fill="#554451" d="M0 117h320v63H0z"/>
-<path fill="url(#deck)" d="M0 137h320v43H0z"/>
-<path stroke="#2c2f38" stroke-width="6" fill="none" d="M0 127h207v-16h94V96h19"/>
-<path stroke="#b17d5b" stroke-width="3" fill="none" d="M0 126h207v-16h94V95h19"/>
-<path stroke="#c59b73" fill="none" d="M0 125h207v-16h94V94h19"/>
-<path fill="#8d6d5b" d="M14 123h3v8h-3zm29 0h3v8h-3zm100 0h3v8h-3zm31 0h3v8h-3zm57-16h4v9h-4zm43 0h4v9h-4z"/>
-<path fill="#36343d" d="M0 152h86v4H0zm235 0h85v4h-85zm-221 12h90v2H14zm200 0h106v2H214z"/>
+
+<!-- Industrial overcast sky -->
+<rect width="960" height="330" fill="url(#sky)"/>
+
+<!-- Drifting steam clouds -->
+<g fill="#c2cbc4" opacity="0.24">
+  <ellipse cx="265" cy="78" rx="95" ry="26"/>
+  <ellipse cx="345" cy="64" rx="74" ry="22"/>
+  <ellipse cx="595" cy="86" rx="112" ry="30"/>
+  <ellipse cx="765" cy="68" rx="92" ry="24"/>
+</g>
+
+<!-- Distant factory skyline & smokestacks -->
+<path fill="#38444e" d="M0 220h55v-46h42v28h36v-62h38v40h46v-25h52v32h48v-72h26v72h42v-34h58v26h48v-54h38v54h52v-36h44v36h56v-64h32v64h54v-28h72v-48h46v48h35v98H0z"/>
+<!-- Tall riveted chimneys -->
+<g fill="#252c35">
+  <path d="M222 190l8-136h18l8 136zM536 184l7-118h16l7 118zM746 196l8-134h18l8 134z"/>
+  <rect x="226" y="54" width="26" height="8" fill="#5e4b45"/>
+  <rect x="539" y="66" width="24" height="7" fill="#5e4b45"/>
+  <rect x="750" y="62" width="26" height="8" fill="#5e4b45"/>
+</g>
+<rect width="960" height="230" y="90" fill="url(#mist)"/>
+
+<!-- Main Steampunk Pumping Station Brick Facade -->
+<g>
+  <!-- Left wing -->
+  <rect x="74" y="156" width="234" height="176" fill="url(#brickWall)"/>
+  <rect x="74" y="156" width="234" height="176" fill="url(#bricks)"/>
+  <!-- Center monumental pump house -->
+  <rect x="302" y="112" width="290" height="220" fill="url(#brickWall)"/>
+  <rect x="302" y="112" width="290" height="220" fill="url(#bricks)"/>
+  <!-- Right turbine annex -->
+  <rect x="586" y="144" width="294" height="188" fill="url(#brickWall)"/>
+  <rect x="586" y="144" width="294" height="188" fill="url(#bricks)"/>
+
+  <!-- Stone & iron cornices -->
+  <rect x="64" y="148" width="248" height="12" fill="#6f625c"/>
+  <rect x="292" y="102" width="310" height="14" fill="#7c6c63"/>
+  <rect x="292" y="114" width="310" height="4" fill="#2b2429"/>
+  <rect x="580" y="136" width="310" height="12" fill="#6f625c"/>
+
+  <!-- Pilasters -->
+  <g fill="#2b2730">
+    <rect x="74" y="158" width="16" height="174"/>
+    <rect x="294" y="116" width="18" height="216"/>
+    <rect x="578" y="116" width="18" height="216"/>
+    <rect x="862" y="146" width="18" height="186"/>
+  </g>
+
+  <!-- Tall arched industrial clerestory windows -->
+  <g>
+    <!-- Center twin tall arches -->
+    <path d="M358 274V166a34 34 0 0 1 68 0v108z" fill="#1e222b" stroke="#857061" stroke-width="5"/>
+    <path d="M364 270V168a28 28 0 0 1 56 0v102z" fill="url(#winGlow)" opacity="0.72"/>
+    <path stroke="#23222b" stroke-width="3" d="M392 140v130M364 184h56M364 218h56M364 248h56"/>
+
+    <path d="M466 274V166a34 34 0 0 1 68 0v108z" fill="#1e222b" stroke="#857061" stroke-width="5"/>
+    <path d="M472 270V168a28 28 0 0 1 56 0v102z" fill="url(#winGlow)" opacity="0.65"/>
+    <path stroke="#23222b" stroke-width="3" d="M500 140v130M472 184h56M472 218h56M472 248h56"/>
+
+    <!-- Left wing arch -->
+    <path d="M138 278V196a26 26 0 0 1 52 0v82z" fill="#1e222b" stroke="#756459" stroke-width="4"/>
+    <path d="M144 274V198a20 20 0 0 1 40 0v76z" fill="url(#winGlow)" opacity="0.5"/>
+    <path stroke="#23222b" stroke-width="2.5" d="M164 178v96M144 220h40M144 248h40"/>
+
+    <!-- Right control corridor archway aligned near control-door (x~661, y~229) -->
+    <path d="M622 326V208a40 40 0 0 1 80 0v118z" fill="#171b22" stroke="#8f7359" stroke-width="6"/>
+    <path d="M630 324V212a32 32 0 0 1 64 0v112z" fill="#233238"/>
+    <circle cx="662" cy="196" r="14" fill="none" stroke="#c89a5b" stroke-width="3"/>
+    <circle cx="662" cy="196" r="7" fill="#5da69c" opacity="0.65"/>
+  </g>
+
+  <!-- Overhead Iron Gantry Catwalk -->
+  <rect x="0" y="294" width="960" height="10" fill="#252932"/>
+  <rect x="0" y="276" width="960" height="3" fill="#4f5663"/>
+  <path stroke="#353b46" stroke-width="2.5" d="M40 276v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18m32-18v18"/>
+</g>
+
+<!-- Courtyard Iron-and-Cobble Forecourt Deck (y=320..540) -->
+<rect x="0" y="320" width="960" height="220" fill="url(#deck)"/>
+<!-- Perspective deck seams & iron grating -->
+<g stroke="#242730" stroke-width="2" opacity="0.72">
+  <line x1="0" y1="348" x2="960" y2="348"/>
+  <line x1="0" y1="384" x2="960" y2="384"/>
+  <line x1="0" y1="428" x2="960" y2="428"/>
+  <line x1="0" y1="482" x2="960" y2="482"/>
+  <line x1="180" y1="320" x2="40" y2="540"/>
+  <line x1="330" y1="320" x2="250" y2="540"/>
+  <line x1="480" y1="320" x2="480" y2="540"/>
+  <line x1="630" y1="320" x2="710" y2="540"/>
+  <line x1="780" y1="320" x2="920" y2="540"/>
+</g>
+<!-- Recessed floor steam grate strip -->
+<rect x="230" y="408" width="500" height="16" fill="#181b22" stroke="#534a44" stroke-width="2"/>
+<path stroke="#353b45" stroke-width="2" d="M250 408v16m24-16v16m24-16v16m24-16v16m24-16v16m24-16v16m24-16v16m24-16v16m24-16v16m24-16v16m24-16v16m24-16v16m24-16v16m24-16v16m24-16v16m24-16v16m24-16v16m24-16v16m24-16v16m24-16v16"/>
+
+<!-- Signature Riveted Copper Steam Main running across forecourt wall -->
+<g>
+  <path fill="none" stroke="#181920" stroke-width="22" stroke-linejoin="round" d="M0 326h592v-42h240v-38h128"/>
+  <path fill="none" stroke="url(#copperPipe)" stroke-width="14" stroke-linejoin="round" d="M0 324h592v-42h240v-38h128"/>
+  <path fill="none" stroke="#f5cfa0" stroke-width="2.5" stroke-linejoin="round" opacity="0.7" d="M0 319h588v-42h240v-38h132"/>
+  <!-- Brass pipe flanges & red valve wheel -->
+  <g fill="#7d593e" stroke="#231915" stroke-width="1.5">
+    <rect x="112" y="313" width="12" height="22" rx="2"/>
+    <rect x="276" y="313" width="12" height="22" rx="2"/>
+    <rect x="444" y="313" width="12" height="22" rx="2"/>
+    <rect x="646" y="271" width="12" height="22" rx="2"/>
+    <rect x="782" y="271" width="12" height="22" rx="2"/>
+  </g>
+  <!-- Valve wheel -->
+  <circle cx="386" cy="316" r="14" fill="none" stroke="#a63c33" stroke-width="4"/>
+  <path stroke="#a63c33" stroke-width="2.5" d="M386 302v28M372 316h28"/>
+  <circle cx="386" cy="316" r="4" fill="#ebca8b"/>
+</g>
+
+<!-- Gas streetlamps with warm amber glow -->
+<g>
+  <circle cx="242" cy="242" r="68" fill="url(#lampGlow)"/>
+  <rect x="239" y="246" width="6" height="84" fill="#1d222b"/>
+  <path fill="#c89a5b" d="M233 236h18l-3 14h-12z"/>
+  <rect x="236" y="238" width="12" height="9" fill="#ffe09e"/>
+
+  <circle cx="718" cy="238" r="68" fill="url(#lampGlow)"/>
+  <rect x="715" y="242" width="6" height="86" fill="#1d222b"/>
+  <path fill="#c89a5b" d="M709 232h18l-3 14h-12z"/>
+  <rect x="712" y="234" width="12" height="9" fill="#ffe09e"/>
+</g>
 </svg>

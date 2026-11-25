@@ -1,37 +1,212 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="100" height="246" viewBox="0 0 100 246" shape-rendering="crispEdges">
-<!-- Full-body investigator: the boots intentionally extend below the playing field. -->
-<path fill="#141921" d="M43 3h27v3h10v6h5v11h-3v13h-4v6h-2v13h12v7h8v12h4v47h-4v13h-7v7h-4v24h-4v15h-3v21h-4v19h-2v14h9v10H57v-8h-3v-48h-5v20h-4v18h-4v11h3v9H15v-8h7v-15h3v-29h3v-26H15v-16H8v-31H4V81h5V66h9V57h17V45h-5V34h-4V18h5V9h12z"/>
-<!-- trousers, boots and ankle highlights -->
-<path fill="#333d49" d="M28 149h51v30h-4v22h-5v26h-12v-31h-3v-18h-5v23h-5v20h-4v11H27v-34h3z"/>
-<path fill="#46515c" d="M34 159h11v28h-5v22h-3v14h-7v-26h4zM59 159h14v26h-4v19h-5v-18h-5z"/>
-<path fill="#282f3b" d="M29 229h13v9h3v7H16v-5h8v-6h5zM59 226h13v8h7v8H57v-7h2z"/>
-<path fill="#646f72" d="M29 234h10v2H29zM59 230h12v2H59z"/>
-<!-- raincoat silhouette -->
-<path fill="#49575b" d="M23 60h15v-9h35v6h13v9h8v17h4v34h-5v16h-9v29H21v-12h-6v-25H9V81h5V68h9z"/>
-<path fill="#68726a" d="M19 70h17v6h-9v44H17v-17h-3V82h5zM77 64h9v10h7v16h-9V79h-7zM29 120h9v43h-9z"/>
-<path fill="#596362" d="M72 111h14v48H73v-17h-5v-24z"/>
-<path fill="#3a4851" d="M27 96h7v24h5v48H19v-27h-7v-26h6v10h9zM69 115h7v24h8v24H60v-15h7z"/>
-<path fill="#303d49" d="M35 61h43v12h-4v29h-7v11h-6v44H45v-48H35z"/>
-<!-- collar, shirt, tie -->
-<path fill="#c8c9b9" d="M44 50h27v13h4v9h-8v21h-7v-7h-5V74h-6v-7h-5z"/>
-<path fill="#8b4f4c" d="M57 72h10v5h-3v20h-6v5h-4v-6h2z"/>
-<path fill="#7d8680" d="M37 55h7v9h7v13h4v22h-5v-9h-6v-9h-8v-9h-6v-6h7zM74 56h9v10h5v10h-7v11h-7v-8h-4z"/>
-<path fill="#343e48" d="M42 126h26v4H42zM42 144h20v4H42z"/>
-<path fill="#b5a686" d="M53 127h4v4h-4zM53 143h4v4h-4zM74 95h7v3h-7zM75 91h2v3h-2z"/>
-<path fill="#283643" d="M18 123h22v4H18zM71 123h15v4H71z"/>
-<!-- forearms and hands -->
-<path fill="#647068" d="M12 118h20v8h9v7h-3v12H18v-5h-6zM76 116h17v14h-5v4h-9v-6h-3z"/>
-<path fill="#9e6c57" d="M31 128h13v3h6v6h-4v4H32zM84 129h10v11h-4v4h-5v-4h-4v-7z"/>
-<path fill="#c79171" d="M35 129h10v4h-6v3h-4zM87 130h6v6h-6z"/>
-<!-- face and hair -->
-<path fill="#282c35" d="M43 6h29v5h9v6h2v13h-5v14h-5v11H45v-9h-6v-6h-6V30h-5V18h7v-7h8z"/>
-<path fill="#45444a" d="M41 12h28v4h9v7h-6v-4H52v4H41v8h-6v-9h4z"/>
-<path fill="#a77562" d="M47 21h24v4h5v13h-3v9h-6v8H48v-6h-7V34h4z"/>
-<path fill="#cea283" d="M52 23h18v6h4v10h-3v9h-7v4H50v-6h-4V33h4z"/>
-<path fill="#d8ad8d" d="M52 25h15v5h-5v6h-8v-3h-5v-4h3zM63 38h4v4h5v3H61v-3h2z"/>
-<path fill="#704b44" d="M53 32h8v2h-8zM66 33h8v2h-8zM52 43h6v2h-6zM60 48h9v2h-9z"/>
-<path fill="#292a32" d="M58 35h3v2h-3zM69 36h3v2h-3z"/>
-<path fill="#313340" d="M41 19h10v7h-3v7h-4v7h-4zM49 16h22v7H49z"/>
-<path fill="#6d6261" d="M55 17h12v2H55zM37 25h5v4h-5z"/>
-<path fill="#ae806b" d="M43 38h5v6h-4v-3h-1z"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="738" viewBox="0 0 300 738">
+<defs>
+  <linearGradient id="coat" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#3f4c55"/>
+    <stop offset="52%" stop-color="#2c363f"/>
+    <stop offset="100%" stop-color="#1b222a"/>
+  </linearGradient>
+  <linearGradient id="cape" x1="0" y1="0" x2="0.8" y2="1">
+    <stop offset="0%" stop-color="#4e5a5c"/>
+    <stop offset="65%" stop-color="#344048"/>
+    <stop offset="100%" stop-color="#222b33"/>
+  </linearGradient>
+  <linearGradient id="vest" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#4c3329"/>
+    <stop offset="100%" stop-color="#2a1b16"/>
+  </linearGradient>
+  <linearGradient id="leather" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#7a4c35"/>
+    <stop offset="55%" stop-color="#513122"/>
+    <stop offset="100%" stop-color="#2f1c14"/>
+  </linearGradient>
+  <linearGradient id="brass" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#fae4b7"/>
+    <stop offset="45%" stop-color="#cfa05e"/>
+    <stop offset="100%" stop-color="#73512d"/>
+  </linearGradient>
+  <linearGradient id="skin" x1="0.2" y1="0" x2="0.9" y2="1">
+    <stop offset="0%" stop-color="#efc6a4"/>
+    <stop offset="62%" stop-color="#d29c7b"/>
+    <stop offset="100%" stop-color="#a87056"/>
+  </linearGradient>
+  <linearGradient id="hair" x1="0" y1="0" x2="0.6" y2="1">
+    <stop offset="0%" stop-color="#413b44"/>
+    <stop offset="55%" stop-color="#25242d"/>
+    <stop offset="100%" stop-color="#14151c"/>
+  </linearGradient>
+  <linearGradient id="trouser" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0%" stop-color="#2d343d"/>
+    <stop offset="50%" stop-color="#1e242c"/>
+    <stop offset="100%" stop-color="#151920"/>
+  </linearGradient>
+  <linearGradient id="boot" x1="0" y1="0" x2="1" y2="0.8">
+    <stop offset="0%" stop-color="#4a3126"/>
+    <stop offset="50%" stop-color="#2a1c17"/>
+    <stop offset="100%" stop-color="#150e0c"/>
+  </linearGradient>
+  <linearGradient id="cravat" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#b0433c"/>
+    <stop offset="100%" stop-color="#68211e"/>
+  </linearGradient>
+</defs>
+
+<!-- Soft rim shadow silhouette for crisp read against busy scenes -->
+<g opacity="0.55" transform="translate(4,6)">
+  <path fill="#090b10" d="M132 18c34-8 66 8 76 38 7 22 4 46-4 66 28 11 54 27 65 56 12 31 15 92 9 145-4 32-11 58-22 76l-10 105-20 120-2 82 26 22H172l-4-24-8-145-16-28-14 148-6 49H66l20-24 6-75-18-138-18-89c-18-18-32-55-34-103-2-51 11-97 29-125 14-21 38-36 62-44-6-22-9-46-2-69 6-19 16-31 21-35z"/>
+</g>
+
+<!-- Back coat hem -->
+<path fill="#171d24" stroke="#0d1016" stroke-width="3" d="M88 370l-14 152 152 6-14-158z"/>
+
+<!-- Trousers and calves (extending below canvas bottom y=661 in local coords = y=810 on screen) -->
+<g stroke="#0e1117" stroke-width="2.6" stroke-linejoin="round">
+  <!-- Left leg -->
+  <path fill="url(#trouser)" d="M98 446h54l-8 122-14 96-36-2 4-96z"/>
+  <path fill="#3b4551" stroke="none" opacity="0.55" d="M106 462h15l-6 105-12 72-6-2 5-82z"/>
+  <!-- Right leg -->
+  <path fill="url(#trouser)" d="M150 446h58l8 118 8 98-40 2-18-98-16-64z"/>
+  <path fill="#3b4551" stroke="none" opacity="0.45" d="M162 462h18l10 108 8 68-10 1-14-76z"/>
+  <!-- Leather shin gaiters & buckled field boots (feet + lower calves extend past bottom of screen) -->
+  <path fill="url(#boot)" d="M92 618h44l-4 58 8 36H62l12-20 14-12z"/>
+  <path fill="url(#boot)" d="M180 614h46l8 58 24 24v20h-80l-2-36z"/>
+  <!-- Boot brass buckles & leather straps -->
+  <path fill="url(#leather)" stroke="none" d="M90 634h46v8H90zm90-4h48v8h-48zM87 658h47v8H87zm94-3h50v8h-50z"/>
+  <rect x="94" y="633" width="11" height="10" rx="2" fill="url(#brass)" stroke="#231610" stroke-width="1.5"/>
+  <rect x="92" y="657" width="11" height="10" rx="2" fill="url(#brass)" stroke="#231610" stroke-width="1.5"/>
+  <rect x="212" y="629" width="11" height="10" rx="2" fill="url(#brass)" stroke="#231610" stroke-width="1.5"/>
+  <rect x="216" y="654" width="11" height="10" rx="2" fill="url(#brass)" stroke="#231610" stroke-width="1.5"/>
+  <!-- Boot toe specular highlight -->
+  <path fill="#8e6c5a" stroke="none" opacity="0.5" d="M74 696h42v4H74zm112-4h46v4h-46z"/>
+</g>
+
+<!-- Main trench coat skirts -->
+<g stroke="#0d1117" stroke-width="2.8" stroke-linejoin="round">
+  <path fill="url(#coat)" d="M76 232l148-4 28 240-44 20-48-10-12-94-12 96-54 14-26-26z"/>
+  <!-- Inner coat shadow folds -->
+  <path fill="#1c232b" stroke="none" d="M94 374l24 98-18 6-18-92zm114-4l16 102 18-8-22-94z"/>
+  <!-- Left coat lapel & double-breasted front -->
+  <path fill="url(#vest)" d="M116 184h72l8 164h-88z"/>
+  <!-- Shirt & crimson cravat -->
+  <path fill="#efe4cf" stroke="#2c241d" stroke-width="1.8" d="M132 166h40l6 62-26 30-24-30z"/>
+  <path fill="url(#cravat)" stroke="#2a1110" stroke-width="1.8" d="M144 198h18l6 24-12 46-12-46z"/>
+  <circle cx="153" cy="212" r="5.5" fill="url(#brass)" stroke="#2b1c12" stroke-width="1.5"/>
+  <circle cx="153" cy="212" r="2.2" fill="#8ce3d4" stroke="none"/>
+  <!-- Coat storm lapels -->
+  <path fill="#38454f" d="M112 174l24 14 8 88-26 12-18-62z"/>
+  <path fill="#303c46" d="M192 174l-24 14-8 88 26 12 18-62z"/>
+  <!-- Brass double-breasted buttons -->
+  <g fill="url(#brass)" stroke="#231710" stroke-width="1.3">
+    <circle cx="132" cy="272" r="5"/>
+    <circle cx="172" cy="272" r="5"/>
+    <circle cx="131" cy="306" r="5"/>
+    <circle cx="173" cy="306" r="5"/>
+    <circle cx="130" cy="340" r="5"/>
+    <circle cx="174" cy="340" r="5"/>
+  </g>
+  <!-- Pocket watch chain on vest -->
+  <path fill="none" stroke="url(#brass)" stroke-width="2.4" d="M133 308c16 18 28 20 42 4"/>
+  <circle cx="156" cy="322" r="3.5" fill="#fae4b7" stroke="#3a2515" stroke-width="1.2"/>
+</g>
+
+<!-- Structured steampunk shoulder capelet / trench storm flap -->
+<g stroke="#0d1117" stroke-width="2.8" stroke-linejoin="round">
+  <path fill="url(#cape)" d="M74 176c24-16 56-22 78-22s54 6 78 22l28 42-22 52-42-16-42 12-42-12-42 16-22-52z"/>
+  <!-- Brass capelet trim line -->
+  <path fill="none" stroke="#c89b5a" stroke-width="2" opacity="0.8" d="M68 262l42-15 42 12 42-12 42 15"/>
+  <!-- Shoulder epaulets with brass clasps -->
+  <path fill="url(#leather)" d="M78 168l36-8 4 14-36 10zM226 168l-36-8-4 14 36 10z"/>
+  <circle cx="108" cy="167" r="3.6" fill="url(#brass)" stroke="#24160e" stroke-width="1.2"/>
+  <circle cx="196" cy="167" r="3.6" fill="url(#brass)" stroke="#24160e" stroke-width="1.2"/>
+  <!-- High upturned collar -->
+  <path fill="#2d3842" d="M110 152l18-16h48l18 16-14 30-28-14-28 14z"/>
+  <path fill="#5d6868" stroke="none" opacity="0.5" d="M116 150l14-11h44l12 11-8 8h-54z"/>
+</g>
+
+<!-- Leather waist belt, cross-bandolier, & brass field clasp -->
+<g stroke="#140d0a" stroke-width="2.2" stroke-linejoin="round">
+  <path fill="url(#leather)" d="M92 346h122l4 24H88z"/>
+  <path fill="url(#leather)" d="M98 176l18-4 76 176-18 4z"/>
+  <!-- Belt brass buckle -->
+  <rect x="139" y="343" width="28" height="30" rx="4" fill="url(#brass)" stroke="#23150d" stroke-width="2"/>
+  <rect x="145" y="349" width="16" height="18" rx="2" fill="#2c1d16" stroke="none"/>
+  <rect x="145" y="356" width="12" height="4" fill="url(#brass)" stroke="none"/>
+  <!-- Bandolier brass ring & mini compass vial -->
+  <circle cx="136" cy="242" r="9" fill="url(#brass)" stroke="#24160d" stroke-width="1.8"/>
+  <circle cx="136" cy="242" r="5" fill="#284c4b" stroke="none"/>
+  <circle cx="134" cy="240" r="1.8" fill="#a8f5e5" stroke="none"/>
+  <!-- Belt side pouch -->
+  <rect x="184" y="358" width="28" height="36" rx="4" fill="url(#leather)"/>
+  <path fill="#6d432e" d="M184 358h28v13l-14 6-14-6z"/>
+  <circle cx="198" cy="372" r="2.8" fill="url(#brass)" stroke="none"/>
+</g>
+
+<!-- Sleeves, leather cuffs, and gloved hands (left holding field notebook) -->
+<g stroke="#0e1117" stroke-width="2.6" stroke-linejoin="round">
+  <!-- Left arm bent holding dossier -->
+  <path fill="url(#coat)" d="M74 206l-28 96 22 72 52 8 6-30-32-8-10-40 16-66z"/>
+  <path fill="url(#leather)" d="M90 344l28 4-4 32-28-4z"/>
+  <!-- Field brass-bound notebook in hand -->
+  <path fill="#5d3625" d="M114 326l46 8-8 54-46-8z"/>
+  <path fill="#e7d6b4" stroke="none" d="M155 337l4 1-7 48-4-1z"/>
+  <path fill="none" stroke="url(#brass)" stroke-width="2.2" d="M116 329l12 2m-18 46l12 2"/>
+  <!-- Left gloved hand -->
+  <path fill="#452b20" d="M112 346l24 4 8 10-4 16-24 2-8-12z"/>
+  <!-- Right arm poised -->
+  <path fill="url(#coat)" d="M232 204l26 98-8 84-30-2-4-68-14-78z"/>
+  <path fill="url(#leather)" d="M220 356h32l-2 28h-30z"/>
+  <circle cx="242" cy="369" r="3" fill="url(#brass)" stroke="#24160d" stroke-width="1"/>
+  <!-- Right gloved hand -->
+  <path fill="#452b20" d="M222 384h26l6 24-8 16-18-2-10-16z"/>
+</g>
+
+<!-- Neck and Face -->
+<g stroke="#1a1210" stroke-width="2.2" stroke-linejoin="round">
+  <path fill="url(#skin)" d="M137 132h32v38h-32z"/>
+  <path fill="#9d6752" stroke="none" opacity="0.55" d="M138 134h30v14c-10 8-20 8-30 0z"/>
+  <!-- Head shape -->
+  <path fill="url(#skin)" d="M119 66c0-24 18-40 42-40 24 0 40 16 40 42 0 30-10 56-24 68-12 10-26 11-38 2-14-12-20-38-20-72z"/>
+  <!-- Ear -->
+  <path fill="url(#skin)" d="M114 88c-6 0-9 6-8 14 1 8 5 14 11 14z"/>
+  <!-- Cheek/jaw warm light & shadow -->
+  <path fill="#f6d5b7" stroke="none" opacity="0.45" d="M136 62c14-4 32-2 46 6-4 14-8 22-24 24-12 2-20-6-22-30z"/>
+  <!-- Brows -->
+  <path fill="#272128" stroke="none" d="M136 81l22-3 2 4-23 3zM168 79l22 3-1 4-22-3z"/>
+  <!-- Eyes (sharp attentive detective gaze) -->
+  <g stroke="none">
+    <ellipse cx="148" cy="94" rx="7" ry="4.5" fill="#f7efe3"/>
+    <ellipse cx="179" cy="94" rx="7" ry="4.5" fill="#f7efe3"/>
+    <circle cx="149" cy="94" r="3.8" fill="#3a4c57"/>
+    <circle cx="180" cy="94" r="3.8" fill="#3a4c57"/>
+    <circle cx="149" cy="94" r="2" fill="#12161c"/>
+    <circle cx="180" cy="94" r="2" fill="#12161c"/>
+    <circle cx="151" cy="92.5" r="1.2" fill="#fff7e6"/>
+    <circle cx="182" cy="92.5" r="1.2" fill="#fff7e6"/>
+    <path fill="#1e1820" d="M140 91c4-4 12-4 16 0-5-2-11-2-16 0zm31 0c4-4 12-4 16 0-5-2-11-2-16 0z"/>
+  </g>
+  <!-- Nose and composed mouth -->
+  <path fill="none" stroke="#925e4b" stroke-width="2" stroke-linecap="round" d="M164 88l3 20-5 3"/>
+  <path fill="none" stroke="#7c473d" stroke-width="2.2" stroke-linecap="round" d="M150 122c8 3 16 2 22-1"/>
+</g>
+
+<!-- Hair & Victorian Steampunk Brass Field Goggles on Forehead -->
+<g stroke="#0e1017" stroke-width="2.5" stroke-linejoin="round">
+  <!-- Hair crown and sweeping bangs -->
+  <path fill="url(#hair)" d="M106 88c-4-34 10-64 38-73 30-10 62 4 70 34 6 22 4 46-4 64-5-16-9-30-16-42-10-4-24-2-36 4-14 6-24 14-36 16-4 10-6 20-8 30-7-8-8-20-8-33z"/>
+  <path fill="#524d58" stroke="none" opacity="0.48" d="M132 24c16-6 36-4 50 6-14 2-32 4-48 12z"/>
+  <!-- Goggles leather strap -->
+  <path fill="url(#leather)" d="M108 58c30-12 68-12 100 0l2 12c-34-11-70-11-104 0z"/>
+  <!-- Twin brass goggle lenses pushed onto brow -->
+  <g>
+    <circle cx="141" cy="56" r="16" fill="url(#brass)" stroke="#24160e" stroke-width="2.2"/>
+    <circle cx="141" cy="56" r="11" fill="#214245" stroke="#452b17" stroke-width="1.5"/>
+    <path fill="#8ce3d4" stroke="none" opacity="0.55" d="M134 50a8 8 0 0 1 11-2l-9 10a8 8 0 0 1-2-8z"/>
+    <circle cx="180" cy="56" r="16" fill="url(#brass)" stroke="#24160e" stroke-width="2.2"/>
+    <circle cx="180" cy="56" r="11" fill="#214245" stroke="#452b17" stroke-width="1.5"/>
+    <path fill="#8ce3d4" stroke="none" opacity="0.55" d="M173 50a8 8 0 0 1 11-2l-9 10a8 8 0 0 1-2-8z"/>
+    <!-- Brass nose bridge & micro adjustment knob -->
+    <rect x="155" y="52" width="11" height="7" rx="2" fill="url(#brass)" stroke="#24160e" stroke-width="1.4"/>
+    <circle cx="123" cy="56" r="3.5" fill="url(#brass)" stroke="#24160e" stroke-width="1.2"/>
+    <circle cx="198" cy="56" r="3.5" fill="url(#brass)" stroke="#24160e" stroke-width="1.2"/>
+  </g>
+</g>
 </svg>
