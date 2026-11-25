@@ -1,0 +1,277 @@
+{
+  "generatedBy": "scripts/generate-pixel-pngs.mjs",
+  "assets": [
+    {
+      "id": "scene_works",
+      "category": "scenes",
+      "width": 320,
+      "height": 180,
+      "bytes": 5146,
+      "file": "scene_works.png"
+    },
+    {
+      "id": "scene_control",
+      "category": "scenes",
+      "width": 320,
+      "height": 180,
+      "bytes": 4836,
+      "file": "scene_control.png"
+    },
+    {
+      "id": "scene_square",
+      "category": "scenes",
+      "width": 320,
+      "height": 180,
+      "bytes": 2985,
+      "file": "scene_square.png"
+    },
+    {
+      "id": "scene_square_dusk",
+      "category": "scenes",
+      "width": 320,
+      "height": 180,
+      "bytes": 4412,
+      "file": "scene_square_dusk.png"
+    },
+    {
+      "id": "scene_office",
+      "category": "scenes",
+      "width": 320,
+      "height": 180,
+      "bytes": 3049,
+      "file": "scene_office.png"
+    },
+    {
+      "id": "scene_tower",
+      "category": "scenes",
+      "width": 320,
+      "height": 180,
+      "bytes": 5312,
+      "file": "scene_tower.png"
+    },
+    {
+      "id": "scene_pier",
+      "category": "scenes",
+      "width": 320,
+      "height": 180,
+      "bytes": 3039,
+      "file": "scene_pier.png"
+    },
+    {
+      "id": "scene_store",
+      "category": "scenes",
+      "width": 320,
+      "height": 180,
+      "bytes": 3233,
+      "file": "scene_store.png"
+    },
+    {
+      "id": "protagonist_healthy",
+      "category": "portraits",
+      "width": 64,
+      "height": 128,
+      "bytes": 1018,
+      "file": "protagonist_healthy.png"
+    },
+    {
+      "id": "protagonist_injured",
+      "category": "portraits",
+      "width": 64,
+      "height": 128,
+      "bytes": 1112,
+      "file": "protagonist_injured.png"
+    },
+    {
+      "id": "protagonist_critical",
+      "category": "portraits",
+      "width": 64,
+      "height": 128,
+      "bytes": 1103,
+      "file": "protagonist_critical.png"
+    },
+    {
+      "id": "npc_eve",
+      "category": "npcs",
+      "width": 28,
+      "height": 40,
+      "bytes": 312,
+      "file": "npc_eve.png"
+    },
+    {
+      "id": "npc_eda",
+      "category": "npcs",
+      "width": 28,
+      "height": 40,
+      "bytes": 280,
+      "file": "npc_eda.png"
+    },
+    {
+      "id": "npc_miya",
+      "category": "npcs",
+      "width": 28,
+      "height": 40,
+      "bytes": 285,
+      "file": "npc_miya.png"
+    },
+    {
+      "id": "npc_ino",
+      "category": "npcs",
+      "width": 28,
+      "height": 40,
+      "bytes": 271,
+      "file": "npc_ino.png"
+    },
+    {
+      "id": "npc_official",
+      "category": "npcs",
+      "width": 28,
+      "height": 40,
+      "bytes": 309,
+      "file": "npc_official.png"
+    },
+    {
+      "id": "npc_shipwright",
+      "category": "npcs",
+      "width": 28,
+      "height": 40,
+      "bytes": 292,
+      "file": "npc_shipwright.png"
+    },
+    {
+      "id": "npc_merchant",
+      "category": "npcs",
+      "width": 28,
+      "height": 40,
+      "bytes": 307,
+      "file": "npc_merchant.png"
+    },
+    {
+      "id": "npc_guard",
+      "category": "npcs",
+      "width": 28,
+      "height": 40,
+      "bytes": 342,
+      "file": "npc_guard.png"
+    },
+    {
+      "id": "prop_door",
+      "category": "props",
+      "width": 28,
+      "height": 28,
+      "bytes": 157,
+      "file": "prop_door.png"
+    },
+    {
+      "id": "prop_notice",
+      "category": "props",
+      "width": 28,
+      "height": 28,
+      "bytes": 184,
+      "file": "prop_notice.png"
+    },
+    {
+      "id": "prop_book",
+      "category": "props",
+      "width": 28,
+      "height": 28,
+      "bytes": 175,
+      "file": "prop_book.png"
+    },
+    {
+      "id": "prop_folder",
+      "category": "props",
+      "width": 28,
+      "height": 28,
+      "bytes": 201,
+      "file": "prop_folder.png"
+    },
+    {
+      "id": "prop_plinth",
+      "category": "props",
+      "width": 28,
+      "height": 28,
+      "bytes": 190,
+      "file": "prop_plinth.png"
+    },
+    {
+      "id": "prop_crate",
+      "category": "props",
+      "width": 28,
+      "height": 28,
+      "bytes": 215,
+      "file": "prop_crate.png"
+    },
+    {
+      "id": "prop_key",
+      "category": "props",
+      "width": 28,
+      "height": 28,
+      "bytes": 167,
+      "file": "prop_key.png"
+    },
+    {
+      "id": "prop_lift",
+      "category": "props",
+      "width": 28,
+      "height": 28,
+      "bytes": 186,
+      "file": "prop_lift.png"
+    },
+    {
+      "id": "prop_ring",
+      "category": "props",
+      "width": 28,
+      "height": 28,
+      "bytes": 265,
+      "file": "prop_ring.png"
+    },
+    {
+      "id": "item_clamp",
+      "category": "items",
+      "width": 32,
+      "height": 16,
+      "bytes": 244,
+      "file": "item_clamp.png"
+    },
+    {
+      "id": "item_key",
+      "category": "items",
+      "width": 16,
+      "height": 16,
+      "bytes": 168,
+      "file": "item_key.png"
+    },
+    {
+      "id": "item_lockpick",
+      "category": "items",
+      "width": 16,
+      "height": 16,
+      "bytes": 148,
+      "file": "item_lockpick.png"
+    },
+    {
+      "id": "item_gauge",
+      "category": "items",
+      "width": 16,
+      "height": 16,
+      "bytes": 180,
+      "file": "item_gauge.png"
+    },
+    {
+      "id": "hud_umbrella",
+      "category": "hud",
+      "width": 48,
+      "height": 18,
+      "bytes": 244,
+      "file": "hud_umbrella.png"
+    },
+    {
+      "id": "hud_dossier",
+      "category": "hud",
+      "width": 16,
+      "height": 16,
+      "bytes": 145,
+      "file": "hud_dossier.png"
+    }
+  ]
+}

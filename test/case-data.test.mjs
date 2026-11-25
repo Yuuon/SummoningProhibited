@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createEngine} from '../dist/game.mjs';
 import {collect,travel,finish,hotspot} from '../dist/case-data.mjs';
-import {hotspots} from '../dist/scene-gl.mjs';
+import {resolveAreaHotspots} from '../dist/layout.mjs';
 
 const h=(id,label,x,actions)=>hotspot(id,label,label,'book',x,.55,actions);
 function fixture(){
@@ -46,7 +46,7 @@ test('serialized new case exercises scene visibility, proof, costs, choice gates
   const api=createEngine({fixture:fixture()});
   const act=(s,id)=>api.dispatch(s,{type:'act',id});
   const identify=(s,id)=>api.dispatch(s,{type:'identify',suspectId:'guest',evidenceId:id});
-  const world=s=>hotspots({x:0,y:0,w:800,h:500},api.view(s));
+  const world=s=>resolveAreaHotspots(api.view(s)).filter(h=>!h.completed);
   let s=api.createRun(0,0,'fixture');
   assert.equal(api.view(s).area.image,'plaza.svg');
   assert.deepEqual(world(s).map(h=>h.id),['book','arch']);
@@ -64,7 +64,7 @@ test('serialized new case exercises scene visibility, proof, costs, choice gates
   assert.equal(act(withoutPermission,'send').phase,'resupply');
   s=act(act(s,'ask'),'go-lantern');
   s=api.loadSave(JSON.stringify(s));
-  assert.equal(world(s).find(h=>h.id==='desk').actions.find(a=>a.id==='negotiate').cost,4);
+  assert.equal(world(s).find(h=>h.id==='desk').boundActions.find(a=>a.id==='negotiate').cost,4);
   s=act(s,'negotiate');
   assert.equal(s.phase,'resupply'); assert.equal(s.time,17);
   assert.equal(s.reports[0].grade,'S'); assert.equal(s.exposure,6); assert.equal(s.relation,-3);

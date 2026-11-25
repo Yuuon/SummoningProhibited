@@ -1,348 +1,274 @@
-import { STORAGE_KEY, saveKeyForProfile, knownProfile, createRun, loadSave, view, dispatch } from './game.mjs';
-import { createRenderer } from './webgl.mjs';
-import { SCENE, SAFE_SCENE, drawHud, drawDialoguePortrait, drawMainMenu } from './hud-gl.mjs';
-import { drawScene } from './scene-gl.mjs';
-import { overlayBounds, mainMenuButton } from './ui-logic.mjs';
+// Application bootstrap for 《异世界召唤？禁止！》 Native Pixel WebGL v0.2.
+// Single visible WebGL canvas, unified pointer/touch/keyboard input,
+// and save-free debug layout export for automated browser testing.
+
+import { computeLayout, hitTest, exportDebugRegions } from './layout.mjs';
+import { createController, buildSyncedUrl } from './ui-state.mjs';
+import { WebGLPixelRenderer } from './gl-renderer.mjs';
 
 const canvas = document.getElementById('game');
-const COLORS = { cream:'#f9e7cb', brass:'#edbf82', line:'#9c7350', cut:'#5b4442', muted:'#cbb8a8', paper:'#272331', ink:'#181721', shadow:'#100f15' };
-const W=1440, H=810;
-const profileParam=new URL(location.href).searchParams.get('reform');
-const routeProfile=knownProfile(profileParam)?profileParam:undefined;
-const SAVE_KEY=saveKeyForProfile(routeProfile), HOME_KEY=SAVE_KEY+':home', SETTINGS_KEY=STORAGE_KEY+':settings';
-let initial, homeMode=null, settings={reducedMotion:false}, saveAvailable=true;
-try {
-  const stored=loadSave(localStorage.getItem(SAVE_KEY));
-  if(stored?.reform===routeProfile) initial=stored;
-  homeMode=localStorage.getItem(HOME_KEY);
-  const savedSettings=JSON.parse(localStorage.getItem(SETTINGS_KEY));
-  if(savedSettings?.reducedMotion===true) settings.reducedMotion=true;
-} catch { saveAvailable=false; }
-let state=initial??createRun(0,0,routeProfile), last=view(state), item=null, hits=[], hover=null, keyboard=null,
-  dialog=homeMode||(!initial&&!routeProfile)?{kind:'home'}:phaseDialog(), lastPaint=0, scheduled=false, hudHidden=false, inputReady=false;
-if(!initial&&routeProfile&&!homeMode) persist();
-const ui={selectedItem:null,hover:null,notice:null,inDialogue:false};
-const RECT=(x,y,w,h)=>({x,y,w,h});
-const pick=(p,list=hits)=>p&&list.findLast(h=>p.x>=h.x&&p.y>=h.y&&p.x<h.x+h.w&&p.y<h.y+h.h);
-const hit=(h)=>hits.push(h);
-const currentAction=(id)=>last.actions.find(a=>a.id===id&&!a.disabled);
-const clearFocus=()=>{ keyboard=null; hover=null; };
-const tOptions=(size=19,color=COLORS.cream,weight=500,extra={})=>({size,color,weight,...extra});
-let r;
-try { r=createRenderer(canvas,{width:W,height:H,onInvalidate:queue}); }
-catch (err) {
-  canvas.setAttribute('aria-label','此浏览器未能初始化 WebGL。请检查硬件加速或换用支持 WebGL 的浏览器。');
-  canvas.title=canvas.getAttribute('aria-label');
-  console.error('WebGL initialization failed',err);
+if (!canvas) throw new Error('Missing #game canvas element.');
+
+const prefersReduced = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+  ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  : false;
+
+const controller = createController({
+  storage: window.localStorage,
+  defaultReduceMotion: prefersReduced,
+  search: window.location.search,
+  onProfileSelect(profile) {
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      const next = buildSyncedUrl(window.location.href, profile);
+      const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (next !== current) {
+        window.history.replaceState(null, '', next);
+      }
+    }
+  },
+});
+
+const renderer = new WebGLPixelRenderer(canvas);
+
+let lastLayout = null;
+let hoveredHit = null;
+let focusedId = null;
+let dirty = true;
+let contextLost = false;
+
+const isInputPaused = () => contextLost || renderer.isLost();
+
+function getFocusableTargets(layout) {
+  if (!layout) return [];
+  const list = [];
+  if (layout.overlay) {
+    for (const b of layout.overlay.buttons ?? []) {
+      if (!b.disabled) list.push({ id: b.id, hit: { type: 'button', id: b.id, disabled: false, rect: b.rect, meta: b } });
+    }
+    for (const ev of layout.overlay.evidenceCards ?? []) {
+      list.push({ id: `evidence:${ev.id}`, hit: { type: 'evidence', id: ev.id, rect: ev.rect, meta: ev } });
+    }
+    return list;
+  }
+  if (layout.hud) {
+    list.push({ id: 'hud:menu', hit: { type: 'hud', id: 'hud:menu', rect: layout.hud.menuBtn } });
+    list.push({ id: 'hud:dossier', hit: { type: 'hud', id: 'hud:dossier', rect: layout.hud.dossierBtn } });
+    list.push({ id: 'hud:wait', hit: { type: 'hud', id: 'hud:wait', rect: layout.hud.waitBtn } });
+    list.push({ id: 'hud:umbrella', hit: { type: 'hud', id: 'hud:umbrella', rect: layout.hud.umbrellaBtn } });
+    for (const bi of layout.hud.briefcaseItems) {
+      list.push({ id: `item:${bi.item.id}`, hit: { type: 'item', id: bi.item.id, rect: bi.rect, meta: bi.item } });
+    }
+  }
+  for (const h of layout.hotspots) {
+    if (h.showHighlight && h.clickable) {
+      list.push({ id: `hotspot:${h.id}`, hit: { type: 'hotspot', id: h.id, rect: h.rect, meta: h } });
+    }
+  }
+  return list;
 }
-const sRect=(a,color,alpha)=>r.rect(a.x,a.y,a.w,a.h,color,alpha);
-const oRect=(a,color,line,alpha)=>r.outline(a.x,a.y,a.w,a.h,color,line,alpha);
-const which=(id)=>hover===id||keyboard===id;
-const P = {
-  corners:(a)=>[[a.x,a.y,1,1],[a.x+a.w,a.y,-1,1],[a.x,a.y+a.h,1,-1],[a.x+a.w,a.y+a.h,-1,-1]]
-};
-const aLabels={help:'外勤手册',journal:'调查案卷',combat:'现场交手',resupply:'关间交接与补给',complete:'本轮外勤已结',failed:'本轮外勤中止'};
-function change(next) { dialog=next; hits=[]; clearFocus(); canvas.style.cursor='default'; queue(); }
-function phaseDialog() { return last.phase==='explore'?null:{kind:last.phase}; }
-function visitProfile(profile) {
-  if(profile===routeProfile) {
-    if(homeMode==='saved') continueRun(dialog);
-    else reset(0);
+
+function syncSize() {
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(320, Math.round(rect.width || window.innerWidth));
+  const h = Math.max(240, Math.round(rect.height || window.innerHeight));
+  renderer.resize(w, h, window.devicePixelRatio || 1);
+  dirty = true;
+}
+
+function rebuildLayout() {
+  lastLayout = computeLayout(renderer.cssW, renderer.cssH, controller.getView(), controller.state);
+  return lastLayout;
+}
+
+function toCanvasCoords(ev) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: ev.clientX - rect.left,
+    y: ev.clientY - rect.top,
+  };
+}
+
+canvas.addEventListener('webglcontextlost', ev => {
+  ev.preventDefault();
+  contextLost = true;
+  hoveredHit = null;
+  focusedId = null;
+  canvas.style.cursor = 'default';
+  renderer.handleContextLost();
+}, false);
+
+canvas.addEventListener('webglcontextrestored', () => {
+  renderer.handleContextRestored();
+  syncSize();
+  rebuildLayout();
+  hoveredHit = null;
+  focusedId = null;
+  renderer.render(lastLayout, controller.getView(), controller.state, performance.now() * 0.001, hoveredHit, focusedId);
+  contextLost = false;
+  dirty = false;
+}, false);
+
+canvas.addEventListener('pointermove', ev => {
+  if (isInputPaused()) return;
+  const layout = lastLayout ?? rebuildLayout();
+  const { x, y } = toCanvasCoords(ev);
+  const hit = hitTest(layout, x, y);
+  const prevId = hoveredHit?.type + ':' + hoveredHit?.id;
+  const nextId = hit?.type + ':' + hit?.id;
+  hoveredHit = hit;
+  canvas.style.cursor = hit?.cursor ? 'pointer' : 'default';
+  if (prevId !== nextId) dirty = true;
+});
+
+canvas.addEventListener('pointerleave', () => {
+  hoveredHit = null;
+  canvas.style.cursor = 'default';
+  if (!isInputPaused()) dirty = true;
+});
+
+canvas.addEventListener('pointerdown', ev => {
+  if (isInputPaused()) return;
+  if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+  ev.preventDefault();
+  const layout = rebuildLayout();
+  const { x, y } = toCanvasCoords(ev);
+  const hit = hitTest(layout, x, y);
+  focusedId = null;
+  controller.handleHit(hit);
+  const nextLayout = rebuildLayout();
+  hoveredHit = hitTest(nextLayout, x, y);
+  canvas.style.cursor = hoveredHit?.cursor ? 'pointer' : 'default';
+  dirty = true;
+});
+
+window.addEventListener('keydown', ev => {
+  if (isInputPaused()) return;
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const key = ev.key;
+  if (key === 'Tab' || key === 'ArrowDown' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowLeft') {
+    ev.preventDefault();
+    const layout = rebuildLayout();
+    const targets = getFocusableTargets(layout);
+    if (targets.length === 0) return;
+    const cur = targets.findIndex(t => t.id === focusedId);
+    const delta = (key === 'ArrowUp' || key === 'ArrowLeft' || (key === 'Tab' && ev.shiftKey)) ? -1 : 1;
+    const nextIdx = cur < 0 ? 0 : (cur + delta + targets.length) % targets.length;
+    focusedId = targets[nextIdx].id;
+    dirty = true;
     return;
   }
-  const next=new URL(location.href);
-  if(profile) next.searchParams.set('reform',profile); else next.searchParams.delete('reform');
-  location.assign(next.href);
-}
-function reset(seed) {
-  state=createRun(seed,last.wallet,routeProfile); last=view(state); item=null; hudHidden=false;
-  persist();
-  setHome(null);
-  change(null);
-}
-function persist(value=state) {
-  try { localStorage.setItem(SAVE_KEY,JSON.stringify(value)); saveAvailable=true; return true; }
-  catch { saveAvailable=false; return false; }
-}
-function setHome(mode) {
-  try {
-    if(mode) localStorage.setItem(HOME_KEY,mode);
-    else localStorage.removeItem(HOME_KEY);
-    homeMode=mode;
-    return true;
-  } catch { saveAvailable=false; return false; }
-}
-function pauseToHome(back) {
-  if(!persist()||!setHome('saved')) { change({kind:'menu',back,error:'没能写入存档，尚未离开现场。'}); return; }
-  item=null; hudHidden=false; change({kind:'home'});
-}
-function continueRun(home) {
-  if(!setHome(null)) { change({...home,error:'没能更新本地存档。请检查浏览器设置。'}); return; }
-  change(phaseDialog());
-}
-function abandonRun(back) {
-  const cleared=createRun(0,last.wallet,routeProfile);
-  if(!persist(cleared)||!setHome('idle')) { change({kind:'menu',back,error:'没能保存更改。'}); return; }
-  state=cleared; last=view(state); item=null; hudHidden=false;
-  change({kind:'home'});
-}
-function toggleMotion(screen) {
-  const next={reducedMotion:!settings.reducedMotion};
-  settings=next;
-  try {
-    localStorage.setItem(SETTINGS_KEY,JSON.stringify(next));
-    change({...screen,error:null});
-  } catch { change({...screen,error:'设置仅在当前页面生效。'}); }
-}
-function openMenu() {
-  if(dialog?.kind==='home')return;
-  if(dialog?.kind==='menu') { change(dialog.back); return; }
-  if(dialog?.kind==='settings'||dialog?.kind==='abandon') { change(dialog.returnTo); return; }
-  change({kind:'menu',back:dialog??phaseDialog()});
-}
-function dismiss() {
-  if(dialog?.kind==='menu')change(dialog.back);
-  else if(dialog?.kind==='settings'||dialog?.kind==='abandon')change(dialog.returnTo);
-  else if(dialog?.kind==='handoff')change({kind:'resupply'});
-  else if(dialog&&!['home','resupply','complete','failed','combat'].includes(dialog.kind))change(null);
-  else if(item){item=null;clearFocus();queue();}
-}
-function inputAllowed() { return inputReady&&!r?.lost&&!r?.gl?.isContextLost(); }
-function commit(what, obj=null) {
-  const prior=last;
-  state=dispatch(state,what); last=view(state); persist();
-  if (last.phase==='combat') { item=null; change({kind:'combat'}); }
-  else if (['complete','failed','resupply'].includes(last.phase)) { item=null; change({kind:last.phase}); }
-  else if (what.type==='identify') change({kind:'result',title:'案卷更新',text:last.notice});
-  else if (what.id==='roll') { change({kind:'result',title:'交锋记录',text:last.notice}); }
-  else if (last.area.id!==prior.area.id || prior.phase==='resupply') { item=null; change(null); }
-  else if (what.id==='wait') change(null);
-  else {
-    item=null;
-    change({kind:'result',title:obj?.label??'现场记录',text:last.notice,
-        eye:obj?.dialogue&&obj.label, portrait:obj?.portrait, portraitKind:obj?.portraitKind});
-  }
-}
-function bind(h){
-  if (!h?.id) return;
-  hit(h);
-}
-function panel(a,title,kicker='时空管理局／外勤档案',closable=true) {
-  r.rect(a.x+7,a.y+10,a.w,a.h,'#0d0b0f',0.7);
-  sRect(a,COLORS.paper); oRect(a,COLORS.line,2);
-  for(const [x,y,i,j] of P.corners(a)) {
-    r.line(x,y,x+18*i,y,COLORS.brass,3); r.line(x,y,x,y+18*j,COLORS.brass,3);
-  }
-  r.text(kicker,a.x+26,a.y+14,tOptions(14,COLORS.brass,700));
-  r.text(title,a.x+26,a.y+38,tOptions(28,COLORS.cream,750,{maxWidth:a.w-120}));
-  r.line(a.x+25,a.y+78,a.x+a.w-25,a.y+78,COLORS.cut,2);
-  if(closable) button(RECT(a.x+a.w-71,a.y+22,48,37),'关闭','modal-close',dismiss,{quiet:true});
-}
-function button(a,label,id,run,{quiet=false,disabled=false,chosen=false}={}) {
-  const active=!disabled&&which(id);
-  sRect(a, disabled?'#302936':chosen?'#765743':active?'#6b4a3a':quiet?'#322a37':'#482f38');
-  oRect(a,disabled?'#52414b':active||chosen?COLORS.brass:COLORS.line,active||chosen?2:1);
-  r.text(label,a.x+a.w/2,a.y+(a.h-21)/2,tOptions(17,disabled?'#ab9b99':COLORS.cream,650,{align:'center',maxWidth:a.w-12}));
-  if(!disabled) bind({...a,id,label,run});
-}
-function para(s,x,y,w,size=20,color=COLORS.cream) {
-  r.text(s,x,y,tOptions(size,color,500,{maxWidth:w,lineHeight:size*1.5}));
-}
-function actionButtons(actions,a,y,idPrefix,run) {
-  const cols=actions.length>1?2:1, ww=(a.w-52-12*(cols-1))/cols;
-  actions.forEach((s,i)=>button(RECT(a.x+26+(ww+12)*(i%cols),y+47*Math.floor(i/cols),ww,40),
-    s.label+(s.cost?' · '+s.cost+' 时':''),idPrefix+s.id,()=>run(s),{disabled:s.disabled}));
-}
-function hotspot(target){
-  if(!target.actions?.length) return;
-  change({kind:'inspect', target});
-}
-function showJournal() { change({kind:'journal',index:Math.max(0,last.evidence.length-1),suspect:null}); }
-function doHud(h) {
-  if(h.id==='journal') { if(last.phase==='explore') showJournal(); return; }
-  if(h.id==='menu') { openMenu(); return; }
-  if(h.id==='weapon') { change({kind:'weapon'}); return; }
-  if(h.id==='help') { change({kind:'help'}); return; }
-  if(h.id.startsWith('item:')) {
-    item=item===h.itemId?null:h.itemId??h.id.slice(5);
-    clearFocus(); queue(); return;
-  }
-  const id=h.actionId??(h.id.startsWith('action:')?h.id.slice(7):'');
-  if(!id) return;
-  const a=currentAction(id); if(!a)return;
-  if(id==='wait') change({kind:'inspect',target:{label:'行动钟',description:'暂留原处，时间会继续向前走。',actions:[a]}});
-  else if(a.group==='navigate') change({kind:'inspect',target:{label:a.label,description:a.detail,actions:[a]}});
-}
-function reportText(reports){return reports.map(o=>o.title+'：'+o.grade).join('　');}
-function drawJournal(a,d){
-  const x=a.x+26,w=a.w-52;
-  const proof=last.evidence[d.index];
-  para(last.identity?'身份已确认，可回到主要区域选择收尾。':last.identitySourcesRequired>1?'选择人选和一条身份事实，案卷须能从 '+last.identitySourcesRequired+' 处独立来源佐证。':'选择一条已收录的证据，再选择被召唤者。',x,a.y+96,w,18,COLORS.muted);
-  sRect(RECT(x,a.y+132,w,159),'#1e1c27');
-  oRect(RECT(x,a.y+132,w,159),COLORS.cut,1);
-  if(proof) {
-    const badge=proof.kind==='fact'?'确定事实':'人物说法';
-    const source=proof.sourceLabel;
-    r.text(badge+(source?' · 来源：'+source:'')+'  '+(d.index+1)+'／'+last.evidence.length,x+16,a.y+143,tOptions(14,COLORS.brass,650));
-    r.text(proof.title,x+16,a.y+165,tOptions(21,COLORS.cream,700,{maxWidth:w-32}));
-    para(proof.text,x+16,a.y+198,w-32,17);
-  } else para('还没有材料。你可以调查场景中的物件、与人物交谈，或对需要比对的目标使用回声夹。',x+16,a.y+155,w-32,18,COLORS.muted);
-  button(RECT(x,a.y+302,120,38),'上一条','proof-prev',()=>change({...d,index:d.index-1}),{quiet:true,disabled:d.index<=0});
-  button(RECT(x+130,a.y+302,120,38),'下一条','proof-next',()=>change({...d,index:d.index+1}),{quiet:true,disabled:d.index>=last.evidence.length-1});
-  if(last.identity)return;
-  para('确认对象',x,a.y+358,w,16,COLORS.brass);
-  for(let i=0;i<last.suspects.length;i++){
-    const c=last.suspects[i];
-    button(RECT(x+i*164,a.y+383,153,39),c.name,'suspect:'+c.id,()=>change({...d,suspect:c.id}),{chosen:d.suspect===c.id});
-  }
-  button(RECT(x+w-221,a.y+447,221,44),'提交身份与当前证据','identify-confirm',
-    ()=>commit({type:'identify',suspectId:d.suspect,evidenceId:proof.id}),{disabled:!(proof&&d.suspect)});
-}
-function popup(current) {
-  if(!current)return;
-  const k=current.kind;
-  const phase=['resupply','complete','failed','combat'].includes(k);
-  const context=k==='inspect'||k==='result';
-  const a=overlayBounds(k,current);
-  r.rect(0,0,W,H,'#100e16',context?.32:.63);
-  if(current.eye || current.target?.dialogue) {
-    drawDialoguePortrait(r,{inDialogue:true,dialogueLabel:current.eye??current.target.label,dialoguePortrait:current.portrait??current.target?.portrait,portraitKind:current.portraitKind??current.target?.portraitKind});
-  }
-  hits=[];
-  const title=k==='inspect'?current.target.label:k==='result'?current.title:k==='handoff'?'确认关间安排':({home:'异世界召唤？禁止！',menu:'主菜单',settings:'设置',abandon:'放弃本轮？',weapon:'万用雨伞'})[k]??aLabels[k]??'外勤记录';
-  const canClose=!phase&&k!=='home';
-  panel(a,title,context?'现场交互':undefined,canClose);
-  const x=a.x+26,w=a.w-52,y=a.y+96;
-  if(k==='home') {
-    para(routeProfile?'《改革》试玩：每个版本各自保存，不会替换原型 0.1 的调查。':'外勤工单等着你。查清谁被召来，再决定怎么处理。',x,y+15,w,23);
-    para(current.error??'点发光的目标展开行动；有些线索只在选中回声夹后显形。',x,y+76,w,17,current.error?'#efb6a8':COLORS.muted);
-    for(const [p,name] of [['justice','正义感'],['wary','多疑']]) {
-      const own=routeProfile===p, label=own?(homeMode==='saved'?'继续试玩 · ':'重新试玩 · '):'试办改革 · ';
-      button(mainMenuButton(k,'reform-'+p),label+name,'home-reform-'+p,()=>visitProfile(p),{chosen:own});
+  if (key === 'Enter' || key === ' ') {
+    if (focusedId) {
+      ev.preventDefault();
+      const layout = rebuildLayout();
+      const target = getFocusableTargets(layout).find(t => t.id === focusedId);
+      if (target) {
+        controller.handleHit(target.hit);
+        rebuildLayout();
+        focusedId = null;
+        dirty = true;
+      }
     }
-    if(routeProfile) button(mainMenuButton(k,'new'),'返回原型 0.1','home-legacy',()=>visitProfile(),{quiet:true});
-    else if(homeMode==='saved')button(mainMenuButton(k,'continue'),'继续调查','home-continue',()=>continueRun(current));
-    else {
-      button(mainMenuButton(k,'new'),'原型 0.1 · 开始调查','home-new',()=>reset(0));
-      button(mainMenuButton(k,'alternate'),'证物换位版','home-alternate',()=>reset(1),{quiet:true});
-    }
-    button(mainMenuButton(k,'settings'),'设置','home-settings',()=>change({kind:'settings',returnTo:current}),{quiet:true});
-  } else if(k==='menu') {
-    para(current.error??'现场已暂停。返回调查不会消耗行动时间。',x,y+14,w,21,current.error?'#efb6a8':COLORS.muted);
-    button(mainMenuButton(k,'resume'),'返回调查','menu-resume',()=>change(current.back),{quiet:true});
-    button(mainMenuButton(k,'save-home'),'保存并返回主菜单','menu-save-home',()=>pauseToHome(current.back));
-    button(mainMenuButton(k,'settings'),'设置','menu-settings',()=>change({kind:'settings',returnTo:current}),{quiet:true});
-    button(mainMenuButton(k,'abandon'),'放弃本轮','menu-abandon',()=>change({kind:'abandon',returnTo:current}),{quiet:true,disabled:last.phase==='complete'||last.phase==='failed'});
-    para('H 显示／隐藏现场界面　·　Esc 关闭当前浮窗',x,y+231,w,18,COLORS.muted);
-    if(routeProfile) button(mainMenuButton(k,'legacy'),'返回原型 0.1','menu-legacy',()=>{
-      if(!persist()){change({...current,error:'没能保存试玩进度，尚未离开。'});return;}
-      visitProfile();
-    },{quiet:true});
-  } else if(k==='settings') {
-    para(current.error??'关闭脉动后，互动目标仍保留光环与标签。',x,y+16,w,20,COLORS.muted);
-    button(mainMenuButton(k,'reduced-motion'),'减少光效动画：'+(settings.reducedMotion?'开':'关'),'settings-reduced-motion',()=>toggleMotion(current),{chosen:settings.reducedMotion});
-    button(mainMenuButton(k,'back'),'返回','settings-back',dismiss,{quiet:true});
-  } else if(k==='abandon') {
-    para('本轮的行动和案卷将结束，已经取得的局外货币会保留。',x,y+16,w,22);
-    button(mainMenuButton(k,'confirm'),'确认放弃本轮','abandon-confirm',()=>abandonRun(current.returnTo.back));
-    button(mainMenuButton(k,'cancel'),'取消','abandon-cancel',dismiss,{quiet:true});
-  } else if(k==='weapon') {
-    para('角色武器与能力',x,y+12,w,22,COLORS.brass);
-    const entries=['致命武器攻击','非致命武器攻击','技能','魔法'];
-    entries.forEach((label,i)=>{
-      button(RECT(x+(i%2)*348,y+84+Math.floor(i/2)*57,330,46),label+' · 待定','weapon-category-'+i,()=>{}, {disabled:true});
-    });
-    para('仅显示分类。具体动作与规则待定。',x,y+231,w,19,COLORS.muted);
-  } else if(k==='inspect') {
-    const obj=current.target, filtered=obj.actions.map(a=>currentAction(a.id)??{...a,disabled:true});
-    para(obj.description||'确认后执行互动；离开不消耗时间。',x,y+6,w,21);
-    actionButtons(filtered,a,y+136,'confirm:',s=>commit({type:'act',id:s.id},obj));
-  } else if(k==='result') {
-    para(current.text??'',x,y+8,w,21);
-    button(RECT(x,y+166,180,42),'返回现场','result-back',()=>change(null));
-  } else if(k==='journal') drawJournal(a,current);
-  else if(k==='help') {
-    para('点场景里泛金光的人物、物件或出口，确认后才会行动。地图也可以用来前往相邻区域。',x,y+5,w,19);
-    para('有些线索不会发光，也没有悬停提示。选中手提箱里的回声夹，可以看到特定可调查位置。',x,y+84,w,19);
-    para('Tab 切换可见目标，Enter 确认，Esc 关闭窗口或取消选中的道具。看案卷不会耗时。',x,y+163,w,19);
-    para(saveAvailable?'当前浏览器自动保存进度。':'当前浏览器无法保存进度。',x,y+238,w,18,COLORS.muted);
-    button(RECT(x,y+312,220,44),'回到现场','help-return',()=>change(null));
-  } else if(k==='combat') {
-    para(last.notice,x,y+12,w,21);
-    para('你与守卫依次掷骰，倒地会损失行动时间，不会直接失败。',x,y+108,w,18,COLORS.muted);
-    actionButtons(last.actions,a,y+256,'combat:',s=>commit({type:'act',id:s.id}));
-  } else if(k==='resupply') {
-    const o=last.reports.at(-1);
-    para(reportText(last.reports),x,y+4,w,23,COLORS.brass);
-    para(o?.summary??'',x,y+46,w,20);
-    para('补给点数 '+last.budget+'。回局须交回当地物品，直行则保留。',x,y+137,w,19,COLORS.muted);
-    actionButtons(last.actions,a,y+244,'resupply:',s=>change({kind:'handoff',selected:s}));
-  } else if(k==='handoff') {
-    para(current.selected.detail,x,y+12,w,22);
-    button(RECT(x,y+254,280,44),'确认'+current.selected.label,'handoff-confirm',()=>commit({type:'act',id:current.selected.id}));
-    button(RECT(x+292,y+254,200,44),'返回比较','handoff-back',()=>change({kind:'resupply'}),{quiet:true});
-  } else if(k==='complete'||k==='failed') {
-    para(reportText(last.reports)||'本轮没有结案。',x,y+12,w,22,COLORS.brass);
-    para(k==='failed'?'行动时间耗尽，未结案件不计奖励。':'两起召唤事件已处理。',x,y+61,w,20);
-    para('本轮入账：'+(last.award??0)+'　局外货币余额：'+last.wallet,x,y+128,w,21);
-    button(RECT(x,y+258,207,50),'再次出征','restart',()=>reset(last.seed));
-    if(!last.reform)button(RECT(x+222,y+258,207,50),'试试证物换位版','alt-restart',()=>reset(1),{quiet:true});
-    button(RECT(x+444,y+258,207,50),'返回主菜单','finish-home',()=>{setHome('idle');change({kind:'home'});},{quiet:true});
+    return;
   }
-}
-function paint(now) {
-  if(!r||r.lost||r.gl?.isContextLost()) { hits=[]; inputReady=false; return; }
-  inputReady=false; hits=[];
-  if(!r.begin('#15131a'))return;
-  const viewHover=dialog?null:(hover??keyboard);
-  Object.assign(ui,{selectedItem:item,hover:viewHover,notice:last.notice,inDialogue:!!(dialog?.target?.dialogue||dialog?.eye),reducedMotion:settings.reducedMotion});
-  const world=drawScene(r,SCENE,last,item,now,viewHover?.startsWith('scene:')?viewHover.slice(6):viewHover,SAFE_SCENE,settings)??[];
-  if(last.phase==='explore') for(const obj of world) bind({...obj,id:'scene:'+obj.id,label:obj.label,hidden:obj.mode==='hidden',run:()=>hotspot(obj)});
-  if(!hudHidden&&dialog?.kind!=='home')drawHud(r,last,ui,bind,now);
-  if(!dialog&&last.phase!=='explore') dialog=phaseDialog();
-  if(dialog) {
-    popup(dialog);
-    if(!hudHidden&&!['home','settings','abandon'].includes(dialog.kind))
-      drawMainMenu(r,{...ui,hover:hover??keyboard},bind);
+  if (controller.handleKey(key)) {
+    ev.preventDefault();
+    rebuildLayout();
+    focusedId = null;
+    dirty = true;
   }
-  const focus=keyboard&&hits.find(h=>h.id===keyboard);
-  if(focus&&!focus.hidden) oRect(focus,COLORS.cream,2);
-  r.end();
-  inputReady=!r.lost&&!r.gl?.isContextLost();
-}
-function queue() {
-  if(!scheduled){ scheduled=true; requestAnimationFrame(frame); }
-}
-function frame(ms){
-  scheduled=false;
-  if(!lastPaint||ms-lastPaint>=25){lastPaint=ms;paint(ms/1000);}
-  queue();
-}
-function keyStep(dir) {
-  const visible=hits.filter(h=>!h.hidden);
-  if(!visible.length)return;
-  const n=visible.findIndex(h=>h.id===keyboard);
-  keyboard=visible[(n<0?(dir===1?0:visible.length-1):(n+dir+visible.length)%visible.length)].id;
-  hover=null;
-}
-function fire(h){ if(h&&inputAllowed()){keyboard=null; hover=null; if(h.run) h.run(); else doHud(h); queue();} }
-canvas.addEventListener('pointermove',e=>{
-  if(!inputAllowed())return;
-  const h=pick(r.toLogical(e));
-  hover=h?.hidden?null:h?.id??null;
-  canvas.style.cursor=hover?'pointer':'default';
 });
-canvas.addEventListener('pointerleave',()=>{hover=null;canvas.style.cursor='default';});
-canvas.addEventListener('pointerup',e=>{if(inputAllowed()&&e.button===0){canvas.focus({preventScroll:true});fire(pick(r.toLogical(e)));}});
-window.addEventListener('keydown',e=>{
-  if(!inputAllowed())return;
-  if(e.key.toLowerCase()==='h'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
-    hudHidden=!hudHidden; hits=[]; clearFocus(); canvas.style.cursor='default'; queue();
-  } else if(e.key.toLowerCase()==='m'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey)openMenu();
-  else if(e.key==='Tab'){e.preventDefault();keyStep(e.shiftKey?-1:1);}
-  else if(e.key==='Enter'||e.key===' '){const h=hits.find(k=>k.id===keyboard); if(h){e.preventDefault();fire(h);}}
-  else if(e.key==='Escape')dismiss();
-});
-canvas.addEventListener('webglcontextlost',()=>{inputReady=false;hits=[];clearFocus();canvas.style.cursor='default';});
 
-if(r){canvas.focus({preventScroll:true});queue();}
+window.addEventListener('resize', () => {
+  syncSize();
+  rebuildLayout();
+});
+
+// Clean, save-free debug layout export for coordinate-based browser automation
+window.__SP_DEBUG__ = Object.freeze({
+  getLayout() {
+    return exportDebugRegions(rebuildLayout());
+  },
+  getHitRegions() {
+    const l = rebuildLayout();
+    const regions = [];
+    if (l.overlay) {
+      if (l.overlay.closeBtn) regions.push({ type: 'button', id: 'modal:close', rect: l.overlay.closeBtn, cursor: true });
+      for (const b of l.overlay.buttons ?? []) regions.push({ type: 'button', id: b.id, label: b.label, disabled: !!b.disabled, rect: b.rect, cursor: !b.disabled });
+      for (const e of l.overlay.evidenceCards ?? []) regions.push({ type: 'evidence', id: e.id, title: e.title, rect: e.rect, cursor: true });
+      return regions;
+    }
+    if (l.hud) {
+      regions.push({ type: 'hud', id: 'hud:menu', rect: l.hud.menuBtn, cursor: true });
+      regions.push({ type: 'hud', id: 'hud:dossier', rect: l.hud.dossierBtn, cursor: true });
+      regions.push({ type: 'hud', id: 'hud:wait', rect: l.hud.waitBtn, cursor: true });
+      regions.push({ type: 'hud', id: 'hud:umbrella', rect: l.hud.umbrellaBtn, cursor: true });
+      for (const n of l.hud.minimapNodes) regions.push({ type: 'minimap', id: n.id, current: n.current, rect: n.rect, cursor: !n.current });
+      for (const i of l.hud.briefcaseItems) regions.push({ type: 'item', id: i.item.id, rect: i.rect, cursor: true });
+    }
+    for (const h of l.hotspots) {
+      regions.push({
+        type: 'hotspot',
+        id: h.id,
+        mode: h.mode,
+        revealed: h.revealed,
+        clickable: h.clickable,
+        showLabel: h.showLabel,
+        cursor: h.showCursor,
+        rect: h.rect,
+        labelRect: h.labelRect,
+      });
+    }
+    return regions;
+  },
+  getViewSummary() {
+    const v = controller.getView();
+    return {
+      screen: controller.state.screen,
+      modal: controller.state.modal,
+      hudHidden: controller.state.hudHidden,
+      reduceMotion: controller.state.reduceMotion,
+      selectedItemId: controller.state.selectedItemId,
+      phase: v?.phase ?? null,
+      title: v?.title ?? null,
+      areaId: v?.area?.id ?? null,
+      areaName: v?.area?.name ?? null,
+      time: v?.time ?? null,
+      moment: v?.moment ?? null,
+      healthLabel: v?.healthLabel ?? null,
+      identity: v?.identity ?? null,
+      evidenceIds: (v?.evidence ?? []).map(e => e.id),
+      itemIds: (v?.items ?? []).map(i => i.id),
+    };
+  },
+  getCanvasMetrics() {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      cssWidth: Math.round(rect.width),
+      cssHeight: Math.round(rect.height),
+      backingWidth: canvas.width,
+      backingHeight: canvas.height,
+      dpr: renderer.dpr,
+      isWebGL: true,
+      contextLost: isInputPaused(),
+      visibleCanvasCount: document.querySelectorAll('canvas').length,
+    };
+  },
+});
+
+syncSize();
+rebuildLayout();
+
+function frame(nowMs) {
+  if (!isInputPaused()) {
+    const needsAnim = !controller.state.reduceMotion && controller.state.screen === 'play' && !controller.state.hudHidden;
+    if (dirty || needsAnim) {
+      const layout = lastLayout ?? rebuildLayout();
+      renderer.render(layout, controller.getView(), controller.state, nowMs * 0.001, hoveredHit, focusedId);
+      dirty = false;
+    }
+  }
+  requestAnimationFrame(frame);
+}
+
+requestAnimationFrame(frame);
