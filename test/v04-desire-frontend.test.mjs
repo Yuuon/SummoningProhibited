@@ -16,12 +16,15 @@ import {
 } from '../dist/v04-route.mjs';
 import { v04SettlementLayout, v04JournalSectionsLayout, v04ResultSectionsLayout } from '../dist/v04-ui.mjs';
 import legacySaves from './fixtures/desire-s1-saves.json' with { type: 'json' };
+import s2Saves from './fixtures/desire-s2-saves.json' with { type: 'json' };
 import {
   V03_EXPEDITION_WARY_KEY,
   V03_EXPEDITION_INDECISIVE_KEY,
   isKnownExpedition,
   saveKeyForExpedition,
   buildV03Command,
+  buildPickupCommandArgs,
+  getUseActionsForItem,
 } from '../dist/v03-adapter.mjs';
 import { minimapLayout, expandedMapLayout, overlaps, inside } from '../dist/v03-layout.mjs';
 import { SCENE, SAFE_SCENE, LAYOUT } from '../dist/hud-gl.mjs';
@@ -619,5 +622,221 @@ test('S2 market exit chips share exact draw & hit geometry across chip edges and
         }
       }
     }
+  }
+});
+
+test('S3 I06 optional equip, no frontend tool pre-inference, paper-only photos, matched B routes (25/22/23h), and S2 saves', async () => {
+  const { ok, engine } = await loadV04DesireEngine();
+  assert.equal(ok, true);
+
+  // 1. Fresh opening: default empty-handed, kit hotspot visible & non-overlapping in SAFE_SCENE
+  let state = createV04DesireRunForProfile(engine, 0, 'self-interested');
+  const raw0 = engine.v03View(state);
+  const vm0 = adaptV04DesireView(raw0);
+  assert.equal(vm0.v03Box.items.length, 0);
+  assert.equal(vm0.firstEntrance, null);
+
+  const freshSpots = hotspots(SAFE_SCENE, vm0, null);
+  assert.deepEqual(freshSpots.map(s => s.id), ['kit', 'road', 'witch-road', 'scale']);
+  for (let i = 0; i < freshSpots.length; i++) {
+    for (const r of freshSpots[i].hitRects) {
+      assert.ok(inside(r, SAFE_SCENE), `fresh market ${freshSpots[i].id} inside SAFE_SCENE`);
+    }
+    for (let j = i + 1; j < freshSpots.length; j++) {
+      for (const ra of freshSpots[i].hitRects) {
+        for (const rb of freshSpots[j].hitRects) {
+          assert.ok(!overlaps(ra, rb), `fresh market ${freshSpots[i].id} and ${freshSpots[j].id} disjoint`);
+        }
+      }
+    }
+  }
+
+  // 2. Equip I06 1x1 camera at 0 cost with pickupPreview; firstEntrance stays null
+  const equipAct = vm0.actions.find(a => a.id === 'equip-camera');
+  assert.ok(equipAct && !equipAct.disabled && equipAct.v03Type === 'pickup' && equipAct.cost === 0);
+  assert.equal(equipAct.pickupPreview?.fits, true);
+  assert.equal(equipAct.pickupPreview?.incomingItem?.itemId, 'I06');
+  assert.equal(equipAct.pickupPreview?.incomingItem?.usesLeft, 5);
+  assert.equal(equipAct.pickupPreview?.incomingItem?.maxUses, 5);
+
+  const equipRes = engine.v03Dispatch(state, buildV03Command(raw0, equipAct, buildPickupCommandArgs(equipAct)));
+  assert.equal(equipRes.ok, true);
+  const equipNotice = synthesizeV04Notice(vm0, equipRes.view, equipAct, equipRes);
+  assert.match(equipNotice, /已放入手提箱.*即时相机.*1×1.*5\/5/);
+  state = equipRes.state;
+  const vmEquipped = adaptV04DesireView(equipRes.view);
+  assert.equal(vmEquipped.elapsed, 0);
+  assert.equal(vmEquipped.firstEntrance, null);
+  assert.equal(vmEquipped.v03Box.items.length, 1);
+  assert.equal(vmEquipped.v03Box.items[0].itemId, 'I06');
+  assert.equal(vmEquipped.v03Box.items[0].usesLeft, 5);
+  assert.equal(vmEquipped.v03Box.items[0].maxUses, 5);
+  assert.equal(hotspots(SAFE_SCENE, vmEquipped, null).some(s => s.id === 'kit'), false, 'kit hides after equip');
+
+  // 3. Frontend must NEVER pre-infer tool binding for an unbound `use` action
+  const unboundRaw = {
+    ...equipRes.view,
+    hotspots: [{ id: 'synth-spot', label: '测试点', kind: 'book', u: 0.5, v: 0.5, mode: 'visible', actions: ['unbound-use'] }],
+    actions: [{ id: 'unbound-use', type: 'use', target: 'synth-target', label: '未绑定道具操作', cost: 1, enabled: true, disabledReason: null, args: {} }],
+  };
+  const unboundVm = adaptV04DesireView(unboundRaw);
+  const unboundAct = unboundVm.actions.find(a => a.id === 'unbound-use');
+  assert.equal(unboundAct.itemId, null, 'unbound use action must not speculatively bind to box camera');
+  assert.equal(unboundAct.toolName, null);
+  assert.deepEqual(getUseActionsForItem(unboundVm, 'camera-1'), []);
+  const unboundSpot = hotspots(SAFE_SCENE, unboundVm, null).find(s => s.id === 'synth-spot');
+  assert.equal(unboundSpot.actions[0].disabled, true, 'unbound item action never bypasses selection when item is null');
+
+  const step = (s, id) => {
+    const rv = engine.v03View(s);
+    const act = adaptV04DesireView(rv).actions.find(a => a.id === id);
+    assert.ok(act && !act.disabled, `expected enabled action ${id}`);
+    const res = engine.v03Dispatch(s, buildV03Command(rv, act));
+    assert.equal(res.ok, true, `dispatch ${id} succeeded`);
+    return res;
+  };
+
+  // 4. Route B to broker: before read-ledger, shoot-ledger exposes backend disabledReason (never overwritten)
+  for (const id of ['market-witch', 'ask-witch', 'witch-broker']) state = step(state, id).state;
+  const vmBrokerPre = adaptV04DesireView(engine.v03View(state));
+  const preLedgerSpot = hotspots(SAFE_SCENE, vmBrokerPre, null).find(s => s.id === 'ledger');
+  const preShot = preLedgerSpot.actions.find(a => a.id === 'shoot-ledger');
+  assert.ok(preShot && preShot.disabled);
+  assert.match(preShot.disabledReason, /原始材料/, 'backend evidenceRequired reason preserved before selection');
+  assert.equal(vmBrokerPre.actions.some(a => a.v03Type === 'pickup'), false, 'ledger cannot be picked up');
+
+  // After read-ledger: unselected camera prompts selection; selected camera enables shoot-ledger & shows film consume
+  state = step(state, 'read-ledger').state;
+  const vmBrokerPost = adaptV04DesireView(engine.v03View(state));
+  const unselShot = hotspots(SAFE_SCENE, vmBrokerPost, null).find(s => s.id === 'ledger').actions.find(a => a.id === 'shoot-ledger');
+  assert.equal(unselShot.disabled, true);
+  assert.match(unselShot.disabledReason, /选中即时相机/);
+  const selLedgerSpot = hotspots(SAFE_SCENE, vmBrokerPost, 'camera-1').find(s => s.id === 'ledger');
+  assert.equal(selLedgerSpot.mode, 'tool');
+  const selShot = selLedgerSpot.actions.find(a => a.id === 'shoot-ledger');
+  assert.equal(selShot.disabled, false);
+  assert.match(selShot.meta.consumes[0].label, /相纸/);
+  assert.match(selShot.meta.consumes[0].unit, /5\/5/);
+
+  // Shoot ledger -> 4/5 film, photo-ledger inherits payment-ledger source, adds 0 sources & 0 identity
+  const beforeLedgerPhoto = vmBrokerPost.v03EvidenceSummary.uniqueSourceCount;
+  state = step(state, 'shoot-ledger').state;
+  const vmLedgerShot = adaptV04DesireView(engine.v03View(state));
+  assert.equal(vmLedgerShot.v03Box.items[0].usesLeft, 4);
+  assert.equal(vmLedgerShot.v03EvidenceSummary.uniqueSourceCount, beforeLedgerPhoto);
+  assert.equal(vmLedgerShot.v03EvidenceSummary.photoCount, 1);
+  const photoLedger = vmLedgerShot.evidence.find(e => e.id === 'photo-ledger');
+  assert.equal(photoLedger.isPhoto, true);
+  assert.equal(photoLedger.source, 'payment-ledger');
+  assert.equal(photoLedger.derivedFromLabel, '同一张付款账页');
+  assert.match(photoLedger.capabilityNote, /纸面签收栏.*纸面编号.*原持有人/);
+  assert.deepEqual(vmLedgerShot.v03Identity.verifiedSources, []);
+
+  // Travel to lodging -> before show-contract, both shoot-contract and show-ledger-photo are disabled with backend reason
+  for (const id of ['trace-ticket', 'check-seal', 'broker-lodging']) state = step(state, id).state;
+  const vmLodgingPre = adaptV04DesireView(engine.v03View(state));
+  assert.equal(vmLodgingPre.actions.some(a => a.v03Type === 'pickup'), false, 'contract cannot be picked up');
+  const showPhotoPre = vmLodgingPre.actions.find(a => a.id === 'show-ledger-photo');
+  assert.equal(showPhotoPre.group, 'inspect', 'show-ledger-photo is an ordinary interact action, not a tool action');
+  assert.equal(showPhotoPre.disabled, true);
+  assert.match(showPhotoPre.disabledReason, /原始材料/);
+  const shootContractPre = hotspots(SAFE_SCENE, vmLodgingPre, 'camera-1').find(s => s.id === 'contract').actions.find(a => a.id === 'shoot-contract');
+  assert.equal(shootContractPre.disabled, true);
+  assert.match(shootContractPre.disabledReason, /原始材料/);
+
+  // Show contract -> branch 1: ledger-photo-only (22h / 76pts, NO notes); branch 2: both photos (23h / 74pts, WITH notes)
+  state = step(state, 'show-contract').state;
+  const finishBPhoto = s0 => {
+    let cur = s0;
+    for (const id of [
+      'compare-archive', 'read-wrist', 'lodging-clinic', 'check-clinic', 'clinic-lodging',
+      'confirm-identity', 'show-ledger-photo', 'agree-price', 'lodging-clinic', 'clinic-market',
+      'invite-parties', 'settle-two',
+    ]) cur = step(cur, id).state;
+    return adaptV04DesireView(engine.v03View(cur));
+  };
+
+  const vmLedgerOnlyDone = finishBPhoto(state);
+  assert.equal(vmLedgerOnlyDone.elapsed, 22);
+  assert.equal(vmLedgerOnlyDone.parTime, 15);
+  assert.equal(vmLedgerOnlyDone.v03Box.items[0].usesLeft, 4);
+  assert.equal(vmLedgerOnlyDone.settlement.scoreColumns.find(c => c.id === 'baseScore').valueText, '90');
+  assert.equal(vmLedgerOnlyDone.settlement.scoreColumns.find(c => c.id === 'timeAdjustment').valueText, '-14');
+  assert.equal(vmLedgerOnlyDone.settlement.scoreColumns.find(c => c.id === 'totalScore').valueText, '76');
+  assert.deepEqual(vmLedgerOnlyDone.settlement.notes, []);
+  const layoutNoNotes = v04SettlementLayout(SCENE, {
+    handoverSteps: vmLedgerOnlyDone.settlement.handoverSteps,
+    notes: vmLedgerOnlyDone.settlement.notes,
+  });
+  assert.equal(layoutNoNotes.notesBox, null);
+
+  // Branch 2: shoot-contract too -> both photos exist, 3/5 film, 23h / 74pts, notes rendered below 4 score columns
+  const bothState = step(state, 'shoot-contract').state;
+  const vmBothMid = adaptV04DesireView(engine.v03View(bothState));
+  assert.equal(vmBothMid.v03Box.items[0].usesLeft, 3);
+  assert.equal(vmBothMid.v03EvidenceSummary.photoCount, 2);
+  const photoContract = vmBothMid.evidence.find(e => e.id === 'photo-contract');
+  assert.equal(photoContract.isPhoto, true);
+  assert.equal(photoContract.source, 'original-contract');
+  assert.equal(photoContract.derivedFromLabel, '原契约定三两');
+  assert.match(photoContract.capabilityNote, /纸面措辞.*纸面签收栏.*原持有人/);
+  assert.deepEqual(vmBothMid.v03Identity.verifiedSources, []);
+
+  const vmBothDone = finishBPhoto(bothState);
+  assert.equal(vmBothDone.elapsed, 23);
+  assert.equal(vmBothDone.parTime, 15);
+  assert.equal(vmBothDone.v03Box.items[0].usesLeft, 3);
+  assert.equal(vmBothDone.settlement.scoreColumns.find(c => c.id === 'baseScore').valueText, '90');
+  assert.equal(vmBothDone.settlement.scoreColumns.find(c => c.id === 'timeAdjustment').valueText, '-16');
+  assert.equal(vmBothDone.settlement.scoreColumns.find(c => c.id === 'totalScore').valueText, '74');
+  assert.deepEqual(vmBothDone.settlement.notes, ['已留存契文影像，可供复查']);
+  const layoutNotes = v04SettlementLayout(SCENE, {
+    handoverSteps: vmBothDone.settlement.handoverSteps,
+    notes: vmBothDone.settlement.notes,
+  });
+  assert.ok(layoutNotes.notesBox);
+  assert.ok(layoutNotes.notesBox.y > layoutNotes.scoreColumns[0].rect.y + layoutNotes.scoreColumns[0].rect.h);
+  assert.ok(layoutNotes.notesBox.y + layoutNotes.notesBox.h < layoutNotes.timeBox.y);
+  assert.ok(!overlaps(layoutNotes.summaryBox, layoutNotes.scoreColumns[0].rect));
+
+  // 5. Real S2 saves (`desire-s2-saves.json`): active continues in S3 via `accompanying-hero` (zero overlap); settled/expired preserved
+  const s2Active = engine.loadV03Save(JSON.stringify(s2Saves.active), 'self-interested');
+  assert.ok(s2Active);
+  assert.equal(s2Active.version, 'v04-desire-s3');
+  assert.deepEqual(s2Active.items, []);
+  const escorted = step(s2Active, 'lodging-broker').state;
+  const vmBrokerEscort = adaptV04DesireView(engine.v03View(escorted));
+  const escortSpots = hotspots(SAFE_SCENE, vmBrokerEscort, null);
+  const accHero = escortSpots.find(s => s.id === 'accompanying-hero');
+  assert.ok(accHero && accHero.actions.some(a => a.id === 'verify-receipt' && !a.disabled));
+  for (let i = 0; i < escortSpots.length; i++) {
+    for (let j = i + 1; j < escortSpots.length; j++) {
+      for (const ra of escortSpots[i].hitRects) {
+        for (const rb of escortSpots[j].hitRects) {
+          assert.ok(!overlaps(ra, rb), `escort broker ${escortSpots[i].id} and ${escortSpots[j].id} disjoint`);
+        }
+      }
+    }
+  }
+  let s2Done = escorted;
+  for (const id of ['verify-receipt', 'broker-lodging', 'agree-price', 'lodging-clinic', 'clinic-market', 'invite-parties', 'settle-two']) {
+    s2Done = step(s2Done, id).state;
+  }
+  const vmS2Done = adaptV04DesireView(engine.v03View(s2Done));
+  assert.equal(vmS2Done.elapsed, 25);
+  assert.equal(vmS2Done.settlement.scoreColumns.find(c => c.id === 'totalScore').valueText, '70');
+  assert.deepEqual(vmS2Done.settlement.notes, []);
+
+  for (const [label, fixture, expectedPhase, expectedTotal] of [
+    ['s2.one', s2Saves.one, 'complete', '50'],
+    ['s2.two', s2Saves.two, 'complete', '70'],
+    ['s2.expired', s2Saves.expired, 'failed', '--'],
+  ]) {
+    const loaded = engine.loadV03Save(JSON.stringify(fixture), 'self-interested');
+    assert.ok(loaded, `${label} loads cleanly`);
+    const vmLoaded = adaptV04DesireView(engine.v03View(loaded));
+    assert.equal(vmLoaded.phase, expectedPhase, `${label} preserves phase`);
+    assert.equal(vmLoaded.settlement.scoreColumns.find(c => c.id === 'totalScore').valueText, expectedTotal);
+    assert.deepEqual(vmLoaded.settlement.notes, []);
   }
 });

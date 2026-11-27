@@ -54,7 +54,7 @@ function boundsOf(bounds, obj) {
     unit:Math.min(w/800, h/500) || 1};
 }
 function presentAction(a, selectedItem) {
-  if (a.group === 'item' && selectedItem !== a.itemId) {
+  if (a.group === 'item' && (!a.itemId || selectedItem !== a.itemId)) {
     if (a.disabled) return a;
     return {
       ...a,

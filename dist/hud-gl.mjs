@@ -352,7 +352,8 @@ function suitcasePanel(r,v,ui,hit,theme) {
     const boxItems=v.v03Box.items??[];
     const sel=boxItems.find(it=>it.id===ui.selectedItem)??null;
     if(!boxItems.length) {
-      bagHint='空手调查中 · 无需专用道具';
+      const canEquip=(v.actions??[]).some(a=>a.v03Type==='pickup'&&!a.disabled);
+      bagHint=v.isV04&&canEquip?'空手出勤中 · 可于出勤装备箱领用':'空手调查中 · 无需专用道具';
     } else if(sel) {
       const localUse=getUseActionsForItem(v,sel.id).length>0;
       const localPair=getPairMatchActionsForItem(v,sel.id).length>0;
@@ -372,13 +373,22 @@ function suitcasePanel(r,v,ui,hit,theme) {
     } else {
       const anyUse=boxItems.find(it=>getUseActionsForItem(v,it.id).length>0)??null;
       const anyPair=boxItems.find(it=>getPairMatchActionsForItem(v,it.id).length>0)??null;
+      const anyConsumable=boxItems.find(it=>it.usesLeft!=null)??null;
+      const anyDiscard=(v.actions??[]).some(a=>a.v03Type==='discard'&&!a.disabled);
       if(anyUse && anyUse.usesLeft!=null) {
-        bagHint=`${anyUse.name}剩 ${anyUse.usesLeft}/${anyUse.maxUses??anyUse.usesLeft} · 选中或点「选对象」`;
+        bagHint=anyUse.usesLeft<=0
+          ? `${anyUse.name}已用完（0/${anyUse.maxUses??0}）· 点「选对象」查看原因`
+          : `${anyUse.name}剩 ${anyUse.usesLeft}/${anyUse.maxUses??anyUse.usesLeft} · 选中或点「选对象」`;
       } else if(anyPair) {
         const rem=anyPair.usesLeft!=null?`剩 ${anyPair.usesLeft}/${anyPair.maxUses??anyPair.usesLeft}`:'可配对';
         bagHint=`${anyPair.name}${rem} · 选中或点「配对」`;
+      } else if(anyConsumable) {
+        const rem=`${anyConsumable.usesLeft}/${anyConsumable.maxUses??anyConsumable.usesLeft}`;
+        bagHint=anyConsumable.usesLeft<=0
+          ? `${anyConsumable.name}已用完（${rem}）`
+          : `${anyConsumable.name}剩 ${rem} · 占 ${v.v03Box.usedCells??0}/9 格`;
       } else {
-        bagHint=`已占 ${v.v03Box.usedCells??0}/9 格 · 点物件选用或舍弃`;
+        bagHint=`已占 ${v.v03Box.usedCells??0}/9 格 · ${anyDiscard?'点物件选用或舍弃':'点物件选用'}`;
       }
     }
   } else if(ui.selectedItem) {

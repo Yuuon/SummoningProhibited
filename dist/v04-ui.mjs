@@ -126,7 +126,7 @@ export function v04SettlementLayout(
     cursorY += handoverBox.h + 8;
   }
 
-  const summaryH = hasHandover && hasNotes ? 90 : hasHandover ? 104 : 112;
+  const summaryH = hasHandover && hasNotes ? 104 : hasHandover ? 108 : 112;
   const summaryBox = rr(x, cursorY, w, summaryH);
   cursorY += summaryBox.h + 10;
 
@@ -144,7 +144,7 @@ export function v04SettlementLayout(
 
   let notesBox = null;
   if (hasNotes) {
-    notesBox = rr(x, cursorY, w, 34);
+    notesBox = rr(x, cursorY, w, 36);
     cursorY += notesBox.h + 8;
   }
 
@@ -541,7 +541,10 @@ export function drawV04Journal(r, a, d, viewModel, { button, para, sRect, oRect,
     : `身份待确认 · 已核实独立来源：${sourcesStr}。`;
   r.text(headerMsg, x, a.y + 90, tOptions(16, idInfo.confirmed ? P.jade : COLORS.cream, 650, { maxWidth: w, maxLines: 1 }));
 
-  const countMsg = `共收录 ${summary.totalCount} 条 · 查实事实 ${summary.factCount ?? 0} · 人物说法 ${summary.claimCount ?? 0} · 独立来源 ${summary.uniqueSourceCount} 处（说法不作身份或付款证明）`;
+  const photoCount = summary.photoCount ?? 0;
+  const countMsg = photoCount > 0
+    ? `共收录 ${summary.totalCount} 条 · 查实事实 ${summary.factCount ?? 0}（含影像 ${photoCount}）· 人物说法 ${summary.claimCount ?? 0} · 独立来源 ${summary.uniqueSourceCount} 处（影像沿用原件来源）`
+    : `共收录 ${summary.totalCount} 条 · 查实事实 ${summary.factCount ?? 0} · 人物说法 ${summary.claimCount ?? 0} · 独立来源 ${summary.uniqueSourceCount} 处（说法不作身份或付款证明）`;
   r.text(countMsg, x, a.y + 114, tOptions(13, COLORS.muted, 520, { maxWidth: w, maxLines: 1 }));
 
   const cardRect = rr(x, a.y + 140, w, 232);
@@ -650,7 +653,11 @@ export function drawV04Journal(r, a, d, viewModel, { button, para, sRect, oRect,
     quiet: true,
     disabled: d.index >= viewModel.evidence.length - 1,
   });
-  const summaryText = `累计耗时 ${viewModel.elapsed} 时${viewModel.parTime != null ? ' · 基准 parTime ' + viewModel.parTime + ' 时' : ''}${viewModel.timeLimit != null ? ' · 预算 ' + viewModel.timeLimit + ' 时' : ''}`;
+  const consumables = (viewModel.v03Box?.items ?? []).filter(it => it.usesLeft != null);
+  const camText = consumables.length
+    ? ' · ' + consumables.map(c => `${c.name}${c.itemId === 'I06' ? '相纸 ' : '剩 '}${c.usesLeft}/${c.maxUses ?? c.usesLeft}`).join(' · ')
+    : '';
+  const summaryText = `累计耗时 ${viewModel.elapsed} 时${viewModel.parTime != null ? ' · 基准 parTime ' + viewModel.parTime + ' 时' : ''}${viewModel.timeLimit != null ? ' · 预算 ' + viewModel.timeLimit + ' 时' : ''}${camText}`;
   para(summaryText, x, a.y + 436, w, 15, COLORS.brass);
 }
 

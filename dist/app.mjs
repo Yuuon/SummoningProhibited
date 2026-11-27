@@ -273,13 +273,13 @@ function openRadial(target) {
 function actionUsable(a) {
   if(!a) return false;
   const live=currentAction(a.id);
-  return !!live&&(live.group!=='item'||item===live.itemId);
+  return !!live&&(live.group!=='item'||(live.itemId!=null&&item===live.itemId));
 }
 function openConfirm(target, action, returnRadial=null, returnDialog=null, extraArgs=null) {
   if(!actionUsable(action)) return;
   const live=currentAction(action.id);
   if(last?.isV03 && live.v03Type==='use' && Array.isArray(live.useTargets) && live.useTargets.length>0 && !extraArgs) {
-    change({kind:'use-target-picker',itemId:live.itemId});
+    change({kind:'use-target-picker',itemId:live.itemId,prevItem:item});
     return;
   }
   if(last?.isV03 && live.v03Type==='pairMatch' && !extraArgs) {
@@ -323,7 +323,7 @@ function cancelConfirm(current) {
 function confirmExecute(current) {
   if(!inputAllowed()||current.committed) return;
   const live=currentAction(current.actionId);
-  if(!live||(live.group==='item'&&item!==live.itemId)) { cancelConfirm(current); return; }
+  if(!live||(live.group==='item'&&(live.itemId==null||item!==live.itemId))) { cancelConfirm(current); return; }
   let finalArgs=current.extraArgs??null;
   if(last?.isV03 && current.confirmMode==='pickup' && live.pickupPreview) {
     const pv=live.pickupPreview;
@@ -344,6 +344,7 @@ function dismiss() {
   else if(dialog?.kind==='settings'||dialog?.kind==='abandon')change(dialog.returnTo);
   else if(dialog?.kind==='handoff')change({kind:'resupply'});
   else if(dialog?.kind==='confirm'||dialog?.kind==='pair-match-picker')cancelConfirm(dialog);
+  else if(dialog?.kind==='use-target-picker'){item=dialog.prevItem??null;change(null);}
   else if(dialog&&!['home','resupply','complete','failed','combat','v03-loading','v03-unavailable','v03-corrupt-save'].includes(dialog.kind))change(null);
   else if(radial)closeRadial();
   else if(item){item=null;clearFocus();queue();}
@@ -517,7 +518,7 @@ function doHud(h) {
   if(h.id==='v03:use-picker') {
     if(last?.isV03&&last.phase==='explore') {
       const targetItemId=h.itemId??item;
-      if(targetItemId) { item=targetItemId; change({kind:'use-target-picker',itemId:targetItemId}); }
+      if(targetItemId) { const prevItem=item; item=targetItemId; change({kind:'use-target-picker',itemId:targetItemId,prevItem}); }
     }
     return;
   }
@@ -580,7 +581,7 @@ function doHud(h) {
         {label:chosen.targetLabel||chosen.label,description:chosen.description||`${chosen.label}。取消不消耗次数与时间。`},
         chosen.action,
         null,
-        {kind:'use-target-picker',itemId:dialog.itemId},
+        {kind:'use-target-picker',itemId:dialog.itemId,prevItem:dialog.prevItem??null},
         chosen.extraArgs
       );
     }

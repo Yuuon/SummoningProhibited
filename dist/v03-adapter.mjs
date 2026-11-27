@@ -1068,10 +1068,7 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
     const toolId = explicitInstId ?? a.itemId ?? a.toolId ?? a.args?.itemId ?? (a.type === 'discard' ? a.target ?? null : null);
     const toolObj =
       (explicitInstId ? box.items.find(it => it.instanceId === explicitInstId) : null) ??
-      (toolId ? box.items.find(it => it.instanceId === toolId || it.itemId === toolId || it.id === toolId) : null) ??
-      (!toolId && a.type === 'use' && box.items.filter(it => it.consumableUses).length === 1
-        ? box.items.find(it => it.consumableUses)
-        : null);
+      (toolId ? box.items.find(it => it.instanceId === toolId || it.itemId === toolId || it.id === toolId) : null);
     const tools = Array.isArray(a.meta?.tools)
       ? a.meta.tools
       : toolObj && (a.type === 'use' || a.type === 'pairMatch')

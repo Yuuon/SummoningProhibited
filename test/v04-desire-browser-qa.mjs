@@ -46,6 +46,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CHECKOUT_ROOT = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(CHECKOUT_ROOT, 'dist');
 const S1_FIXTURES_PATH = path.join(CHECKOUT_ROOT, 'test', 'fixtures', 'desire-s1-saves.json');
+const S2_FIXTURES_PATH = path.join(CHECKOUT_ROOT, 'test', 'fixtures', 'desire-s2-saves.json');
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_BINARY,
@@ -400,6 +401,12 @@ async function createPageDriver(cdp, errors, { captureText = false } = {}) {
     })()`);
   };
 
+  const key = async (k, code = k) => {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code });
+    await sleep(110);
+  };
+
   return {
     evalJs,
     waitUntil,
@@ -408,6 +415,7 @@ async function createPageDriver(cdp, errors, { captureText = false } = {}) {
     hoverLogical,
     click,
     tap,
+    key,
     clickLogical,
     dbg,
     hitById,
@@ -448,11 +456,12 @@ async function openIsolatedContext(browserCdp, debugOrigin, browserWsUrl, errors
 
 async function run() {
   const realExists = await fs.access(path.join(DIST_DIR, 'v04-desire.mjs')).then(() => true).catch(() => false);
-  assert.equal(realExists, true, 'dist/v04-desire.mjs must exist to verify real v0.4 Desire S2 integration');
+  assert.equal(realExists, true, 'dist/v04-desire.mjs must exist to verify real v0.4 Desire S3 integration');
   const s1Fixtures = JSON.parse(await fs.readFile(S1_FIXTURES_PATH, 'utf8'));
+  const s2Fixtures = JSON.parse(await fs.readFile(S2_FIXTURES_PATH, 'utf8'));
 
   const chromeBin = await findChrome();
-  const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'v04-desire-s2-qa-'));
+  const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'v04-desire-s3-qa-'));
   const { server, port } = await startStaticServer(DIST_DIR);
   const origin = `http://127.0.0.1:${port}`;
 
@@ -464,7 +473,7 @@ async function run() {
   let proc;
   let browserCdp;
   const openContexts = [];
-  const summary = { ok: true, backendMode: 'real-dist-v04-desire-s2' };
+  const summary = { ok: true, backendMode: 'real-dist-v04-desire-s3' };
 
   try {
     const launched = await launchChrome(chromeBin, userDataDir);
@@ -826,9 +835,9 @@ async function run() {
     await b.travelMap('lodging', true);
     await b.doSceneAction('hero', 'confirm-identity', { useTouch: true });
 
-    // Escort hero to broker, verify-receipt, check same-source dedup & escort return lock on minimap
+    // Escort hero to broker, verify-receipt via `accompanying-hero`, check same-source dedup & escort return lock on minimap
     await b.travelMap('broker', true);
-    await b.doSceneAction('ledger', 'verify-receipt', { useTouch: true });
+    await b.doSceneAction('accompanying-hero', 'verify-receipt', { useTouch: true });
     const escortDbg = await b.dbg();
     assert.equal(escortDbg.minimapNodes.find(n => n.id === 'market').blockedTravel, true, 'escort blocks market on minimap');
     assert.equal(escortDbg.minimapNodes.find(n => n.id === 'witch').blockedTravel, true, 'escort blocks witch on minimap');
@@ -863,17 +872,22 @@ async function run() {
     assert.equal((await b.dbg()).elapsed, beforePreviewElapsed, 'cancelling late 1-tael spends 0 time');
 
     // Confirm 2-tael optimal delivery via touch
+    await b.clearTextLog();
     await b.clickHit('radial:settle-two', true);
     await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm B settle-two');
     await b.clickHit('confirm-ok', true);
     await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'B complete settlement reached');
 
     const bFull = await b.dbg();
+    const bFullText = await b.readTextLog();
     assert.equal(bFull.firstEntrance, 'B');
     assert.equal(bFull.elapsed, 25);
     assert.equal(bFull.parTime, 15);
     assert.equal(bFull.settlementColumns.find(c => c.id === 'baseScore').valueText, '90');
     assert.equal(bFull.settlementColumns.find(c => c.id === 'totalScore').valueText, '70');
+    assert.deepEqual(bFull.settlementNotes, [], 'empty-handed B has no settlement notes');
+    assert.equal(bFull.settlementLayout.notesBox, null, 'empty-handed B omits notesBox');
+    assert.ok(!bFullText.allFill.includes('已留存契文影像'), 'empty-handed B draws no contract photo note');
     assert.deepEqual(
       bFull.handoverSteps.map(s => s.label),
       ['勇者展开原契', '公秤员读约款', '现银二两上秤', '勇者先收银再交契', '自愿送返']
@@ -982,7 +996,7 @@ async function run() {
     await a.travelMap('lodging', true);
     await a.doSceneAction('hero', 'confirm-identity', { useTouch: true });
     await a.travelMap('broker', true);
-    await a.doSceneAction('ledger', 'verify-receipt', { useTouch: true });
+    await a.doSceneAction('accompanying-hero', 'verify-receipt', { useTouch: true });
     await a.travelMap('lodging', true);
     await a.doSceneAction('contract', 'agree-price', { useTouch: true });
     await a.travelMap('clinic', true);
@@ -1230,7 +1244,461 @@ async function run() {
     await ctxTouch.dispose();
     openContexts.pop();
 
-    assert.deepEqual(errors, [], 'Zero console/page errors during full real v0.4 S2 Chrome E2E QA');
+    // =========================================================================
+    // CONTEXT 5: S3 I06 Ledger-Photo-Only (22h / 76pts, NO notes, parTime=15)
+    //            + Equip Cancel/Confirm, Pre-Read Disabled Reasons, Unselected
+    //            Camera Gate, Mouse/Touch Item Select/Deselect, Radial Cancel
+    // =========================================================================
+    const ctxS3Ledger = await openIsolatedContext(browserCdp, debugOrigin, launched.browserWsUrl, errors, { captureText: true });
+    openContexts.push(ctxS3Ledger);
+    const l = ctxS3Ledger.driver;
+
+    await ctxS3Ledger.cdp.send('Page.navigate', { url: `${origin}/` });
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 'ctxS3Ledger home');
+    await seedIsolatedKeys(l);
+    await l.clickHit('home-desire-self-interested');
+    await l.waitUntil(
+      `location.search.includes('desire=self-interested') && window.__uiHitDebug?.().mode === 'v04-desire' && window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true`,
+      8000,
+      'ctxS3Ledger entered'
+    );
+    assert.deepEqual(
+      await l.evalJs(`Array.from(document.body.children).map(el => el.tagName)`),
+      ['CANVAS'],
+      'S3 single-canvas WebGL'
+    );
+
+    // Default empty-handed + kit hotspot non-overlapping
+    const s3Open = await l.dbg();
+    assert.equal(s3Open.boxSlots.length, 0, 'S3 starts empty-handed by default');
+    assert.equal(s3Open.firstEntrance, null);
+    const kitHit = await l.hitById('scene:kit');
+    for (const otherId of ['scene:road', 'scene:witch-road', 'scene:scale']) {
+      const oh = await l.hitById(otherId);
+      assert.ok(!overlaps(kitHit, oh), `kit does not overlap ${otherId}`);
+    }
+
+    // Equip camera preview -> cancel at 0 cost -> confirm -> 1x1 I06 (5/5), 0 elapsed, firstEntrance still null
+    await l.clickHit('scene:kit');
+    await l.waitUntil(`window.__uiHitDebug?.().radialTarget === 'kit'`, 4000, 'kit radial');
+    await l.clickHit('radial:equip-camera');
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm' && window.__uiHitDebug?.().confirmMode === 'pickup'`, 4000, 'equip pickup preview');
+    assert.equal((await l.dbg()).pickupPreviewState.fits, true);
+    await l.clickHit('confirm-cancel');
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'cancel equip preview');
+    let d5 = await l.dbg();
+    assert.equal(d5.boxSlots.length, 0, 'cancelling equip leaves box empty');
+    assert.equal(d5.elapsed, 0);
+    assert.equal(d5.revision, 0);
+    assert.equal(d5.firstEntrance, null);
+
+    await l.clickHit('radial:equip-camera');
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm' && window.__uiHitDebug?.().confirmMode === 'pickup'`, 4000, 'reopen equip preview');
+    await l.clearTextLog();
+    await l.clickHit('confirm-ok');
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 4000, 'equip result modal');
+    const equipText = await l.readTextLog();
+    assert.ok(equipText.allFill.includes('即时相机') && equipText.allFill.includes('5/5'), 'equip result displays camera and 5/5 film');
+    await l.clickHit('result-back');
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'back to market after equip');
+    d5 = await l.dbg();
+    assert.equal(d5.elapsed, 0);
+    assert.equal(d5.firstEntrance, null);
+    assert.equal(d5.cameraUsesLeft, 5);
+    assert.equal(d5.cameraMaxUses, 5);
+    assert.equal(d5.boxSlots.length, 1);
+    assert.equal(d5.boxSlots[0].itemId, 'I06');
+    assert.equal(d5.boxSlots[0].width, 1);
+    assert.equal(d5.boxSlots[0].height, 1);
+    assert.equal(d5.hits.find(h => h.id === 'scene:kit'), undefined, 'kit disappears after equipping camera');
+
+    // Route B to broker
+    await l.travelScene('witch-road', 'market-witch', 'witch');
+    await l.doSceneAction('witch', 'ask-witch');
+    await l.travelScene('road', 'witch-broker', 'broker');
+
+    // Before read-ledger: shoot-ledger shows backend disabled reason in both radial (touch) & use-picker (Escape restores selectedItem=null)
+    await l.clickHit('scene:ledger', true);
+    await l.waitUntil(`window.__uiHitDebug?.().radialTarget === 'ledger'`, 4000, 'ledger radial pre-read');
+    const preShotHit = await l.hitById('radial:shoot-ledger');
+    assert.equal(preShotHit.disabled, true);
+    assert.ok(preShotHit.disabledReason && preShotHit.disabledReason.includes('原始材料'));
+    await l.clickLogical(...center(preShotHit), true);
+    await sleep(100);
+    d5 = await l.dbg();
+    assert.equal(d5.dialogKind, null, 'disabled pre-read shoot-ledger never opens confirm');
+    assert.equal(d5.cameraUsesLeft, 5);
+    assert.equal(d5.radialReason, preShotHit.disabledReason);
+    await l.clickHit('radial:dismiss', true);
+
+    await l.clickHit('v03:use-picker');
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'use-target-picker'`, 4000, 'use-picker pre-read');
+    const prePick = await l.hitById('use-pick:shoot-ledger');
+    assert.equal(prePick.disabled, true);
+    assert.ok(prePick.disabledReason && prePick.disabledReason.includes('原始材料'));
+    await l.clickLogical(...center(prePick));
+    await sleep(100);
+    assert.equal((await l.dbg()).dialogKind, 'use-target-picker', 'clicking disabled picker entry does nothing');
+    await l.key('Escape');
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'escape closes pre-read use-picker');
+    assert.equal((await l.dbg()).selectedItem, null, 'Escape from use-picker restores previous unselected state');
+
+    // Read ledger -> unselected camera gate on scene:ledger
+    await l.doSceneAction('ledger', 'read-ledger');
+    await l.clickHit('scene:ledger');
+    await l.waitUntil(`window.__uiHitDebug?.().radialTarget === 'ledger'`, 4000, 'ledger radial unselected');
+    const unselHit = await l.hitById('radial:shoot-ledger');
+    assert.equal(unselHit.disabled, true);
+    assert.ok(unselHit.disabledReason && unselHit.disabledReason.includes('选中即时相机'));
+    await l.clickLogical(...center(unselHit));
+    await sleep(100);
+    assert.equal((await l.dbg()).dialogKind, null, 'unselected camera never opens confirm or pre-infers tool selection');
+    assert.equal((await l.dbg()).selectedItem, null);
+    await l.clickHit('radial:dismiss');
+
+    // Mouse & touch select/deselect item:camera-1
+    await l.clickHit('item:camera-1', false);
+    assert.equal((await l.dbg()).selectedItem, 'camera-1', 'mouse selects camera');
+    await l.clickHit('item:camera-1', false);
+    assert.equal((await l.dbg()).selectedItem, null, 'mouse deselects camera');
+    await l.clickHit('item:camera-1', true);
+    assert.equal((await l.dbg()).selectedItem, 'camera-1', 'touch selects camera');
+    await l.clickHit('item:camera-1', true);
+    assert.equal((await l.dbg()).selectedItem, null, 'touch deselects camera');
+
+    // Select camera -> radial shoot-ledger -> confirm -> CANCEL (0 time, 0 film) -> confirm -> 4/5 film
+    const elapsedBeforeLedgerShot = (await l.dbg()).elapsed;
+    await l.clickHit('item:camera-1', false);
+    await l.clickHit('scene:ledger', false);
+    await l.waitUntil(`window.__uiHitDebug?.().radialTarget === 'ledger'`, 4000, 'ledger radial with camera');
+    await l.clearTextLog();
+    await l.clickHit('radial:shoot-ledger', false);
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm shoot-ledger');
+    const shotConfirmText = await l.readTextLog();
+    assert.ok(shotConfirmText.allFill.includes('相纸') && shotConfirmText.allFill.includes('5/5'), 'confirm shows 相纸 and 5/5');
+    await l.clickHit('confirm-cancel', false);
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().radialTarget === 'ledger'`, 4000, 'cancelled shoot-ledger');
+    d5 = await l.dbg();
+    assert.equal(d5.elapsed, elapsedBeforeLedgerShot, 'cancelling shoot-ledger spends 0 time');
+    assert.equal(d5.cameraUsesLeft, 5, 'cancelling shoot-ledger spends 0 film');
+    assert.equal(d5.selectedItem, 'camera-1', 'cancelling shoot-ledger keeps camera selected');
+
+    // Now confirm shoot-ledger
+    await l.clickHit('radial:shoot-ledger', false);
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 're-confirm shoot-ledger');
+    await l.clickHit('confirm-ok', false);
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 4000, 'result shoot-ledger');
+    await l.clickHit('result-back', false);
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'after shoot-ledger');
+    d5 = await l.dbg();
+    assert.equal(d5.cameraUsesLeft, 4, 'shoot-ledger decrements film 5 -> 4');
+    assert.equal(d5.elapsed, 5);
+    assert.equal(d5.selectedItem, null, 'camera deselects after successful shot');
+
+    // Duplicate shot on ledger stays disabled with 0 cost
+    await l.clickHit('v03:use-picker');
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'use-target-picker'`, 4000, 'use-picker after ledger shot');
+    const dupLedgerPick = await l.hitById('use-pick:shoot-ledger');
+    assert.equal(dupLedgerPick.disabled, true);
+    assert.ok(dupLedgerPick.disabledReason && dupLedgerPick.disabledReason.includes('已记入案卷'));
+    await l.clickLogical(...center(dupLedgerPick));
+    await sleep(100);
+    assert.equal((await l.dbg()).cameraUsesLeft, 4);
+    assert.equal((await l.dbg()).elapsed, 5);
+    await l.clickHit('use-pick:cancel');
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'closed dup picker');
+
+    // Finish B ledger-photo-only path (22h / 76pts, NO notes)
+    await l.doSceneAction('clerk', 'trace-ticket');
+    await l.doSceneAction('register', 'check-seal');
+    await l.travelMap('lodging');
+
+    // Before show-contract: contract has no pickup & shoot-contract is disabled; hero show-ledger-photo is disabled
+    await l.clickHit('scene:contract');
+    await l.waitUntil(`window.__uiHitDebug?.().radialTarget === 'contract'`, 4000, 'contract radial pre-show');
+    assert.equal((await l.dbg()).hits.find(h => h.id.includes('pickup')), undefined, 'original contract cannot be picked up');
+    const preContractShot = await l.hitById('radial:shoot-contract');
+    assert.equal(preContractShot.disabled, true);
+    assert.ok(preContractShot.disabledReason && preContractShot.disabledReason.includes('原始材料'));
+    await l.clickHit('radial:dismiss');
+
+    await l.clickHit('scene:hero');
+    await l.waitUntil(`window.__uiHitDebug?.().radialTarget === 'hero'`, 4000, 'hero radial pre-show');
+    const preShowPhoto = await l.hitById('radial:show-ledger-photo');
+    assert.equal(preShowPhoto.disabled, true);
+    assert.ok(preShowPhoto.disabledReason && preShowPhoto.disabledReason.includes('原始材料'));
+    await l.clickHit('radial:dismiss');
+
+    await l.doSceneAction('contract', 'show-contract');
+    await l.doSceneAction('hero', 'compare-archive');
+    await l.doSceneAction('hero', 'read-wrist');
+    await l.travelMap('clinic');
+    await l.doSceneAction('medic', 'check-clinic');
+    await l.travelMap('lodging');
+    await l.doSceneAction('hero', 'confirm-identity');
+    await l.doSceneAction('hero', 'show-ledger-photo');
+    await l.doSceneAction('contract', 'agree-price');
+    await l.travelMap('clinic');
+    await l.travelMap('market');
+    await l.doSceneAction('scale', 'invite-parties');
+    await l.clearTextLog();
+    await l.clickHit('scene:scale');
+    await l.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'scale radial ledger-only');
+    await l.clickHit('radial:settle-two');
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm ledger-only settle-two');
+    await l.clickHit('confirm-ok');
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'ledger-only settlement complete');
+
+    const s3LedgerDone = await l.dbg();
+    const s3LedgerText = await l.readTextLog();
+    assert.equal(s3LedgerDone.firstEntrance, 'B');
+    assert.equal(s3LedgerDone.elapsed, 22);
+    assert.equal(s3LedgerDone.parTime, 15);
+    assert.equal(s3LedgerDone.cameraUsesLeft, 4);
+    assert.equal(s3LedgerDone.settlementColumns.find(c => c.id === 'baseScore').valueText, '90');
+    assert.equal(s3LedgerDone.settlementColumns.find(c => c.id === 'timeAdjustment').valueText, '-14');
+    assert.equal(s3LedgerDone.settlementColumns.find(c => c.id === 'totalScore').valueText, '76');
+    assert.deepEqual(s3LedgerDone.settlementNotes, [], 'ledger-photo-only omits notes');
+    assert.equal(s3LedgerDone.settlementLayout.notesBox, null, 'ledger-photo-only has no notesBox');
+    assert.ok(!s3LedgerText.allFill.includes('已留存契文影像') && !s3LedgerText.allFill.includes('附注：'), 'ledger-photo-only renders no notes text');
+    await assertIsolatedUnchanged(l, 'after S3 ledger-photo-only');
+    summary.s3RouteBLedgerOnly = {
+      elapsed: s3LedgerDone.elapsed,
+      parTime: s3LedgerDone.parTime,
+      baseScore: s3LedgerDone.settlementColumns.find(c => c.id === 'baseScore').valueText,
+      totalScore: s3LedgerDone.settlementColumns.find(c => c.id === 'totalScore').valueText,
+      cameraUsesLeft: s3LedgerDone.cameraUsesLeft,
+      notes: s3LedgerDone.settlementNotes,
+    };
+    await ctxS3Ledger.dispose();
+    openContexts.pop();
+
+    // =========================================================================
+    // CONTEXT 6: S3 I06 Both Photos (23h / 74pts, WITH Original Contract Notes)
+    //            + Touch Picker Cancel + Both Photos Displayed in Journal +
+    //            Save/Reload Mid-Run + Real Old S2 Saves (`desire-s2-saves.json`)
+    // =========================================================================
+    const ctxS3Both = await openIsolatedContext(browserCdp, debugOrigin, launched.browserWsUrl, errors, { captureText: true });
+    openContexts.push(ctxS3Both);
+    const s3 = ctxS3Both.driver;
+
+    await ctxS3Both.cdp.send('Page.navigate', { url: `${origin}/` });
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 'ctxS3Both home');
+    await seedIsolatedKeys(s3);
+    await s3.clickHit('home-desire-self-interested', true);
+    await s3.waitUntil(
+      `location.search.includes('desire=self-interested') && window.__uiHitDebug?.().mode === 'v04-desire' && window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true`,
+      8000,
+      'ctxS3Both entered'
+    );
+
+    // Equip camera via touch -> B -> ask-witch -> broker -> read-ledger -> shoot-ledger via touch use-picker
+    await s3.doSceneAction('kit', 'equip-camera', { useTouch: true });
+    await s3.travelMap('witch', true);
+    await s3.doSceneAction('witch', 'ask-witch', { useTouch: true });
+    await s3.travelMap('broker', true);
+    await s3.doSceneAction('ledger', 'read-ledger', { useTouch: true });
+    await s3.clickHit('v03:use-picker', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'use-target-picker'`, 4000, 'touch use-picker ledger');
+    await s3.clickHit('use-pick:shoot-ledger', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'touch confirm shoot-ledger');
+    await s3.clickHit('confirm-ok', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 4000, 'touch result shoot-ledger');
+    await s3.clickHit('result-back', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'after touch shoot-ledger');
+    assert.equal((await s3.dbg()).cameraUsesLeft, 4);
+
+    await s3.doSceneAction('clerk', 'trace-ticket', { useTouch: true });
+    await s3.doSceneAction('register', 'check-seal', { useTouch: true });
+    await s3.travelMap('lodging', true);
+    await s3.doSceneAction('contract', 'show-contract', { useTouch: true });
+
+    // Touch use-picker cancel on shoot-contract (0 time, 0 film)
+    const elapsedPreContract = (await s3.dbg()).elapsed;
+    await s3.clickHit('v03:use-picker', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'use-target-picker'`, 4000, 'touch picker contract');
+    await s3.clickHit('use-pick:shoot-contract', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'touch confirm cancel contract');
+    await s3.clickHit('confirm-cancel', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'use-target-picker'`, 4000, 'touch cancelled back to picker');
+    assert.equal((await s3.dbg()).cameraUsesLeft, 4, 'touch picker cancel spends 0 film');
+    assert.equal((await s3.dbg()).elapsed, elapsedPreContract, 'touch picker cancel spends 0 time');
+    await s3.clickHit('use-pick:cancel', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'touch picker closed');
+    assert.equal((await s3.dbg()).selectedItem, null);
+
+    // Touch select item:camera-1 -> scene:contract -> radial:shoot-contract -> confirm -> 3/5 film
+    await s3.clickHit('item:camera-1', true);
+    assert.equal((await s3.dbg()).selectedItem, 'camera-1');
+    await s3.doSceneAction('contract', 'shoot-contract', { useTouch: true });
+    const afterBothShots = await s3.dbg();
+    assert.equal(afterBothShots.cameraUsesLeft, 3, 'both photos reduce film 5 -> 4 -> 3');
+    assert.equal(afterBothShots.elapsed, 11);
+    assert.deepEqual(afterBothShots.verifiedSources, [], 'both photos add 0 identity sources');
+
+    // Verify BOTH photos are displayed in Journal with original sources, derivedFrom, paper-only limitations & film count
+    await s3.clearTextLog();
+    await s3.clickHit('journal', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'journal both photos');
+    let jPhotoContract = null;
+    let jPhotoLedger = null;
+    let journalAllText = '';
+    for (let i = 0; i < 12; i++) {
+      const jd = await s3.dbg();
+      const jt = await s3.readTextLog();
+      journalAllText += ' ' + jt.allFill + ' ' + jt.allMeasure;
+      if (jd.journalEntry?.id === 'photo-contract') jPhotoContract = jd.journalEntry;
+      if (jd.journalEntry?.id === 'photo-ledger') jPhotoLedger = jd.journalEntry;
+      if (jPhotoContract && jPhotoLedger) break;
+      const prevBtn = jd.hits.find(h => h.id === 'proof-prev');
+      if (!prevBtn) break;
+      await s3.clickLogical(...center(prevBtn), true);
+    }
+    assert.ok(jPhotoContract, 'photo-contract displayed in Journal');
+    assert.ok(jPhotoLedger, 'photo-ledger displayed in Journal');
+    assert.equal(jPhotoContract.mediaBadge, '现场照片');
+    assert.equal(jPhotoContract.sourceLabel, '勇者持有的签名原契');
+    assert.equal(jPhotoContract.derivedFromLabel, '原契约定三两');
+    assert.equal(jPhotoContract.sameSourceCount, 2);
+    assert.equal(jPhotoLedger.mediaBadge, '现场照片');
+    assert.equal(jPhotoLedger.sourceLabel, '中介所付款账页');
+    assert.equal(jPhotoLedger.derivedFromLabel, '同一张付款账页');
+    assert.equal(jPhotoLedger.sameSourceCount, 2);
+    assert.equal((await s3.dbg()).evidenceSummary.photoCount, 2, 'both photos counted in evidence summary');
+    assert.ok(journalAllText.includes('勇者手中的原契影像') && journalAllText.includes('账页的收讫栏和票号影像'), 'both photo titles drawn on WebGL Journal');
+    assert.ok(journalAllText.includes('原持有人') && journalAllText.includes('3/5'), 'Journal renders paper-only limitation and 3/5 film');
+    await s3.clickHit('modal-close', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'close both-photos journal');
+
+    // Mid-run save-home -> real page reload -> continue preserves camera 3/5 & both photos
+    await s3.clickHit('menu', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'menu'`, 4000, 's3 menu');
+    await s3.clickHit('menu-save-home', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'home'`, 4000, 's3 saved home');
+    await ctxS3Both.cdp.send('Page.navigate', { url: `${origin}/?desire=self-interested` });
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 's3 reloaded home');
+    await s3.clickHit('home-desire-self-interested', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().position === 'lodging'`, 6000, 's3 resumed lodging');
+    const s3Resumed = await s3.dbg();
+    assert.equal(s3Resumed.elapsed, 11);
+    assert.equal(s3Resumed.cameraUsesLeft, 3);
+    assert.equal(s3Resumed.evidenceSummary.photoCount, 2);
+
+    // Complete B both-photos run (23h / 74pts, WITH notes below 4 columns)
+    await s3.doSceneAction('hero', 'compare-archive', { useTouch: true });
+    await s3.doSceneAction('hero', 'read-wrist', { useTouch: true });
+    await s3.travelMap('clinic', true);
+    await s3.doSceneAction('medic', 'check-clinic', { useTouch: true });
+    await s3.travelMap('lodging', true);
+    await s3.doSceneAction('hero', 'confirm-identity', { useTouch: true });
+    await s3.doSceneAction('hero', 'show-ledger-photo', { useTouch: true });
+    await s3.doSceneAction('contract', 'agree-price', { useTouch: true });
+    await s3.travelMap('clinic', true);
+    await s3.travelMap('market', true);
+    await s3.doSceneAction('scale', 'invite-parties', { useTouch: true });
+    await s3.clearTextLog();
+    await s3.clickHit('scene:scale', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'scale radial both photos');
+    await s3.clickHit('radial:settle-two', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm both-photos settle-two');
+    await s3.clickHit('confirm-ok', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'both-photos settlement complete');
+
+    const s3BothDone = await s3.dbg();
+    const s3BothText = await s3.readTextLog();
+    assert.equal(s3BothDone.firstEntrance, 'B');
+    assert.equal(s3BothDone.elapsed, 23);
+    assert.equal(s3BothDone.parTime, 15);
+    assert.equal(s3BothDone.cameraUsesLeft, 3);
+    assert.equal(s3BothDone.settlementColumns.find(c => c.id === 'baseScore').valueText, '90');
+    assert.equal(s3BothDone.settlementColumns.find(c => c.id === 'timeAdjustment').valueText, '-16');
+    assert.equal(s3BothDone.settlementColumns.find(c => c.id === 'totalScore').valueText, '74');
+    assert.deepEqual(s3BothDone.settlementNotes, ['已留存契文影像，可供复查']);
+    const nb = s3BothDone.settlementLayout.notesBox;
+    const sc0 = s3BothDone.settlementLayout.scoreColumns[0].rect;
+    const tb = s3BothDone.settlementLayout.timeBox;
+    assert.ok(nb, 'both-photos settlement renders notesBox');
+    assert.ok(nb.y > sc0.y + sc0.h, 'notesBox sits strictly below 4 score columns');
+    assert.ok(nb.y + nb.h < tb.y, 'notesBox sits strictly above time comparison box');
+    assert.ok(s3BothText.allFill.includes('附注：已留存契文影像，可供复查'), 'WebGL canvas draws contract photo settlement note');
+
+    // Real Old S2 Save Fixtures (`test/fixtures/desire-s2-saves.json`): active continues, settled/expired preserved
+    await seedIsolatedKeys(s3, { [V04_KEY]: s2Fixtures.active, [V04_HOME_KEY]: 'saved' });
+    await ctxS3Both.cdp.send('Page.navigate', { url: `${origin}/?desire=self-interested` });
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 's2 active home');
+    const s2ContBtn = await s3.hitById('home-desire-self-interested');
+    assert.ok(s2ContBtn.label.includes('继续'), 'S2 active save shows Continue button');
+    await s3.click(...center(s2ContBtn));
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().position === 'lodging'`, 6000, 's2 active resumed');
+    const s2ActiveDbg = await s3.dbg();
+    assert.equal(s2ActiveDbg.elapsed, 15);
+    assert.equal(s2ActiveDbg.firstEntrance, 'B');
+    assert.equal(s2ActiveDbg.boxSlots.length, 0, 'upgraded S2 active save continues empty-handed');
+    await s3.travelMap('broker');
+    await s3.doSceneAction('accompanying-hero', 'verify-receipt');
+    await s3.travelMap('lodging');
+    await s3.doSceneAction('contract', 'agree-price');
+    await s3.travelMap('clinic');
+    await s3.travelMap('market');
+    await s3.doSceneAction('scale', 'invite-parties');
+    await s3.clickHit('scene:scale');
+    await s3.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 's2 active scale');
+    await s3.clickHit('radial:settle-two');
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 's2 active confirm');
+    await s3.clickHit('confirm-ok');
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 's2 active settled');
+    const s2Settled = await s3.dbg();
+    assert.equal(s2Settled.elapsed, 25);
+    assert.equal(s2Settled.settlementColumns.find(c => c.id === 'totalScore').valueText, '70');
+    assert.deepEqual(s2Settled.settlementNotes, []);
+
+    // S2 settled 1-tael preserved verbatim
+    await seedIsolatedKeys(s3, { [V04_KEY]: s2Fixtures.one, [V04_HOME_KEY]: null });
+    await ctxS3Both.cdp.send('Page.navigate', { url: `${origin}/?desire=self-interested` });
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete' && window.__uiHitDebug?.().inputReady === true`, 6000, 's2.one loaded');
+    const s2OneDbg = await s3.dbg();
+    assert.equal(s2OneDbg.elapsed, 25);
+    assert.equal(s2OneDbg.settlementColumns.find(c => c.id === 'totalScore').valueText, '50');
+    assert.deepEqual(s2OneDbg.settlementNotes, []);
+
+    // S2 settled 2-tael preserved verbatim
+    await seedIsolatedKeys(s3, { [V04_KEY]: s2Fixtures.two, [V04_HOME_KEY]: null });
+    await ctxS3Both.cdp.send('Page.navigate', { url: `${origin}/?desire=self-interested` });
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete' && window.__uiHitDebug?.().inputReady === true`, 6000, 's2.two loaded');
+    const s2TwoDbg = await s3.dbg();
+    assert.equal(s2TwoDbg.elapsed, 25);
+    assert.equal(s2TwoDbg.settlementColumns.find(c => c.id === 'totalScore').valueText, '70');
+    assert.deepEqual(s2TwoDbg.settlementNotes, []);
+
+    // S2 expired save preserved verbatim
+    await seedIsolatedKeys(s3, { [V04_KEY]: s2Fixtures.expired, [V04_HOME_KEY]: null });
+    await ctxS3Both.cdp.send('Page.navigate', { url: `${origin}/?desire=self-interested` });
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'failed' && window.__uiHitDebug?.().inputReady === true`, 6000, 's2.expired loaded');
+    const s2ExpDbg = await s3.dbg();
+    assert.equal(s2ExpDbg.elapsed, 40);
+    assert.equal(s2ExpDbg.phase, 'failed');
+    assert.deepEqual(s2ExpDbg.settlementNotes, []);
+
+    await assertIsolatedUnchanged(s3, 'after all S3 camera + S2 save continuation checks');
+    summary.s3RouteBBothPhotos = {
+      elapsed: s3BothDone.elapsed,
+      parTime: s3BothDone.parTime,
+      baseScore: s3BothDone.settlementColumns.find(c => c.id === 'baseScore').valueText,
+      totalScore: s3BothDone.settlementColumns.find(c => c.id === 'totalScore').valueText,
+      cameraUsesLeft: s3BothDone.cameraUsesLeft,
+      notes: s3BothDone.settlementNotes,
+    };
+    summary.s2SaveContinuation = {
+      activeSettledElapsed: s2Settled.elapsed,
+      activeSettledScore: s2Settled.settlementColumns.find(c => c.id === 'totalScore').valueText,
+      oneScore: s2OneDbg.settlementColumns.find(c => c.id === 'totalScore').valueText,
+      twoScore: s2TwoDbg.settlementColumns.find(c => c.id === 'totalScore').valueText,
+      expiredPhase: s2ExpDbg.phase,
+    };
+    await ctxS3Both.dispose();
+    openContexts.pop();
+
+    assert.deepEqual(errors, [], 'Zero console/page errors during full real v0.4 S2+S3 Chrome E2E QA');
     summary.isolatedKeysVerified = ISOLATED_KEYS.length;
     summary.errors = errors.length;
     console.log(JSON.stringify(summary, null, 2));

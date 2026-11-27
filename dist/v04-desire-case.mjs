@@ -1,4 +1,6 @@
-// Opus S2 ·《欲望》利己线，双入口，空手。
+import stageTwoItems from './v03-stage2.json' with {type:'json'};
+
+// Both entrances and all equipment share the published scoring configuration.
 export const caseId = 'desire';
 export const profile = 'self-interested';
 export const configId = 'desire-s2';
@@ -60,7 +62,35 @@ export const evidence = {
 export const identityProofs = ['archive-match','clinic-match'];
 export const oldAccount = ['contract-terms','receipt-verified','seal-checked'];
 
+const camera = stageTwoItems.camera;
+const subjects = [
+  {id:'ledger-page', at:'broker', hotspot:'ledger', label:'账页的收讫栏和票号', parent:'ledger-read',
+    shot:'shoot-ledger', photo:'photo-ledger', capabilities:['paper.signature','paper.number'],
+    text:'影像中可辨收讫手印和同笔票号。账页仍在柜上，可带影像请本人核对。'},
+  {id:'held-contract', at:'lodging', hotspot:'contract', label:'勇者手中的原契', parent:'contract-terms',
+    shot:'shoot-contract', photo:'photo-contract', capabilities:['paper.wording','paper.signature'],
+    text:'影像留存三两报酬条款与签名，原契仍由勇者持有。'},
+];
+for (const subject of subjects) {
+  const parent = evidence[subject.parent];
+  evidence[subject.photo] = {kind:parent.kind, source:parent.source, sourceLabel:parent.sourceLabel,
+    label:subject.label+'影像', role:'photo', derivedFrom:subject.parent, capabilities:subject.capabilities,
+    text:subject.text, limitationText:'仅供复查纸面内容。原件的持有和处置仍归原持有人。'};
+}
+export const inventory = {items:[camera], initial:[], discardable:[], endpoints:[],
+  tools:[{instanceId:camera.instanceId,protocol:'photograph',removeWhenEmpty:false}],
+  targets:subjects.map(({id,at,label}) => ({id,at,label,protocol:'photograph'}))};
+
 export const interactions = [
+  {id:'equip-camera', at:'market', hotspot:'kit', target:camera.instanceId, type:'pickup', since:3,
+    instanceId:camera.instanceId, cost:0, label:'出勤装备 · 领取即时相机',
+    detail:'开始调查前可领用，占用箱中一格，随本次出勤支给相纸。也可直接从任一出口空手出发。'},
+  ...subjects.map(s => ({id:s.shot, at:s.at, hotspot:s.hotspot, target:s.id, type:'use', since:3,
+    cost:stageTwoItems.photoCost, instanceId:camera.instanceId, label:'拍下'+s.label, requires:[s.parent],
+    grant:s.photo, detail:s.id === 'held-contract' ? '请勇者亲手展开原契，对准他手里的契文拍摄，耗相纸一张。'
+      : '在柜前将原页的收讫栏和票号同框拍下，耗相纸一张。'})),
+  {id:'show-ledger-photo', at:'lodging', target:'hero', since:3, label:'出示账页影像，请勇者核对',
+    visibleIf:'photo-ledger', requires:['photo-ledger','contract-terms'], grant:'receipt-verified'},
   {id:'ask-weigher', at:'market', target:'scale', label:'问公秤员能见证什么', grant:'witness-scope'},
   {id:'invite-parties', at:'market', target:'scale', label:'邀双方到公秤', detail:'请勇者带原契、魔女带现银到场，当面听取报价。'},
   {id:'settle-one', at:'market', target:'scale', label:'当面交割 · 另付一两', tier:'other', amount:1},
@@ -72,7 +102,7 @@ export const interactions = [
   {id:'ask-clerk', at:'broker', target:'clerk', label:'打听来问价的外来者', grant:'clerk-lead'},
   {id:'read-ledger', at:'broker', target:'ledger', label:'查阅账页与票号', grant:'ledger-read'},
   {id:'check-seal', at:'broker', target:'register', label:'依票号核对承兑印鉴', requires:['ledger-read'], grant:'seal-checked'},
-  {id:'verify-receipt', at:'broker', target:'ledger', label:'请勇者在原页辨认收讫手印与票号',
+  {id:'verify-receipt', at:'broker', target:'accompanying-hero', label:'请勇者在原页辨认收讫手印与票号',
     requires:['contract-terms','ledger-read'], grant:'receipt-verified'},
   {id:'show-contract', at:'lodging', target:'contract', label:'请本人展开原契', grant:'contract-terms', repeat:true},
   {id:'compare-archive', at:'lodging', target:'hero', label:'当面比对档案照与耳廓', grant:'archive-match'},
@@ -86,10 +116,11 @@ function point(id, label, kind, u, v) {
   return {id, label, kind, u, v, mode:'visible'};
 }
 export const hotspots = {
-  market:[point('road','中介所方向','door',.22,.56), point('witch-road','魔女住处方向','door',.78,.56),
+  market:[point('kit','出勤装备箱','crate',.16,.79),point('road','中介所方向','door',.22,.56), point('witch-road','魔女住处方向','door',.78,.56),
     point('clinic-road','医棚方向','door',.37,.49), point('scale','公秤与值秤员','scale',.53,.76)],
   broker:[point('road','中介所门口','door',.12,.54), point('clerk','柜员','clerk',.40,.62),
-    point('ledger','柜上付款账页','ledger',.62,.77), point('register','本地印鉴簿','book',.83,.64)],
+    point('ledger','柜上付款账页','ledger',.62,.77), point('register','本地印鉴簿','book',.83,.64),
+    point('accompanying-hero','同来的勇者','worker',.28,.78)],
   witch:[point('road','临街小门','door',.20,.56), point('witch','魔女','clerk',.66,.72)],
   lodging:[point('road','巷口','door',.18,.55), point('hero','外来者','worker',.54,.72),
     point('contract','勇者手中的原契','folder',.79,.73)],

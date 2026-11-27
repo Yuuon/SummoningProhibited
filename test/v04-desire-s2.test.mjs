@@ -113,7 +113,8 @@ test('B can settle early or return to investigate, and retains the one-tael offe
 test('e97d344 active, completed and exhausted saves retain their historical actions and outcomes',() => {
   for (const saved of [legacy.fresh,legacy.active]) {
     const migrated = load(JSON.stringify(saved));
-    assert.deepEqual(migrated,{...saved,version:'v04-desire-s2',configId:'desire-s2'});
+    assert.deepEqual(migrated,{...saved,version:'v04-desire-s3',configId:'desire-s2',
+      inventoryVersion:1,items:[],taken:[]});
     assert.deepEqual(load(migrated),migrated);
   }
   const fromMarket = play(bLead,load(legacy.fresh));

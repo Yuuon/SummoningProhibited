@@ -1,14 +1,16 @@
 import {
   caseId, profile, configId, title, timeLimit, scoring, nodes, edges, evidence, identityProofs,
-  oldAccount, interactions, hotspots,
+  oldAccount, interactions, hotspots, inventory,
 } from './v04-desire-case.mjs';
+import {createInventory} from './v03-inventory.mjs';
 
 export const V04_DESIRE_PROFILES = Object.freeze([profile]);
 export function v04DesireSaveKeyForProfile(requested) {
   return requested === profile ? 'summoning-prototype-v04:desire:self-interested' : null;
 }
 
-const version = 'v04-desire-s2';
+const version = 'v04-desire-s3';
+const s2Version = 'v04-desire-s2';
 const s1Version = 'v04-desire-s1';
 const s1Config = 'desire-s1';
 const places = new Map(nodes.map(n => [n.id,n]));
@@ -18,6 +20,7 @@ const rules = [
 ];
 const at = new Map(nodes.map(n => [n.id,rules.filter(a => a.at === n.id)]));
 const byId = new Map(rules.map(a => [a.id,a]));
+const bag = createInventory({inventory, nodes, actions:rules, evidence:Object.entries(evidence).map(([id,e]) => ({id,...e}))});
 const has = (s, id) => s.evidence.includes(id);
 const hasAll = (s, ids) => ids.every(id => has(s,id));
 const revealed = (s, n) => !n.requires || has(s,n.requires);
@@ -27,6 +30,10 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 
 export function createV04DesireRun(seed = 0, requested = profile) {
   if (requested !== profile) throw new RangeError('未开放的欲望性格');
+  return {...bag.fields(), ...initialRun(seed,version,configId)};
+}
+
+function initialRun(seed,version,configId) {
   return {version, configId, caseId, profile, seed:Number.isFinite(seed) ? seed >>> 0 : 0,
     revision:0, elapsed:0, phase:'explore', position:'market', visited:['market'], firstEntrance:null,
     evidence:[], confirmed:false, escort:false, attendance:{weigher:true, hero:false, witch:false},
@@ -44,8 +51,11 @@ function lock(s, a) {
     return reason('identityProofRequired','须当面辨貌，并到医棚核实目击经过与双联诊签。');
   }
   if (a.requires && !hasAll(s,a.requires)) return reason('evidenceRequired','请先核对相关原始材料。');
-  if (a.id === 'verify-receipt' && !s.escort) {
-    return reason('heroRequired','须到落脚处陪勇者前来，当面核对柜上原页。');
+  if (a.id === 'shoot-contract' && s.contractHolder !== 'hero') {
+    return reason('contractRequired','须由勇者亲自展示手中的原契。');
+  }
+  if (a.type === 'use' && s.elapsed + a.cost >= timeLimit) {
+    return reason('insufficientTime','剩余时间不足以完成拍摄。');
   }
   if (a.id === 'invite-parties' || a.tier) {
     if (!s.confirmed) return reason('identityRequired','请先回落脚处向本人确认身份。');
@@ -68,10 +78,16 @@ function accompanies(s, a) {
 
 function actionView(s, a) {
   if (s.phase !== 'explore' || s.position !== a.at || (a.to && !revealed(s,places.get(a.to)))) return null;
+  if ((a.since === 3 && s.version !== version) || (a.since === 2 && s.version === s1Version)) return null;
+  if (a.id === 'equip-camera' && (s.firstEntrance || s.evidence.length)) return null;
+  if (a.id === 'verify-receipt' && !s.escort) return null;
   if (a.visibleIf && !has(s,a.visibleIf)) return null;
   // An uninvestigated second price is not a hint, even on a disabled menu row.
   if (a.tier && (!partyPresent(s) || (a.tier === 'optimal' && !has(s,'price-agreed')))) return null;
-  const blocked = lock(s,a);
+  const item = bag.inspect(s,a);
+  if (!item) return null;
+  const {blocked:itemBlock,...itemView} = item;
+  const blocked = itemBlock ?? lock(s,a);
   let {label, detail = ''} = a;
   let args = {};
   if (a.type === 'travel') {
@@ -90,18 +106,20 @@ function actionView(s, a) {
     detail += '确认后在公秤称足，勇者先收银，再亲手交契，自愿送返。收起报价仍可调查。';
   }
   return {id:a.id, type:a.type, target:a.type === 'travel' ? a.id : a.target,
-    label, detail, cost:a.cost, enabled:!blocked, disabledReason:blocked, args};
+    label, detail, cost:a.cost, enabled:!blocked, disabledReason:blocked, args, ...itemView};
 }
 
 function settle(s, a) {
   const silver = a.amount === 1 ? '一两' : '二两';
   const sum = a.amount === 1 ? '二两' : '三两';
+  const verification = s.history.includes('show-ledger-photo') ? '勇者对照付款账页影像复核' : '原账页经本人复核';
   const payment = has(s,'receipt-verified')
-    ? '原账页经本人复核，原先实收一两，本次另收'+silver+'，合计现银'+sum+'。' : '';
+    ? verification+'，原先实收一两，本次另收'+silver+'，合计现银'+sum+'。' : '';
   const debt = hasAll(s,oldAccount) ? '据原契、本人核过的账页及本地印鉴簿，旧账短付二两。' : '';
   const baseScore = scoring.base[a.tier];
   const timeAdjustment = (scoring.parTime - s.elapsed) * scoring.pointsPerUnit;
   const report = {caseId, profile, endingId:a.id, endingLabel:a.amount === 1 ? '一两赎契' : '二两赎契',
+    ...(has(s,'photo-contract') ? {notes:['已留存契文影像，可供复查']} : {}),
     outcome:{speaker:'勇者', quote:a.amount === 1 ? '银子进了我的袋，余款就此了结。走吧。' : '这回账清了。你说的回家，怎么走？',
       result:'公秤员见证本次称付现银'+silver+'。勇者收足后亲手交契，自愿送返。' +
         (a.amount === 1 ? '双方约定余款就此了结。' : '') + payment + debt + '魔女赎回签名，仍拒认召唤责任。'},
@@ -112,10 +130,14 @@ function settle(s, a) {
   return {...s, phase:'complete', silverReceived:a.amount, contractHolder:'witch', returned:true, report};
 }
 
-function advance(s, a) {
+function advance(s, a, args, shown) {
+  const delta = a.instanceId && bag.change(s,a,args,shown);
+  if (a.instanceId && !delta) return null;
   const elapsed = Math.min(timeLimit,s.elapsed+a.cost);
-  const next = {...s, elapsed, revision:s.revision+1, history:[...s.history,a.id]};
+  const entry = a.type === 'pickup' ? {id:a.id,args:structuredClone(args)} : a.id;
+  const next = {...s, elapsed, revision:s.revision+1, history:[...s.history,entry]};
   if (elapsed === timeLimit) return {...next, phase:'failed'};
+  if (delta) Object.assign(next,delta);
   if (a.tier) return settle(next,a);
   if (a.to) {
     next.position = a.to;
@@ -134,12 +156,18 @@ export function v04DesireView(s) {
   const visible = nodes.filter(n => revealed(s,n));
   const actions = at.get(s.position).map(a => actionView(s,a)).filter(Boolean);
   const points = hotspots[s.position].map(p => ({...p,
-    actions:actions.filter(a => byId.get(a.id).target === p.id).map(a => a.id)})).filter(p => p.actions.length);
+    actions:actions.filter(a => {
+      const rule = byId.get(a.id);
+      return (rule.hotspot ?? rule.target) === p.id;
+    }).map(a => a.id)})).filter(p => p.actions.length);
   const description = s.report ? s.report.outcome.result : s.position === 'market' && partyPresent(s)
     ? '公秤员在秤边。勇者仍握着原契，魔女把银袋放在秤旁：“拿现银赎回我的签名。”'
     : places.get(s.position).description;
-  const entries = s.evidence.map(id => ({id, ...structuredClone(evidence[id]), derivedFrom:null,
-    capabilities:identityProofs.includes(id) ? ['identity'] : []}));
+  const entries = s.evidence.map(id => ({id, derivedFrom:null, capabilities:identityProofs.includes(id) ? ['identity'] : [],
+    ...structuredClone(evidence[id]),
+    ...(id === 'receipt-verified' && s.history.includes('show-ledger-photo') ? {
+      sourceLabel:'付款账页，由勇者在落脚处对照影像复核',
+      text:'勇者逐项指认影像上的收讫手印和辛七票号：“进袋的是一两银子。这一栏给我的是票。”'} : {})}));
   if (s.report) entries.push({id:'scale-exchange', kind:'fact', source:'public-scale', sourceLabel:'公秤员当场见证',
     label:'当场称付与交契', text:s.report.handoverSteps.join(' → '), capabilities:[]});
   return {contractVersion:'0.4', revision:s.revision, caseId, configId:s.configId, profile, title, phase:s.phase,
@@ -147,7 +175,7 @@ export function v04DesireView(s) {
     region:{id:'desire-market', nodes:visible.map(({id,label,shortLabel,x,y}) => ({id,label,shortLabel,x,y,
       visited:s.visited.includes(id), description:id === s.position ? description : ''})),
       edges:edges.filter(e => visible.includes(places.get(e.from)) && visible.includes(places.get(e.to))).map(({id,from,to,cost}) => ({id,from,to,cost}))},
-    hotspots:points, actions, evidence:entries, box:{width:3,height:3,items:[]},
+    hotspots:points, actions, evidence:entries, box:{width:3,height:3,items:structuredClone(s.items ?? [])},
     identity:{confirmed:s.confirmed, suspectId:s.confirmed ? 'hero' : null,
       verifiedSources:identityProofs.filter(id => has(s,id)).map(id => evidence[id].source)},
     report:structuredClone(s.report)};
@@ -160,6 +188,12 @@ function sameJSON(a,b) {
   return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b,k) && sameJSON(a[k],b[k]));
 }
 
+function validArgs(a,args,shown) {
+  if (a.type !== 'pickup') return sameJSON(args,shown.args);
+  return object(args) && args.instanceId === a.instanceId &&
+    Object.keys(args).every(k => ['instanceId','placements','discardInstanceIds'].includes(k));
+}
+
 export function v04DesireDispatch(s, command) {
   const reject = why => ({ok:false, state:s, view:v04DesireView(s), reason:why});
   if (!object(command) || command.revision !== s.revision) return reject(reason('staleRevision','请刷新当前操作。'));
@@ -167,10 +201,12 @@ export function v04DesireDispatch(s, command) {
   const shown = a && actionView(s,a);
   if (!shown || command.type !== shown.type) return reject(reason('unavailable','此处当前没有这项操作。'));
   if (!shown.enabled) return reject(shown.disabledReason);
-  if (!sameJSON(command.args === undefined ? {} : command.args,shown.args)) {
+  const args = command.args === undefined ? {} : command.args;
+  if (!validArgs(a,args,shown)) {
     return reject(reason('invalidArgs','请使用当前动作所列的目标与核验记录。'));
   }
-  const state = advance(s,a);
+  const state = advance(s,a,args,shown);
+  if (!state) return reject(reason('invalidArgs','请核对箱中物件和落位。'));
   const result = {ok:true, state, view:v04DesireView(state), reason:null};
   if (state.phase !== 'failed' && a.repeat && a.grant && has(s,a.grant)) {
     result.message = evidence[a.grant].text;
@@ -184,19 +220,23 @@ export function loadV04DesireSave(raw, expectedProfile = profile) {
     if (!object(candidate) || expectedProfile !== profile || candidate.profile !== profile ||
         candidate.caseId !== caseId ||
         candidate.seed !== (candidate.seed >>> 0) || !Array.isArray(candidate.history) ||
-        candidate.history.length !== candidate.revision || candidate.history.length > timeLimit) return null;
-    const legacy = candidate.version === s1Version && candidate.configId === s1Config;
-    if (!legacy && (candidate.version !== version || candidate.configId !== configId)) return null;
-    let state = createV04DesireRun(candidate.seed);
-    if (legacy) state = {...state, version:s1Version, configId:s1Config};
-    for (const id of candidate.history) {
-      const a = byId.get(id);
-      if (!a || (legacy && a.since === 2) || !actionView(state,a)?.enabled) return null;
-      state = advance(state,a);
+        candidate.history.length !== candidate.revision || candidate.history.length > timeLimit+1) return null;
+    const legacy = candidate.version === s1Version || candidate.version === s2Version;
+    if ((!legacy && candidate.version !== version) ||
+        candidate.configId !== (candidate.version === s1Version ? s1Config : configId)) return null;
+    let state = legacy ? initialRun(candidate.seed,candidate.version,candidate.configId) : createV04DesireRun(candidate.seed);
+    for (const entry of candidate.history) {
+      const a = byId.get(object(entry) ? entry.id : entry);
+      const shown = a && actionView(state,a);
+      if (!shown?.enabled) return null;
+      const args = object(entry) ? entry.args : shown.args;
+      if (!validArgs(a,args,shown)) return null;
+      state = advance(state,a,args,shown);
+      if (!state) return null;
     }
     if (!sameJSON(state,candidate)) return null;
     // Historical reports are already filed. Upgrade an active run only after exact replay.
-    return legacy && state.phase === 'explore' ? {...state,version,configId} : state;
+    return legacy && state.phase === 'explore' ? {...bag.fields(),...state,version,configId} : state;
   } catch {
     return null;
   }

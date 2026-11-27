@@ -386,7 +386,25 @@ export function adaptV04DesireView(
       raw?.detail ||
       raw?.description ||
       '';
-    return detail !== act.detail ? { ...act, detail } : act;
+    let meta = act.meta;
+    if (
+      act.v03Type === 'use' &&
+      raw?.itemId === 'I06' &&
+      !Array.isArray(raw?.meta?.consumes) &&
+      act.toolUsesLeft != null
+    ) {
+      meta = {
+        ...act.meta,
+        consumes: [
+          {
+            label: `${act.toolName || '即时相机'}相纸`,
+            amount: 1,
+            unit: ` 张（当前剩 ${act.toolUsesLeft}${act.toolMaxUses != null ? '/' + act.toolMaxUses : ''}）`,
+          },
+        ],
+      };
+    }
+    return detail !== act.detail || meta !== act.meta ? { ...act, detail, meta } : act;
   });
 
   const evidence = base.evidence.map(ev => {
@@ -411,9 +429,17 @@ export function adaptV04DesireView(
         mediaBadge = '查实事实';
       }
     }
-    const capabilityNote =
+    let capabilityNote =
       ev.capabilityNote ||
       (isClaim ? '仅作当事人／证人说法，不计作身份核验或历史付款事实。' : '');
+    if (ev.isPhoto && Array.isArray(ev.capabilityLabels) && ev.capabilityLabels.length) {
+      const capPrefix = `纸面可见：${ev.capabilityLabels.join('、')}`;
+      if (!capabilityNote) {
+        capabilityNote = `${capPrefix}；仅供复查纸面内容，不替代原件，也不增加独立来源。`;
+      } else if (!capabilityNote.includes(ev.capabilityLabels[0])) {
+        capabilityNote = `${capPrefix}；${capabilityNote}`;
+      }
+    }
 
     return {
       ...ev,
@@ -483,6 +509,30 @@ export function synthesizeV04Notice(prior, nextRaw, action, dispatchResult = nul
   const parts = [];
   if (typeof dispatchResult?.message === 'string' && dispatchResult.message.trim()) {
     parts.push(dispatchResult.message.trim());
+  }
+  const priorBoxMap = new Map((prior?.rawV03?.box?.items ?? []).map(it => [it.instanceId, it]));
+  const nextBoxItems = nextRaw?.box?.items ?? [];
+  const nextBoxMap = new Map(nextBoxItems.map(it => [it.instanceId, it]));
+  const gainedItems = nextBoxItems.filter(it => !priorBoxMap.has(it.instanceId));
+  const removedItems = (prior?.rawV03?.box?.items ?? []).filter(it => !nextBoxMap.has(it.instanceId));
+  if (removedItems.length && (action?.v03Type === 'pickup' || action?.v03Type === 'discard')) {
+    parts.push(`已舍弃：${removedItems.map(it => it.label ?? it.instanceId).join('、')}`);
+  }
+  if (gainedItems.length) {
+    parts.push(
+      `已放入手提箱：${gainedItems
+        .map(it => {
+          const name = it.label ?? it.instanceId;
+          const size = it.width && it.height ? `${it.width}×${it.height}` : null;
+          const uses =
+            it.usesLeft != null
+              ? `${it.itemId === 'I06' ? '相纸 ' : '剩 '}${it.usesLeft}${it.maxUses != null ? '/' + it.maxUses : ''}`
+              : null;
+          const meta = [size, uses].filter(Boolean).join(' · ');
+          return meta ? `${name}（${meta}）` : name;
+        })
+        .join('、')}`
+    );
   }
   const priorEvIds = new Set((prior?.rawV03?.evidence ?? []).map(e => e.id));
   const added = (nextRaw?.evidence ?? []).filter(e => !priorEvIds.has(e.id));

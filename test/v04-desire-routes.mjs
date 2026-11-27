@@ -16,12 +16,13 @@ export const optimal = [...investigate,...convene,'settle-two'];
 export function replay(ids, initial = createV04DesireRun()) {
   let state = initial;
   const steps = [];
-  for (const id of ids) {
+  for (const entry of ids) {
+    const id = typeof entry === 'string' ? entry : entry.id;
     const raw = v04DesireView(state);
     const ui = adaptV04DesireView(raw);
     const action = ui.actions.find(a => a.id === id);
     if (!action || !ui.authoredHotspots.some(p => p.actions.includes(id))) throw new Error('无场景动作 '+id);
-    const command = buildV03Command(raw,action);
+    const command = buildV03Command(raw,action,entry.args);
     const result = v04DesireDispatch(state,command);
     if (!result.ok) throw new Error(id+'：'+result.reason.text);
     state = result.state;
@@ -58,6 +59,7 @@ export function shortestRoutes() {
     for (const {state,trailIndex} of states) {
       if (best.get(searchKey(state,trailIndex)) !== elapsed) continue;
       for (const a of v04DesireView(state).actions.filter(a => a.enabled)) {
+        if (a.id === 'equip-camera') continue; // Published par is calibrated empty-handed.
         const cmd = {revision:state.revision, type:a.type, actionId:a.id, args:a.args};
         const r = v04DesireDispatch(state,cmd);
         if (!r.ok) throw new Error(r.reason.text);
@@ -87,12 +89,52 @@ function replayMinima(endings) {
   });
 }
 
+// Keep every non-camera step of the solved ticket investigation in order. Search all legal
+// shot timings, and allow showing the photo to replace exactly the original escort round trip.
+function compareCamera(trip) {
+  const ids = trip.steps.map(step => step.command.actionId);
+  const detour = ids.findIndex((id,i) => id === 'lodging-broker' && ids[i+1] === 'verify-receipt' &&
+    ids[i+2] === 'broker-lodging');
+  if (detour < 0) throw new Error('空手路线缺少陪同往返');
+  const best = new Map();
+  const endings = new Map();
+  function visit(state,index) {
+    const shownPhoto = state.history.includes('show-ledger-photo');
+    const key = JSON.stringify([index,shownPhoto,[...state.evidence].sort()]);
+    if ((best.get(key) ?? Infinity) <= state.elapsed) return;
+    best.set(key,state.elapsed);
+    if (state.report) {
+      if (shownPhoto) {
+        endings.set(state.evidence.includes('photo-contract') ? 'both' : 'ledger',state);
+      }
+      return;
+    }
+    for (const a of v04DesireView(state).actions.filter(a => a.enabled)) {
+      let nextIndex = index;
+      if (a.id === ids[index]) nextIndex++;
+      else if (index === detour && a.id === 'show-ledger-photo') nextIndex += 3;
+      else if (a.type !== 'use') continue;
+      const next = v04DesireDispatch(state,{actionId:a.id,type:a.type,args:a.args,revision:state.revision});
+      if (!next.ok) throw new Error(next.reason.text);
+      visit(next.state,nextIndex);
+    }
+  }
+  visit(replay(['equip-camera']).state,0);
+  return [trip,...['ledger','both'].map(mode => {
+    const min = endings.get(mode);
+    if (!min) throw new Error('没有可行的相机路线 '+mode);
+    const {state,steps} = replay(min.history);
+    return {firstEntrance:state.firstEntrance,endingId:state.report.endingId,elapsed:state.elapsed,steps,report:state.report};
+  })];
+}
+
 export function routeRecord() {
   const {endings,ticketEndings} = shortestRoutes();
   const firstExitRoutes = replayMinima(endings);
   const ticketRoutes = replayMinima(ticketEndings);
   return {caseId:'desire', profile:'self-interested', equipment:[], parTime:firstExitRoutes[0].elapsed,
     routes:[...firstExitRoutes.filter(r => r.firstEntrance === 'A'),...ticketRoutes],
+    cameraComparison:compareCamera(ticketRoutes.find(r => r.endingId === 'settle-two')),
     firstExitMinima:firstExitRoutes.map(({firstEntrance,endingId,elapsed}) => ({firstEntrance,endingId,elapsed})),
     crossovers:firstExitRoutes.filter(r => r.firstEntrance === 'B' && !r.steps.some(s => s.command.actionId === 'trace-ticket'))};
 }
