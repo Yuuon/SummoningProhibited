@@ -1,5 +1,6 @@
 /** Intrinsic world-scene hit geometry; positions are normalized within the rendered scene. */
 import { drawV03Backdrop } from './v03-ui.mjs';
+import { drawV04Sprite } from './v04-ui.mjs';
 const sceneFiles = {
   square: 'plaza', office: 'records', tower: 'belfry', pier: 'ferry', store: 'warehouse',
 };
@@ -53,7 +54,7 @@ function boundsOf(bounds, obj) {
     unit:Math.min(w/800, h/500) || 1};
 }
 function presentAction(a, selectedItem) {
-  if (a.group === 'item' && selectedItem !== a.itemId) {
+  if (a.group === 'item' && (!a.itemId || selectedItem !== a.itemId)) {
     if (a.disabled) return a;
     return {
       ...a,
@@ -88,6 +89,30 @@ function markerMode(obj, actions) {
   if (obj.mode !== 'visible') return obj.mode;
   return actions.some(a => a.group === 'item' && !a.disabled) ? 'tool' : 'visible';
 }
+function singleTravelAction(view, actions) {
+  return view?.isV04 && actions.length === 1 && actions[0].v03Type === 'travel' && !actions[0].disabled && actions[0].cost > 0
+    ? actions[0]
+    : null;
+}
+function hotspotChip(obj, actions, view, cx, top, unit) {
+  if (obj.mode === 'hidden') return null;
+  const singleTravel = singleTravelAction(view, actions);
+  const label = singleTravel ? `${obj.label} · ${singleTravel.cost}时` : obj.label;
+  const maxUnits = singleTravel ? 172 : 135;
+  const w = Math.min(maxUnits, Math.max(55, [...label].length * 14 + 14)) * unit;
+  const h = 23 * unit;
+  return {x:cx-w/2, y:top, w, h, label};
+}
+export function pointInRect(p, b) {
+  return !!p && !!b && p.x >= b.x && p.y >= b.y && p.x < b.x + b.w && p.y < b.y + b.h;
+}
+export function pointInHotspot(target, p) {
+  if (!target || !p) return false;
+  if (Array.isArray(target.hitRects) && target.hitRects.length) {
+    return target.hitRects.some(b => pointInRect(p, b));
+  }
+  return pointInRect(p, target);
+}
 export function hotspots(bounds, view, selectedItem) {
   const found = [];
   for (const obj of sceneObjects(view)) {
@@ -97,7 +122,11 @@ export function hotspots(bounds, view, selectedItem) {
     const character = ['official', 'worker', 'clerk', 'guard'].includes(obj.kind);
     const ww = (character ? 78 : obj.mode === 'hidden' ? 40 : 74)*unit;
     const hh = (character ? 116 : obj.mode === 'hidden' ? 36 : 82)*unit;
-    found.push({id:obj.id,x:cx-ww/2,y:cy-(character ? 96 : obj.mode === 'hidden' ? 24 : 56)*unit,w:ww,h:hh,
+    const top = cy-(character ? 96 : obj.mode === 'hidden' ? 24 : 56)*unit;
+    const body = {x:cx-ww/2, y:top, w:ww, h:hh};
+    const chip = hotspotChip(obj, actions, view, cx, top, unit);
+    const hitRects = chip && chip.w > body.w ? [body, {x:chip.x, y:chip.y, w:chip.w, h:chip.h}] : [body];
+    found.push({id:obj.id, ...body, chip, hitRects,
       label:obj.label,description:obj.description,actions,mode:markerMode(obj,actions),
       dialogue:character && obj.kind!=='guard',portraitKind:character?obj.kind:null});
   }
@@ -164,6 +193,8 @@ function sprite(r, kind, x, y, scale) {
     rect(-17,-18,4,20,'#776552'); rect(13,-18,4,20,'#776552');
     rect(-17,-18,31,2,'#7d6a56'); rect(-16,-9,31,2,'#7d6a56');
     rect(22,-6,8,8,'#556272');
+  } else {
+    drawV04Sprite(r, kind, x, y, scale);
   }
 }
 
@@ -204,12 +235,11 @@ export function drawScene(r, bounds, view, selectedItem, t=0, hover=null, playBo
       r.ring(cx,cy-7*unit,28*unit,col,over?2*unit:unit,over?.85:(ready?.49:.36)*pulse);
     }
     sprite(r,obj.kind,cx,cy,unit);
-    if(target) {
-      const top = ['official','worker','clerk','guard'].includes(obj.kind)?cy-96*unit:cy-56*unit;
-      const chipW=Math.min(135,Math.max(55,[...obj.label].length*14+14))*unit;
-      r.rect(cx-chipW/2,top,chipW,23*unit,'#17202d',.95);
-      r.outline(cx-chipW/2,top,chipW,23*unit,col,unit,over?1:(ready?.73:.55));
-      r.text(obj.label,cx,top+2*unit,{size:14*unit,weight:700,color:col,align:'center'});
+    if(target?.chip) {
+      const {x:chipX, y:chipY, w:chipW, h:chipH, label:chipLabel} = target.chip;
+      r.rect(chipX, chipY, chipW, chipH, '#17202d', .95);
+      r.outline(chipX, chipY, chipW, chipH, col, unit, over?1:(ready?.73:.55));
+      r.text(chipLabel, chipX+chipW/2, chipY+2*unit, {size:14*unit, weight:700, color:col, align:'center'});
     }
   }
   return active;

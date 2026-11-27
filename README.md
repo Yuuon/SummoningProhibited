@@ -12,6 +12,21 @@ python3 -m http.server 8091 --bind 127.0.0.1 --directory dist
 
 在浏览器访问 <http://127.0.0.1:8091/>。进度保存在该浏览器与该地址的本地存储中。切换浏览器或端口不会带过去。
 
+## 路径路由与存档隔离
+
+所有模式共用同一入口路径（`/`）与单张 WebGL 画布，通过互斥查询参数选择案件、后端引擎与独立本地存储命名空间：
+
+| URL 选择参数 | 模式与引擎 | 主存档键（`:home` 同前缀） |
+| --- | --- | --- |
+| 裸 URL（无查询参数，如 `/`） | 原型 0.1（`dist/game.mjs`） | `summoning-prototype-v01` |
+| `?reform=justice` / `?reform=wary` | v0.2《改革》试玩（`dist/game.mjs`） | `summoning-prototype-v01:reform:<profile>` |
+| `?expedition=wary` / `?expedition=indecisive` | v0.3《征战》连关试玩（`dist/v03-engine.mjs`） | `summoning-prototype-v03:expedition:<profile>` |
+| `?desire=self-interested` | v0.4《欲望》利己线试玩（`dist/v04-desire.mjs`） | `summoning-prototype-v04:desire:self-interested` |
+
+- **严格防串写（fail closed）**：任何未识别的 selector 键／值，或多种 selector 同时出现、同一 selector 重复出现（如 `?desire=self-interested&expedition=wary`、`?expedition=wary&expedition=indecisive`、`?case=desire`），都会作为歧义／无效路由拒绝进入，停留在主菜单提示错误且**不写入默认存档键或任何既有存档**。
+- **跨标签页锁与只读保护**：v0.3《征战》与 v0.4《欲望》共用按当前选定 `SAVE_KEY` 隔离的 Web Locks 协调器（`dist/v03-storage.mjs`）与显式陈旧冲突恢复流程；浏览器不支持或禁用 Web Locks 时进入只读保护，不得绕过锁覆盖本地存档。
+- **公共设置键**：仅减少光效动画设置共享 `summoning-prototype-v01:settings`，各案件存档键与 `:home` 标记互不混写。
+
 ## 试玩 v0.2
 
 - 在主菜单选择「试办改革 · 正义感」或「试办改革 · 多疑」。两版的案底相同，但被召唤者的顾虑、可核实的材料和最佳收尾不同。

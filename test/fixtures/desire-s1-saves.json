@@ -1,0 +1,334 @@
+{
+  "baseline": "e97d344",
+  "fresh": {
+    "version": "v04-desire-s1",
+    "configId": "desire-s1",
+    "caseId": "desire",
+    "profile": "self-interested",
+    "seed": 17,
+    "revision": 0,
+    "elapsed": 0,
+    "phase": "explore",
+    "position": "market",
+    "visited": [
+      "market"
+    ],
+    "firstEntrance": null,
+    "evidence": [],
+    "confirmed": false,
+    "escort": false,
+    "attendance": {
+      "weigher": true,
+      "hero": false,
+      "witch": false
+    },
+    "contractHolder": "hero",
+    "silverReceived": 0,
+    "returned": false,
+    "report": null,
+    "history": []
+  },
+  "active": {
+    "version": "v04-desire-s1",
+    "configId": "desire-s1",
+    "caseId": "desire",
+    "profile": "self-interested",
+    "seed": 17,
+    "revision": 6,
+    "elapsed": 7,
+    "phase": "explore",
+    "position": "lodging",
+    "visited": [
+      "market",
+      "broker",
+      "lodging"
+    ],
+    "firstEntrance": "A",
+    "evidence": [
+      "ledger-read",
+      "clerk-lead",
+      "contract-terms"
+    ],
+    "confirmed": false,
+    "escort": false,
+    "attendance": {
+      "weigher": true,
+      "hero": false,
+      "witch": false
+    },
+    "contractHolder": "hero",
+    "silverReceived": 0,
+    "returned": false,
+    "report": null,
+    "history": [
+      "market-broker",
+      "read-ledger",
+      "ask-clerk",
+      "broker-lodging",
+      "show-contract",
+      "show-contract"
+    ]
+  },
+  "one": {
+    "version": "v04-desire-s1",
+    "configId": "desire-s1",
+    "caseId": "desire",
+    "profile": "self-interested",
+    "seed": 17,
+    "revision": 14,
+    "elapsed": 15,
+    "phase": "complete",
+    "position": "market",
+    "visited": [
+      "market",
+      "broker",
+      "lodging",
+      "clinic"
+    ],
+    "firstEntrance": "A",
+    "evidence": [
+      "clerk-lead",
+      "contract-terms",
+      "archive-match",
+      "wrist-tag",
+      "clinic-match"
+    ],
+    "confirmed": true,
+    "escort": false,
+    "attendance": {
+      "weigher": true,
+      "hero": true,
+      "witch": true
+    },
+    "contractHolder": "witch",
+    "silverReceived": 1,
+    "returned": true,
+    "report": {
+      "caseId": "desire",
+      "profile": "self-interested",
+      "endingId": "settle-one",
+      "endingLabel": "一两赎契",
+      "outcome": {
+        "speaker": "勇者",
+        "quote": "银子进了我的袋，余款就此了结。走吧。",
+        "result": "公秤员见证本次称付现银一两。勇者收足后亲手交契，自愿送返。双方约定余款就此了结。魔女赎回签名，仍拒认召唤责任。"
+      },
+      "handoverSteps": [
+        "勇者展开原契",
+        "公秤员读约款",
+        "现银一两上秤",
+        "勇者先收银再交契",
+        "自愿送返"
+      ],
+      "witness": {
+        "source": "public-scale",
+        "amount": 1,
+        "scope": [
+          "当场展开的契文",
+          "本次银重",
+          "当场收付"
+        ]
+      },
+      "breakdown": {
+        "policy": "v04-base-time",
+        "configId": "desire-s1",
+        "solution": "当面交割 · 另付一两",
+        "baseTier": "other",
+        "baseScore": 70,
+        "elapsed": 15,
+        "parTime": 15,
+        "timeAdjustment": 0,
+        "total": 70
+      }
+    },
+    "history": [
+      "market-broker",
+      "ask-clerk",
+      "broker-lodging",
+      "show-contract",
+      "compare-archive",
+      "read-wrist",
+      "lodging-clinic",
+      "check-clinic",
+      "clinic-lodging",
+      "confirm-identity",
+      "lodging-clinic",
+      "clinic-market",
+      "invite-parties",
+      "settle-one"
+    ]
+  },
+  "two": {
+    "version": "v04-desire-s1",
+    "configId": "desire-s1",
+    "caseId": "desire",
+    "profile": "self-interested",
+    "seed": 17,
+    "revision": 20,
+    "elapsed": 23,
+    "phase": "complete",
+    "position": "market",
+    "visited": [
+      "market",
+      "broker",
+      "lodging",
+      "clinic"
+    ],
+    "firstEntrance": "A",
+    "evidence": [
+      "clerk-lead",
+      "ledger-read",
+      "seal-checked",
+      "contract-terms",
+      "archive-match",
+      "wrist-tag",
+      "clinic-match",
+      "receipt-verified",
+      "price-agreed"
+    ],
+    "confirmed": true,
+    "escort": false,
+    "attendance": {
+      "weigher": true,
+      "hero": true,
+      "witch": true
+    },
+    "contractHolder": "witch",
+    "silverReceived": 2,
+    "returned": true,
+    "report": {
+      "caseId": "desire",
+      "profile": "self-interested",
+      "endingId": "settle-two",
+      "endingLabel": "二两赎契",
+      "outcome": {
+        "speaker": "勇者",
+        "quote": "这回账清了。你说的回家，怎么走？",
+        "result": "公秤员见证本次称付现银二两。勇者收足后亲手交契，自愿送返。原账页经本人复核，原先实收一两，本次另收二两，合计现银三两。据原契、本人核过的账页及本地印鉴簿，旧账短付二两。魔女赎回签名，仍拒认召唤责任。"
+      },
+      "handoverSteps": [
+        "勇者展开原契",
+        "公秤员读约款",
+        "现银二两上秤",
+        "勇者先收银再交契",
+        "自愿送返"
+      ],
+      "witness": {
+        "source": "public-scale",
+        "amount": 2,
+        "scope": [
+          "当场展开的契文",
+          "本次银重",
+          "当场收付"
+        ]
+      },
+      "breakdown": {
+        "policy": "v04-base-time",
+        "configId": "desire-s1",
+        "solution": "当面交割 · 另付二两",
+        "baseTier": "optimal",
+        "baseScore": 90,
+        "elapsed": 23,
+        "parTime": 15,
+        "timeAdjustment": -16,
+        "total": 74
+      }
+    },
+    "history": [
+      "market-broker",
+      "ask-clerk",
+      "read-ledger",
+      "check-seal",
+      "broker-lodging",
+      "show-contract",
+      "compare-archive",
+      "read-wrist",
+      "lodging-clinic",
+      "check-clinic",
+      "clinic-lodging",
+      "confirm-identity",
+      "lodging-broker",
+      "verify-receipt",
+      "broker-lodging",
+      "agree-price",
+      "lodging-clinic",
+      "clinic-market",
+      "invite-parties",
+      "settle-two"
+    ]
+  },
+  "expired": {
+    "version": "v04-desire-s1",
+    "configId": "desire-s1",
+    "caseId": "desire",
+    "profile": "self-interested",
+    "seed": 17,
+    "revision": 39,
+    "elapsed": 40,
+    "phase": "failed",
+    "position": "lodging",
+    "visited": [
+      "market",
+      "broker",
+      "lodging"
+    ],
+    "firstEntrance": "A",
+    "evidence": [
+      "ledger-read",
+      "clerk-lead",
+      "contract-terms"
+    ],
+    "confirmed": false,
+    "escort": false,
+    "attendance": {
+      "weigher": true,
+      "hero": false,
+      "witch": false
+    },
+    "contractHolder": "hero",
+    "silverReceived": 0,
+    "returned": false,
+    "report": null,
+    "history": [
+      "market-broker",
+      "read-ledger",
+      "ask-clerk",
+      "broker-lodging",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract"
+    ]
+  }
+}

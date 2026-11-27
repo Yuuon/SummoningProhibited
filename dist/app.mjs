@@ -1,7 +1,7 @@
 import { STORAGE_KEY, saveKeyForProfile, knownProfile, createRun, loadSave, view, dispatch } from './game.mjs';
 import { createRenderer } from './webgl.mjs';
 import { SCENE, SAFE_SCENE, LAYOUT, drawHud, drawDialoguePortrait, drawMainMenu } from './hud-gl.mjs';
-import { drawScene } from './scene-gl.mjs';
+import { drawScene, pointInHotspot } from './scene-gl.mjs';
 import { overlayBounds, mainMenuButton, radialMenuLayout, confirmLayout } from './ui-logic.mjs';
 import {
   isKnownExpedition,
@@ -39,24 +39,45 @@ import {
   drawV03RearrangeModal,
   describeV03NodeStatus,
 } from './v03-ui.mjs';
+import {
+  V04_DESIRE_URL_PARAM,
+  V04_DESIRE_SELF_INTERESTED_PROFILE,
+  resolveCaseRoute,
+  loadV04DesireEngine,
+  createV04DesireRunForProfile,
+  adaptV04DesireView,
+  synthesizeV04Notice,
+} from './v04-route.mjs';
+import {
+  drawV04SettlementModal,
+  drawV04Journal,
+  v04SettlementLayout,
+  v04ResultSectionsLayout,
+  drawV04ReadOnlySections,
+} from './v04-ui.mjs';
 
 const canvas = document.getElementById('game');
 const COLORS = { cream:'#f9e7cb', brass:'#edbf82', line:'#9c7350', cut:'#5b4442', muted:'#cbb8a8', paper:'#272331', ink:'#181721', shadow:'#100f15' };
 const W=1440, H=810;
 
 const urlParams=new URL(location.href).searchParams;
-const expeditionParam=urlParams.get('expedition');
-const profileParam=urlParams.get('reform');
-const isV03Route=isKnownExpedition(expeditionParam);
-const unknownRouteParam=(expeditionParam!==null&&!isV03Route)||(!isV03Route&&profileParam!==null&&!knownProfile(profileParam));
-const routeProfile=!isV03Route&&knownProfile(profileParam)?profileParam:undefined;
-const SAVE_KEY=isV03Route
-  ? saveKeyForExpedition(expeditionParam)
-  : unknownRouteParam
-  ? null
-  : saveKeyForProfile(routeProfile);
-const HOME_KEY=SAVE_KEY?SAVE_KEY+':home':null;
+const route=resolveCaseRoute(urlParams,{isKnownExpedition,saveKeyForExpedition,knownProfile,saveKeyForProfile});
+const desireParam=route.desireParam;
+const expeditionParam=route.expeditionParam;
+const isV04DesireRoute=route.isV04Desire;
+const isV03Route=route.isContractRoute;
+const unknownRouteParam=route.unknownRouteParam;
+const routeProfile=route.routeProfile;
+const SAVE_KEY=route.saveKey;
+const HOME_KEY=route.homeKey;
 const SETTINGS_KEY=STORAGE_KEY+':settings';
+const contractProfile=()=>isV04DesireRoute?desireParam:expeditionParam;
+const adaptContractView=(raw,opts={})=>isV04DesireRoute
+  ? adaptV04DesireView(raw,{saveNamespace:SAVE_KEY,...opts})
+  : adaptV03View(raw,{saveNamespace:SAVE_KEY,...opts});
+const createContractRun=(seed=0)=>isV04DesireRoute
+  ? createV04DesireRunForProfile(v03Engine,seed,desireParam)
+  : createV03RunForProfile(v03Engine,seed,expeditionParam);
 
 let initial=null, homeMode=null, settings={reducedMotion:false}, saveAvailable=true;
 let v03Engine=null, v03Slot=null, v03Status=isV03Route?'loading':'legacy', v03Error=null, v03HasVerifiedSave=false, v03Busy=false;
@@ -82,7 +103,7 @@ if(!isV03Route) {
   state=initial??createRun(0,0,routeProfile);
   last=view(state);
   dialog=unknownRouteParam
-    ? {kind:'home',error:'未识别的试玩参数；为保护既有存档，未写入默认存档键。'}
+    ? {kind:'home',error:route.routeError||'未识别的试玩参数；为保护既有存档，未写入默认存档键。'}
     : homeMode||(!initial&&!routeProfile)
     ? {kind:'home'}
     : phaseDialog();
@@ -93,7 +114,7 @@ if(!isV03Route) {
 
 const ui={selectedItem:null,hover:null,focus:null,notice:null,inDialogue:false,mapFeedbackNodeId:null,mapFeedbackText:null};
 const RECT=(x,y,w,h)=>({x,y,w,h});
-const pick=(p,list=hits)=>p&&list.findLast(h=>p.x>=h.x&&p.y>=h.y&&p.x<h.x+h.w&&p.y<h.y+h.h);
+const pick=(p,list=hits)=>p&&list.findLast(h=>pointInHotspot(h,p));
 const hit=(h)=>hits.push(h);
 const currentAction=(id)=>last?.actions?.find(a=>a.id===id&&!a.disabled)??null;
 const clearFocus=()=>{ keyboard=null; hover=null; };
@@ -131,8 +152,8 @@ function visitProfile(profile) {
     return;
   }
   const next=new URL(location.href);
-  next.searchParams.delete('expedition');
-  if(profile) next.searchParams.set('reform',profile); else next.searchParams.delete('reform');
+  next.search='';
+  if(profile) next.searchParams.set('reform',profile);
   location.assign(next.href);
 }
 function v03SourceMeta() {
@@ -173,7 +194,7 @@ function applyV03ConflictOutcome(res) {
     v03HasVerifiedSave=true;
     v03Status='ready';
     saveAvailable=true;
-    last=adaptV03View(res.rawView,{saveNamespace:SAVE_KEY,noticeOverride:res.message});
+    last=adaptContractView(res.rawView,{noticeOverride:res.message});
     item=null; hudHidden=false; radial=null; radialReasonText=null;
     mapFeedbackNodeId=null; mapFeedbackText=null;
     change({
@@ -207,7 +228,7 @@ function applyV03ConflictOutcome(res) {
   }
 }
 function visitExpedition(profile='wary') {
-  if(isV03Route&&expeditionParam===profile) {
+  if(isV03Route&&!isV04DesireRoute&&expeditionParam===profile) {
     if(!v03Engine||!v03Slot) {
       change({kind:'v03-unavailable',error:v03Error||'v0.3 后端引擎尚未就绪。'});
       return;
@@ -217,8 +238,23 @@ function visitExpedition(profile='wary') {
     return;
   }
   const next=new URL(location.href);
-  next.searchParams.delete('reform');
+  next.search='';
   next.searchParams.set('expedition',profile);
+  location.assign(next.href);
+}
+function visitDesire(profile=V04_DESIRE_SELF_INTERESTED_PROFILE) {
+  if(isV04DesireRoute&&desireParam===profile) {
+    if(!v03Engine||!v03Slot) {
+      change({kind:'v03-unavailable',error:v03Error||'v0.4《欲望》后端引擎尚未就绪。'});
+      return;
+    }
+    if(canResumeV03FromHome(homeMode,last,v03HasVerifiedSave)) continueRun(dialog);
+    else reset(0,dialog);
+    return;
+  }
+  const next=new URL(location.href);
+  next.search='';
+  next.searchParams.set(V04_DESIRE_URL_PARAM,profile);
   location.assign(next.href);
 }
 function reset(seed, returnDialog=null, {allowOverwriteCorrupt=false}={}) {
@@ -236,7 +272,7 @@ function reset(seed, returnDialog=null, {allowOverwriteCorrupt=false}={}) {
         v03HasVerifiedSave=true;
         v03Status='ready';
         saveAvailable=true;
-        last=adaptV03View(res.rawView,{saveNamespace:SAVE_KEY});
+        last=adaptContractView(res.rawView);
         item=null; hudHidden=false; radial=null; radialReasonText=null;
         mapFeedbackNodeId=null; mapFeedbackText=null;
         change(null);
@@ -335,7 +371,7 @@ function continueRun(home) {
         homeMode=null;
         v03HasVerifiedSave=true;
         saveAvailable=true;
-        last=adaptV03View(res.rawView,{saveNamespace:SAVE_KEY});
+        last=adaptContractView(res.rawView);
         change(phaseDialog());
         return;
       }
@@ -359,7 +395,7 @@ function abandonRun(back) {
         homeMode='idle';
         v03HasVerifiedSave=true;
         saveAvailable=true;
-        last=adaptV03View(res.rawView,{saveNamespace:SAVE_KEY});
+        last=adaptContractView(res.rawView);
         item=null; hudHidden=false; radial=null; radialReasonText=null;
         mapFeedbackNodeId=null; mapFeedbackText=null;
         change({kind:'home'});
@@ -414,13 +450,13 @@ function openRadial(target) {
 function actionUsable(a) {
   if(!a) return false;
   const live=currentAction(a.id);
-  return !!live&&(live.group!=='item'||item===live.itemId);
+  return !!live&&(live.group!=='item'||(live.itemId!=null&&item===live.itemId));
 }
 function openConfirm(target, action, returnRadial=null, returnDialog=null, extraArgs=null) {
   if(!actionUsable(action)) return;
   const live=currentAction(action.id);
   if(last?.isV03 && live.v03Type==='use' && Array.isArray(live.useTargets) && live.useTargets.length>0 && !extraArgs) {
-    change({kind:'use-target-picker',itemId:live.itemId});
+    change({kind:'use-target-picker',itemId:live.itemId,prevItem:item});
     return;
   }
   if(last?.isV03 && live.v03Type==='pairMatch' && !extraArgs) {
@@ -478,7 +514,7 @@ function cancelConfirm(current) {
 function confirmExecute(current) {
   if(!inputAllowed()||current.committed) return;
   const live=currentAction(current.actionId);
-  if(!live||(live.group==='item'&&item!==live.itemId)) { cancelConfirm(current); return; }
+  if(!live||(live.group==='item'&&(live.itemId==null||item!==live.itemId))) { cancelConfirm(current); return; }
   let finalArgs=current.extraArgs??null;
   if(last?.isV03 && current.confirmMode==='pickup' && live.pickupPreview) {
     const pv=live.pickupPreview;
@@ -513,6 +549,7 @@ function dismiss() {
   else if(dialog?.kind==='v03-transition-preview')change({kind:'complete'});
   else if(dialog?.kind==='v03-reports-ledger')change(dialog.returnDialog??phaseDialog());
   else if(dialog?.kind==='confirm'||dialog?.kind==='pair-match-picker')cancelConfirm(dialog);
+  else if(dialog?.kind==='use-target-picker'){item=dialog.prevItem??null;change(null);}
   else if(dialog&&!['home','resupply','complete','failed','combat','v03-loading','v03-unavailable','v03-corrupt-save'].includes(dialog.kind))change(null);
   else if(radial)closeRadial();
   else if(item){item=null;clearFocus();queue();}
@@ -603,8 +640,10 @@ function commitV03(action, obj=null, extraArgs=null, sourceDialog=null) {
       v03HasVerifiedSave=true;
       v03Status='ready';
       const nextRaw=res.rawView;
-      const noticeOverride=synthesizeV03Notice(prior,nextRaw,action,res.dispatchResult);
-      last=adaptV03View(nextRaw,{saveNamespace:SAVE_KEY,noticeOverride});
+      const noticeOverride=isV04DesireRoute
+        ? synthesizeV04Notice(prior,nextRaw,action,res.dispatchResult)
+        : synthesizeV03Notice(prior,nextRaw,action,res.dispatchResult);
+      last=adaptContractView(nextRaw,{noticeOverride});
       item=null;
       mapFeedbackNodeId=null;
       mapFeedbackText=null;
@@ -613,10 +652,16 @@ function commitV03(action, obj=null, extraArgs=null, sourceDialog=null) {
       } else if(action?.v03Type==='transition'||last.caseIndex!==prior.caseIndex||last.position!==prior.position) {
         change(null);
       } else {
+        const priorEvIds=new Set((prior?.evidence??[]).map(e=>e.id));
+        const addedSectionEv=isV04DesireRoute
+          ? (last.evidence??[]).find(e=>!priorEvIds.has(e.id)&&Array.isArray(e.sections)&&e.sections.length>0)??null
+          : null;
         change({
           kind:'result',
           title:obj?.label??action.label??'现场记录',
           text:last.notice,
+          sections:addedSectionEv?.sections??null,
+          sectionSourceLabel:addedSectionEv?.sourceLabel??null,
           eye:obj?.dialogue&&obj.label,
           portrait:obj?.portrait,
           portraitKind:obj?.portraitKind,
@@ -647,7 +692,7 @@ function commitV03(action, obj=null, extraArgs=null, sourceDialog=null) {
     }
     if(sourceDialog) sourceDialog.committed=false;
     const errText=reasonText(res.reason)||'该行动未能执行。';
-    last=adaptV03View(res.rawView??v03Engine.v03View(state),{saveNamespace:SAVE_KEY,noticeOverride:errText});
+    last=adaptContractView(res.rawView??v03Engine.v03View(state),{noticeOverride:errText});
     change({kind:'result',title:action?.v03Type==='transition'?'转场未执行':'行动未执行',text:errText,returnDialog:phaseDialog()});
   }, err=>{
     if(sourceDialog&&['v03-transition-preview','confirm','rearrange-box'].includes(sourceDialog.kind)) {
@@ -744,7 +789,7 @@ function doHud(h) {
   if(h.id==='v03:use-picker') {
     if(last?.isV03&&last.phase==='explore') {
       const targetItemId=h.itemId??item;
-      if(targetItemId) { item=targetItemId; change({kind:'use-target-picker',itemId:targetItemId}); }
+      if(targetItemId) { const prevItem=item; item=targetItemId; change({kind:'use-target-picker',itemId:targetItemId,prevItem}); }
     }
     return;
   }
@@ -807,7 +852,7 @@ function doHud(h) {
         {label:chosen.targetLabel||chosen.label,description:chosen.description||`${chosen.label}。取消不消耗次数与时间。`},
         chosen.action,
         null,
-        {kind:'use-target-picker',itemId:dialog.itemId},
+        {kind:'use-target-picker',itemId:dialog.itemId,prevItem:dialog.prevItem??null},
         chosen.extraArgs
       );
     }
@@ -942,6 +987,10 @@ function drawRadial(target) {
 }
 function reportText(reports){return reports.map(o=>o.title+'：'+o.grade).join('　');}
 function drawJournal(a,d){
+  if(last.isV04) {
+    drawV04Journal(r,a,d,last,{button,para,sRect,oRect,tOptions,COLORS,change});
+    return;
+  }
   const x=a.x+26,w=a.w-52;
   const proof=last.evidence[d.index];
   if(last.isV03) {
@@ -1159,7 +1208,8 @@ function popup(current) {
   }
   if((k==='complete'||k==='failed')&&last?.isV03&&last.settlement) {
     hits=[];
-    drawV03SettlementModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind);
+    if(last.isV04) drawV04SettlementModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind);
+    else drawV03SettlementModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind);
     return;
   }
   const phase=['resupply','complete','failed','combat'].includes(k);
@@ -1180,9 +1230,11 @@ function popup(current) {
     : k==='handoff'
     ? '确认关间安排'
     : k==='v03-loading'
-    ? '正在载入《征战》试玩…'
+    ? (isV04DesireRoute?'正在载入《欲望》试玩…':'正在载入《征战》试玩…')
     : k==='v03-unavailable'
-    ? (current.readOnly?'《征战》只读保护（无法写入存档）':'《征战》试玩暂未就绪')
+    ? (current.readOnly
+        ? (isV04DesireRoute?'《欲望》只读保护（无法写入存档）':'《征战》只读保护（无法写入存档）')
+        : (isV04DesireRoute?'《欲望》试玩暂未就绪':'《征战》试玩暂未就绪'))
     : k==='v03-corrupt-save'
     ? '无法恢复本地存档'
     : ({home:'异世界召唤？禁止！',menu:'主菜单',settings:'设置',abandon:'放弃本轮？',weapon:'万用雨伞'})[k]??aLabels[k]??'外勤记录';
@@ -1190,15 +1242,15 @@ function popup(current) {
   panel(a,title,k==='confirm'?'行动确认':context?'现场交互':undefined,canClose);
   const x=a.x+26,w=a.w-52,y=a.y+96;
   if(k==='v03-loading') {
-    para('正在通过本地模块加载 dist/v03-engine.mjs，未改动既有旧档。',x,y+24,w,20,COLORS.muted);
+    para(isV04DesireRoute?'正在通过本地模块加载 dist/v04-desire.mjs，未改动既有旧档与 v0.3 存档。':'正在通过本地模块加载 dist/v03-engine.mjs，未改动既有旧档。',x,y+24,w,20,COLORS.muted);
     return;
   }
   if(k==='v03-unavailable') {
-    para(current.error||'未能加载 v0.3 后端引擎（dist/v03-engine.mjs）。',x,y+18,w,20,'#efb6a8');
+    para(current.error||(isV04DesireRoute?'未能加载 v0.4《欲望》后端引擎（dist/v04-desire.mjs）。':'未能加载 v0.3 后端引擎（dist/v03-engine.mjs）。'),x,y+18,w,20,'#efb6a8');
     para(
       current.readOnly
-        ? '说明：因跨标签页存档锁（Web Locks）不可用，已阻止写入本地存档，也未改动既有 v0.1/v0.2 存档键。'
-        : '说明：生产页面不回退到 mock 数据，也不读写既有 v0.1/v0.2 存档键。',
+        ? '说明：因跨标签页存档锁（Web Locks）不可用，已阻止写入本地存档，也未改动既有 v0.1/v0.2/v0.3/v0.4 其他存档键。'
+        : '说明：生产页面不回退到 mock 数据，也不读写既有 v0.1/v0.2/v0.3 存档键。',
       x,y+110,w,17,COLORS.muted
     );
     button(RECT(x,y+230,240,48),'返回原型 0.1 主菜单','v03-back-legacy',()=>visitProfile(),{quiet:true});
@@ -1212,8 +1264,10 @@ function popup(current) {
     return;
   }
   if(k==='home') {
-    const activeExpTitle=last?.title||(expeditionParam==='indecisive'?'征战 · 没主见':'征战 · 多疑');
-    const homeLead=isV03Route
+    const activeExpTitle=last?.title||(isV04DesireRoute?'欲望 · 利己':expeditionParam==='indecisive'?'征战 · 没主见':'征战 · 多疑');
+    const homeLead=isV04DesireRoute
+      ? `《${activeExpTitle}》试玩（v0.4）：独立存档空间，不改动 v0.3《征战》或既有旧档。`
+      : isV03Route
       ? `《${activeExpTitle}》试玩（v0.3）：独立存档空间，不改动其他性格或既有旧档。`
       : routeProfile
       ? '《改革》试玩：每个版本各自保存，不会替换原型 0.1 的调查。'
@@ -1224,25 +1278,35 @@ function popup(current) {
       const own=!isV03Route&&routeProfile===p, label=own?(homeMode==='saved'?'继续试玩 · ':'重新试玩 · '):'试办改革 · ';
       button(mainMenuButton(k,'reform-'+p),label+name,'home-reform-'+p,()=>visitProfile(p),{chosen:own});
     }
-    if(isV03Route||routeProfile) button(mainMenuButton(k,'new'),'返回原型 0.1','home-legacy',()=>visitProfile(),{quiet:true});
+    if(isV03Route||routeProfile||unknownRouteParam) button(mainMenuButton(k,'new'),'返回原型 0.1','home-legacy',()=>visitProfile(),{quiet:true});
     else if(homeMode==='saved')button(mainMenuButton(k,'continue'),'继续调查','home-continue',()=>continueRun(current));
     else {
       button(mainMenuButton(k,'new'),'原型 0.1 · 开始调查','home-new',()=>reset(0));
       button(mainMenuButton(k,'alternate'),'证物换位版','home-alternate',()=>reset(1),{quiet:true});
     }
     for(const [expProfile,expName] of [['wary','多疑'],['indecisive','没主见']]) {
-      const own=isV03Route&&expeditionParam===expProfile;
+      const own=isV03Route&&!isV04DesireRoute&&expeditionParam===expProfile;
       const resumable=own&&canResumeV03FromHome(homeMode,last,v03HasVerifiedSave);
       const expLabel=own
         ? (resumable?`继续征战 · ${expName} (v0.3)`:`重新征战 · ${expName} (v0.3)`)
         : `征战试玩 · ${expName} (v0.3)`;
       button(mainMenuButton(k,'expedition-'+expProfile),expLabel,'home-expedition-'+expProfile,()=>visitExpedition(expProfile),{chosen:own});
     }
+    {
+      const own=isV04DesireRoute&&desireParam===V04_DESIRE_SELF_INTERESTED_PROFILE;
+      const resumable=own&&canResumeV03FromHome(homeMode,last,v03HasVerifiedSave);
+      const desireLabel=own
+        ? (resumable?'继续欲望 · 利己 (v0.4)':'重新欲望 · 利己 (v0.4)')
+        : '欲望试玩 · 利己 (v0.4)';
+      button(mainMenuButton(k,'desire-self-interested'),desireLabel,'home-desire-self-interested',()=>visitDesire(V04_DESIRE_SELF_INTERESTED_PROFILE),{chosen:own});
+    }
     button(mainMenuButton(k,'settings'),'设置','home-settings',()=>change({kind:'settings',returnTo:current}),{quiet:true});
-    const isoNote=isV03Route
+    const isoNote=isV04DesireRoute
+      ? `当前独立存档：${SAVE_KEY}（与 v0.3 及旧档隔离）`
+      : isV03Route
       ? `当前独立存档：${SAVE_KEY}（与旧档及其他性格隔离）`
-      : 'v0.3 独立存档：expedition:wary 与 expedition:indecisive 各自隔离，不改旧档';
-    r.text(isoNote,x+186,a.y+418,tOptions(13,COLORS.muted,500,{maxWidth:w-186,lineHeight:18,maxLines:2}));
+      : 'v0.3 / v0.4 独立存档：各试玩模式均单独隔离，不混写旧档';
+    r.text(isoNote,x+186,a.y+484,tOptions(13,COLORS.muted,500,{maxWidth:w-186,lineHeight:18,maxLines:2}));
   } else if(k==='menu') {
     para(current.error??'现场已暂停。返回调查不会消耗行动时间。',x,y+14,w,21,current.error?'#efb6a8':COLORS.muted);
     button(mainMenuButton(k,'resume'),'返回调查','menu-resume',()=>closeMenu(current),{quiet:true});
@@ -1271,7 +1335,7 @@ function popup(current) {
     button(mainMenuButton(k,'reduced-motion'),'减少光效动画：'+(settings.reducedMotion?'开':'关'),'settings-reduced-motion',()=>toggleMotion(current),{chosen:settings.reducedMotion});
     button(mainMenuButton(k,'back'),'返回','settings-back',dismiss,{quiet:true});
   } else if(k==='abandon') {
-    para(isV03Route?'本轮《征战》试玩进度将重置，其他性格与既有旧版三份存档不受影响。':'本轮的行动和案卷将结束，已经取得的局外货币会保留。',x,y+16,w,22);
+    para(isV04DesireRoute?'本轮《欲望》试玩进度将重置，v0.3《征战》与既有旧版三份存档不受影响。':isV03Route?'本轮《征战》试玩进度将重置，其他性格与既有旧版三份存档不受影响。':'本轮的行动和案卷将结束，已经取得的局外货币会保留。',x,y+16,w,22);
     button(mainMenuButton(k,'confirm'),'确认放弃本轮','abandon-confirm',()=>abandonRun(current.returnTo.back));
     button(mainMenuButton(k,'cancel'),'取消','abandon-cancel',dismiss,{quiet:true});
   } else if(k==='weapon') {
@@ -1308,11 +1372,13 @@ function popup(current) {
       : live?.v03Type==='discard'
       ? '确认后将移除该物件；取消保留原物，不消耗时间。'
       : '确认后执行该行动；取消不消耗时间。';
+    const confirmText=current.error||live?.detail||obj?.description||defaultConfirmHint;
+    const confirmSize=current.error||confirmText.length>62?15:17;
     r.text(
-      current.error||live?.detail||obj?.description||defaultConfirmHint,
+      confirmText,
       x,
-      y+102,
-      tOptions(current.error?15:17,current.error?'#efb6a8':COLORS.cream,500,{maxWidth:w,lineHeight:current.error?22:25,maxLines:3})
+      y+100,
+      tOptions(confirmSize,current.error?'#efb6a8':COLORS.cream,500,{maxWidth:w,lineHeight:confirmSize===15?22:25,maxLines:4})
     );
     button(layout.confirm,'确定','confirm-ok',()=>confirmExecute(current),{disabled:unavailable});
     button(layout.cancel,'取消','confirm-cancel',()=>cancelConfirm(current),{quiet:true});
@@ -1322,8 +1388,16 @@ function popup(current) {
     actionButtons(filtered,a,y+136,'confirm:',s=>last?.isV03?commitV03(s,obj):commit({type:'act',id:s.id},obj));
   } else if(k==='result') {
     const resText=String(current.text??'');
-    const resSize=resText.length>88?17:20;
-    r.text(resText,x,y+6,tOptions(resSize,COLORS.cream,500,{maxWidth:w,lineHeight:Math.round(resSize*1.45),maxLines:6}));
+    const secLayout=last?.isV04&&Array.isArray(current.sections)&&current.sections.length>0
+      ? v04ResultSectionsLayout(a,current.sections)
+      : null;
+    if(secLayout) {
+      r.text(resText,x,y,tOptions(15,COLORS.cream,500,{maxWidth:w,lineHeight:21,maxLines:2}));
+      drawV04ReadOnlySections(r,secLayout,{sRect,oRect,tOptions,COLORS,sourceLabel:current.sectionSourceLabel});
+    } else {
+      const resSize=resText.length>88?17:20;
+      r.text(resText,x,y+6,tOptions(resSize,COLORS.cream,500,{maxWidth:w,lineHeight:Math.round(resSize*1.45),maxLines:6}));
+    }
     button(RECT(x,a.y+a.h-64,180,42),current.returnDialog?'返回':'返回现场','result-back',()=>change(current.returnDialog??null));
   } else if(k==='journal') drawJournal(a,current);
   else if(k==='help') {
@@ -1459,7 +1533,9 @@ if(typeof globalThis!=='undefined') {
       ? activeLedgerReport.evidence?.[Math.max(0,Math.min((activeLedgerReport.evidence?.length??1)-1,dialog.evidenceIdx??0))]??null
       : null;
     const v03Debug=last?.isV03?{
-      mode:'v03',
+      mode:last.isV04?'v04-desire':'v03',
+      isV04:!!last.isV04,
+      saveKey:SAVE_KEY,
       v03Status,
       caseId:last.caseId??null,
       caseIndex:last.caseIndex??0,
@@ -1469,6 +1545,8 @@ if(typeof globalThis!=='undefined') {
       reportsCount:last.reports?.length??0,
       lastTransition:last.lastTransition??null,
       profile:last.profile??null,
+      configId:last.configId??null,
+      firstEntrance:last.firstEntrance??null,
       revision:last.revision??0,
       position:last.position,
       areaDescription:last.area?.description??null,
@@ -1550,8 +1628,13 @@ if(typeof globalThis!=='undefined') {
       }:null,
       usePickerItemId:dialog?.kind==='use-target-picker'?dialog.itemId:null,
       evidenceSummary:last.v03EvidenceSummary??null,
+      resultSections:dialog?.kind==='result'?(dialog.sections??null):null,
       journalEntry:journalEv?{
         id:journalEv.id,
+        kind:journalEv.kind,
+        kindLabel:journalEv.kindLabel??null,
+        isClaim:!!journalEv.isClaim,
+        isFact:journalEv.isFact!==false,
         mediaKind:journalEv.mediaKind,
         mediaBadge:journalEv.mediaBadge,
         isPhoto:journalEv.isPhoto,
@@ -1561,6 +1644,7 @@ if(typeof globalThis!=='undefined') {
         sameSourceCount:journalEv.sameSourceCount,
         derivedFromLabel:journalEv.derivedFromLabel,
         capabilityNote:journalEv.capabilityNote,
+        sections:journalEv.sections??[],
       }:null,
       mapFeedbackText,
       minimapBounds:LAYOUT.map,
@@ -1586,10 +1670,18 @@ if(typeof globalThis!=='undefined') {
         : null,
       settlementColumns:last.settlement?.scoreColumns?.map(c=>({id:c.id,title:c.title,valueText:c.valueText,numericValue:c.numericValue??null}))??null,
       settlementOutcomeLines:last.settlement?.caseHeader?.outcomeLines??null,
+      settlementNotes:last.settlement?.notes??[],
+      handoverSteps:last.settlement?.handoverSteps??null,
       settlementTime:last.settlement?.timeComparison??null,
-      settlementLayout:last.settlement?settlementLayout(SCENE,last.settlement.transitionActions,{reportsCount:last.reports?.length??0}):null,
+      settlementLayout:last.settlement
+        ? (last.isV04
+          ? v04SettlementLayout(SCENE,{transitionActions:last.settlement.transitionActions,handoverSteps:last.settlement.handoverSteps,notes:last.settlement.notes})
+          : settlementLayout(SCENE,last.settlement.transitionActions,{reportsCount:last.reports?.length??0}))
+        : null,
     }:{
-      mode:isV03Route?'v03':routeProfile?'reform':'legacy',
+      mode:isV04DesireRoute?'v04-desire':isV03Route?'v03':routeProfile?'reform':'legacy',
+      isV04:isV04DesireRoute,
+      saveKey:SAVE_KEY,
       v03Status,
     };
     return {
@@ -1608,7 +1700,7 @@ if(typeof globalThis!=='undefined') {
       hover,
       keyboard,
       ...v03Debug,
-      hits:hits.map(({x,y,w,h,id,label,kind,hidden,disabled,disabledReason,actionId,nodeId})=>({
+      hits:hits.map(({x,y,w,h,id,label,kind,hidden,disabled,disabledReason,actionId,nodeId,chip,hitRects})=>({
         x,y,w,h,id,label,
         ...(kind?{kind}:{}),
         ...(hidden?{hidden:true}:{}),
@@ -1616,6 +1708,8 @@ if(typeof globalThis!=='undefined') {
         ...(disabledReason?{disabledReason}:{}),
         ...(actionId?{actionId}:{}),
         ...(nodeId?{nodeId}:{}),
+        ...(chip?{chip}:{}),
+        ...(hitRects?{hitRects}:{}),
       })),
     };
   };
@@ -1645,7 +1739,7 @@ window.addEventListener('keydown',e=>{
 canvas.addEventListener('webglcontextlost',()=>{inputReady=false;hits=[];radialReasonText=null;clearFocus();canvas.style.cursor='default';});
 
 if(isV03Route) {
-  loadV03Engine('./v03-engine.mjs').then(res=>{
+  (isV04DesireRoute?loadV04DesireEngine():loadV03Engine('./v03-engine.mjs')).then(res=>{
     if(!res.ok) {
       v03Status='unavailable';
       v03Error=res.error;
@@ -1656,8 +1750,9 @@ if(isV03Route) {
     v03Slot=createV03SlotCoordinator({
       saveKey:SAVE_KEY,
       homeKey:HOME_KEY,
-      profile:expeditionParam,
+      profile:contractProfile(),
       engine:v03Engine,
+      createRun:(_eng,seed)=>createContractRun(seed),
     });
     runV03SlotOp(async ()=>{
       const boot=await v03Slot.boot();
@@ -1684,7 +1779,7 @@ if(isV03Route) {
         saveAvailable=false;
         v03Status='read-only';
         v03Error=boot.error;
-        last=adaptV03View(boot.rawView,{saveNamespace:SAVE_KEY,noticeOverride:boot.error});
+        last=adaptContractView(boot.rawView,{noticeOverride:boot.error});
         change(
           homeMode
             ? {kind:'home',error:boot.error}
@@ -1710,7 +1805,7 @@ if(isV03Route) {
       v03HasVerifiedSave=!!boot.hasVerifiedSave;
       saveAvailable=true;
       v03Status='ready';
-      last=adaptV03View(boot.rawView,{saveNamespace:SAVE_KEY});
+      last=adaptContractView(boot.rawView);
       change(homeMode?{kind:'home'}:phaseDialog());
     });
   });

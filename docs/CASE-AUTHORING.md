@@ -51,3 +51,15 @@ G01 采用公共 region、hotspots 与 actions。签柜属于无次数上限的 
 阶段一存档保留原引擎。阶段二先核验旧历史再迁移实物，已结束的旧阶段二流程保留原终态。阶段三活动或结案存档通过原 loader 核验后进入连关。已从阶段二迁移的存档保有 legacyRevision 以重放旧动作成本。
 
 `node --test test/*.test.mjs` 运行 T01–T11 与既有回归。T06/T07 在同一结案分支检查相机、回执、签柜和归档照片；双案小预算夹具在第 4、5、9、10 个事件及调查途中反序列化。T10 只在测试案包启用 fillWith，装样写入原杯实例 contents 并继续占原有 2×2。无杯可查残渣并向保管人追查来源。Clock 与 Ferry 的实走隔离检查沿用生产动作与解法。
+
+## 通用路由选择与跨案件存档接入（v0.3 Stage4 + v0.4 Desire）
+
+前端统一通过 `dist/v04-route.mjs` 的 `resolveCaseRoute` 解析同一路径（`/`）下的查询参数，并在 `dist/app.mjs` 绑定对应视图适配、后端引擎与存档命名空间：
+
+- **有效单一 selector**：
+  - 裸 URL（零参数）：保留原型 0.1 旧玩法（`summoning-prototype-v01`）。
+  - `?reform=justice|wary`：v0.2《改革》（`summoning-prototype-v01:reform:<profile>`）。
+  - `?expedition=wary|indecisive`：v0.3《征战》Stage4 连关（`summoning-prototype-v03:expedition:<profile>`，`dist/v03-engine.mjs` + `adaptV03View`）。
+  - `?desire=self-interested`：v0.4《欲望》S3 利己线（`summoning-prototype-v04:desire:self-interested`，`dist/v04-desire.mjs` + `adaptV04DesireView`）。
+- **歧义与未知参数 fail closed**：多种 selector 同现或任意 selector 重复出现（按 `URLSearchParams.getAll` 计数 > 1）、以及未知 selector 键或未知值均返回 `mode: 'unknown'`、`unknownRouteParam: true`、`saveKey: null`、`homeKey: null`，界面停在主菜单提示错误且不写入任何默认存档键。
+- **共用 Web Locks 存档协调**：v0.3 与 v0.4 均通过 `dist/v03-storage.mjs` 的 `createV03SlotCoordinator` 按当前选定 `SAVE_KEY` / `HOME_KEY` 申请独占锁（`v03-slot:${saveKey}`）并做提交前磁盘快照与 revision 校验；检测到其他标签页推进时显式拒绝陈旧写入并恢复最新进度；环境不支持 Web Locks 时保守进入只读模式，禁止绕过覆盖。
