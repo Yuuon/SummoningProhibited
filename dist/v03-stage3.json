@@ -1,0 +1,270 @@
+{
+  "items": [
+    {
+      "itemId": "I02",
+      "instanceId": "wedge-1",
+      "label": "退运木楔",
+      "origin": "world",
+      "width": 1,
+      "height": 2,
+      "rotatable": true,
+      "maxUses": 1
+    },
+    {
+      "itemId": "I03",
+      "instanceId": "cabinet-1",
+      "label": "双联运粮签柜",
+      "origin": "world",
+      "width": 2,
+      "height": 2,
+      "rotatable": false,
+      "maxUses": null
+    },
+    {
+      "itemId": "I04",
+      "instanceId": "strip-1",
+      "label": "封痕取样片",
+      "origin": "world",
+      "width": 1,
+      "height": 1,
+      "rotatable": false,
+      "maxUses": 1
+    },
+    {
+      "itemId": "I05",
+      "instanceId": "cup-1",
+      "label": "防泼吸管杯（带硬盒）",
+      "origin": "world",
+      "width": 2,
+      "height": 2,
+      "rotatable": false,
+      "maxUses": null
+    }
+  ],
+  "initial": [
+    "camera-1"
+  ],
+  "discardable": [
+    "cup-1",
+    "receipt-1",
+    "cabinet-1",
+    "wedge-1",
+    "strip-1"
+  ],
+  "tools": [
+    {
+      "instanceId": "wedge-1",
+      "protocol": "return-mark",
+      "removeWhenEmpty": true
+    },
+    {
+      "instanceId": "strip-1",
+      "protocol": "seal-texture",
+      "removeWhenEmpty": true
+    }
+  ],
+  "targets": [
+    {
+      "id": "marked-cart",
+      "label": "挂退运标记的运粮车",
+      "at": "Z02B",
+      "protocol": "return-mark"
+    }
+  ],
+  "endpoints": [
+    {
+      "id": "stone-residue",
+      "label": "阵石残留",
+      "contact": "stone-contact",
+      "protocol": "seal-texture"
+    },
+    {
+      "id": "object-residue",
+      "label": "异界物残留",
+      "contact": "object-contact",
+      "protocol": "seal-texture"
+    }
+  ],
+  "identityRule": {
+    "proof": [
+      "wrist-match",
+      "notch-match",
+      "residue-match"
+    ],
+    "sources": [
+      "M",
+      "R",
+      "S"
+    ],
+    "sourceGroups": [
+      [
+        "M"
+      ],
+      [
+        "R",
+        "S"
+      ]
+    ]
+  },
+  "evidence": [
+    {
+      "id": "freight-exception",
+      "label": "本车提前复核记录",
+      "kind": "fact",
+      "source": "freight-supervisor",
+      "sourceLabel": "货运主管",
+      "text": "主管记下本车的异常复核，接货人随车领路。下一班仍照常验货。"
+    },
+    {
+      "id": "stone-contact",
+      "label": "阵石上的残留",
+      "kind": "fact",
+      "source": "ruin",
+      "sourceLabel": "破损阵石",
+      "text": "已接触阵石纹痕，记下可供比对的残留。"
+    },
+    {
+      "id": "object-contact",
+      "label": "异界物上的残留",
+      "kind": "fact",
+      "source": "warehouse",
+      "sourceLabel": "粮仓现场",
+      "text": "已接触异界物上的纹痕，记下可供比对的残留。"
+    },
+    {
+      "id": "residue-match",
+      "label": "阵石与异界物的残留相符",
+      "kind": "fact",
+      "source": "S",
+      "sourceLabel": "双点实物取样",
+      "text": "同一张取样片对照了两处实物残留，纹理相符。"
+    }
+  ],
+  "hotspots": [
+    {
+      "at": "Z04",
+      "id": "ruin-stone",
+      "label": "破损阵石",
+      "kind": "book",
+      "u": 0.8,
+      "v": 0.48,
+      "mode": "visible"
+    },
+    {
+      "at": "Z02B",
+      "id": "freight-cart",
+      "label": "验货车旁",
+      "kind": "crate",
+      "u": 0.57,
+      "v": 0.65,
+      "mode": "visible"
+    }
+  ],
+  "actionChanges": {
+    "identify": {
+      "publicHints": {
+        "identityProofRequired": "请分别核对当事人的身体特征和与其相关的物件特征，再确认身份。"
+      }
+    },
+    "take-original": {
+      "type": "pickup",
+      "instanceId": "receipt-1"
+    }
+  },
+  "actions": [
+    {
+      "at": "Z01",
+      "hotspot": "Z01-1",
+      "id": "take-cup",
+      "type": "pickup",
+      "instanceId": "cup-1",
+      "label": "试装防泼杯盒",
+      "cost": 1
+    },
+    {
+      "at": "Z02B",
+      "hotspot": "freight-cart",
+      "id": "take-wedge",
+      "type": "pickup",
+      "instanceId": "wedge-1",
+      "label": "领取退运木楔",
+      "cost": 1
+    },
+    {
+      "at": "Z03",
+      "hotspot": "Z03-0",
+      "id": "take-cabinet",
+      "type": "pickup",
+      "instanceId": "cabinet-1",
+      "label": "携带双联运粮签柜",
+      "cost": 1
+    },
+    {
+      "at": "Z04",
+      "hotspot": "ruin-stone",
+      "id": "take-strip",
+      "type": "pickup",
+      "instanceId": "strip-1",
+      "label": "取封痕取样片",
+      "cost": 1
+    },
+    {
+      "at": "Z02B",
+      "hotspot": "freight-cart",
+      "id": "use-wedge",
+      "type": "use",
+      "instanceId": "wedge-1",
+      "target": "marked-cart",
+      "label": "交付木楔，提前本车复核",
+      "cost": 1,
+      "to": "Z03",
+      "entrance": "freight",
+      "grant": "freight-exception"
+    },
+    {
+      "at": "Z04",
+      "hotspot": "ruin-stone",
+      "target": "Z04C",
+      "id": "touch-stone",
+      "label": "查看并接触阵石残留",
+      "cost": 1,
+      "grant": "stone-contact"
+    },
+    {
+      "at": "Z05",
+      "hotspot": "Z05-0",
+      "id": "touch-object",
+      "label": "查看并接触异界物残留",
+      "cost": 1,
+      "grant": "object-contact"
+    },
+    {
+      "at": "Z05",
+      "hotspot": "Z05-0",
+      "id": "match-residue",
+      "label": "用取样片对照两处残留",
+      "type": "pairMatch",
+      "instanceId": "strip-1",
+      "endpoints": [
+        "stone-residue",
+        "object-residue"
+      ],
+      "cost": 2,
+      "grant": "residue-match"
+    },
+    {
+      "at": "Z04",
+      "hotspot": "ruin-stone",
+      "id": "match-residue-at-stone",
+      "label": "用取样片对照两处残留",
+      "type": "pairMatch",
+      "instanceId": "strip-1",
+      "endpoints": [
+        "stone-residue",
+        "object-residue"
+      ],
+      "cost": 2,
+      "grant": "residue-match"
+    }
+  ]
+}

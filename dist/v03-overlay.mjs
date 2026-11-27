@@ -41,3 +41,38 @@ export function stageTwoPack(base, additions, profile) {
   }
   return pack;
 }
+
+// Extend a fresh profile pack; the published stage-two definition remains available for replay.
+export function stageThreePack(previous, additions) {
+  const pack = structuredClone(previous);
+  const data = structuredClone(additions);
+  const {items,initial,discardable,tools,targets,endpoints} = data;
+  pack.inventory = {items:[pack.camera,pack.original.item,...items],initial,discardable,tools,targets,endpoints};
+  pack.identityRule = {...pack.identityRule,...data.identityRule};
+  pack.evidence.push(...data.evidence);
+  for (const {at,...point} of data.hotspots) pack.hotspots[at].push({...point,actions:[]});
+  for (const [id,change] of Object.entries(data.actionChanges)) {
+    Object.assign(pack.actions.find(a => a.id === id),change);
+  }
+  for (const {at,hotspot,...action} of data.actions) {
+    pack.hotspots[at].find(p => p.id === hotspot).actions.push(action.id);
+    pack.actions.push({at,...action});
+  }
+  for (const a of pack.actions) {
+    if (a.type === 'pickup') a.target = a.instanceId;
+  }
+  // Each discard is local and can use the same command/revision path as other actions.
+  for (const node of pack.nodes.filter(n => !n.terminal)) {
+    const actions = [];
+    for (const instanceId of discardable) {
+      const id = 'discard-'+instanceId+'-at-'+node.id;
+      const item = pack.inventory.items.find(i => i.instanceId === instanceId);
+      actions.push(id);
+      pack.actions.push({at:node.id,id,type:'discard',instanceId,target:instanceId,
+        label:'舍弃'+item.label,cost:0});
+    }
+    pack.hotspots[node.id].push({id:'bag-at-'+node.id,label:'随身箱',kind:'crate',
+      mode:'tool',u:0.85,v:0.78,actions});
+  }
+  return pack;
+}

@@ -1,7 +1,9 @@
 import expedition from './v03-expedition.json' with {type: 'json'};
 
 import stageTwo from './v03-stage2.json' with {type:'json'};
-import {stageTwoPack} from './v03-overlay.mjs';
+import stageThree from './v03-stage3.json' with {type:'json'};
+import {createInventory} from './v03-inventory.mjs';
+import {stageThreePack,stageTwoPack} from './v03-overlay.mjs';
 
 export const V03_SAVE_KEY = 'summoning-prototype-v03:expedition:wary';
 const own = (object, key) => Object.hasOwn(object, key);
@@ -27,7 +29,7 @@ function sameJSON(left, right) {
     keys.every(key => own(right, key) && sameJSON(left[key], right[key]));
 }
 
-export function createV03Engine(pack) {
+export function createV03Engine(pack, previousEngine) {
   function index(rows) {
     const byId = new Map(rows.map(row => [row.id, row]));
     if (byId.size !== rows.length || rows.some(row => typeof row.id !== 'string' || !row.id)) {
@@ -45,9 +47,10 @@ export function createV03Engine(pack) {
   const at = new Map(pack.nodes.map(n => [n.id, rules.filter(a => a.at === n.id)]));
   const version = pack.version ?? 'v03-stage1';
   const camera = pack.camera;
+  const inventory = pack.inventory && createInventory(pack);
   // Stage two has fixed authored slots. Validate them once, including the optional original.
   const reserved = new Set();
-  for (const item of [camera,pack.original?.item].filter(Boolean)) {
+  for (const item of (inventory ? [] : [camera,pack.original?.item].filter(Boolean))) {
     if (![item.width,item.height].every(isCost) || ![item.x,item.y].every(n => Number.isInteger(n) && n >= 0) ||
         item.x+item.width > 3 || item.y+item.height > 3) throw new TypeError('Invalid fixed item slot');
     for (let y=item.y; y<item.y+item.height; y++) {
@@ -61,13 +64,16 @@ export function createV03Engine(pack) {
   if (camera && !isCost(camera.maxUses)) throw new TypeError('Invalid camera use limit');
   const identity = pack.identityRule;
   const policy = pack.scoringPolicy;
+  const groups = identity.sourceGroups ?? identity.sources.map(source => [source]);
   if (!places.has(pack.start) || !places.has(pack.settlement) || !isCost(pack.timeLimit) ||
       !isCost(pack.parTime) || policy.id !== 'v03-base-time' ||
       !Number.isSafeInteger(policy.base.optimal) || !Number.isSafeInteger(policy.base.other) ||
       policy.base.optimal <= policy.base.other || !Number.isSafeInteger(policy.pointsPerUnit) ||
       policy.pointsPerUnit < 0) throw new TypeError('Invalid case configuration');
   if (!identity.sources.length || unique(identity.sources).length !== identity.sources.length ||
-      identity.proof.some(id => clues.get(id)?.kind !== 'fact') ||
+      !Array.isArray(groups) || !groups.length || groups.some(g => !Array.isArray(g) || !g.length ||
+        g.some(source => !identity.sources.includes(source))) ||
+      identity.proof.some(id => clues.get(id)?.kind !== 'fact' || clues.get(id).derivedFrom) ||
       identity.sources.some(source => !identity.proof.some(id => clues.get(id).source === source))) {
     throw new TypeError('Invalid identity proof');
   }
@@ -95,10 +101,10 @@ export function createV03Engine(pack) {
           !own(defaultHints,code) || typeof text !== 'string' || !text.trim()))) {
       throw new TypeError('Invalid public hint: ' + a.id);
     }
-    if (!places.has(a.at) || !isCost(a.cost) ||
-        (a.type === 'travel' && !places.has(a.to)) ||
+    if (!places.has(a.at) || !(isCost(a.cost) || (inventory && a.type === 'discard' && a.cost === 0)) ||
+        ((a.to !== undefined || a.type === 'travel') && !places.has(a.to)) ||
         (a.departurePeriod !== undefined && !isCost(a.departurePeriod)) ||
-        (a.type === 'use' && (!camera || !clues.get(a.grant)?.derivedFrom)) ||
+        (a.type === 'use' && !a.instanceId && (!camera || !clues.get(a.grant)?.derivedFrom)) ||
         (a.grant && !clues.has(a.grant)) ||
         ![a.visibleIf,a.requires,a.requiresAny,a.alsoGrant].every(ids => validEvidenceRefs(ids ?? [])) ||
         (a.ending && (!own(policy.base, a.ending) || !a.afterIdentity))) {
@@ -107,7 +113,10 @@ export function createV03Engine(pack) {
   }
 
   function createV03Run(seed = 0) {
-    return {version, ...(camera ? {cameraUsesLeft:camera.maxUses} : {}), configId:pack.configId, caseId:pack.id, profile:pack.profile,
+    const bag = inventory?.fields();
+    const cameraIssued = camera && (!bag || bag.items.some(i => i.instanceId === camera.instanceId));
+    return {version,...bag,...(cameraIssued ? {cameraUsesLeft:camera.maxUses} : {}),
+      configId:pack.configId, caseId:pack.id, profile:pack.profile,
       seed:Number.isFinite(seed) ? seed >>> 0 : 0, revision:0, phase:'explore',
       position:pack.start, visited:[pack.start], elapsed:0, firstEntrance:null, evidence:[],
       confirmed:false, report:null, history:[]};
@@ -125,40 +134,54 @@ export function createV03Engine(pack) {
     return unique(ids.filter(id => identity.proof.includes(id)).map(id => clues.get(id).source));
   }
 
+  function sufficientProof(ids) {
+    const sources = proofSources(ids);
+    return groups.every(group => group.some(source => sources.includes(source)));
+  }
+
   function inspect(s, a) {
     if (s.phase !== 'explore' || a.at !== s.position || (a.afterIdentity && !s.confirmed) ||
         (a.visibleIf?.some(id => !s.evidence.includes(id))) ||
         (a.to && !knownPlace(s, places.get(a.to)))) return null;
+    const itemAction = inventory ? inventory.inspect(s,a) : {};
+    if (!itemAction) return null;
+    const photo = a.type === 'use' && !a.instanceId;
+    if (photo && inventory && !s.items.some(i => i.instanceId === camera.instanceId)) return null;
     const wait = a.departurePeriod ? (a.departurePeriod - s.elapsed % a.departurePeriod) % a.departurePeriod : 0;
     const cost = a.cost + wait;
-    let blocked = null;
+    let blocked = itemAction.blocked ?? null;
     if (a.type !== 'travel' && ((a.grant && s.evidence.includes(a.grant)) || (a.identify && s.confirmed))) {
       blocked = reason('alreadyDone','这次调查已记入案卷。');
-    } else if (a.type === 'use' && !s.cameraUsesLeft) {
+    } else if (photo && !s.cameraUsesLeft) {
       blocked = reason('noUsesLeft','相机已用完本次支给的相纸。');
-    } else if (a.type === 'use' && s.elapsed + cost >= pack.timeLimit) {
-      blocked = reason('insufficientTime','剩余时间不足以完成拍摄。');
+    } else if ((photo || a.instanceId) && s.elapsed + cost >= pack.timeLimit) {
+      blocked = reason('insufficientTime',photo ? '剩余时间不足以完成拍摄。' : '剩余时间不足以完成这项操作。');
     } else if (a.needsAdmission && !s.firstEntrance) {
       blocked = gateReason(a,'entryRequired');
     } else if (a.requires?.some(id => !s.evidence.includes(id)) ||
                (a.requiresAny && !a.requiresAny.some(id => s.evidence.includes(id)))) {
       blocked = gateReason(a,'evidenceRequired');
-    } else if (a.identify && !identity.sources.every(src => proofSources(s.evidence).includes(src))) {
+    } else if (a.identify && !sufficientProof(s.evidence)) {
       blocked = gateReason(a,'identityProofRequired');
     }
     const args = a.type === 'travel' ? {edgeId:a.id} : {};
-    if (a.type === 'use') Object.assign(args,{instanceId:camera.instanceId,targetId:a.target});
+    if (photo) Object.assign(args,{instanceId:camera.instanceId,targetId:a.target});
     if (a.identify && !blocked) Object.assign(args, {suspectId:identity.suspectId,
       evidenceIds:s.evidence.filter(id => identity.proof.includes(id))});
     return {id:a.id, type:a.type, target:a.target, label:a.label, cost, enabled:!blocked,
-      disabledReason:blocked, args,...(a.type === 'use' ? {itemId:camera.itemId,targetLabel:a.targetLabel} : {})};
+      disabledReason:blocked, args:itemAction.args ?? args,
+      ...(photo ? {itemId:camera.itemId,targetLabel:a.targetLabel} : {}),
+      ...(itemAction.itemId ? {itemId:itemAction.itemId} : {}),
+      ...(itemAction.targetLabel ? {targetLabel:itemAction.targetLabel} : {}),
+      ...(itemAction.pickupPreview ? {item:itemAction.item,pickupPreview:itemAction.pickupPreview} : {}),
+      ...(itemAction.pairOptions ? {pairOptions:itemAction.pairOptions} : {})};
   }
 
   function v03View(s) {
     const actions = at.get(s.position).map(a => inspect(s,a)).filter(Boolean);
     const ids = new Set(actions.map(a => a.id));
-    const items = camera ? [{...camera,usesLeft:s.cameraUsesLeft}] : [];
-    if (pack.original && s.evidence.includes(pack.original.heldEvidence)) items.push({...pack.original.item});
+    const items = inventory ? s.items.map(i => ({...i})) : camera ? [{...camera,usesLeft:s.cameraUsesLeft}] : [];
+    if (!inventory && pack.original && s.evidence.includes(pack.original.heldEvidence)) items.push({...pack.original.item});
     function description(n) {
       if (!s.confirmed || n.id !== confrontation?.at) return n.description;
       const variant = variants?.find(v => hasRequiredEvidence(s,v.requires));
@@ -195,13 +218,22 @@ export function createV03Engine(pack) {
         baseScore, elapsed, parTime:pack.parTime, timeAdjustment, total:baseScore+timeAdjustment, cleverBonus:null}};
   }
 
-  function execute(s, a, cost) {
+  function execute(s, a, cost, delta, entry = a.id) {
     // Stage-one trial: spending the last unit exhausts the clock before effects or filing.
     const elapsed = Math.min(pack.timeLimit,s.elapsed+cost);
-    const next = {...s, elapsed, revision:s.revision+1, history:[...s.history,a.id]};
+    const next = {...s, elapsed, revision:s.revision+1, history:[...s.history,entry]};
     if (elapsed === pack.timeLimit) return {...next, phase:'failed'};
     if (a.grant) next.evidence = unique([...s.evidence,a.grant,...(a.alsoGrant ?? [])]);
-    if (a.type === 'use') next.cameraUsesLeft--;
+    if (delta) {
+      Object.assign(next,delta);
+      if (pack.original && !next.items.some(i => i.instanceId === pack.original.item.instanceId)) {
+        next.evidence = next.evidence.filter(id => id !== pack.original.heldEvidence);
+      }
+    }
+    if (a.type === 'use' && !a.instanceId) {
+      next.cameraUsesLeft--;
+      if (inventory) next.items = s.items.map(i => i.instanceId === camera.instanceId ? {...i,usesLeft:next.cameraUsesLeft} : i);
+    }
     if (a.entrance && !s.firstEntrance) next.firstEntrance = a.entrance;
     if (a.identify) next.confirmed = true;
     if (a.ending) {
@@ -221,16 +253,28 @@ export function createV03Engine(pack) {
     if (!shown || command.type !== a.type) return reject(reason('unavailable','此处当前没有这项操作。'));
     if (!shown.enabled) return reject(shown.disabledReason);
     const args = command.args === undefined ? {} : command.args;
+    const optional = a.type === 'pickup' ? ['discardInstanceIds','placements'] :
+      a.type === 'pairMatch' ? ['firstTargetId','secondTargetId'] : [];
     if (!object(args) || (a.type === 'travel' && args.edgeId !== a.id) ||
-        (a.type === 'use' && (args.instanceId !== camera.instanceId || args.targetId !== a.target)) ||
-        Object.keys(args).some(key => !own(shown.args,key))) return reject(reason('invalidArgs','操作目标不匹配。'));
+        (a.type === 'use' && !a.instanceId && (args.instanceId !== camera.instanceId || args.targetId !== a.target)) ||
+        Object.keys(args).some(key => !own(shown.args,key) && !optional.includes(key))) return reject(reason('invalidArgs','操作目标不匹配。'));
     if (a.identify && (args.suspectId !== identity.suspectId || !Array.isArray(args.evidenceIds) ||
         !args.evidenceIds.every(id => s.evidence.includes(id) && identity.proof.includes(id)) ||
-        !identity.sources.every(src => proofSources(args.evidenceIds).includes(src)))) {
+        !sufficientProof(args.evidenceIds))) {
       return reject(reason('invalidProof','请使用已取得的独立现场核对记录。'));
     }
-    const state = execute(s,a,shown.cost);
+    const delta = a.instanceId && inventory?.change(s,a,args,shown);
+    if (a.instanceId && !delta) return reject(reason('invalidArgs','请重新核对所选物件、位置或目标。'));
+    const entry = delta ? {id:a.id,args:structuredClone(args)} : a.id;
+    const state = execute(s,a,shown.cost,delta,entry);
     return {ok:true, state, view:v03View(state), reason:null};
+  }
+
+  // Preserve published stage-two layouts, historical costs and terminal last-unit actions.
+  function upgrade(old) {
+    const items = previousEngine.v03View(old).box.items;
+    const taken = items.map(i => i.instanceId).filter(id => !pack.inventory.initial.includes(id));
+    return {...old,inventoryVersion:1,items,taken,legacyRevision:old.revision};
   }
 
   function loadV03Save(raw) {
@@ -238,14 +282,39 @@ export function createV03Engine(pack) {
       const candidate = typeof raw === 'string' ? JSON.parse(raw) : raw;
       if (!object(candidate) || candidate.version !== version || candidate.configId !== pack.configId ||
           !Number.isSafeInteger(candidate.seed) || candidate.seed !== (candidate.seed >>> 0) ||
-          !Array.isArray(candidate.history) || candidate.history.length > pack.timeLimit ||
+          !Array.isArray(candidate.history) || candidate.history.length > pack.timeLimit + (pack.inventory?.discardable.length ?? 0) ||
           candidate.history.length !== candidate.revision) return null;
+      if (inventory && !own(candidate,'inventoryVersion')) {
+        const old = previousEngine?.loadV03Save(candidate);
+        return old ? upgrade(old) : null;
+      }
       let s = createV03Run(candidate.seed);
-      for (const id of candidate.history) {
+      let start = 0;
+      if (own(candidate,'legacyRevision')) {
+        start = candidate.legacyRevision;
+        if (!previousEngine || !Number.isSafeInteger(start) || start < 0 || start > candidate.revision) return null;
+        let old = previousEngine.createV03Run(candidate.seed);
+        for (const id of candidate.history.slice(0,start)) {
+          const view = previousEngine.v03View(old);
+          const action = view.actions.find(a => a.id === id);
+          if (!action?.enabled) return null;
+          const replay = previousEngine.v03Dispatch(old,{revision:old.revision,type:action.type,actionId:id,args:action.args});
+          if (!replay.ok) return null;
+          old = replay.state;
+        }
+        s = upgrade(old);
+      }
+      for (const entry of candidate.history.slice(start)) {
+        const id = object(entry) ? entry.id : entry;
         const a = byId.get(id);
         const shown = a && inspect(s,a);
         if (!shown?.enabled) return null;
-        s = execute(s,a,shown.cost);
+        if (a.instanceId) {
+          if (!object(entry)) return null;
+          const result = v03Dispatch(s,{revision:s.revision,type:a.type,actionId:id,args:entry.args});
+          if (!result.ok) return null;
+          s = result.state;
+        } else s = execute(s,a,shown.cost);
       }
       return sameJSON(s,candidate) ? s : null;
     } catch { return null; }
@@ -255,8 +324,10 @@ export function createV03Engine(pack) {
 
 const legacyEngine = createV03Engine(expedition);
 export const V03_PROFILES = Object.freeze(Object.keys(stageTwo.profiles));
-const packs = new Map(V03_PROFILES.map(profile => [profile,stageTwoPack(expedition,stageTwo,profile)]));
-const engines = new Map([...packs].map(([profile,pack]) => [profile,createV03Engine(pack)]));
+const previousPacks = new Map(V03_PROFILES.map(profile => [profile,stageTwoPack(expedition,stageTwo,profile)]));
+const previousEngines = new Map([...previousPacks].map(([p,pack]) => [p,createV03Engine(pack)]));
+const packs = new Map([...previousPacks].map(([p,pack]) => [p,stageThreePack(pack,stageThree)]));
+const engines = new Map([...packs].map(([p,pack]) => [p,createV03Engine(pack,previousEngines.get(p))]));
 
 export function v03SaveKeyForProfile(profile) {
   return engines.has(profile) ? 'summoning-prototype-v03:expedition:'+profile : null;
@@ -274,7 +345,9 @@ function engineFor(s) {
     return legacyEngine;
   }
   const pack = packs.get(s.profile);
-  return pack && s.version === pack.version && s.configId === pack.configId ? engines.get(s.profile) : null;
+  if (!pack || s.version !== pack.version || s.configId !== pack.configId) return null;
+  if (!own(s,'inventoryVersion')) return previousEngines.get(s.profile);
+  return s.inventoryVersion === 1 ? engines.get(s.profile) : null;
 }
 
 export function v03View(state) {
@@ -293,6 +366,9 @@ export function loadV03Save(raw, expectedProfile) {
   try {
     const state = typeof raw === 'string' ? JSON.parse(raw) : raw;
     if (expectedProfile !== undefined && state?.profile !== expectedProfile) return null;
-    return engineFor(state)?.loadV03Save(state) ?? null;
+    const engine = engineFor(state);
+    if (!engine) return null;
+    if (engine === previousEngines.get(state.profile)) return engines.get(state.profile).loadV03Save(state);
+    return engine.loadV03Save(state);
   } catch { return null; }
 }

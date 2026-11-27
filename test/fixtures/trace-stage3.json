@@ -1,0 +1,2213 @@
+{
+  "T04": {
+    "configId": "expedition-wary-stage2-1-T04-no-camera",
+    "seed": 0,
+    "steps": [
+      {
+        "command": {
+          "type": "pickup",
+          "actionId": "take-cup",
+          "revision": 0,
+          "args": {
+            "instanceId": "cup-1"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z01",
+        "revision": 1,
+        "elapsed": 1,
+        "items": [
+          [
+            "cup-1",
+            0,
+            0,
+            0,
+            null
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "read-receipt",
+          "revision": 1,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z01",
+        "revision": 2,
+        "elapsed": 2,
+        "items": [
+          [
+            "cup-1",
+            0,
+            0,
+            0,
+            null
+          ]
+        ],
+        "added": [
+          "receipt"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "pickup",
+          "actionId": "take-original",
+          "revision": 2,
+          "args": {
+            "instanceId": "receipt-1"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z01",
+        "revision": 3,
+        "elapsed": 3,
+        "items": [
+          [
+            "cup-1",
+            0,
+            0,
+            0,
+            null
+          ],
+          [
+            "receipt-1",
+            2,
+            0,
+            0,
+            null
+          ]
+        ],
+        "added": [
+          "receipt-original"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "travel",
+          "actionId": "station-freight",
+          "revision": 3,
+          "args": {
+            "edgeId": "station-freight"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z02B",
+        "revision": 4,
+        "elapsed": 4,
+        "items": [
+          [
+            "cup-1",
+            0,
+            0,
+            0,
+            null
+          ],
+          [
+            "receipt-1",
+            2,
+            0,
+            0,
+            null
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "travel",
+          "actionId": "wait-freight",
+          "revision": 4,
+          "args": {
+            "edgeId": "wait-freight"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z03",
+        "revision": 5,
+        "elapsed": 8,
+        "items": [
+          [
+            "cup-1",
+            0,
+            0,
+            0,
+            null
+          ],
+          [
+            "receipt-1",
+            2,
+            0,
+            0,
+            null
+          ]
+        ],
+        "added": [
+          "freight-log"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "compare-waybill",
+          "revision": 5,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z03",
+        "revision": 6,
+        "elapsed": 9,
+        "items": [
+          [
+            "cup-1",
+            0,
+            0,
+            0,
+            null
+          ],
+          [
+            "receipt-1",
+            2,
+            0,
+            0,
+            null
+          ]
+        ],
+        "added": [
+          "waybill"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "cancel": "take-cabinet",
+        "revision": 6,
+        "elapsed": 9,
+        "preview": {
+          "fits": false,
+          "placements": [],
+          "discardOptions": [
+            {
+              "instanceIds": [
+                "cup-1"
+              ],
+              "placements": [
+                {
+                  "instanceId": "cabinet-1",
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0
+                },
+                {
+                  "instanceId": "receipt-1",
+                  "x": 2,
+                  "y": 0,
+                  "rotation": 0
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "command": {
+          "type": "pickup",
+          "actionId": "take-cabinet",
+          "revision": 6,
+          "args": {
+            "instanceId": "cabinet-1"
+          }
+        },
+        "ok": false,
+        "reason": "invalidArgs",
+        "position": "Z03",
+        "revision": 6,
+        "elapsed": 9,
+        "items": [
+          [
+            "cup-1",
+            0,
+            0,
+            0,
+            null
+          ],
+          [
+            "receipt-1",
+            2,
+            0,
+            0,
+            null
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "pickup",
+          "actionId": "take-cabinet",
+          "revision": 6,
+          "args": {
+            "instanceId": "cabinet-1",
+            "discardInstanceIds": [
+              "receipt-1"
+            ]
+          }
+        },
+        "ok": false,
+        "reason": "invalidArgs",
+        "position": "Z03",
+        "revision": 6,
+        "elapsed": 9,
+        "items": [
+          [
+            "cup-1",
+            0,
+            0,
+            0,
+            null
+          ],
+          [
+            "receipt-1",
+            2,
+            0,
+            0,
+            null
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "pickup",
+          "actionId": "take-cabinet",
+          "revision": 6,
+          "args": {
+            "instanceId": "cabinet-1",
+            "discardInstanceIds": [
+              "cup-1"
+            ],
+            "placements": []
+          }
+        },
+        "ok": false,
+        "reason": "invalidArgs",
+        "position": "Z03",
+        "revision": 6,
+        "elapsed": 9,
+        "items": [
+          [
+            "cup-1",
+            0,
+            0,
+            0,
+            null
+          ],
+          [
+            "receipt-1",
+            2,
+            0,
+            0,
+            null
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "pickup",
+          "actionId": "take-cabinet",
+          "revision": 6,
+          "args": {
+            "instanceId": "cabinet-1",
+            "discardInstanceIds": [
+              "cup-1"
+            ],
+            "placements": [
+              {
+                "instanceId": "cabinet-1",
+                "x": 0,
+                "y": 0,
+                "rotation": 0
+              },
+              {
+                "instanceId": "receipt-1",
+                "x": 2,
+                "y": 0,
+                "rotation": 0
+              }
+            ]
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z03",
+        "revision": 7,
+        "elapsed": 10,
+        "items": [
+          [
+            "receipt-1",
+            2,
+            0,
+            0,
+            null
+          ],
+          [
+            "cabinet-1",
+            0,
+            0,
+            0,
+            null
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "pickup",
+          "actionId": "take-cabinet",
+          "revision": 6,
+          "args": {
+            "instanceId": "cabinet-1",
+            "discardInstanceIds": [
+              "cup-1"
+            ],
+            "placements": [
+              {
+                "instanceId": "cabinet-1",
+                "x": 0,
+                "y": 0,
+                "rotation": 0
+              },
+              {
+                "instanceId": "receipt-1",
+                "x": 2,
+                "y": 0,
+                "rotation": 0
+              }
+            ]
+          }
+        },
+        "ok": false,
+        "reason": "staleRevision",
+        "position": "Z03",
+        "revision": 7,
+        "elapsed": 10,
+        "items": [
+          [
+            "receipt-1",
+            2,
+            0,
+            0,
+            null
+          ],
+          [
+            "cabinet-1",
+            0,
+            0,
+            0,
+            null
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      }
+    ],
+    "firstEntrance": "freight",
+    "phase": "explore",
+    "box": {
+      "width": 3,
+      "height": 3,
+      "items": [
+        {
+          "itemId": "I01",
+          "instanceId": "receipt-1",
+          "label": "送件回执原件",
+          "origin": "world",
+          "width": 1,
+          "height": 1,
+          "x": 2,
+          "y": 0,
+          "rotatable": false,
+          "rotation": 0,
+          "maxUses": null,
+          "usesLeft": null
+        },
+        {
+          "itemId": "I03",
+          "instanceId": "cabinet-1",
+          "label": "双联运粮签柜",
+          "origin": "world",
+          "width": 2,
+          "height": 2,
+          "rotatable": false,
+          "maxUses": null,
+          "usesLeft": null,
+          "x": 0,
+          "y": 0,
+          "rotation": 0
+        }
+      ]
+    },
+    "identity": {
+      "confirmed": false,
+      "verifiedSources": []
+    }
+  },
+  "T05": {
+    "configId": "expedition-wary-stage2-1",
+    "seed": 0,
+    "steps": [
+      {
+        "command": {
+          "type": "use",
+          "actionId": "shoot-receipt",
+          "revision": 0,
+          "args": {
+            "instanceId": "camera-1",
+            "targetId": "receipt"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z01",
+        "revision": 1,
+        "elapsed": 1,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ]
+        ],
+        "added": [
+          "photo-receipt"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "read-receipt",
+          "revision": 1,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z01",
+        "revision": 2,
+        "elapsed": 2,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ]
+        ],
+        "added": [
+          "receipt"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "travel",
+          "actionId": "station-gate",
+          "revision": 2,
+          "args": {
+            "edgeId": "station-gate"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z02A",
+        "revision": 3,
+        "elapsed": 3,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "sign-gate",
+          "revision": 3,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z02A",
+        "revision": 4,
+        "elapsed": 4,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ]
+        ],
+        "added": [
+          "gate-log"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "travel",
+          "actionId": "register-gate",
+          "revision": 4,
+          "args": {
+            "edgeId": "register-gate"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z04",
+        "revision": 5,
+        "elapsed": 5,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "pickup",
+          "actionId": "take-strip",
+          "revision": 5,
+          "args": {
+            "instanceId": "strip-1"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z04",
+        "revision": 6,
+        "elapsed": 6,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ],
+          [
+            "strip-1",
+            1,
+            0,
+            0,
+            1
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "touch-stone",
+          "revision": 6,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z04",
+        "revision": 7,
+        "elapsed": 7,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ],
+          [
+            "strip-1",
+            1,
+            0,
+            0,
+            1
+          ]
+        ],
+        "added": [
+          "stone-contact"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "cancel": "match-residue-at-stone",
+        "revision": 7,
+        "elapsed": 7,
+        "preview": {
+          "first": [
+            {
+              "id": "stone-residue",
+              "label": "阵石残留"
+            }
+          ],
+          "second": [
+            {
+              "id": "stone-residue",
+              "label": "阵石残留"
+            }
+          ]
+        }
+      },
+      {
+        "command": {
+          "type": "pairMatch",
+          "actionId": "match-residue-at-stone",
+          "revision": 7,
+          "args": {
+            "instanceId": "strip-1",
+            "firstTargetId": "stone-residue",
+            "secondTargetId": "object-residue"
+          }
+        },
+        "ok": false,
+        "reason": "pairIncomplete",
+        "position": "Z04",
+        "revision": 7,
+        "elapsed": 7,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ],
+          [
+            "strip-1",
+            1,
+            0,
+            0,
+            1
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "ask-registrar",
+          "revision": 7,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z04",
+        "revision": 8,
+        "elapsed": 8,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ],
+          [
+            "strip-1",
+            1,
+            0,
+            0,
+            1
+          ]
+        ],
+        "added": [
+          "registrar"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "travel",
+          "actionId": "post-warehouse",
+          "revision": 8,
+          "args": {
+            "edgeId": "post-warehouse"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z05",
+        "revision": 9,
+        "elapsed": 9,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ],
+          [
+            "strip-1",
+            1,
+            0,
+            0,
+            1
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "match-notch",
+          "revision": 9,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z05",
+        "revision": 10,
+        "elapsed": 10,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ],
+          [
+            "strip-1",
+            1,
+            0,
+            0,
+            1
+          ]
+        ],
+        "added": [
+          "notch-match"
+        ],
+        "removed": [],
+        "sources": [
+          "R"
+        ]
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "touch-object",
+          "revision": 10,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z05",
+        "revision": 11,
+        "elapsed": 11,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ],
+          [
+            "strip-1",
+            1,
+            0,
+            0,
+            1
+          ]
+        ],
+        "added": [
+          "object-contact"
+        ],
+        "removed": [],
+        "sources": [
+          "R"
+        ]
+      },
+      {
+        "cancel": "match-residue",
+        "revision": 11,
+        "elapsed": 11,
+        "preview": {
+          "first": [
+            {
+              "id": "stone-residue",
+              "label": "阵石残留"
+            },
+            {
+              "id": "object-residue",
+              "label": "异界物残留"
+            }
+          ],
+          "second": [
+            {
+              "id": "stone-residue",
+              "label": "阵石残留"
+            },
+            {
+              "id": "object-residue",
+              "label": "异界物残留"
+            }
+          ]
+        }
+      },
+      {
+        "command": {
+          "type": "pairMatch",
+          "actionId": "match-residue",
+          "revision": 11,
+          "args": {
+            "instanceId": "strip-1",
+            "firstTargetId": "photo-receipt",
+            "secondTargetId": "object-residue"
+          }
+        },
+        "ok": false,
+        "reason": "invalidArgs",
+        "position": "Z05",
+        "revision": 11,
+        "elapsed": 11,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ],
+          [
+            "strip-1",
+            1,
+            0,
+            0,
+            1
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": [
+          "R"
+        ]
+      },
+      {
+        "command": {
+          "type": "pairMatch",
+          "actionId": "match-residue",
+          "revision": 11,
+          "args": {
+            "instanceId": "strip-1",
+            "firstTargetId": "object-residue",
+            "secondTargetId": "object-residue"
+          }
+        },
+        "ok": false,
+        "reason": "invalidArgs",
+        "position": "Z05",
+        "revision": 11,
+        "elapsed": 11,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ],
+          [
+            "strip-1",
+            1,
+            0,
+            0,
+            1
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": [
+          "R"
+        ]
+      },
+      {
+        "command": {
+          "type": "pairMatch",
+          "actionId": "match-residue",
+          "revision": 11,
+          "args": {
+            "instanceId": "strip-1",
+            "firstTargetId": "object-residue",
+            "secondTargetId": "stone-residue"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z05",
+        "revision": 12,
+        "elapsed": 13,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ]
+        ],
+        "added": [
+          "residue-match"
+        ],
+        "removed": [],
+        "sources": [
+          "R",
+          "S"
+        ]
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "identify",
+          "revision": 12,
+          "args": {}
+        },
+        "ok": false,
+        "reason": "identityProofRequired",
+        "position": "Z05",
+        "revision": 12,
+        "elapsed": 13,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": [
+          "R",
+          "S"
+        ]
+      },
+      {
+        "command": {
+          "type": "travel",
+          "actionId": "warehouse-post",
+          "revision": 12,
+          "args": {
+            "edgeId": "warehouse-post"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z04",
+        "revision": 13,
+        "elapsed": 14,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": [
+          "R",
+          "S"
+        ]
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "ask-medic",
+          "revision": 13,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z04",
+        "revision": 14,
+        "elapsed": 15,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ]
+        ],
+        "added": [
+          "medic"
+        ],
+        "removed": [],
+        "sources": [
+          "R",
+          "S"
+        ]
+      },
+      {
+        "command": {
+          "type": "travel",
+          "actionId": "post-warehouse",
+          "revision": 14,
+          "args": {
+            "edgeId": "post-warehouse"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z05",
+        "revision": 15,
+        "elapsed": 16,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": [
+          "R",
+          "S"
+        ]
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "match-wrist",
+          "revision": 15,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z05",
+        "revision": 16,
+        "elapsed": 17,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ]
+        ],
+        "added": [
+          "wrist-match"
+        ],
+        "removed": [],
+        "sources": [
+          "R",
+          "S",
+          "M"
+        ]
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "identify",
+          "revision": 16,
+          "args": {
+            "suspectId": "warehouse-guest",
+            "evidenceIds": [
+              "notch-match",
+              "residue-match"
+            ]
+          }
+        },
+        "ok": false,
+        "reason": "invalidProof",
+        "position": "Z05",
+        "revision": 16,
+        "elapsed": 17,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": [
+          "R",
+          "S",
+          "M"
+        ]
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "identify",
+          "revision": 16,
+          "args": {
+            "suspectId": "warehouse-guest",
+            "evidenceIds": [
+              "wrist-match",
+              "residue-match"
+            ]
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z05",
+        "revision": 17,
+        "elapsed": 18,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": [
+          "R",
+          "S",
+          "M"
+        ]
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "wary-neutral",
+          "revision": 17,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z07",
+        "revision": 18,
+        "elapsed": 21,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            4
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": [
+          "R",
+          "S",
+          "M"
+        ]
+      }
+    ],
+    "firstEntrance": "gate",
+    "phase": "complete",
+    "box": {
+      "width": 3,
+      "height": 3,
+      "items": [
+        {
+          "itemId": "I06",
+          "instanceId": "camera-1",
+          "label": "即时相机",
+          "origin": "bureau",
+          "width": 1,
+          "height": 1,
+          "x": 0,
+          "y": 0,
+          "rotatable": false,
+          "rotation": 0,
+          "maxUses": 5,
+          "usesLeft": 4
+        }
+      ]
+    },
+    "identity": {
+      "confirmed": true,
+      "verifiedSources": [
+        "R",
+        "S",
+        "M"
+      ]
+    },
+    "score": {
+      "policy": "v03-base-time",
+      "configId": "expedition-wary-stage2-1",
+      "solution": "约医官在中立地作证，确认后送返",
+      "baseTier": "other",
+      "baseScore": 70,
+      "elapsed": 21,
+      "parTime": 13,
+      "timeAdjustment": -16,
+      "total": 54,
+      "cleverBonus": null
+    }
+  },
+  "T09Freight": {
+    "configId": "expedition-wary-stage2-1",
+    "seed": 0,
+    "steps": [
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "read-receipt",
+          "revision": 0,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z01",
+        "revision": 1,
+        "elapsed": 1,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [
+          "receipt"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "travel",
+          "actionId": "station-freight",
+          "revision": 1,
+          "args": {
+            "edgeId": "station-freight"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z02B",
+        "revision": 2,
+        "elapsed": 2,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "pickup",
+          "actionId": "take-wedge",
+          "revision": 2,
+          "args": {
+            "instanceId": "wedge-1"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z02B",
+        "revision": 3,
+        "elapsed": 3,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ],
+          [
+            "wedge-1",
+            1,
+            0,
+            0,
+            1
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "use",
+          "actionId": "use-wedge",
+          "revision": 3,
+          "args": {
+            "instanceId": "wedge-1",
+            "targetId": "unmarked-cart"
+          }
+        },
+        "ok": false,
+        "reason": "invalidArgs",
+        "position": "Z02B",
+        "revision": 3,
+        "elapsed": 3,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ],
+          [
+            "wedge-1",
+            1,
+            0,
+            0,
+            1
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "use",
+          "actionId": "use-wedge",
+          "revision": 3,
+          "args": {
+            "instanceId": "wedge-1",
+            "targetId": "marked-cart"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z03",
+        "revision": 4,
+        "elapsed": 4,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [
+          "freight-exception"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "compare-waybill",
+          "revision": 4,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z03",
+        "revision": 5,
+        "elapsed": 5,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [
+          "waybill"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "travel",
+          "actionId": "shed-freight",
+          "revision": 5,
+          "args": {
+            "edgeId": "shed-freight"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z02B",
+        "revision": 6,
+        "elapsed": 6,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "travel",
+          "actionId": "wait-freight",
+          "revision": 6,
+          "args": {
+            "edgeId": "wait-freight"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z03",
+        "revision": 7,
+        "elapsed": 8,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [
+          "freight-log"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "travel",
+          "actionId": "shed-post",
+          "revision": 7,
+          "args": {
+            "edgeId": "shed-post"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z04",
+        "revision": 8,
+        "elapsed": 9,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "ask-medic",
+          "revision": 8,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z04",
+        "revision": 9,
+        "elapsed": 10,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [
+          "medic"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "ask-registrar",
+          "revision": 9,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z04",
+        "revision": 10,
+        "elapsed": 11,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [
+          "registrar"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "travel",
+          "actionId": "post-warehouse",
+          "revision": 10,
+          "args": {
+            "edgeId": "post-warehouse"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z05",
+        "revision": 11,
+        "elapsed": 12,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "match-wrist",
+          "revision": 11,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z05",
+        "revision": 12,
+        "elapsed": 13,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [
+          "wrist-match"
+        ],
+        "removed": [],
+        "sources": [
+          "M"
+        ]
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "match-notch",
+          "revision": 12,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z05",
+        "revision": 13,
+        "elapsed": 14,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [
+          "notch-match"
+        ],
+        "removed": [],
+        "sources": [
+          "M",
+          "R"
+        ]
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "identify",
+          "revision": 13,
+          "args": {
+            "suspectId": "warehouse-guest",
+            "evidenceIds": [
+              "wrist-match",
+              "notch-match"
+            ]
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z05",
+        "revision": 14,
+        "elapsed": 15,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": [
+          "M",
+          "R"
+        ]
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "wary-neutral",
+          "revision": 14,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z07",
+        "revision": 15,
+        "elapsed": 18,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": [
+          "M",
+          "R"
+        ]
+      }
+    ],
+    "firstEntrance": "freight",
+    "phase": "complete",
+    "box": {
+      "width": 3,
+      "height": 3,
+      "items": [
+        {
+          "itemId": "I06",
+          "instanceId": "camera-1",
+          "label": "即时相机",
+          "origin": "bureau",
+          "width": 1,
+          "height": 1,
+          "x": 0,
+          "y": 0,
+          "rotatable": false,
+          "rotation": 0,
+          "maxUses": 5,
+          "usesLeft": 5
+        }
+      ]
+    },
+    "identity": {
+      "confirmed": true,
+      "verifiedSources": [
+        "M",
+        "R"
+      ]
+    },
+    "score": {
+      "policy": "v03-base-time",
+      "configId": "expedition-wary-stage2-1",
+      "solution": "约医官在中立地作证，确认后送返",
+      "baseTier": "other",
+      "baseScore": 70,
+      "elapsed": 18,
+      "parTime": 13,
+      "timeAdjustment": -10,
+      "total": 60,
+      "cleverBonus": null
+    }
+  },
+  "T09Gate": {
+    "configId": "expedition-wary-stage2-1",
+    "seed": 0,
+    "steps": [
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "read-receipt",
+          "revision": 0,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z01",
+        "revision": 1,
+        "elapsed": 1,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [
+          "receipt"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "travel",
+          "actionId": "station-gate",
+          "revision": 1,
+          "args": {
+            "edgeId": "station-gate"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z02A",
+        "revision": 2,
+        "elapsed": 2,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "sign-gate",
+          "revision": 2,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z02A",
+        "revision": 3,
+        "elapsed": 3,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [
+          "gate-log"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "check-window",
+          "revision": 3,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z02A",
+        "revision": 4,
+        "elapsed": 4,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [
+          "signature"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "travel",
+          "actionId": "register-gate",
+          "revision": 4,
+          "args": {
+            "edgeId": "register-gate"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z04",
+        "revision": 5,
+        "elapsed": 5,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "ask-medic",
+          "revision": 5,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z04",
+        "revision": 6,
+        "elapsed": 6,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [
+          "medic"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "ask-registrar",
+          "revision": 6,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z04",
+        "revision": 7,
+        "elapsed": 7,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [
+          "registrar"
+        ],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "travel",
+          "actionId": "post-warehouse",
+          "revision": 7,
+          "args": {
+            "edgeId": "post-warehouse"
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z05",
+        "revision": 8,
+        "elapsed": 8,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": []
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "match-wrist",
+          "revision": 8,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z05",
+        "revision": 9,
+        "elapsed": 9,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [
+          "wrist-match"
+        ],
+        "removed": [],
+        "sources": [
+          "M"
+        ]
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "match-notch",
+          "revision": 9,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z05",
+        "revision": 10,
+        "elapsed": 10,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [
+          "notch-match"
+        ],
+        "removed": [],
+        "sources": [
+          "M",
+          "R"
+        ]
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "identify",
+          "revision": 10,
+          "args": {
+            "suspectId": "warehouse-guest",
+            "evidenceIds": [
+              "wrist-match",
+              "notch-match"
+            ]
+          }
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z05",
+        "revision": 11,
+        "elapsed": 11,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": [
+          "M",
+          "R"
+        ]
+      },
+      {
+        "command": {
+          "type": "interact",
+          "actionId": "wary-neutral",
+          "revision": 11,
+          "args": {}
+        },
+        "ok": true,
+        "reason": null,
+        "position": "Z07",
+        "revision": 12,
+        "elapsed": 14,
+        "items": [
+          [
+            "camera-1",
+            0,
+            0,
+            0,
+            5
+          ]
+        ],
+        "added": [],
+        "removed": [],
+        "sources": [
+          "M",
+          "R"
+        ]
+      }
+    ],
+    "firstEntrance": "gate",
+    "phase": "complete",
+    "box": {
+      "width": 3,
+      "height": 3,
+      "items": [
+        {
+          "itemId": "I06",
+          "instanceId": "camera-1",
+          "label": "即时相机",
+          "origin": "bureau",
+          "width": 1,
+          "height": 1,
+          "x": 0,
+          "y": 0,
+          "rotatable": false,
+          "rotation": 0,
+          "maxUses": 5,
+          "usesLeft": 5
+        }
+      ]
+    },
+    "identity": {
+      "confirmed": true,
+      "verifiedSources": [
+        "M",
+        "R"
+      ]
+    },
+    "score": {
+      "policy": "v03-base-time",
+      "configId": "expedition-wary-stage2-1",
+      "solution": "约医官在中立地作证，确认后送返",
+      "baseTier": "other",
+      "baseScore": 70,
+      "elapsed": 14,
+      "parTime": 13,
+      "timeAdjustment": -2,
+      "total": 68,
+      "cleverBonus": null
+    }
+  }
+}
