@@ -30,53 +30,71 @@ export function replay(ids, initial = createV04DesireRun()) {
   return {state,steps};
 }
 
-// Dijkstra with integer-cost buckets. All legal A actions, including repeat visits, use the public
-// gates. For equal investigation states an earlier arrival dominates: costs are stationary, and
-// visited/history/revision affect presentation or command freshness, never a future prerequisite.
-function searchKey(s) {
-  return JSON.stringify([s.position,[...s.evidence].sort(),s.confirmed,s.escort,s.attendance,s.contractHolder]);
+// Progress through the authored B investigation is a search dimension, not a gameplay gate.
+// This also measures the shorter trips that take the B exit and switch to A's direct inquiry.
+const ticketTrail = ['ask-witch','read-ledger','trace-ticket'];
+
+function searchKey(s, trailIndex) {
+  return JSON.stringify([s.firstEntrance,trailIndex,s.position,[...s.evidence].sort(),
+    s.confirmed,s.escort,s.attendance,s.contractHolder]);
 }
 
+function remember(endings, state) {
+  const key = state.firstEntrance + '/' + state.report.endingId;
+  if (state.elapsed < (endings.get(key)?.elapsed ?? Infinity)) endings.set(key,state);
+}
+
+// Dijkstra with integer travel and interaction costs. In each bucket, an earlier arrival with
+// the same gates, entrance and trail progress dominates. Every successor is a public command.
 export function shortestRoutes() {
   const start = createV04DesireRun();
   const {timeLimit} = v04DesireView(start);
   const buckets = Array.from({length:timeLimit+1},() => []);
-  buckets[0].push(start);
-  const best = new Map([[searchKey(start),0]]);
+  buckets[0].push({state:start,trailIndex:0});
+  const best = new Map([[searchKey(start,0),0]]);
   const endings = new Map();
+  const ticketEndings = new Map();
   for (const [elapsed,states] of buckets.entries()) {
-    for (const state of states) {
-      if (best.get(searchKey(state)) !== elapsed) continue;
+    for (const {state,trailIndex} of states) {
+      if (best.get(searchKey(state,trailIndex)) !== elapsed) continue;
       for (const a of v04DesireView(state).actions.filter(a => a.enabled)) {
         const cmd = {revision:state.revision, type:a.type, actionId:a.id, args:a.args};
         const r = v04DesireDispatch(state,cmd);
         if (!r.ok) throw new Error(r.reason.text);
         const next = r.state;
+        const index = next.firstEntrance === 'B' && a.id === ticketTrail[trailIndex] ? trailIndex+1 : trailIndex;
         if (next.report) {
-          const id = next.report.endingId;
-          if (!endings.has(id) || next.elapsed < endings.get(id).elapsed) endings.set(id,next);
+          remember(endings,next);
+          if (index === ticketTrail.length) remember(ticketEndings,next);
         } else if (next.phase === 'explore') {
-          const key = searchKey(next);
+          const key = searchKey(next,index);
           if (next.elapsed >= (best.get(key) ?? Infinity)) continue;
           best.set(key,next.elapsed);
-          buckets[next.elapsed].push(next);
+          buckets[next.elapsed].push({state:next,trailIndex:index});
         }
       }
     }
   }
-  return endings;
+  return {endings,ticketEndings};
+}
+
+function replayMinima(endings) {
+  return [...endings.values()].sort((a,b) => a.elapsed-b.elapsed).map(minimum => {
+    const {state,steps} = replay(minimum.history);
+    if (state.elapsed !== minimum.elapsed || state.report.endingId !== minimum.report.endingId ||
+        state.firstEntrance !== minimum.firstEntrance) throw new Error('最短路线无法重放');
+    return {firstEntrance:state.firstEntrance, endingId:state.report.endingId, elapsed:state.elapsed, steps, report:state.report};
+  });
 }
 
 export function routeRecord() {
-  const minima = [...shortestRoutes().values()].sort((a,b) => a.elapsed-b.elapsed);
-  const routes = minima.map(minimum => {
-    const {state,steps} = replay(minimum.history);
-    if (state.elapsed !== minimum.elapsed || state.report.endingId !== minimum.report.endingId) {
-      throw new Error('最短路线无法重放');
-    }
-    return {endingId:state.report.endingId, elapsed:state.elapsed, steps, report:state.report};
-  });
-  return {caseId:'desire', profile:'self-interested', entry:'A', equipment:[], parTime:routes[0].elapsed, routes};
+  const {endings,ticketEndings} = shortestRoutes();
+  const firstExitRoutes = replayMinima(endings);
+  const ticketRoutes = replayMinima(ticketEndings);
+  return {caseId:'desire', profile:'self-interested', equipment:[], parTime:firstExitRoutes[0].elapsed,
+    routes:[...firstExitRoutes.filter(r => r.firstEntrance === 'A'),...ticketRoutes],
+    firstExitMinima:firstExitRoutes.map(({firstEntrance,endingId,elapsed}) => ({firstEntrance,endingId,elapsed})),
+    crossovers:firstExitRoutes.filter(r => r.firstEntrance === 'B' && !r.steps.some(s => s.command.actionId === 'trace-ticket'))};
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

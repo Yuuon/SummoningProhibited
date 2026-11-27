@@ -8,10 +8,13 @@ export function v04DesireSaveKeyForProfile(requested) {
   return requested === profile ? 'summoning-prototype-v04:desire:self-interested' : null;
 }
 
+const version = 'v04-desire-s2';
+const s1Version = 'v04-desire-s1';
+const s1Config = 'desire-s1';
 const places = new Map(nodes.map(n => [n.id,n]));
 const rules = [
   ...interactions.map(a => ({type:'interact', cost:1, ...a})),
-  ...edges.map(e => ({...e, type:'travel', at:e.from, target:'road', label:'前往'+places.get(e.to).label})),
+  ...edges.map(e => ({...e, type:'travel', at:e.from, target:e.hotspot ?? 'road', label:'前往'+places.get(e.to).label})),
 ];
 const at = new Map(nodes.map(n => [n.id,rules.filter(a => a.at === n.id)]));
 const byId = new Map(rules.map(a => [a.id,a]));
@@ -24,7 +27,7 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 
 export function createV04DesireRun(seed = 0, requested = profile) {
   if (requested !== profile) throw new RangeError('未开放的欲望性格');
-  return {version:'v04-desire-s1', configId, caseId, profile, seed:Number.isFinite(seed) ? seed >>> 0 : 0,
+  return {version, configId, caseId, profile, seed:Number.isFinite(seed) ? seed >>> 0 : 0,
     revision:0, elapsed:0, phase:'explore', position:'market', visited:['market'], firstEntrance:null,
     evidence:[], confirmed:false, escort:false, attendance:{weigher:true, hero:false, witch:false},
     contractHolder:'hero', silverReceived:0, returned:false, report:null, history:[]};
@@ -65,6 +68,7 @@ function accompanies(s, a) {
 
 function actionView(s, a) {
   if (s.phase !== 'explore' || s.position !== a.at || (a.to && !revealed(s,places.get(a.to)))) return null;
+  if (a.visibleIf && !has(s,a.visibleIf)) return null;
   // An uninvestigated second price is not a hint, even on a disabled menu row.
   if (a.tier && (!partyPresent(s) || (a.tier === 'optimal' && !has(s,'price-agreed')))) return null;
   const blocked = lock(s,a);
@@ -72,7 +76,7 @@ function actionView(s, a) {
   let args = {};
   if (a.type === 'travel') {
     args = {edgeId:a.id};
-    if (a.id === 'market-broker' && !s.firstEntrance) label = '先找外来者 · 前往中介所';
+    if (a.entrance && !s.firstEntrance) label = a.entranceLabel;
     if (accompanies(s,a)) label = '陪勇者到中介所核对原页';
     if (s.escort && a.to === 'lodging') label = '与勇者同返落脚处';
   } else if (a.type === 'identify' && !blocked) {
@@ -103,7 +107,7 @@ function settle(s, a) {
         (a.amount === 1 ? '双方约定余款就此了结。' : '') + payment + debt + '魔女赎回签名，仍拒认召唤责任。'},
     handoverSteps:['勇者展开原契','公秤员读约款','现银'+silver+'上秤','勇者先收银再交契','自愿送返'],
     witness:{source:'public-scale', amount:a.amount, scope:['当场展开的契文','本次银重','当场收付']},
-    breakdown:{policy:'v04-base-time', configId, solution:a.label, baseTier:a.tier, baseScore,
+    breakdown:{policy:'v04-base-time', configId:s.configId, solution:a.label, baseTier:a.tier, baseScore,
       elapsed:s.elapsed, parTime:scoring.parTime, timeAdjustment, total:baseScore+timeAdjustment}};
   return {...s, phase:'complete', silverReceived:a.amount, contractHolder:'witch', returned:true, report};
 }
@@ -116,7 +120,7 @@ function advance(s, a) {
   if (a.to) {
     next.position = a.to;
     if (!s.visited.includes(a.to)) next.visited = [...s.visited,a.to];
-    next.firstEntrance = s.firstEntrance ?? 'A';
+    next.firstEntrance = s.firstEntrance ?? a.entrance ?? null;
     next.escort = accompanies(s,a);
     next.attendance = {...s.attendance, hero:false, witch:false};
   }
@@ -134,15 +138,15 @@ export function v04DesireView(s) {
   const description = s.report ? s.report.outcome.result : s.position === 'market' && partyPresent(s)
     ? '公秤员在秤边。勇者仍握着原契，魔女把银袋放在秤旁：“拿现银赎回我的签名。”'
     : places.get(s.position).description;
-  const entries = s.evidence.map(id => ({id, ...evidence[id], derivedFrom:null,
+  const entries = s.evidence.map(id => ({id, ...structuredClone(evidence[id]), derivedFrom:null,
     capabilities:identityProofs.includes(id) ? ['identity'] : []}));
   if (s.report) entries.push({id:'scale-exchange', kind:'fact', source:'public-scale', sourceLabel:'公秤员当场见证',
     label:'当场称付与交契', text:s.report.handoverSteps.join(' → '), capabilities:[]});
-  return {contractVersion:'0.4', revision:s.revision, caseId, configId, profile, title, phase:s.phase,
+  return {contractVersion:'0.4', revision:s.revision, caseId, configId:s.configId, profile, title, phase:s.phase,
     position:s.position, description, firstEntrance:s.firstEntrance, elapsed:s.elapsed, parTime:scoring.parTime, timeLimit,
     region:{id:'desire-market', nodes:visible.map(({id,label,shortLabel,x,y}) => ({id,label,shortLabel,x,y,
       visited:s.visited.includes(id), description:id === s.position ? description : ''})),
-      edges:edges.filter(e => visible.includes(places.get(e.from)) && visible.includes(places.get(e.to))).map(e => ({...e}))},
+      edges:edges.filter(e => visible.includes(places.get(e.from)) && visible.includes(places.get(e.to))).map(({id,from,to,cost}) => ({id,from,to,cost}))},
     hotspots:points, actions, evidence:entries, box:{width:3,height:3,items:[]},
     identity:{confirmed:s.confirmed, suspectId:s.confirmed ? 'hero' : null,
       verifiedSources:identityProofs.filter(id => has(s,id)).map(id => evidence[id].source)},
@@ -178,16 +182,21 @@ export function loadV04DesireSave(raw, expectedProfile = profile) {
   try {
     const candidate = typeof raw === 'string' ? JSON.parse(raw) : raw;
     if (!object(candidate) || expectedProfile !== profile || candidate.profile !== profile ||
-        candidate.version !== 'v04-desire-s1' || candidate.configId !== configId || candidate.caseId !== caseId ||
+        candidate.caseId !== caseId ||
         candidate.seed !== (candidate.seed >>> 0) || !Array.isArray(candidate.history) ||
         candidate.history.length !== candidate.revision || candidate.history.length > timeLimit) return null;
+    const legacy = candidate.version === s1Version && candidate.configId === s1Config;
+    if (!legacy && (candidate.version !== version || candidate.configId !== configId)) return null;
     let state = createV04DesireRun(candidate.seed);
+    if (legacy) state = {...state, version:s1Version, configId:s1Config};
     for (const id of candidate.history) {
       const a = byId.get(id);
-      if (!a || !actionView(state,a)?.enabled) return null;
+      if (!a || (legacy && a.since === 2) || !actionView(state,a)?.enabled) return null;
       state = advance(state,a);
     }
-    return sameJSON(state,candidate) ? state : null;
+    if (!sameJSON(state,candidate)) return null;
+    // Historical reports are already filed. Upgrade an active run only after exact replay.
+    return legacy && state.phase === 'explore' ? {...state,version,configId} : state;
   } catch {
     return null;
   }

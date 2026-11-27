@@ -1,33 +1,45 @@
-// Opus S1 ·《欲望》利己线，入口 A，空手。
+// Opus S2 ·《欲望》利己线，双入口，空手。
 export const caseId = 'desire';
 export const profile = 'self-interested';
-export const configId = 'desire-s1';
+export const configId = 'desire-s2';
 export const title = '欲望 · 利己';
 export const timeLimit = 40;
 export const scoring = {parTime:15, pointsPerUnit:2, base:{other:70, optimal:90}};
 
 export const nodes = [
   {id:'market', label:'集市街口 · 公秤', shortLabel:'集市', x:.20, y:.25,
-    description:'中介所柜员记得，有个外来者拿着一张兑票来问现银价。集市公秤旁，值秤员正擦拭秤盘。'},
+    description:'中介所柜员记得，有个外来者拿着一张兑票来问现银价。魔女住在集市另一头，她愿意谈那页签名。'},
   {id:'broker', label:'中介所', x:.77, y:.25,
     description:'柜员守着询价窗口。付款账页摊在柜上，承兑用的印鉴簿就放在手边。'},
+  {id:'witch', label:'魔女住处', x:.49, y:.06,
+    description:'魔女坐在临街的桌边。听你提起签名，她拉开一把椅子。'},
   {id:'lodging', label:'勇者落脚处', x:.77, y:.78, requires:'clerk-lead',
     description:'外来者坐在门边，一手护着折好的纸：“我手里就剩这张纸，契得跟着我。”'},
   {id:'clinic', label:'集市医棚', x:.20, y:.78, requires:'wrist-tag',
     description:'值班人翻开当日的施救簿。簿脊还系着一联诊签，可以同腕上那一联核对。'},
 ];
 
-const roads = [['market','broker',1], ['broker','lodging',2], ['lodging','clinic',1], ['clinic','market',1]];
-export const edges = roads.flatMap(([a,b,cost]) => [[a,b],[b,a]].map(([from,to]) => ({
-  id:from+'-'+to, from, to, cost,
+const roads = [['market','broker',1], ['broker','lodging',2], ['lodging','clinic',1], ['clinic','market',1],
+  ['market','witch',1,2], ['witch','broker',1,2]];
+const streetExits = {
+  'market-broker':{entrance:'A', entranceLabel:'先找外来者 · 前往中介所'},
+  'market-clinic':{hotspot:'clinic-road'},
+  'market-witch':{entrance:'B', entranceLabel:'先追问魔女 · 前往魔女住处', hotspot:'witch-road'},
+};
+export const edges = roads.flatMap(([a,b,cost,since]) => [[a,b],[b,a]].map(([from,to]) => ({
+  id:from+'-'+to, from, to, cost, since, ...streetExits[from+'-'+to],
 })));
 
 export const evidence = {
+  'witch-claim': {kind:'claim', source:'witch', sourceLabel:'魔女当面陈述', label:'魔女所说的结清依据',
+    text:'“账上三两都结清了。他要肯把那页签名还我，价钱还可以谈。”她指向中介所：“翻那天的付款账页，总栏就在那里。”'},
   'witness-scope': {kind:'claim', source:'weigher', sourceLabel:'集市公秤员', label:'公秤员说明见证范围',
     text:'“我领集市的定俸，和两家、中介都没分成。我只见证眼前的契文、银重和收付。过去付过多少，要找当时的凭据。”'},
   'clerk-lead': {kind:'claim', source:'broker-clerk', sourceLabel:'中介所柜员', label:'询价人的去向',
     text:'“他拿着票问：今天能换多少现银？他说就住在后巷。”柜员指出落脚处。'},
-  'ledger-read': {kind:'fact', source:'payment-ledger', sourceLabel:'中介所付款账页', label:'付款账页的两栏',
+  'ledger-read': {kind:'fact', source:'payment-ledger', sourceLabel:'中介所付款账页', label:'同一张付款账页',
+    sections:[{label:'总栏',text:'列账三两。'}, {label:'现银栏',text:'一两，旁有收讫手印。'},
+      {label:'兑票栏',text:'二两，票号辛七。'}],
     text:'总栏三两。现银栏一两旁留有收讫手印，另列二两兑票，票号辛七。已抄下票号，账页留柜。'},
   'seal-checked': {kind:'fact', source:'seal-register', sourceLabel:'本地承兑印鉴簿', label:'辛七兑票在本地无法兑付',
     text:'依辛七票号逐项对印，本地承兑簿没有对应行会的印鉴登记。这张二两票在本地兑不到现银。'},
@@ -53,6 +65,10 @@ export const interactions = [
   {id:'invite-parties', at:'market', target:'scale', label:'邀双方到公秤', detail:'请勇者带原契、魔女带现银到场，当面听取报价。'},
   {id:'settle-one', at:'market', target:'scale', label:'当面交割 · 另付一两', tier:'other', amount:1},
   {id:'settle-two', at:'market', target:'scale', label:'当面交割 · 另付二两', tier:'optimal', amount:2},
+  {id:'ask-witch', at:'witch', target:'witch', label:'追问结款依据', grant:'witch-claim', since:2},
+  {id:'trace-ticket', at:'broker', target:'clerk', label:'拿辛七票号追问柜员',
+    visibleIf:'ledger-read', grant:'clerk-lead', since:2,
+    detail:'报出账页上抄下的辛七号，请柜员回想谁拿这同一笔兑票问过价。'},
   {id:'ask-clerk', at:'broker', target:'clerk', label:'打听来问价的外来者', grant:'clerk-lead'},
   {id:'read-ledger', at:'broker', target:'ledger', label:'查阅账页与票号', grant:'ledger-read'},
   {id:'check-seal', at:'broker', target:'register', label:'依票号核对承兑印鉴', requires:['ledger-read'], grant:'seal-checked'},
@@ -70,9 +86,11 @@ function point(id, label, kind, u, v) {
   return {id, label, kind, u, v, mode:'visible'};
 }
 export const hotspots = {
-  market:[point('road','集市街口','door',.22,.56), point('scale','公秤与值秤员','scale',.65,.72)],
+  market:[point('road','中介所方向','door',.22,.56), point('witch-road','魔女住处方向','door',.78,.56),
+    point('clinic-road','医棚方向','door',.37,.49), point('scale','公秤与值秤员','scale',.53,.76)],
   broker:[point('road','中介所门口','door',.12,.54), point('clerk','柜员','clerk',.40,.62),
     point('ledger','柜上付款账页','ledger',.62,.77), point('register','本地印鉴簿','book',.83,.64)],
+  witch:[point('road','临街小门','door',.20,.56), point('witch','魔女','clerk',.66,.72)],
   lodging:[point('road','巷口','door',.18,.55), point('hero','外来者','worker',.54,.72),
     point('contract','勇者手中的原契','folder',.79,.73)],
   clinic:[point('road','医棚出口','door',.18,.56), point('medic','当班施救人与簿册','clerk',.63,.71)],

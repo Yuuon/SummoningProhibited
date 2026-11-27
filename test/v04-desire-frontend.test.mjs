@@ -14,7 +14,8 @@ import {
   adaptV04DesireView,
   synthesizeV04Notice,
 } from '../dist/v04-route.mjs';
-import { v04SettlementLayout } from '../dist/v04-ui.mjs';
+import { v04SettlementLayout, v04JournalSectionsLayout, v04ResultSectionsLayout } from '../dist/v04-ui.mjs';
+import legacySaves from './fixtures/desire-s1-saves.json' with { type: 'json' };
 import {
   V03_EXPEDITION_WARY_KEY,
   V03_EXPEDITION_INDECISIVE_KEY,
@@ -25,7 +26,7 @@ import {
 import { minimapLayout, expandedMapLayout, overlaps, inside } from '../dist/v03-layout.mjs';
 import { SCENE, SAFE_SCENE, LAYOUT } from '../dist/hud-gl.mjs';
 import { overlayBounds, mainMenuButton } from '../dist/ui-logic.mjs';
-import { hotspots } from '../dist/scene-gl.mjs';
+import { hotspots, drawScene, pointInHotspot } from '../dist/scene-gl.mjs';
 import { knownProfile, saveKeyForProfile } from '../dist/game.mjs';
 
 const routeDeps = { isKnownExpedition, saveKeyForExpedition, knownProfile, saveKeyForProfile };
@@ -301,7 +302,7 @@ test('v04SettlementLayout fits handover ribbon, optional notes, 4 score columns,
   assert.equal(failedSteps, null);
 });
 
-test('real dist/v04-desire.mjs Entry A integration: no Entry B, empty suitcase, non-leaking gates, save/replay, and both endings', async () => {
+test('real dist/v04-desire.mjs dual entrance map, empty suitcase, non-leaking Entry A gates and save/replay', async () => {
   const { ok, engine } = await loadV04DesireEngine();
   assert.equal(ok, true, 'real dist/v04-desire.mjs loaded');
 
@@ -309,11 +310,11 @@ test('real dist/v04-desire.mjs Entry A integration: no Entry B, empty suitcase, 
   const raw0 = engine.v03View(state);
   const vm0 = adaptV04DesireView(raw0);
 
-  // S1 constraints: Entry A only, no premature seal-register leak, empty 3x3 box (no archive-photo slot)
+  // S2 opening: two equal-cost exits, no premature seal-register leak, empty 3x3 box (no archive-photo slot)
   assert.equal(vm0.position, 'market');
   assert.ok(!String(vm0.area.description).includes('本地印鉴不登记'));
   assert.equal(vm0.v03Box.items.length, 0);
-  assert.deepEqual(vm0.regionGraph.nodes.map(n => n.id), ['market', 'broker']);
+  assert.deepEqual(vm0.regionGraph.nodes.map(n => n.id), ['market', 'broker', 'witch']);
 
   // Missing-identity invite-parties is disabled with non-leaking reason; no settle-one/settle-two shown yet
   const inviteAct = vm0.actions.find(a => a.id === 'invite-parties');
@@ -342,13 +343,13 @@ test('real dist/v04-desire.mjs Entry A integration: no Entry B, empty suitcase, 
   const restored = engine.loadV03Save(JSON.stringify(state), 'self-interested');
   assert.deepEqual(restored, state, 'real save replay validates cleanly');
 
-  // Minimap & expanded map with all 4 nodes revealed
+  // Minimap & expanded map with all 5 nodes revealed
   step('broker-lodging');
   step('show-contract');
   step('compare-archive');
   const afterWrist = step('read-wrist');
   const vm4 = adaptV04DesireView(afterWrist);
-  assert.equal(vm4.regionGraph.nodes.length, 4);
+  assert.equal(vm4.regionGraph.nodes.length, 5);
   const ml = minimapLayout(vm4.regionGraph, LAYOUT.map);
   const el = expandedMapLayout(vm4.regionGraph, SCENE);
   for (let i = 0; i < ml.nodes.length; i++) {
@@ -361,6 +362,262 @@ test('real dist/v04-desire.mjs Entry A integration: no Entry B, empty suitcase, 
     assert.ok(inside(el.nodes[i].rect, el.graphArea));
     for (let j = i + 1; j < el.nodes.length; j++) {
       assert.ok(!overlaps(el.nodes[i].rect, el.nodes[j].rect));
+    }
+  }
+});
+
+test('S2 dual-entry opening, witch claim vs fact, read-only ledger sections layout, Route B regular/complete, and S1 save continuation', async () => {
+  const { ok, engine } = await loadV04DesireEngine();
+  assert.equal(ok, true);
+
+  // 1. Opening neutral 2-sentence clues, both 1-hour exits on scene hotspots and mesh minimap
+  let state = createV04DesireRunForProfile(engine, 0, 'self-interested');
+  const raw0 = engine.v03View(state);
+  const vm0 = adaptV04DesireView(raw0);
+
+  assert.equal(vm0.firstEntrance, null);
+  assert.equal(vm0.configId, 'desire-s2');
+  assert.match(vm0.area.description, /中介所柜员.*兑票.*魔女.*签名/);
+  assert.equal(vm0.regionGraph.nodes.length, 3);
+  const brokerNode = vm0.regionGraph.nodes.find(n => n.id === 'broker');
+  const witchNode = vm0.regionGraph.nodes.find(n => n.id === 'witch');
+  assert.equal(brokerNode.canTravel, true);
+  assert.equal(brokerNode.travelCost, 1);
+  assert.equal(witchNode.canTravel, true);
+  assert.equal(witchNode.travelCost, 1);
+
+  const openSpots = hotspots(SAFE_SCENE, vm0, null);
+  const roadSpot = openSpots.find(s => s.id === 'road');
+  const witchRoadSpot = openSpots.find(s => s.id === 'witch-road');
+  assert.ok(roadSpot && witchRoadSpot, 'both scene exit hotspots are visible simultaneously');
+  assert.ok(!overlaps(roadSpot, witchRoadSpot), 'two scene exit hotspots do not overlap');
+  assert.equal(roadSpot.actions[0].id, 'market-broker');
+  assert.equal(roadSpot.actions[0].cost, 1);
+  assert.equal(witchRoadSpot.actions[0].id, 'market-witch');
+  assert.equal(witchRoadSpot.actions[0].cost, 1);
+
+  const step = (s, id) => {
+    const rv = engine.v03View(s);
+    const act = adaptV04DesireView(rv).actions.find(a => a.id === id);
+    assert.ok(act && !act.disabled, `expected enabled action ${id}`);
+    const res = engine.v03Dispatch(s, buildV03Command(rv, act));
+    assert.equal(res.ok, true, `dispatch ${id} succeeded`);
+    return res;
+  };
+
+  // 2. Entry B -> witch testimony labeled as 说法 (claim), never 事实 (fact)
+  let res = step(state, 'market-witch');
+  state = res.state;
+  assert.equal(adaptV04DesireView(res.view).firstEntrance, 'B');
+
+  const priorWitch = adaptV04DesireView(res.view);
+  res = step(state, 'ask-witch');
+  state = res.state;
+  const vmWitch = adaptV04DesireView(res.view);
+  const witchClaim = vmWitch.evidence.find(e => e.id === 'witch-claim');
+  assert.ok(witchClaim);
+  assert.equal(witchClaim.kind, 'claim');
+  assert.equal(witchClaim.isClaim, true);
+  assert.equal(witchClaim.isFact, false);
+  assert.equal(witchClaim.kindBadge, '说法');
+  assert.equal(witchClaim.mediaBadge, '人物说法');
+  assert.ok(witchClaim.capabilityNote.includes('不计作身份核验'));
+  assert.deepEqual(vmWitch.v03Identity.verifiedSources, []);
+  const witchNotice = synthesizeV04Notice(priorWitch, res.view, { id: 'ask-witch', label: '追问结款依据' }, res);
+  assert.ok(witchNotice.startsWith('[说法] '));
+  assert.ok(!witchNotice.includes('[事实]'));
+
+  // 3. Broker -> read-ledger -> 3 read-only sections without fabricating new evidence sources
+  res = step(state, 'witch-broker');
+  state = res.state;
+  res = step(state, 'read-ledger');
+  state = res.state;
+  const vmLedger = adaptV04DesireView(res.view);
+  const ledgerEv = vmLedger.evidence.find(e => e.id === 'ledger-read');
+  assert.ok(ledgerEv);
+  assert.equal(ledgerEv.isFact, true);
+  assert.equal(ledgerEv.hasSections, true);
+  assert.deepEqual(
+    ledgerEv.sections.map(s => s.label),
+    ['总栏', '现银栏', '兑票栏']
+  );
+  assert.ok(ledgerEv.sections.every(s => s.readOnly === true));
+  assert.equal(vmLedger.v03EvidenceSummary.totalCount, 2, '3 ledger columns do not create extra evidence entries');
+  assert.equal(vmLedger.v03EvidenceSummary.uniqueSourceCount, 2, '3 ledger columns do not fabricate extra sources');
+  assert.equal(vmLedger.v03EvidenceSummary.factCount, 1);
+  assert.equal(vmLedger.v03EvidenceSummary.claimCount, 1);
+
+  // Pure section layouts fit inside journal card & result overlay with zero overlap
+  const journalPanel = overlayBounds('journal');
+  const cardRect = { x: journalPanel.x + 26, y: journalPanel.y + 140, w: journalPanel.w - 52, h: 232 };
+  const jSec = v04JournalSectionsLayout(cardRect, ledgerEv.sections);
+  assert.ok(jSec && jSec.columns.length === 3);
+  for (let i = 0; i < jSec.columns.length; i++) {
+    assert.ok(inside(jSec.columns[i].rect, cardRect), `journal section ${i} inside card`);
+    for (let j = i + 1; j < jSec.columns.length; j++) {
+      assert.ok(!overlaps(jSec.columns[i].rect, jSec.columns[j].rect), `journal section ${i} and ${j} disjoint`);
+    }
+  }
+  const resultPanel = overlayBounds('result', {});
+  const rSec = v04ResultSectionsLayout(resultPanel, ledgerEv.sections);
+  assert.ok(rSec && rSec.columns.length === 3);
+  const backBtnRect = { x: resultPanel.x + 26, y: resultPanel.y + resultPanel.h - 64, w: 180, h: 42 };
+  for (let i = 0; i < rSec.columns.length; i++) {
+    assert.ok(inside(rSec.columns[i].rect, resultPanel), `result section ${i} inside result modal`);
+    assert.ok(!overlaps(rSec.columns[i].rect, backBtnRect), `result section ${i} does not overlap result-back`);
+    for (let j = i + 1; j < rSec.columns.length; j++) {
+      assert.ok(!overlaps(rSec.columns[i].rect, rSec.columns[j].rect), `result section ${i} and ${j} disjoint`);
+    }
+  }
+
+  // 4. Trace ticket -> regular (18h/64) and complete (25h/70) B settlements
+  res = step(state, 'trace-ticket');
+  state = res.state;
+  const runBRegular = () => {
+    let s = state;
+    for (const id of [
+      'broker-lodging', 'show-contract', 'compare-archive', 'read-wrist',
+      'lodging-clinic', 'check-clinic', 'clinic-lodging', 'confirm-identity',
+      'lodging-clinic', 'clinic-market', 'invite-parties', 'settle-one',
+    ]) s = step(s, id).state;
+    return adaptV04DesireView(engine.v03View(s));
+  };
+  const vmBReg = runBRegular();
+  assert.equal(vmBReg.firstEntrance, 'B');
+  assert.equal(vmBReg.elapsed, 18);
+  assert.equal(vmBReg.settlement.scoreColumns.find(c => c.id === 'baseScore').valueText, '70');
+  assert.equal(vmBReg.settlement.scoreColumns.find(c => c.id === 'totalScore').valueText, '64');
+
+  let sFull = state;
+  for (const id of [
+    'check-seal', 'broker-lodging', 'show-contract', 'compare-archive', 'read-wrist',
+    'lodging-clinic', 'check-clinic', 'clinic-lodging', 'confirm-identity',
+    'lodging-broker', 'verify-receipt',
+  ]) sFull = step(sFull, id).state;
+  const vmEscort = adaptV04DesireView(engine.v03View(sFull));
+  assert.equal(vmEscort.evidence.find(e => e.id === 'ledger-read').sameSourceCount, 2);
+  assert.equal(vmEscort.regionGraph.nodes.find(n => n.id === 'witch').blockedTravel, true);
+  assert.equal(vmEscort.regionGraph.nodes.find(n => n.id === 'market').blockedTravel, true);
+  assert.equal(vmEscort.regionGraph.nodes.find(n => n.id === 'lodging').canTravel, true);
+
+  for (const id of ['broker-lodging', 'agree-price', 'lodging-clinic', 'clinic-market', 'invite-parties', 'settle-two']) {
+    sFull = step(sFull, id).state;
+  }
+  const vmBFull = adaptV04DesireView(engine.v03View(sFull));
+  assert.equal(vmBFull.firstEntrance, 'B');
+  assert.equal(vmBFull.elapsed, 25);
+  assert.equal(vmBFull.settlement.scoreColumns.find(c => c.id === 'baseScore').valueText, '90');
+  assert.equal(vmBFull.settlement.scoreColumns.find(c => c.id === 'totalScore').valueText, '70');
+
+  // 5. S1 save fixtures continuation & historical report preservation
+  const activeUpgraded = engine.loadV03Save(JSON.stringify(legacySaves.active), 'self-interested');
+  assert.ok(activeUpgraded);
+  const vmActive = adaptV04DesireView(engine.v03View(activeUpgraded));
+  assert.equal(vmActive.configId, 'desire-s2');
+  assert.equal(vmActive.position, 'lodging');
+  assert.equal(vmActive.firstEntrance, 'A');
+  assert.ok(vmActive.regionGraph.nodes.some(n => n.id === 'witch'), 'active S1 save upgrades in place to expose witch');
+  assert.deepEqual(
+    vmActive.evidence.find(e => e.id === 'ledger-read').sections.map(s => s.label),
+    ['总栏', '现银栏', '兑票栏']
+  );
+
+  const completedS1 = engine.loadV03Save(JSON.stringify(legacySaves.one), 'self-interested');
+  assert.ok(completedS1);
+  const vmCompS1 = adaptV04DesireView(engine.v03View(completedS1));
+  assert.equal(vmCompS1.configId, 'desire-s1');
+  assert.equal(vmCompS1.settlement.breakdown.configId, 'desire-s1');
+  assert.equal(vmCompS1.settlement.scoreColumns.find(c => c.id === 'totalScore').valueText, '70');
+});
+
+test('S2 market exit chips share exact draw & hit geometry across chip edges and door centers without overlap', async () => {
+  const { ok, engine } = await loadV04DesireEngine();
+  assert.equal(ok, true);
+
+  const state = createV04DesireRunForProfile(engine, 0, 'self-interested');
+  const vm0 = adaptV04DesireView(engine.v03View(state));
+
+  // Record drawScene calls to confirm drawn chip rect === hotspot hit chip rect
+  const drawnRects = [];
+  const drawnOutlines = [];
+  const drawnTexts = [];
+  const noop = () => {};
+  const recorder = {
+    rect: (x, y, w, h, color, alpha) => drawnRects.push({ x, y, w, h, color, alpha }),
+    outline: (x, y, w, h, color, line, alpha) => drawnOutlines.push({ x, y, w, h, color, line, alpha }),
+    text: (value, x, y, opts) => drawnTexts.push({ value, x, y, opts }),
+    circle: noop,
+    ring: noop,
+    line: noop,
+    image: noop,
+  };
+
+  const active = drawScene(recorder, SCENE, vm0, null, 0, null, SAFE_SCENE, {});
+  const road = active.find(s => s.id === 'road');
+  const witchRoad = active.find(s => s.id === 'witch-road');
+  assert.ok(road?.chip && witchRoad?.chip, 'both market exits carry shared chip geometry');
+  assert.equal(road.chip.label, '中介所方向 · 1时');
+  assert.equal(witchRoad.chip.label, '魔女住处方向 · 1时');
+
+  for (const spot of [road, witchRoad]) {
+    assert.equal(spot.hitRects.length, 2, `${spot.id} keeps door body + chip rect`);
+    assert.deepEqual(spot.hitRects[1], {
+      x: spot.chip.x,
+      y: spot.chip.y,
+      w: spot.chip.w,
+      h: spot.chip.h,
+    });
+    assert.ok(
+      drawnRects.some(
+        rc => rc.x === spot.chip.x && rc.y === spot.chip.y && rc.w === spot.chip.w && rc.h === spot.chip.h
+      ),
+      `${spot.id} chip background drawn with exact shared rect`
+    );
+    assert.ok(
+      drawnOutlines.some(
+        rc => rc.x === spot.chip.x && rc.y === spot.chip.y && rc.w === spot.chip.w && rc.h === spot.chip.h
+      ),
+      `${spot.id} chip outline drawn with exact shared rect`
+    );
+    assert.ok(
+      drawnTexts.some(t => t.value === spot.chip.label),
+      `${spot.id} chip text drawn with cost label`
+    );
+  }
+
+  // Exact Astra repro coordinates + left/right chip edges + door centers all hit
+  const roadMidY = road.chip.y + road.chip.h / 2;
+  const witchMidY = witchRoad.chip.y + witchRoad.chip.h / 2;
+  assert.equal(pointInHotspot(road, { x: 536, y: 409 }), true, 'road hits Astra repro (536, 409)');
+  assert.equal(pointInHotspot(road, { x: road.chip.x + 2, y: roadMidY }), true, 'road hits left chip edge');
+  assert.equal(pointInHotspot(road, { x: road.chip.x + road.chip.w - 2, y: roadMidY }), true, 'road hits right chip edge');
+  assert.equal(pointInHotspot(road, { x: road.x + road.w / 2, y: road.y + road.h / 2 }), true, 'road hits door center');
+  assert.equal(pointInHotspot(road, { x: road.chip.x - 2, y: roadMidY }), false, 'road misses outside left chip edge');
+  assert.equal(pointInHotspot(road, { x: road.chip.x + road.chip.w + 2, y: roadMidY }), false, 'road misses outside right chip edge');
+  assert.equal(pointInHotspot(road, { x: road.chip.x + 4, y: road.y + road.h - 6 }), false, 'road misses empty street below chip wing');
+
+  assert.equal(pointInHotspot(witchRoad, { x: 970, y: 409 }), true, 'witch-road hits Astra repro (970, 409)');
+  assert.equal(pointInHotspot(witchRoad, { x: witchRoad.chip.x + 2, y: witchMidY }), true, 'witch-road hits left chip edge');
+  assert.equal(pointInHotspot(witchRoad, { x: witchRoad.chip.x + witchRoad.chip.w - 2, y: witchMidY }), true, 'witch-road hits right chip edge');
+  assert.equal(pointInHotspot(witchRoad, { x: witchRoad.x + witchRoad.w / 2, y: witchRoad.y + witchRoad.h / 2 }), true, 'witch-road hits door center');
+  assert.equal(pointInHotspot(witchRoad, { x: witchRoad.chip.x - 2, y: witchMidY }), false, 'witch-road misses outside left chip edge');
+  assert.equal(pointInHotspot(witchRoad, { x: witchRoad.chip.x + witchRoad.chip.w + 2, y: witchMidY }), false, 'witch-road misses outside right chip edge');
+  assert.equal(pointInHotspot(witchRoad, { x: witchRoad.chip.x + witchRoad.chip.w - 4, y: witchRoad.y + witchRoad.h - 6 }), false, 'witch-road misses empty street below chip wing');
+
+  // Even after clinic is revealed, all market hotspots (body + chip) remain pairwise disjoint
+  const allMarketState = { ...state, evidence: ['clerk-lead', 'wrist-tag'] };
+  const allMarketSpots = hotspots(SAFE_SCENE, adaptV04DesireView(engine.v03View(allMarketState)), null);
+  assert.equal(allMarketSpots.length, 4);
+  for (let i = 0; i < allMarketSpots.length; i++) {
+    for (let j = i + 1; j < allMarketSpots.length; j++) {
+      for (const ra of allMarketSpots[i].hitRects) {
+        for (const rb of allMarketSpots[j].hitRects) {
+          assert.ok(
+            !overlaps(ra, rb),
+            `market hitRects of ${allMarketSpots[i].id} and ${allMarketSpots[j].id} must not overlap`
+          );
+        }
+      }
     }
   }
 });

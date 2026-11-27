@@ -1,37 +1,36 @@
 /**
- * Local Chrome Headless WebGL E2E QA for v0.4 Desire S1 Frontend (`dist/`)
+ * Local Chrome Headless WebGL E2E QA for v0.4 Desire S2 Dual-Entry Frontend (`dist/`)
  * against the REAL `dist/v04-desire.mjs` backend.
  *
- * - Uses local Chrome binary + Node native WebSocket CDP (zero external npm installs).
+ * - Uses local Chrome binary + Node native WebSocket CDP (zero external npm installs, zero Playwright).
  * - Preserves Chrome's own sandbox (NEVER passes `--no-sandbox`).
  * - Uses ephemeral `os.tmpdir()` Chrome profile — NEVER touches real user saves.
- * - Verifies:
- *   1. Single-canvas WebGL (`body > * === ['CANVAS']`, zero HTML UI elements).
- *   2. Standalone v0.4 Main Menu entry (`home-desire-self-interested`) with zero overlap against
- *      legacy/v0.2/v0.3 buttons, routing to `?desire=self-interested` with exclusive save keys
- *      `summoning-prototype-v04:desire:self-interested` & `:home`.
- *   3. All 6 legacy v0.1/v0.2 keys + all 4 v0.3 expedition keys remain byte-for-byte untouched
- *      across full v0.4 play, save-home, reload/continue, invalid/conflicting params, and both endings.
- *   4. S1 Entry A only (no fake reachable Entry B, no premature "本地印鉴不登记", no archive-photo box slot).
- *   5. Mouse + Touch (`Input.dispatchTouchEvent`) interaction through:
- *      - Journal 说法 vs 事实 clear distinction (clerk/weigher claims vs contract/archive/ledger facts).
- *      - Missing-identity grayed actions (`invite-parties`, `confirm-identity`) display non-leaking public reason
- *        and never bypass gate or spend time.
- *      - Save & return to menu (`menu-save-home`), reload page, continue run (`home-desire-self-interested`)
- *        preserving exact position, elapsed time, and evidence.
- *      - Lodging order (展开原契 / 比对档案 / 腕签 -> 医棚核对 -> 回落脚处确认身份 -> 陪勇者到中介所核对原页 ->
- *        同返落脚处议价) and public-scale witness handover order
- *        (`勇者展开原契 → 公秤员读约款 → 现银上秤 → 勇者先收银再交契 → 自愿送返`),
- *        including leaving market clears invitation & preview-and-cancel reversibility.
- *      - Ending 1 (常规一两, mouse): unverified historical 1-tael NOT leaked in report; 70 base; 5-step handover ribbon.
- *      - Ending 2 (最优二两, touch taps + mouse): full ledger + seal check + escort verify + agree-price ->
- *        1-tael confirm preview shows concession warning & cancels at 0 cost -> 2-tael confirm reaches 90 base,
- *        5-step handover ribbon, verbatim settlement text, 4-column score + `elapsed / parTime`, zero overlap.
- *      - Isolated repeat-contract regression (P2 retest, separate browser context so original Ending 1/2 elapsed
- *        times remain unchanged): at `lodging`, selecting "请本人展开原契" (`show-contract`) twice via real mouse
- *        and real touch renders the contract terms ("魔女签名" + "报酬三两") on the WebGL canvas both times
- *        (never falling back to "已完成"), adds only +1 elapsed hour on the second read, and keeps casefile
- *        evidence IDs and unique source counts unchanged across reload.
+ * - Covers:
+ *   1. Single-canvas WebGL (`body > * === ['CANVAS']`, zero HTML UI elements) and save-key isolation
+ *      (all 10 legacy v0.1/v0.2 + v0.3 expedition keys stay byte-for-byte untouched across every context).
+ *   2. S2 Dual-Entry Opening:
+ *      - Two neutral clues rendered on WebGL canvas with NO dedicated opening popup (`dialogKind === null`).
+ *      - Scene hotspots (`scene:road` & `scene:witch-road`) AND web-like minimap (`map:node:broker` &
+ *        `map:node:witch`) + expanded map simultaneously show both 1-hour exits.
+ *      - Both exits support confirmation, cancel-at-0-cost, and movement from both scene hotspots and minimap.
+ *   3. Route B full E2E (Witch first -> Ledger 3 read-only columns -> Trace ticket -> 2-source identity ->
+ *      Regular 1-tael AND Complete 2-tael delivery, mouse + touch):
+ *      - `ask-witch` renders `witch-claim` as 说法 / 人物说法 (never 事实) in result & Journal, 0 identity sources.
+ *      - `read-ledger` renders same-page read-only 总栏 / 现银栏 / 兑票栏 on WebGL canvas in both result &
+ *        Journal with zero clickable section hits and zero fabricated evidence sources.
+ *      - `trace-ticket` follows 辛七 ticket number with clerk -> unlocks `lodging`.
+ *      - Two-source identity gate enforced (`compare-archive` + `read-wrist` alone stays locked until `check-clinic`).
+ *      - Route B Regular delivery (`settle-one`, 18h / 64pts, 70 base, no unverified historical 1-tael leak).
+ *      - Route B Complete delivery (`settle-two`, touch + mouse, 25h / 70pts, 90 base, `payment-ledger` same-source
+ *        dedup `sameSourceCount: 2`, escort return lock on `market` & `witch`, 1-tael concession preview & cancel,
+ *        5-step witness handover ribbon).
+ *   4. Old Route A full regression (mouse + touch, save-home/reload/continue, regular 1-tael & optimal 2-tael,
+ *      plus isolated P2 repeat `show-contract` regression).
+ *   5. Old S1 independent save continuation (`test/fixtures/desire-s1-saves.json`):
+ *      - `legacy.active`: resumes at `lodging` via main menu continue button, upgraded in place to `desire-s2`
+ *        with `witch` revealed on minimap and 3 read-only ledger columns in Journal, completes identity & settles.
+ *      - `legacy.fresh`: opens at `market` with both exits and lets player take Entry B (`firstEntrance: 'B'`).
+ *      - `legacy.one`: opens completed S1 settlement report preserving original `desire-s1` config and 70 score.
  *   6. Zero console/page errors.
  */
 
@@ -46,6 +45,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CHECKOUT_ROOT = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(CHECKOUT_ROOT, 'dist');
+const S1_FIXTURES_PATH = path.join(CHECKOUT_ROOT, 'test', 'fixtures', 'desire-s1-saves.json');
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_BINARY,
@@ -285,6 +285,34 @@ async function createPageDriver(cdp, errors, { captureText = false } = {}) {
     throw new Error('Timed out waiting for ' + label);
   };
 
+  const setViewport = async (width, height, { mobile = false, deviceScaleFactor = 1 } = {}) => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor,
+      mobile,
+    });
+    await evalJs(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+  };
+
+  const logicalToViewport = async (lx, ly) =>
+    evalJs(`(() => {
+      const c = document.getElementById('game');
+      const b = c.getBoundingClientRect();
+      const W = 1440, H = 810;
+      const scale = Math.min(b.width / W, b.height / H);
+      const vw = scale * W, vh = scale * H;
+      const vx = b.left + (b.width - vw) / 2;
+      const vy = b.top + (b.height - vh) / 2;
+      return [vx + (${lx}) * vw / W, vy + (${ly}) * vh / H];
+    })()`);
+
+  const hoverLogical = async (lx, ly) => {
+    const [vx, vy] = await logicalToViewport(lx, ly);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: vx, y: vy, button: 'none' });
+    await sleep(60);
+  };
+
   const click = async (x, y) => {
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
@@ -301,6 +329,12 @@ async function createPageDriver(cdp, errors, { captureText = false } = {}) {
     await sleep(120);
   };
 
+  const clickLogical = async (lx, ly, useTouch = false) => {
+    const [vx, vy] = await logicalToViewport(lx, ly);
+    if (useTouch) await tap(vx, vy);
+    else await click(vx, vy);
+  };
+
   const dbg = () => evalJs('window.__uiHitDebug?.()');
   const hitById = async id => {
     await waitUntil('!!window.__uiHitDebug && window.__uiHitDebug().inputReady === true', 6000, 'inputReady before ' + id);
@@ -311,8 +345,7 @@ async function createPageDriver(cdp, errors, { captureText = false } = {}) {
   };
   const clickHit = async (id, useTouch = false) => {
     const h = await hitById(id);
-    if (useTouch) await tap(...center(h));
-    else await click(...center(h));
+    await clickLogical(...center(h), useTouch);
     return h;
   };
 
@@ -329,92 +362,170 @@ async function createPageDriver(cdp, errors, { captureText = false } = {}) {
     }
   };
 
+  const travelScene = async (hotspotId, actionId, destNodeId, useTouch = false) => {
+    await clickHit('scene:' + hotspotId, useTouch);
+    await waitUntil(`window.__uiHitDebug?.().radialTarget === ${JSON.stringify(hotspotId)}`, 4000, 'radial ' + hotspotId);
+    await clickHit('radial:' + actionId, useTouch);
+    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'travel confirm ' + actionId);
+    await clickHit('confirm-ok', useTouch);
+    await waitUntil(
+      `window.__uiHitDebug?.().position === ${JSON.stringify(destNodeId)} && window.__uiHitDebug?.().dialogKind === null`,
+      4000,
+      'arrived ' + destNodeId
+    );
+  };
+
   const travelMap = async (nodeId, useTouch = false) => {
     await clickHit('map:node:' + nodeId, useTouch);
     await waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'travel confirm ' + nodeId);
     await clickHit('confirm-ok', useTouch);
-    await waitUntil(`window.__uiHitDebug?.().position === ${JSON.stringify(nodeId)} && window.__uiHitDebug?.().dialogKind === null`, 4000, 'arrived ' + nodeId);
+    await waitUntil(
+      `window.__uiHitDebug?.().position === ${JSON.stringify(nodeId)} && window.__uiHitDebug?.().dialogKind === null`,
+      4000,
+      'arrived ' + nodeId
+    );
   };
 
-  return { evalJs, waitUntil, click, tap, dbg, hitById, clickHit, doSceneAction, travelMap };
+  const clearTextLog = () => evalJs(`(() => { window.__qaTextLog = { fill: [], measure: [] }; })()`);
+  const readTextLog = async () => {
+    await evalJs(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+    return evalJs(`(() => {
+      const log = window.__qaTextLog || { fill: [], measure: [] };
+      const isResultBodyFont = f => /^500 (?:17|20)px /.test(f);
+      const fillBody = log.fill.filter(e => isResultBodyFont(e.font)).map(e => e.text).join('');
+      const measureBody = log.measure.filter(e => isResultBodyFont(e.font)).map(e => e.text).join('');
+      const allFill = log.fill.map(e => e.text).join(' ');
+      const allMeasure = log.measure.map(e => e.text).join(' ');
+      return { fillBody, measureBody, allFill, allMeasure };
+    })()`);
+  };
+
+  return {
+    evalJs,
+    waitUntil,
+    setViewport,
+    logicalToViewport,
+    hoverLogical,
+    click,
+    tap,
+    clickLogical,
+    dbg,
+    hitById,
+    clickHit,
+    doSceneAction,
+    travelScene,
+    travelMap,
+    clearTextLog,
+    readTextLog,
+  };
+}
+
+async function openIsolatedContext(browserCdp, debugOrigin, browserWsUrl, errors, { captureText = false } = {}) {
+  const { browserContextId } = await browserCdp.send('Target.createBrowserContext');
+  const { targetId } = await browserCdp.send('Target.createTarget', {
+    url: 'about:blank',
+    browserContextId,
+  });
+  const allTargets = await (await fetch(`${debugOrigin}/json/list`)).json();
+  const target = allTargets.find(t => t.id === targetId);
+  const wsUrl =
+    target?.webSocketDebuggerUrl ||
+    `${new URL(browserWsUrl).origin}/devtools/page/${targetId}`;
+  const pageCdp = await CDPClient.connect(wsUrl);
+  const driver = await createPageDriver(pageCdp, errors, { captureText });
+  return {
+    browserContextId,
+    targetId,
+    cdp: pageCdp,
+    driver,
+    async dispose() {
+      pageCdp.close();
+      await browserCdp.send('Target.closeTarget', { targetId }).catch(() => {});
+      await browserCdp.send('Target.disposeBrowserContext', { browserContextId }).catch(() => {});
+    },
+  };
 }
 
 async function run() {
   const realExists = await fs.access(path.join(DIST_DIR, 'v04-desire.mjs')).then(() => true).catch(() => false);
-  assert.equal(realExists, true, 'dist/v04-desire.mjs must exist to verify real v0.4 Desire S1 integration');
+  assert.equal(realExists, true, 'dist/v04-desire.mjs must exist to verify real v0.4 Desire S2 integration');
+  const s1Fixtures = JSON.parse(await fs.readFile(S1_FIXTURES_PATH, 'utf8'));
 
   const chromeBin = await findChrome();
-  const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'v04-desire-s1-qa-'));
+  const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'v04-desire-s2-qa-'));
   const { server, port } = await startStaticServer(DIST_DIR);
   const origin = `http://127.0.0.1:${port}`;
 
+  const seededSnapshot = {};
+  for (const k of ISOLATED_KEYS) {
+    seededSnapshot[k] = k.endsWith(':home') ? 'saved' : JSON.stringify({ sentinel: k, v: 42 });
+  }
+
   let proc;
   let browserCdp;
-  let cdp;
-  let repeatCdp;
-  let repeatContextId;
-  let repeatTargetId;
+  const openContexts = [];
+  const summary = { ok: true, backendMode: 'real-dist-v04-desire-s2' };
+
   try {
     const launched = await launchChrome(chromeBin, userDataDir);
     proc = launched.proc;
     browserCdp = await CDPClient.connect(launched.browserWsUrl);
     const debugOrigin = new URL(launched.browserWsUrl).origin.replace(/^ws/, 'http');
-    const targets = await (await fetch(`${debugOrigin}/json/list`)).json();
-    const pageTarget = targets.find(t => t.type === 'page') || targets[0];
-    assert.ok(pageTarget?.webSocketDebuggerUrl, 'Chrome page target available');
-
-    cdp = await CDPClient.connect(pageTarget.webSocketDebuggerUrl);
     const errors = [];
-    const {
-      evalJs,
-      waitUntil,
-      click,
-      dbg,
-      clickHit,
-      doSceneAction,
-      travelMap,
-    } = await createPageDriver(cdp, errors);
 
-    // 1. Load home screen & seed all 10 legacy + v0.3 save keys
-    await cdp.send('Page.navigate', { url: `${origin}/` });
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 'home ready');
+    const seedIsolatedKeys = async (driver, extra = {}) => {
+      await driver.evalJs(`(() => {
+        const data = ${JSON.stringify(seededSnapshot)};
+        for (const [k, v] of Object.entries(data)) localStorage.setItem(k, v);
+        localStorage.removeItem(${JSON.stringify(V04_KEY)});
+        localStorage.removeItem(${JSON.stringify(V04_HOME_KEY)});
+        const extra = ${JSON.stringify(extra)};
+        for (const [k, v] of Object.entries(extra)) {
+          if (v === null) localStorage.removeItem(k);
+          else localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v));
+        }
+      })()`);
+    };
 
-    const children = await evalJs(`Array.from(document.body.children).map(el => el.tagName)`);
-    assert.deepEqual(children, ['CANVAS'], 'Single-canvas WebGL: zero HTML UI elements');
-
-    const seededSnapshot = {};
-    for (const k of ISOLATED_KEYS) {
-      seededSnapshot[k] = k.endsWith(':home') ? 'saved' : JSON.stringify({ sentinel: k, v: 42 });
-    }
-    await evalJs(`(() => {
-      const data = ${JSON.stringify(seededSnapshot)};
-      for (const [k, v] of Object.entries(data)) localStorage.setItem(k, v);
-      localStorage.removeItem(${JSON.stringify(V04_KEY)});
-      localStorage.removeItem(${JSON.stringify(V04_HOME_KEY)});
-    })()`);
-
-    const assertIsolatedUnchanged = async stage => {
-      const current = await evalJs(
+    const assertIsolatedUnchanged = async (driver, stage) => {
+      const current = await driver.evalJs(
         `Object.fromEntries(${JSON.stringify(ISOLATED_KEYS)}.map(k => [k, localStorage.getItem(k)]))`
       );
       assert.deepEqual(current, seededSnapshot, `all 10 legacy+v0.3 keys must stay byte-for-byte untouched at: ${stage}`);
     };
 
-    // 2. Unknown & conflicting route params must not touch any save key
-    await cdp.send('Page.navigate', { url: `${origin}/?desire=invalid-profile` });
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 'invalid desire home');
-    await assertIsolatedUnchanged('invalid desire param');
-    assert.equal(await evalJs(`localStorage.getItem(${JSON.stringify(V04_KEY)})`), null);
+    // =========================================================================
+    // CONTEXT 1: Dual-Entry Opening + Route B (Witch -> Ledger 3 cols -> Trace
+    //            Ticket -> Regular 1-tael AND Complete 2-tael, Mouse + Touch)
+    // =========================================================================
+    const ctxB = await openIsolatedContext(browserCdp, debugOrigin, launched.browserWsUrl, errors, { captureText: true });
+    openContexts.push(ctxB);
+    const b = ctxB.driver;
 
-    await cdp.send('Page.navigate', { url: `${origin}/?desire=self-interested&expedition=wary` });
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 'conflicting params home');
-    await assertIsolatedUnchanged('conflicting params');
-    assert.equal(await evalJs(`localStorage.getItem(${JSON.stringify(V04_KEY)})`), null);
+    await ctxB.cdp.send('Page.navigate', { url: `${origin}/` });
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 'home ready');
+    assert.deepEqual(
+      await b.evalJs(`Array.from(document.body.children).map(el => el.tagName)`),
+      ['CANVAS'],
+      'Single-canvas WebGL: zero HTML UI elements'
+    );
+    await seedIsolatedKeys(b);
 
-    // 3. Enter v0.4 Desire S1 via standalone Main Menu button
-    await cdp.send('Page.navigate', { url: `${origin}/` });
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 'home before desire click');
-    const homeDbg = await dbg();
+    // Invalid & conflicting route params must not touch any save key
+    await ctxB.cdp.send('Page.navigate', { url: `${origin}/?desire=invalid-profile` });
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 'invalid desire home');
+    await assertIsolatedUnchanged(b, 'invalid desire param');
+    assert.equal(await b.evalJs(`localStorage.getItem(${JSON.stringify(V04_KEY)})`), null);
+
+    await ctxB.cdp.send('Page.navigate', { url: `${origin}/?desire=self-interested&expedition=wary` });
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 'conflicting params home');
+    await assertIsolatedUnchanged(b, 'conflicting params');
+    assert.equal(await b.evalJs(`localStorage.getItem(${JSON.stringify(V04_KEY)})`), null);
+
+    // Enter v0.4 Desire S2 via Main Menu button
+    await ctxB.cdp.send('Page.navigate', { url: `${origin}/` });
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 'home before desire click');
+    const homeDbg = await b.dbg();
     const desireBtn = homeDbg.hits.find(h => h.id === 'home-desire-self-interested');
     assert.ok(desireBtn, 'standalone v0.4 Desire menu entry exists');
     for (const h of homeDbg.hits) {
@@ -423,414 +534,710 @@ async function run() {
       }
     }
 
-    await click(...center(desireBtn));
-    await waitUntil(`location.search.includes('desire=self-interested') && window.__uiHitDebug?.().mode === 'v04-desire' && window.__uiHitDebug?.().dialogKind === null`, 8000, 'entered real v0.4 desire S1');
-
-    const startDbg = await dbg();
-    assert.equal(startDbg.position, 'market');
-    assert.equal(startDbg.saveKey, V04_KEY);
-    assert.equal(startDbg.boxSlots.length, 0, 'S1 empty-handed has no standalone archive-photo box slot');
-    assert.ok(!String(startDbg.areaDescription).includes('本地印鉴不登记'), 'opening brief does not prematurely leak seal register');
-    assert.deepEqual(startDbg.minimapNodes.map(n => n.id), ['market', 'broker'], 'S1 opens Entry A only (no fake Entry B)');
-
-    // 4. Missing-identity grayed action at Public Scale (`invite-parties`): non-leaking reason, never bypasses gate
-    await clickHit('scene:scale');
-    await waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'scale radial');
-    await clickHit('radial:invite-parties');
-    await sleep(100);
-    const lockedDbg = await dbg();
-    assert.equal(lockedDbg.dialogKind, null, 'disabled action must not open confirm');
-    assert.equal(lockedDbg.elapsed, 0, 'clicking disabled action spends 0 time');
-    assert.ok(lockedDbg.radialReason && lockedDbg.radialReason.includes('确认身份'), 'displays public disabled reason');
-    assert.ok(!lockedDbg.radialReason.includes('左耳') && !lockedDbg.radialReason.includes('施救簿'), 'disabled reason leaks zero hidden details');
-
-    // Ask weighmaster witness scope (claim) -> should NOT trigger settlement
-    await clickHit('radial:ask-weigher');
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm ask-weigher');
-    await clickHit('confirm-ok');
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 4000, 'result ask-weigher');
-    await clickHit('result-back');
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'back to market explore');
-    assert.equal((await dbg()).phase, 'explore', 'asking weigher does not trigger settlement');
-
-    // 5. Entry A: Travel to Broker, ask clerk (claim), travel to Lodging, show contract (fact), verify Journal 说法 vs 事实
-    await travelMap('broker');
-    await doSceneAction('clerk', 'ask-clerk');
-    await travelMap('lodging');
-    await doSceneAction('contract', 'show-contract');
-
-    await clickHit('journal');
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'journal open');
-    const jFact = await dbg();
-    assert.equal(jFact.journalEntry.kind, 'fact');
-    assert.equal(jFact.journalEntry.isFact, true);
-    assert.equal(jFact.journalEntry.mediaBadge, '查实事实');
-    assert.equal(jFact.evidenceSummary.factCount, 1);
-    assert.equal(jFact.evidenceSummary.claimCount, 2);
-
-    await clickHit('proof-prev');
-    await sleep(100);
-    const jClaim = await dbg();
-    assert.equal(jClaim.journalEntry.kind, 'claim');
-    assert.equal(jClaim.journalEntry.isClaim, true);
-    assert.equal(jClaim.journalEntry.mediaBadge, '人物说法');
-    await clickHit('modal-close');
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'journal closed');
-
-    // 6. Save & return to main menu, reload page, and continue run
-    await clickHit('menu');
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'menu'`, 4000, 'pause menu open');
-    await clickHit('menu-save-home');
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'home'`, 4000, 'returned to home');
-    assert.equal(await evalJs(`localStorage.getItem(${JSON.stringify(V04_HOME_KEY)})`), 'saved');
-    assert.ok(await evalJs(`localStorage.getItem(${JSON.stringify(V04_KEY)})`), 'v0.4 save persisted');
-    await assertIsolatedUnchanged('after v0.4 save-home');
-
-    await cdp.send('Page.navigate', { url: `${origin}/?desire=self-interested` });
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 'reloaded v0.4 home');
-    const savedHome = await dbg();
-    const contBtn = savedHome.hits.find(h => h.id === 'home-desire-self-interested');
-    assert.ok(contBtn && contBtn.label.includes('继续'), 'home button shows 继续欲望 · 利己 (v0.4)');
-    await click(...center(contBtn));
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().position === 'lodging'`, 5000, 'resumed at lodging');
-    assert.equal((await dbg()).elapsed, 6, 'elapsed preserved across save/reload/continue');
-
-    // 7. Lodging & identity order: compare-archive (source 1) + read-wrist -> confirm-identity STILL locked!
-    await doSceneAction('hero', 'compare-archive');
-    await doSceneAction('hero', 'read-wrist');
-    await clickHit('scene:hero');
-    await waitUntil(`window.__uiHitDebug?.().radialTarget === 'hero'`, 4000, 'hero radial before clinic');
-    await clickHit('radial:confirm-identity');
-    await sleep(100);
-    const singleSrcDbg = await dbg();
-    assert.equal(singleSrcDbg.dialogKind, null, 'confirm-identity must stay locked with only 1 identity source');
-    assert.ok(singleSrcDbg.radialReason && singleSrcDbg.radialReason.includes('医棚'));
-    await clickHit('radial:dismiss');
-
-    // Clinic (source 2) -> back to lodging -> confirm-identity
-    await travelMap('clinic');
-    await doSceneAction('medic', 'check-clinic');
-    await travelMap('lodging');
-    await doSceneAction('hero', 'confirm-identity');
-    assert.equal((await dbg()).identityConfirmed, true, 'identity confirmed after 2 independent sources');
-
-    // 8. Ending 1 (常规一两): market -> invite-parties -> verify leaving market clears invitation -> re-invite -> preview+cancel -> settle-one
-    await travelMap('clinic');
-    await travelMap('market');
-    await doSceneAction('scale', 'invite-parties');
-
-    // Preview 1-tael and cancel -> 0 cost, reversible
-    const beforeCancelElapsed = (await dbg()).elapsed;
-    await clickHit('scene:scale');
-    await waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'scale radial after invite');
-    assert.equal((await dbg()).hits.find(h => h.id === 'radial:settle-two'), undefined, 'uninvestigated 2-tael must not be leaked');
-    await clickHit('radial:settle-one');
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm settle-one');
-    await clickHit('confirm-cancel');
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'cancelled settle-one');
-    assert.equal((await dbg()).elapsed, beforeCancelElapsed, 'cancel settle-one spends 0 time');
-    assert.equal((await dbg()).phase, 'explore', 'cancel keeps explore phase');
-
-    // Confirm 1-tael settlement
-    await clickHit('radial:settle-one');
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'reopen confirm settle-one');
-    await clickHit('confirm-ok');
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, '1-tael settlement reached');
-
-    const end1 = await dbg();
-    assert.equal(end1.phase, 'complete');
-    assert.deepEqual(
-      end1.handoverSteps.map(s => s.label),
-      ['勇者展开原契', '公秤员读约款', '现银一两上秤', '勇者先收银再交契', '自愿送返'],
-      '5-step witness handover sequence shown verbatim from backend'
-    );
-    assert.equal(end1.settlementColumns.find(c => c.id === 'baseScore').valueText, '70');
-    const end1Text = (end1.settlementOutcomeLines || []).join(' ');
-    assert.ok(end1Text.includes('一两'), '1-tael outcome mentions 1 tael');
-    assert.ok(!end1Text.includes('原先实收一两'), 'unverified historical 1-tael must not be leaked when receipt not verified');
-    assert.ok(inside(end1.settlementLayout.panel, { x: 0, y: 0, w: 1440, h: 810 }));
-    await assertIsolatedUnchanged('after Ending 1 (1-tael)');
-
-    // 9. Ending 2 (最优二两) using Touch taps (`tap`) + Mouse clicks:
-    // Restart via touch tap on `v03:restart`
-    await clickHit('v03:restart', true);
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().position === 'market' && window.__uiHitDebug?.().elapsed === 0`, 5000, 'restarted via touch');
-
-    // Touch-navigate A -> broker: ask-clerk, read-ledger, check-seal
-    await travelMap('broker', true);
-    await doSceneAction('clerk', 'ask-clerk', { useTouch: true });
-    await doSceneAction('ledger', 'read-ledger', { useTouch: true });
-    await doSceneAction('register', 'check-seal', { useTouch: true });
-
-    // Lodging: show-contract, compare-archive, read-wrist
-    await travelMap('lodging', true);
-    await doSceneAction('contract', 'show-contract', { useTouch: true });
-    await doSceneAction('hero', 'compare-archive', { useTouch: true });
-    await doSceneAction('hero', 'read-wrist', { useTouch: true });
-
-    // Clinic: check-clinic -> back to lodging: confirm-identity
-    await travelMap('clinic', true);
-    await doSceneAction('medic', 'check-clinic', { useTouch: true });
-    await travelMap('lodging', true);
-    await doSceneAction('hero', 'confirm-identity', { useTouch: true });
-
-    // Escort hero from lodging -> broker ('陪勇者到中介所核对原页'), verify-receipt at ledger, return broker -> lodging, agree-price
-    await travelMap('broker', true);
-    await doSceneAction('ledger', 'verify-receipt', { useTouch: true });
-    await travelMap('lodging', true);
-    await doSceneAction('contract', 'agree-price', { useTouch: true });
-
-    // Clinic -> market -> invite-parties -> preview settle-one & cancel -> settle-two (optimal)
-    await travelMap('clinic', true);
-    await travelMap('market', true);
-    await doSceneAction('scale', 'invite-parties', { useTouch: true });
-
-    // Leave market to broker and return -> verify invitation cleared so invite-parties is required again!
-    await travelMap('broker', true);
-    await travelMap('market', true);
-    await doSceneAction('scale', 'invite-parties', { useTouch: true });
-
-    // Confirm settle-two via touch
-    await clickHit('scene:scale', true);
-    await waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'scale radial for 2-tael');
-    await clickHit('radial:settle-two', true);
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm settle-two');
-    await clickHit('confirm-ok', true);
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, '2-tael optimal settlement reached');
-
-    const end2 = await dbg();
-    assert.equal(end2.phase, 'complete');
-    assert.equal(end2.settlementColumns.find(c => c.id === 'baseScore').valueText, '90');
-    assert.deepEqual(
-      end2.handoverSteps.map(s => s.label),
-      ['勇者展开原契', '公秤员读约款', '现银二两上秤', '勇者先收银再交契', '自愿送返']
-    );
-    const end2Text = (end2.settlementOutcomeLines || []).join(' ');
-    assert.ok(end2Text.includes('二两') && end2Text.includes('三两') && end2Text.includes('拒认召唤责任'));
-
-    // Return home via touch tap & assert all 10 legacy+v0.3 save keys stayed untouched
-    await clickHit('v03:finish-home', true);
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'home'`, 4000, 'returned home after Ending 2');
-    await assertIsolatedUnchanged('after Ending 2 (2-tael) & finish-home');
-
-    // 10. Isolated P2 repeat-contract regression in a separate Chrome BrowserContext (preserves Ending 1/2 timings):
-    //     At `lodging` (勇者落脚处), select "请本人展开原契" (`show-contract`) twice via real mouse + real touch.
-    //     Both times must draw the contract terms ("魔女签名" + "报酬三两") on the WebGL canvas;
-    //     the second read adds only +1 hour and keeps casefile evidence IDs & unique source counts unchanged.
-    const ctxRes = await browserCdp.send('Target.createBrowserContext');
-    repeatContextId = ctxRes.browserContextId;
-    const tgtRes = await browserCdp.send('Target.createTarget', {
-      url: 'about:blank',
-      browserContextId: repeatContextId,
-    });
-    repeatTargetId = tgtRes.targetId;
-    const allTargets = await (await fetch(`${debugOrigin}/json/list`)).json();
-    const repeatTarget = allTargets.find(t => t.id === repeatTargetId);
-    const repeatWsUrl =
-      repeatTarget?.webSocketDebuggerUrl ||
-      `${new URL(launched.browserWsUrl).origin}/devtools/page/${repeatTargetId}`;
-
-    repeatCdp = await CDPClient.connect(repeatWsUrl);
-    const rep = await createPageDriver(repeatCdp, errors, { captureText: true });
-
-    await repeatCdp.send('Page.navigate', { url: `${origin}/` });
-    await rep.waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 'repeat-ctx home ready');
-    assert.deepEqual(
-      await rep.evalJs(`Array.from(document.body.children).map(el => el.tagName)`),
-      ['CANVAS'],
-      'Isolated repeat-contract page stays single-canvas WebGL'
-    );
-    await rep.evalJs(`(() => {
-      const data = ${JSON.stringify(seededSnapshot)};
-      for (const [k, v] of Object.entries(data)) localStorage.setItem(k, v);
-      localStorage.removeItem(${JSON.stringify(V04_KEY)});
-      localStorage.removeItem(${JSON.stringify(V04_HOME_KEY)});
-    })()`);
-
-    const assertRepeatIsolatedUnchanged = async stage => {
-      const current = await rep.evalJs(
-        `Object.fromEntries(${JSON.stringify(ISOLATED_KEYS)}.map(k => [k, localStorage.getItem(k)]))`
-      );
-      assert.deepEqual(current, seededSnapshot, `repeat-ctx 10 legacy+v0.3 keys untouched at: ${stage}`);
-    };
-
-    const readV04Save = () => rep.evalJs(`JSON.parse(localStorage.getItem(${JSON.stringify(V04_KEY)}))`);
-    const clearTextLog = () => rep.evalJs(`(() => { window.__qaTextLog = { fill: [], measure: [] }; })()`);
-    const readResultBodyText = async () => {
-      await rep.evalJs(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
-      return rep.evalJs(`(() => {
-        const log = window.__qaTextLog || { fill: [], measure: [] };
-        const isResultBodyFont = f => /^500 (?:17|20)px /.test(f);
-        const fillBody = log.fill.filter(e => isResultBodyFont(e.font)).map(e => e.text).join('');
-        const measureBody = log.measure.filter(e => isResultBodyFont(e.font)).map(e => e.text).join('');
-        const allFill = log.fill.map(e => e.text).join(' ');
-        return { fillBody, measureBody, allFill };
-      })()`);
-    };
-
-    // Enter v0.4 Desire S1 via Main Menu & reach `lodging` via Entry A
-    await rep.clickHit('home-desire-self-interested', false);
-    await rep.waitUntil(
+    await b.clearTextLog();
+    await b.click(...center(desireBtn));
+    await b.waitUntil(
       `location.search.includes('desire=self-interested') && window.__uiHitDebug?.().mode === 'v04-desire' && window.__uiHitDebug?.().dialogKind === null`,
       8000,
-      'repeat-ctx entered v0.4 desire S1'
+      'entered real v0.4 desire S2'
     );
-    await rep.travelMap('broker', false);
-    await rep.doSceneAction('clerk', 'ask-clerk', { useTouch: false });
-    await rep.travelMap('lodging', false);
 
-    const beforeFirstDbg = await rep.dbg();
-    assert.equal(beforeFirstDbg.position, 'lodging');
-    assert.equal(beforeFirstDbg.elapsed, 4);
+    const openDbg = await b.dbg();
+    const openText = await b.readTextLog();
+    assert.equal(openDbg.position, 'market');
+    assert.equal(openDbg.dialogKind, null, 'opening brief shows inline without dedicated modal/popup');
+    assert.equal(openDbg.firstEntrance, null);
+    assert.equal(openDbg.configId, 'desire-s2');
+    assert.equal(openDbg.saveKey, V04_KEY);
+    assert.equal(openDbg.boxSlots.length, 0, 'S2 empty-handed has no camera or recorder');
+    assert.match(openDbg.areaDescription, /中介所柜员.*兑票.*魔女.*签名/);
+    assert.ok(openText.allFill.includes('中介所柜员') && openText.allFill.includes('魔女住在集市另一头'), 'both opening neutral clues drawn on WebGL canvas');
+    assert.ok(!openText.allFill.includes('伪造') && !openText.allFill.includes('无法兑付'), 'opening does not prematurely leak seal/forgery');
 
-    // First "请本人展开原契" via real mouse click
-    await rep.clickHit('scene:contract', false);
-    await rep.waitUntil(`window.__uiHitDebug?.().radialTarget === 'contract'`, 4000, 'repeat-ctx radial contract 1');
-    const firstShowHit = await rep.hitById('radial:show-contract');
-    assert.equal(firstShowHit.label, '请本人展开原契');
-    assert.ok(!firstShowHit.disabled, 'first show-contract must be enabled');
-    await rep.click(...center(firstShowHit));
-    await rep.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'repeat-ctx confirm show-contract 1');
+    // Both 1-hour exits simultaneously visible on Scene Hotspots AND Mesh Minimap
+    const roadHit = await b.hitById('scene:road');
+    const witchRoadHit = await b.hitById('scene:witch-road');
+    assert.ok(!overlaps(roadHit, witchRoadHit), 'scene exit hotspots road and witch-road do not overlap');
+    assert.deepEqual(openDbg.minimapNodes.map(n => n.id), ['market', 'broker', 'witch']);
+    const mmBroker = openDbg.minimapNodes.find(n => n.id === 'broker');
+    const mmWitch = openDbg.minimapNodes.find(n => n.id === 'witch');
+    assert.equal(mmBroker.canTravel, true);
+    assert.equal(mmBroker.travelCost, 1);
+    assert.equal(mmWitch.canTravel, true);
+    assert.equal(mmWitch.travelCost, 1);
+    for (let i = 0; i < openDbg.minimapNodes.length; i++) {
+      for (let j = i + 1; j < openDbg.minimapNodes.length; j++) {
+        assert.ok(!overlaps(openDbg.minimapNodes[i].rect, openDbg.minimapNodes[j].rect), 'opening minimap nodes do not overlap');
+      }
+    }
 
-    await clearTextLog();
-    await rep.clickHit('confirm-ok', false);
-    await rep.waitUntil(
-      `window.__uiHitDebug?.().dialogKind === 'result' && window.__uiHitDebug?.().inputReady === true`,
+    // Expanded map shows both 1-hour exits & cancels cleanly
+    await b.clickHit('map:expand');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'expanded-map'`, 4000, 'expanded map open');
+    const expOpen = await b.dbg();
+    assert.equal(expOpen.expandedMapNodes.length, 3);
+    assert.ok(expOpen.expandedMapEdges.some(e => (e.from === 'market' && e.to === 'broker') && e.cost === 1 && e.activeFromCurrent));
+    assert.ok(expOpen.expandedMapEdges.some(e => (e.from === 'market' && e.to === 'witch') && e.cost === 1 && e.activeFromCurrent));
+    await b.clickHit('modal-close');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'expanded map closed');
+
+    // Verify chip geometry, Astra P2 repro coords (536,409) & (970,409), left/right chip edges, and door centers (mouse 1440x810)
+    assert.ok(roadHit.chip && witchRoadHit.chip, 'both market exit hits expose shared chip rect');
+    assert.equal(roadHit.chip.label, '中介所方向 · 1时');
+    assert.equal(witchRoadHit.chip.label, '魔女住处方向 · 1时');
+    assert.equal(roadHit.hitRects?.length, 2);
+    assert.equal(witchRoadHit.hitRects?.length, 2);
+    for (const ra of roadHit.hitRects) {
+      for (const rb of witchRoadHit.hitRects) {
+        assert.ok(!overlaps(ra, rb), 'road and witch-road body/chip hitRects do not overlap');
+      }
+    }
+
+    const roadMidY = Math.round(roadHit.chip.y + roadHit.chip.h / 2);
+    const witchMidY = Math.round(witchRoadHit.chip.y + witchRoadHit.chip.h / 2);
+
+    // 1) road right chip edge at exact Astra repro (536, 409): hover + click -> cancel at 0 cost
+    await b.hoverLogical(536, 409);
+    assert.equal((await b.dbg()).hover, 'scene:road', 'hovering (536, 409) highlights scene:road');
+    assert.equal(await b.evalJs(`document.getElementById('game').style.cursor`), 'pointer');
+    await b.clickLogical(536, 409);
+    await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'road'`, 4000, 'road radial from (536,409)');
+    await b.clickHit('radial:market-broker');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm market-broker');
+    await b.clickHit('confirm-cancel');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'cancel market-broker');
+    assert.equal((await b.dbg()).elapsed, 0);
+    assert.equal((await b.dbg()).firstEntrance, null);
+    await b.clickLogical(20, 20);
+    await b.waitUntil(`window.__uiHitDebug?.().radialTarget === null`, 4000, 'road radial dismissed');
+
+    // road left chip edge, far right chip edge, door center all open radial; just outside chip & under wing do not
+    for (const [tag, pt] of [
+      ['road-left-edge', [Math.round(roadHit.chip.x + 4), roadMidY]],
+      ['road-far-right-edge', [Math.round(roadHit.chip.x + roadHit.chip.w - 4), roadMidY]],
+      ['road-door-center', center(roadHit)],
+    ]) {
+      await b.clickLogical(pt[0], pt[1]);
+      await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'road'`, 4000, `radial from ${tag}`);
+      await b.clickLogical(20, 20);
+      await b.waitUntil(`window.__uiHitDebug?.().radialTarget === null`, 4000, `dismiss after ${tag}`);
+    }
+    await b.clickLogical(Math.round(roadHit.chip.x + roadHit.chip.w + 6), roadMidY);
+    assert.equal((await b.dbg()).radialTarget, null, 'outside right of road chip does not trigger hit');
+    await b.clickLogical(Math.round(roadHit.chip.x + 4), Math.round(roadHit.y + roadHit.h - 6));
+    assert.equal((await b.dbg()).radialTarget, null, 'empty street below road chip wing does not trigger hit');
+
+    // 2) witch-road right chip edge at exact Astra repro (970, 409): hover + click -> cancel at 0 cost
+    await b.hoverLogical(970, 409);
+    assert.equal((await b.dbg()).hover, 'scene:witch-road', 'hovering (970, 409) highlights scene:witch-road');
+    assert.equal(await b.evalJs(`document.getElementById('game').style.cursor`), 'pointer');
+    await b.clickLogical(970, 409);
+    await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'witch-road'`, 4000, 'witch-road radial from (970,409)');
+    await b.clickHit('radial:market-witch');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm market-witch cancel');
+    await b.clickHit('confirm-cancel');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'cancel market-witch');
+    assert.equal((await b.dbg()).elapsed, 0);
+    assert.equal((await b.dbg()).firstEntrance, null);
+    await b.clickLogical(20, 20);
+    await b.waitUntil(`window.__uiHitDebug?.().radialTarget === null`, 4000, 'witch-road radial dismissed');
+
+    for (const [tag, pt] of [
+      ['witch-left-edge', [Math.round(witchRoadHit.chip.x + 4), witchMidY]],
+      ['witch-far-right-edge', [Math.round(witchRoadHit.chip.x + witchRoadHit.chip.w - 4), witchMidY]],
+      ['witch-door-center', center(witchRoadHit)],
+    ]) {
+      await b.clickLogical(pt[0], pt[1]);
+      await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'witch-road'`, 4000, `radial from ${tag}`);
+      await b.clickLogical(20, 20);
+      await b.waitUntil(`window.__uiHitDebug?.().radialTarget === null`, 4000, `dismiss after ${tag}`);
+    }
+
+    // Enter Route B via witch-road right chip edge (970, 409) -> radial -> confirm (1 hour)
+    await b.clickLogical(970, 409);
+    await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'witch-road'`, 4000, 'witch-road radial enter B');
+    await b.clickHit('radial:market-witch');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm enter B');
+    await b.clickHit('confirm-ok');
+    await b.waitUntil(
+      `window.__uiHitDebug?.().position === 'witch' && window.__uiHitDebug?.().dialogKind === null`,
       4000,
-      'repeat-ctx result show-contract 1'
+      'arrived witch from chip right edge'
     );
-    const firstDraw = await readResultBodyText();
-    assert.ok(firstDraw.fillBody.includes('魔女签名'), `1st read must draw 魔女签名, got: ${firstDraw.fillBody}`);
-    assert.ok(firstDraw.fillBody.includes('报酬三两'), `1st read must draw 报酬三两, got: ${firstDraw.fillBody}`);
-    assert.equal(firstDraw.fillBody.split('报酬三两').length, 2, '1st read must not duplicate contract terms');
-    assert.ok(!firstDraw.fillBody.includes('已完成'), `1st read must not show generic 已完成, got: ${firstDraw.fillBody}`);
+    assert.equal((await b.dbg()).firstEntrance, 'B');
+    assert.equal((await b.dbg()).elapsed, 1);
 
-    await rep.clickHit('result-back', false);
-    await rep.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'repeat-ctx back after 1st show-contract');
+    // Ask witch -> result modal & Journal mark `witch-claim` as 说法 (NOT 事实), 0 identity sources
+    await b.clickHit('scene:witch');
+    await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'witch'`, 4000, 'witch radial');
+    await b.clickHit('radial:ask-witch');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm ask-witch');
+    await b.clearTextLog();
+    await b.clickHit('confirm-ok');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 4000, 'result ask-witch');
+    const witchResText = await b.readTextLog();
+    assert.ok(witchResText.allFill.includes('[说法]'), 'witch testimony result tagged as [说法]');
+    assert.ok(!witchResText.allFill.includes('[事实]'), 'witch testimony result never tagged as [事实]');
+    await b.clickHit('result-back');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'after ask-witch');
 
-    const afterFirstDbg = await rep.dbg();
-    const afterFirstSave = await readV04Save();
-    assert.equal(afterFirstDbg.elapsed, beforeFirstDbg.elapsed + 1, '1st show-contract costs 1 hour');
-    assert.deepEqual(afterFirstSave.evidence, ['clerk-lead', 'contract-terms']);
-    assert.equal(afterFirstDbg.evidenceSummary.totalCount, 2);
-    assert.equal(afterFirstDbg.evidenceSummary.uniqueSourceCount, 2);
-    assert.equal(afterFirstDbg.evidenceSummary.factCount, 1);
-    assert.equal(afterFirstDbg.evidenceSummary.claimCount, 1);
+    await b.clickHit('journal');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'journal after ask-witch');
+    const jWitch = await b.dbg();
+    assert.equal(jWitch.journalEntry.id, 'witch-claim');
+    assert.equal(jWitch.journalEntry.kind, 'claim');
+    assert.equal(jWitch.journalEntry.isClaim, true);
+    assert.equal(jWitch.journalEntry.isFact, false);
+    assert.equal(jWitch.journalEntry.mediaBadge, '人物说法');
+    assert.deepEqual(jWitch.verifiedSources, []);
+    await b.clickHit('modal-close');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'close witch journal');
 
-    // Cancel check before 2nd read via real touch tap (0 cost, no duplicate evidence)
-    await rep.clickHit('scene:contract', true);
-    await rep.waitUntil(`window.__uiHitDebug?.().radialTarget === 'contract'`, 4000, 'repeat-ctx radial contract before cancel');
-    const secondShowHit = await rep.hitById('radial:show-contract');
-    assert.equal(secondShowHit.label, '请本人展开原契');
-    assert.ok(!secondShowHit.disabled, '2nd show-contract must remain enabled');
-    await rep.tap(...center(secondShowHit));
-    await rep.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'repeat-ctx confirm before cancel');
-    await rep.clickHit('confirm-cancel', true);
-    await rep.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().radialTarget === 'contract'`, 4000, 'repeat-ctx cancelled 2nd show-contract');
-    assert.equal((await rep.dbg()).elapsed, afterFirstDbg.elapsed, 'cancelling 2nd show-contract spends 0 time');
+    // Travel witch -> broker via scene hotspot (`scene:road` -> `radial:witch-broker`)
+    await b.travelScene('road', 'witch-broker', 'broker');
+    assert.equal((await b.dbg()).firstEntrance, 'B');
 
-    // Second "请本人展开原契" via real touch tap
-    await rep.clickHit('radial:show-contract', true);
-    await rep.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'repeat-ctx confirm show-contract 2');
-    await clearTextLog();
-    await rep.clickHit('confirm-ok', true);
-    await rep.waitUntil(
-      `window.__uiHitDebug?.().dialogKind === 'result' && window.__uiHitDebug?.().inputReady === true`,
+    // Before read-ledger, trace-ticket is not shown on clerk
+    await b.clickHit('scene:clerk');
+    await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'clerk'`, 4000, 'clerk radial before ledger');
+    assert.equal((await b.dbg()).hits.find(h => h.id === 'radial:trace-ticket'), undefined, 'trace-ticket hidden before read-ledger');
+    await b.clickHit('radial:dismiss');
+
+    // Read ledger -> 3 read-only columns (总栏, 现银栏, 兑票栏) rendered on WebGL canvas, zero section hits, no fabricated sources
+    await b.clickHit('scene:ledger');
+    await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'ledger'`, 4000, 'ledger radial');
+    await b.clickHit('radial:read-ledger');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm read-ledger');
+    await b.clearTextLog();
+    await b.clickHit('confirm-ok');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 4000, 'result read-ledger');
+    const ledgerResDbg = await b.dbg();
+    const ledgerResText = await b.readTextLog();
+    assert.deepEqual(
+      ledgerResDbg.resultSections.map(s => s.label),
+      ['总栏', '现银栏', '兑票栏'],
+      'result modal exposes 3 read-only ledger sections'
+    );
+    assert.ok(
+      ledgerResText.allFill.includes('总栏') &&
+        ledgerResText.allFill.includes('现银栏') &&
+        ledgerResText.allFill.includes('兑票栏'),
+      'all 3 ledger columns drawn on WebGL result canvas'
+    );
+    assert.ok(
+      !ledgerResDbg.hits.some(h => /section|总栏|现银|兑票/.test(h.id) || /总栏|现银|兑票/.test(h.label || '')),
+      'ledger columns register zero clickable hit boxes (strictly read-only)'
+    );
+    await b.clickHit('result-back');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'after read-ledger');
+
+    // Verify Journal renders 3 read-only ledger columns & exact source counts (2 entries, 2 unique sources)
+    await b.clearTextLog();
+    await b.clickHit('journal');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'journal on ledger');
+    const jLedger = await b.dbg();
+    const jLedgerText = await b.readTextLog();
+    assert.equal(jLedger.journalEntry.id, 'ledger-read');
+    assert.equal(jLedger.journalEntry.isFact, true);
+    assert.deepEqual(jLedger.journalEntry.sections.map(s => s.label), ['总栏', '现银栏', '兑票栏']);
+    assert.ok(
+      jLedgerText.allMeasure.includes('总栏') &&
+        jLedgerText.allMeasure.includes('现银栏') &&
+        jLedgerText.allMeasure.includes('兑票栏') &&
+        jLedgerText.allMeasure.includes('同页只读分栏'),
+      `journal draws all 3 read-only ledger columns on WebGL canvas, got: ${jLedgerText.allMeasure.slice(0, 300)}`
+    );
+    assert.ok(
+      !jLedger.hits.some(h => /section|总栏|现银|兑票/.test(h.id) || /总栏|现银|兑票/.test(h.label || '')),
+      'journal ledger columns register zero clickable hit boxes (strictly read-only)'
+    );
+    assert.equal(jLedger.evidenceSummary.totalCount, 2, '3 columns do not add extra evidence entries');
+    assert.equal(jLedger.evidenceSummary.uniqueSourceCount, 2, '3 columns do not fabricate extra sources');
+    assert.equal(jLedger.evidenceSummary.factCount, 1);
+    assert.equal(jLedger.evidenceSummary.claimCount, 1);
+    await b.clickHit('modal-close');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'close ledger journal');
+
+    // Follow 辛七 ticket number to clerk (`trace-ticket`) -> unlocks lodging
+    await b.doSceneAction('clerk', 'trace-ticket');
+    assert.ok((await b.dbg()).minimapNodes.some(n => n.id === 'lodging'), 'trace-ticket unlocks lodging');
+
+    // Lodging + 2-source identity verification gate
+    await b.travelMap('lodging');
+    await b.doSceneAction('contract', 'show-contract');
+    await b.doSceneAction('hero', 'compare-archive');
+    await b.doSceneAction('hero', 'read-wrist');
+    await b.clickHit('scene:hero');
+    await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'hero'`, 4000, 'hero radial single source');
+    await b.clickHit('radial:confirm-identity');
+    await sleep(100);
+    assert.equal((await b.dbg()).dialogKind, null, 'confirm-identity stays locked with only 1 identity source');
+    await b.clickHit('radial:dismiss');
+
+    await b.travelMap('clinic');
+    await b.doSceneAction('medic', 'check-clinic');
+    await b.travelMap('lodging');
+    await b.doSceneAction('hero', 'confirm-identity');
+    assert.equal((await b.dbg()).identityConfirmed, true);
+
+    // Route B Regular Delivery (`settle-one`, 18h / 64pts)
+    await b.travelMap('clinic');
+    await b.travelMap('market');
+    await b.doSceneAction('scale', 'invite-parties');
+    await b.clickHit('scene:scale');
+    await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'scale radial B regular');
+    assert.equal((await b.dbg()).hits.find(h => h.id === 'radial:settle-two'), undefined, 'uninvestigated 2-tael hidden');
+    await b.clickHit('radial:settle-one');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm B settle-one');
+    await b.clickHit('confirm-ok');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'B regular settlement complete');
+
+    const bReg = await b.dbg();
+    assert.equal(bReg.firstEntrance, 'B');
+    assert.equal(bReg.elapsed, 18);
+    assert.equal(bReg.settlementColumns.find(c => c.id === 'baseScore').valueText, '70');
+    assert.equal(bReg.settlementColumns.find(c => c.id === 'totalScore').valueText, '64');
+    assert.ok(!(bReg.settlementOutcomeLines || []).join(' ').includes('原先实收一两'), 'unverified 1-tael not leaked');
+    summary.routeBRegular = {
+      firstEntrance: bReg.firstEntrance,
+      elapsed: bReg.elapsed,
+      baseScore: bReg.settlementColumns.find(c => c.id === 'baseScore').valueText,
+      totalScore: bReg.settlementColumns.find(c => c.id === 'totalScore').valueText,
+    };
+
+    // Route B Complete Delivery (`settle-two`, 25h / 70pts) via minimap + touch
+    await b.clickHit('v03:restart', true);
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().position === 'market' && window.__uiHitDebug?.().elapsed === 0`, 5000, 'restarted for B complete');
+
+    // Enter B via minimap click (`map:node:witch`) using touch!
+    await b.travelMap('witch', true);
+    assert.equal((await b.dbg()).firstEntrance, 'B');
+    await b.doSceneAction('witch', 'ask-witch', { useTouch: true });
+    await b.travelMap('broker', true);
+    await b.doSceneAction('ledger', 'read-ledger', { useTouch: true });
+    await b.doSceneAction('clerk', 'trace-ticket', { useTouch: true });
+    await b.doSceneAction('register', 'check-seal', { useTouch: true });
+    await b.travelMap('lodging', true);
+    await b.doSceneAction('contract', 'show-contract', { useTouch: true });
+    await b.doSceneAction('hero', 'compare-archive', { useTouch: true });
+    await b.doSceneAction('hero', 'read-wrist', { useTouch: true });
+    await b.travelMap('clinic', true);
+    await b.doSceneAction('medic', 'check-clinic', { useTouch: true });
+    await b.travelMap('lodging', true);
+    await b.doSceneAction('hero', 'confirm-identity', { useTouch: true });
+
+    // Escort hero to broker, verify-receipt, check same-source dedup & escort return lock on minimap
+    await b.travelMap('broker', true);
+    await b.doSceneAction('ledger', 'verify-receipt', { useTouch: true });
+    const escortDbg = await b.dbg();
+    assert.equal(escortDbg.minimapNodes.find(n => n.id === 'market').blockedTravel, true, 'escort blocks market on minimap');
+    assert.equal(escortDbg.minimapNodes.find(n => n.id === 'witch').blockedTravel, true, 'escort blocks witch on minimap');
+    assert.equal(escortDbg.minimapNodes.find(n => n.id === 'lodging').canTravel, true, 'escort allows return to lodging');
+
+    // Verify receipt-verified & ledger-read share same source in Journal (`sameSourceCount: 2`)
+    await b.clickHit('journal', true);
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'journal on receipt-verified');
+    const jRec = await b.dbg();
+    assert.equal(jRec.journalEntry.id, 'receipt-verified');
+    assert.equal(jRec.journalEntry.sameSourceCount, 2, 'receipt-verified and ledger-read share payment-ledger source');
+    await b.clickHit('modal-close', true);
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'close receipt journal');
+
+    await b.travelMap('lodging', true);
+    await b.doSceneAction('contract', 'agree-price', { useTouch: true });
+    await b.travelMap('clinic', true);
+    await b.travelMap('market', true);
+    await b.doSceneAction('scale', 'invite-parties', { useTouch: true });
+
+    // Preview 1-tael (concession warning) and cancel at 0 cost
+    const beforePreviewElapsed = (await b.dbg()).elapsed;
+    await b.clickHit('scene:scale', true);
+    await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'scale radial B complete');
+    await b.clearTextLog();
+    await b.clickHit('radial:settle-one', true);
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'preview late 1-tael');
+    const previewOneText = await b.readTextLog();
+    assert.ok(previewOneText.allFill.includes('少拿一两'), 'late 1-tael confirm shows concession warning');
+    await b.clickHit('confirm-cancel', true);
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'cancelled late 1-tael');
+    assert.equal((await b.dbg()).elapsed, beforePreviewElapsed, 'cancelling late 1-tael spends 0 time');
+
+    // Confirm 2-tael optimal delivery via touch
+    await b.clickHit('radial:settle-two', true);
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm B settle-two');
+    await b.clickHit('confirm-ok', true);
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'B complete settlement reached');
+
+    const bFull = await b.dbg();
+    assert.equal(bFull.firstEntrance, 'B');
+    assert.equal(bFull.elapsed, 25);
+    assert.equal(bFull.parTime, 15);
+    assert.equal(bFull.settlementColumns.find(c => c.id === 'baseScore').valueText, '90');
+    assert.equal(bFull.settlementColumns.find(c => c.id === 'totalScore').valueText, '70');
+    assert.deepEqual(
+      bFull.handoverSteps.map(s => s.label),
+      ['勇者展开原契', '公秤员读约款', '现银二两上秤', '勇者先收银再交契', '自愿送返']
+    );
+    assert.ok((bFull.settlementOutcomeLines || []).join(' ').includes('仍拒认召唤责任'));
+    await assertIsolatedUnchanged(b, 'after Route B regular + complete');
+    summary.routeBComplete = {
+      firstEntrance: bFull.firstEntrance,
+      elapsed: bFull.elapsed,
+      baseScore: bFull.settlementColumns.find(c => c.id === 'baseScore').valueText,
+      totalScore: bFull.settlementColumns.find(c => c.id === 'totalScore').valueText,
+      handoverSteps: bFull.handoverSteps.map(s => s.label),
+    };
+    await ctxB.dispose();
+    openContexts.pop();
+
+    // =========================================================================
+    // CONTEXT 2: Old Route A Regression (Minimap + Scene Exit A, Save/Reload,
+    //            Regular 1-tael 15h/70pts, Optimal 2-tael 23h/74pts, Repeat Contract)
+    // =========================================================================
+    const ctxA = await openIsolatedContext(browserCdp, debugOrigin, launched.browserWsUrl, errors, { captureText: true });
+    openContexts.push(ctxA);
+    const a = ctxA.driver;
+
+    await ctxA.cdp.send('Page.navigate', { url: `${origin}/` });
+    await a.waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 'ctxA home');
+    await seedIsolatedKeys(a);
+    await a.clickHit('home-desire-self-interested');
+    await a.waitUntil(
+      `location.search.includes('desire=self-interested') && window.__uiHitDebug?.().mode === 'v04-desire' && window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true`,
+      8000,
+      'ctxA entered'
+    );
+
+    // Missing-identity invite-parties stays locked with non-leaking reason
+    await a.clickHit('scene:scale');
+    await a.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'ctxA scale radial');
+    await a.clickHit('radial:invite-parties');
+    await sleep(100);
+    const lockedA = await a.dbg();
+    assert.equal(lockedA.dialogKind, null);
+    assert.equal(lockedA.elapsed, 0);
+    assert.ok(lockedA.radialReason && lockedA.radialReason.includes('确认身份'));
+    await a.clickHit('radial:dismiss');
+
+    // Enter Route A via minimap (`map:node:broker`) -> ask-clerk -> lodging -> show-contract -> save-home & reload
+    await a.travelMap('broker');
+    assert.equal((await a.dbg()).firstEntrance, 'A');
+    await a.doSceneAction('clerk', 'ask-clerk');
+    await a.travelMap('lodging');
+    await a.doSceneAction('contract', 'show-contract');
+
+    // Save & return home, reload, continue
+    await a.clickHit('menu');
+    await a.waitUntil(`window.__uiHitDebug?.().dialogKind === 'menu'`, 4000, 'ctxA menu');
+    await a.clickHit('menu-save-home');
+    await a.waitUntil(`window.__uiHitDebug?.().dialogKind === 'home'`, 4000, 'ctxA home after save');
+    await ctxA.cdp.send('Page.navigate', { url: `${origin}/?desire=self-interested` });
+    await a.waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 'ctxA reloaded home');
+    const contHit = await a.hitById('home-desire-self-interested');
+    assert.ok(contHit.label.includes('继续'));
+    await a.click(...center(contHit));
+    await a.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().position === 'lodging'`, 5000, 'ctxA resumed lodging');
+    assert.equal((await a.dbg()).elapsed, 5);
+    assert.equal((await a.dbg()).firstEntrance, 'A');
+
+    // Complete Route A Regular (15h / 70pts)
+    await a.doSceneAction('hero', 'compare-archive');
+    await a.doSceneAction('hero', 'read-wrist');
+    await a.travelMap('clinic');
+    await a.doSceneAction('medic', 'check-clinic');
+    await a.travelMap('lodging');
+    await a.doSceneAction('hero', 'confirm-identity');
+    await a.travelMap('clinic');
+    await a.travelMap('market');
+    await a.doSceneAction('scale', 'invite-parties');
+    await a.clickHit('scene:scale');
+    await a.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'ctxA scale settle-one');
+    await a.clickHit('radial:settle-one');
+    await a.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'ctxA confirm settle-one');
+    await a.clickHit('confirm-ok');
+    await a.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'ctxA regular complete');
+    const aReg = await a.dbg();
+    assert.equal(aReg.firstEntrance, 'A');
+    assert.equal(aReg.elapsed, 15);
+    assert.equal(aReg.settlementColumns.find(c => c.id === 'totalScore').valueText, '70');
+    summary.routeARegular = {
+      firstEntrance: aReg.firstEntrance,
+      elapsed: aReg.elapsed,
+      totalScore: aReg.settlementColumns.find(c => c.id === 'totalScore').valueText,
+    };
+
+    // Route A Optimal (23h / 74pts) via scene hotspot exit `scene:road` + touch
+    await a.clickHit('v03:restart', true);
+    await a.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().elapsed === 0`, 5000, 'ctxA restart');
+    await a.travelScene('road', 'market-broker', 'broker', true);
+    await a.doSceneAction('clerk', 'ask-clerk', { useTouch: true });
+    await a.doSceneAction('ledger', 'read-ledger', { useTouch: true });
+    await a.doSceneAction('register', 'check-seal', { useTouch: true });
+    await a.travelMap('lodging', true);
+    await a.doSceneAction('contract', 'show-contract', { useTouch: true });
+    await a.doSceneAction('hero', 'compare-archive', { useTouch: true });
+    await a.doSceneAction('hero', 'read-wrist', { useTouch: true });
+    await a.travelMap('clinic', true);
+    await a.doSceneAction('medic', 'check-clinic', { useTouch: true });
+    await a.travelMap('lodging', true);
+    await a.doSceneAction('hero', 'confirm-identity', { useTouch: true });
+    await a.travelMap('broker', true);
+    await a.doSceneAction('ledger', 'verify-receipt', { useTouch: true });
+    await a.travelMap('lodging', true);
+    await a.doSceneAction('contract', 'agree-price', { useTouch: true });
+    await a.travelMap('clinic', true);
+    await a.travelMap('market', true);
+    await a.doSceneAction('scale', 'invite-parties', { useTouch: true });
+    await a.clickHit('scene:scale', true);
+    await a.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'ctxA scale settle-two');
+    await a.clickHit('radial:settle-two', true);
+    await a.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'ctxA confirm settle-two');
+    await a.clickHit('confirm-ok', true);
+    await a.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'ctxA optimal complete');
+    const aOpt = await a.dbg();
+    assert.equal(aOpt.firstEntrance, 'A');
+    assert.equal(aOpt.elapsed, 23);
+    assert.equal(aOpt.settlementColumns.find(c => c.id === 'totalScore').valueText, '74');
+    await assertIsolatedUnchanged(a, 'after Route A regular + optimal');
+    summary.routeAOptimal = {
+      firstEntrance: aOpt.firstEntrance,
+      elapsed: aOpt.elapsed,
+      totalScore: aOpt.settlementColumns.find(c => c.id === 'totalScore').valueText,
+    };
+    await ctxA.dispose();
+    openContexts.pop();
+
+    // =========================================================================
+    // CONTEXT 3: Old S1 Independent Save Continuation (`desire-s1-saves.json`)
+    // =========================================================================
+    const ctxS1 = await openIsolatedContext(browserCdp, debugOrigin, launched.browserWsUrl, errors, { captureText: true });
+    openContexts.push(ctxS1);
+    const s1 = ctxS1.driver;
+
+    await ctxS1.cdp.send('Page.navigate', { url: `${origin}/` });
+    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 'ctxS1 home');
+
+    // 3a. legacy.active (v04-desire-s1 at lodging, elapsed 7, firstEntrance A) -> resumes upgraded in place to desire-s2
+    await seedIsolatedKeys(s1, {
+      [V04_KEY]: s1Fixtures.active,
+      [V04_HOME_KEY]: 'saved',
+    });
+    await ctxS1.cdp.send('Page.navigate', { url: `${origin}/?desire=self-interested` });
+    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 'ctxS1 active home');
+    const s1ContBtn = await s1.hitById('home-desire-self-interested');
+    assert.ok(s1ContBtn.label.includes('继续'), 'S1 active save shows Continue button');
+    await s1.click(...center(s1ContBtn));
+    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().position === 'lodging'`, 6000, 'ctxS1 active resumed');
+
+    const s1ActiveDbg = await s1.dbg();
+    assert.equal(s1ActiveDbg.configId, 'desire-s2', 'S1 active save upgraded in place to desire-s2');
+    assert.equal(s1ActiveDbg.elapsed, 7);
+    assert.equal(s1ActiveDbg.firstEntrance, 'A');
+    assert.ok(s1ActiveDbg.minimapNodes.some(n => n.id === 'witch'), 'upgraded S1 active save exposes witch on minimap');
+
+    // Open Journal on upgraded S1 active save -> ledger-read has 3 read-only columns!
+    await s1.clickHit('journal');
+    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'ctxS1 journal');
+    // ledger-read is index 0 (evidence: ['ledger-read', 'clerk-lead', 'contract-terms'])
+    await s1.clickHit('proof-prev');
+    await s1.clickHit('proof-prev');
+    await sleep(100);
+    const s1J = await s1.dbg();
+    assert.equal(s1J.journalEntry.id, 'ledger-read');
+    assert.deepEqual(s1J.journalEntry.sections.map(s => s.label), ['总栏', '现银栏', '兑票栏']);
+    await s1.clickHit('modal-close');
+    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'ctxS1 close journal');
+
+    // Also verify repeat show-contract from S1 active save draws contract terms (not "已完成")
+    await s1.clickHit('scene:contract', true);
+    await s1.waitUntil(`window.__uiHitDebug?.().radialTarget === 'contract'`, 4000, 'ctxS1 contract radial');
+    await s1.clickHit('radial:show-contract', true);
+    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'ctxS1 confirm repeat contract');
+    await s1.clearTextLog();
+    await s1.clickHit('confirm-ok', true);
+    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 4000, 'ctxS1 result repeat contract');
+    const repText = await s1.readTextLog();
+    assert.ok(repText.fillBody.includes('魔女签名') && repText.fillBody.includes('报酬三两'), 'repeat show-contract renders contract terms');
+    assert.ok(!repText.fillBody.includes('已完成'), 'repeat show-contract never falls back to 已完成');
+    await s1.clickHit('result-back', true);
+    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'ctxS1 after repeat contract');
+
+    // Finish S1 active run to settlement
+    await s1.doSceneAction('hero', 'compare-archive');
+    await s1.doSceneAction('hero', 'read-wrist');
+    await s1.travelMap('clinic');
+    await s1.doSceneAction('medic', 'check-clinic');
+    await s1.travelMap('lodging');
+    await s1.doSceneAction('hero', 'confirm-identity');
+    await s1.travelMap('clinic');
+    await s1.travelMap('market');
+    await s1.doSceneAction('scale', 'invite-parties');
+    await s1.clickHit('scene:scale');
+    await s1.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'ctxS1 scale settle');
+    await s1.clickHit('radial:settle-one');
+    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'ctxS1 confirm settle');
+    await s1.clickHit('confirm-ok');
+    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'ctxS1 active settled');
+    const s1Settled = await s1.dbg();
+    assert.equal(s1Settled.firstEntrance, 'A');
+    assert.equal(s1Settled.phase, 'complete');
+
+    // 3b. legacy.fresh (v04-desire-s1 at market, revision 0) -> opens dual-entry & allows taking Entry B
+    await seedIsolatedKeys(s1, { [V04_KEY]: s1Fixtures.fresh, [V04_HOME_KEY]: null });
+    await ctxS1.cdp.send('Page.navigate', { url: `${origin}/?desire=self-interested` });
+    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().position === 'market'`, 6000, 'ctxS1 fresh loaded');
+    await s1.travelScene('witch-road', 'market-witch', 'witch');
+    const s1FreshB = await s1.dbg();
+    assert.equal(s1FreshB.firstEntrance, 'B');
+    assert.equal(s1FreshB.configId, 'desire-s2');
+
+    // 3c. legacy.one (completed v04-desire-s1 report) -> preserves original desire-s1 config & score 70
+    await seedIsolatedKeys(s1, { [V04_KEY]: s1Fixtures.one, [V04_HOME_KEY]: null });
+    await ctxS1.cdp.send('Page.navigate', { url: `${origin}/?desire=self-interested` });
+    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete' && window.__uiHitDebug?.().inputReady === true`, 6000, 'ctxS1 completed loaded');
+    const s1OneDbg = await s1.dbg();
+    assert.equal(s1OneDbg.configId, 'desire-s1', 'completed S1 report preserves desire-s1 configId');
+    assert.equal(s1OneDbg.settlementColumns.find(c => c.id === 'totalScore').valueText, '70');
+    await assertIsolatedUnchanged(s1, 'after all S1 save continuation checks');
+    summary.s1SaveContinuation = {
+      activeUpgradedConfigId: s1ActiveDbg.configId,
+      activeSettledElapsed: s1Settled.elapsed,
+      freshEnteredB: s1FreshB.firstEntrance,
+      completedPreservedConfigId: s1OneDbg.configId,
+      completedPreservedScore: s1OneDbg.settlementColumns.find(c => c.id === 'totalScore').valueText,
+    };
+    await ctxS1.dispose();
+    openContexts.pop();
+
+    // =========================================================================
+    // CONTEXT 4: Narrow-Screen Real Touch Chip-Hit QA (390x844 & 844x390)
+    // =========================================================================
+    const ctxTouch = await openIsolatedContext(browserCdp, debugOrigin, launched.browserWsUrl, errors);
+    openContexts.push(ctxTouch);
+    const t = ctxTouch.driver;
+
+    await ctxTouch.cdp.send('Page.navigate', { url: `${origin}/` });
+    await t.waitUntil(`window.__uiHitDebug?.().dialogKind === 'home' && window.__uiHitDebug?.().inputReady === true`, 6000, 'ctxTouch home');
+    await seedIsolatedKeys(t);
+
+    // 4a. Portrait 390x844 real touch
+    await t.setViewport(390, 844, { mobile: true, deviceScaleFactor: 2 });
+    await ctxTouch.cdp.send('Page.navigate', { url: `${origin}/?desire=self-interested` });
+    await t.waitUntil(
+      `window.__uiHitDebug?.().mode === 'v04-desire' && window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true`,
+      8000,
+      '390x844 desire ready'
+    );
+    const pRoad = await t.hitById('scene:road');
+    const pWitch = await t.hitById('scene:witch-road');
+    const pRoadMidY = pRoad.chip.y + pRoad.chip.h / 2;
+    const pWitchMidY = pWitch.chip.y + pWitch.chip.h / 2;
+
+    // Portrait: tap road right chip edge (536, 409) -> confirm -> cancel (0 cost)
+    await t.clickLogical(536, 409, true);
+    await t.waitUntil(`window.__uiHitDebug?.().radialTarget === 'road'`, 4000, '390x844 road radial (536,409)');
+    await t.clickHit('radial:market-broker', true);
+    await t.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, '390x844 road confirm');
+    await t.clickHit('confirm-cancel', true);
+    await t.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, '390x844 road cancel');
+    assert.equal((await t.dbg()).elapsed, 0);
+    assert.equal((await t.dbg()).firstEntrance, null);
+    await t.clickLogical(20, 20, true); // dismiss radial
+    await t.waitUntil(`window.__uiHitDebug?.().radialTarget === null`, 4000, '390x844 dismiss road radial');
+
+    // Portrait: tap road left chip edge & door center; witch-road left chip edge & door center
+    await t.clickLogical(pRoad.chip.x + 8, pRoadMidY, true);
+    await t.waitUntil(`window.__uiHitDebug?.().radialTarget === 'road'`, 4000, '390x844 road left chip');
+    await t.clickLogical(...center(pRoad), true);
+    await t.waitUntil(`window.__uiHitDebug?.().radialTarget === null`, 4000, '390x844 road door center toggle');
+
+    await t.clickLogical(pWitch.chip.x + 8, pWitchMidY, true);
+    await t.waitUntil(`window.__uiHitDebug?.().radialTarget === 'witch-road'`, 4000, '390x844 witch left chip');
+    await t.clickLogical(...center(pWitch), true);
+    await t.waitUntil(`window.__uiHitDebug?.().radialTarget === null`, 4000, '390x844 witch door center toggle');
+
+    // Portrait: tap witch-road right chip edge (970, 409) -> confirm -> arrive witch (1 hour)
+    await t.clickLogical(970, 409, true);
+    await t.waitUntil(`window.__uiHitDebug?.().radialTarget === 'witch-road'`, 4000, '390x844 witch radial (970,409)');
+    await t.clickHit('radial:market-witch', true);
+    await t.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, '390x844 witch confirm');
+    await t.clickHit('confirm-ok', true);
+    await t.waitUntil(
+      `window.__uiHitDebug?.().position === 'witch' && window.__uiHitDebug?.().dialogKind === null`,
       4000,
-      'repeat-ctx result show-contract 2'
+      '390x844 arrived witch'
     );
-    const secondDraw = await readResultBodyText();
-    assert.ok(secondDraw.fillBody.includes('魔女签名'), `2nd read must draw 魔女签名 on canvas, got: ${secondDraw.fillBody}`);
-    assert.ok(secondDraw.fillBody.includes('报酬三两'), `2nd read must draw 报酬三两 on canvas, got: ${secondDraw.fillBody}`);
-    assert.ok(!secondDraw.fillBody.includes('已完成'), `2nd read must not fall back to 已完成, got: ${secondDraw.fillBody}`);
-    assert.ok(!secondDraw.measureBody.includes('已完成'), `2nd read measured lines must not contain 已完成`);
+    assert.equal((await t.dbg()).elapsed, 1);
+    assert.equal((await t.dbg()).firstEntrance, 'B');
 
-    await rep.clickHit('result-back', true);
-    await rep.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'repeat-ctx back after 2nd show-contract');
-
-    const afterSecondDbg = await rep.dbg();
-    const afterSecondSave = await readV04Save();
-    assert.equal(afterSecondDbg.elapsed, afterFirstDbg.elapsed + 1, '2nd show-contract adds strictly +1 hour');
-    assert.equal(afterSecondDbg.revision, afterFirstDbg.revision + 1, '2nd show-contract advances revision by +1');
-    assert.deepEqual(afterSecondSave.evidence, afterFirstSave.evidence, 'casefile evidence IDs stay identical after 2nd read');
-    assert.equal(
-      afterSecondSave.evidence.filter(id => id === 'contract-terms').length,
-      1,
-      'contract-terms appears strictly once in casefile'
+    // 4b. Landscape 844x390 real touch (fresh market run)
+    await t.setViewport(844, 390, { mobile: true, deviceScaleFactor: 2 });
+    await seedIsolatedKeys(t);
+    await ctxTouch.cdp.send('Page.navigate', { url: `${origin}/?desire=self-interested` });
+    await t.waitUntil(
+      `window.__uiHitDebug?.().mode === 'v04-desire' && window.__uiHitDebug?.().position === 'market' && window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true`,
+      8000,
+      '844x390 desire ready'
     );
-    assert.equal(
-      afterSecondSave.history.filter(id => id === 'show-contract').length,
-      2,
-      'persisted history records both show-contract reads'
+    const lRoad = await t.hitById('scene:road');
+    const lWitch = await t.hitById('scene:witch-road');
+    const lRoadMidY = lRoad.chip.y + lRoad.chip.h / 2;
+    const lWitchMidY = lWitch.chip.y + lWitch.chip.h / 2;
+
+    // Landscape: tap witch-road right chip edge (970, 409) -> confirm -> cancel (0 cost)
+    await t.clickLogical(970, 409, true);
+    await t.waitUntil(`window.__uiHitDebug?.().radialTarget === 'witch-road'`, 4000, '844x390 witch radial (970,409)');
+    await t.clickHit('radial:market-witch', true);
+    await t.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, '844x390 witch confirm');
+    await t.clickHit('confirm-cancel', true);
+    await t.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, '844x390 witch cancel');
+    assert.equal((await t.dbg()).elapsed, 0);
+    assert.equal((await t.dbg()).firstEntrance, null);
+    await t.clickLogical(20, 20, true);
+    await t.waitUntil(`window.__uiHitDebug?.().radialTarget === null`, 4000, '844x390 dismiss witch radial');
+
+    // Landscape: tap witch-road far right edge & door center; road left chip edge & door center
+    await t.clickLogical(lWitch.chip.x + lWitch.chip.w - 6, lWitchMidY, true);
+    await t.waitUntil(`window.__uiHitDebug?.().radialTarget === 'witch-road'`, 4000, '844x390 witch far right chip');
+    await t.clickLogical(...center(lWitch), true);
+    await t.waitUntil(`window.__uiHitDebug?.().radialTarget === null`, 4000, '844x390 witch door center toggle');
+
+    await t.clickLogical(lRoad.chip.x + 6, lRoadMidY, true);
+    await t.waitUntil(`window.__uiHitDebug?.().radialTarget === 'road'`, 4000, '844x390 road left chip');
+    await t.clickLogical(...center(lRoad), true);
+    await t.waitUntil(`window.__uiHitDebug?.().radialTarget === null`, 4000, '844x390 road door center toggle');
+
+    // Landscape: tap road right chip edge (536, 409) -> confirm -> arrive broker (1 hour)
+    await t.clickLogical(536, 409, true);
+    await t.waitUntil(`window.__uiHitDebug?.().radialTarget === 'road'`, 4000, '844x390 road radial (536,409)');
+    await t.clickHit('radial:market-broker', true);
+    await t.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, '844x390 road confirm');
+    await t.clickHit('confirm-ok', true);
+    await t.waitUntil(
+      `window.__uiHitDebug?.().position === 'broker' && window.__uiHitDebug?.().dialogKind === null`,
+      4000,
+      '844x390 arrived broker'
     );
-    assert.deepEqual(afterSecondDbg.evidenceSummary, afterFirstDbg.evidenceSummary, 'evidence total/fact/claim/source counts stay unchanged');
-    assert.deepEqual(afterSecondDbg.verifiedSources, afterFirstDbg.verifiedSources, 'verified identity sources stay unchanged');
+    assert.equal((await t.dbg()).elapsed, 1);
+    assert.equal((await t.dbg()).firstEntrance, 'A');
+    await assertIsolatedUnchanged(t, 'after 390x844 and 844x390 touch chip QA');
 
-    // Open Journal via real touch tap to verify UI casefile entry & counts remain unchanged
-    await rep.clickHit('journal', true);
-    await rep.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'repeat-ctx journal open');
-    const repJournal = await rep.dbg();
-    assert.equal(repJournal.journalEntry.id, 'contract-terms');
-    assert.equal(repJournal.evidenceSummary.totalCount, afterFirstDbg.evidenceSummary.totalCount);
-    assert.equal(repJournal.evidenceSummary.uniqueSourceCount, afterFirstDbg.evidenceSummary.uniqueSourceCount);
-    await rep.clickHit('modal-close', true);
-    await rep.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'repeat-ctx journal closed');
+    summary.chipHitQa = {
+      desktopMouse1440x810: { roadRepro: [536, 409], witchRepro: [970, 409], cancelCost: 0, confirmCost: 1 },
+      mobileTouch390x844: { cancelCost: 0, confirmDestination: 'witch', confirmCost: 1 },
+      mobileTouch844x390: { cancelCost: 0, confirmDestination: 'broker', confirmCost: 1 },
+    };
+    await ctxTouch.dispose();
+    openContexts.pop();
 
-    // Reload isolated page to confirm save replay after repeated show-contract
-    await repeatCdp.send('Page.navigate', { url: `${origin}/?desire=self-interested` });
-    await rep.waitUntil(
-      `window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().position === 'lodging' && window.__uiHitDebug?.().inputReady === true`,
-      6000,
-      'repeat-ctx reloaded after 2nd show-contract'
-    );
-    const reloadedRepDbg = await rep.dbg();
-    assert.equal(reloadedRepDbg.elapsed, afterSecondDbg.elapsed, 'elapsed preserved on reload after 2nd read');
-    assert.deepEqual(reloadedRepDbg.evidenceSummary, afterFirstDbg.evidenceSummary, 'evidence summary preserved on reload');
-    await assertRepeatIsolatedUnchanged('after repeat-contract regression & reload');
-    await assertIsolatedUnchanged('main context untouched after isolated repeat-contract regression');
-
-    assert.deepEqual(errors, [], 'Zero console/page errors during full real v0.4 Chrome E2E QA');
-
-    console.log(
-      JSON.stringify({
-        ok: true,
-        backendMode: 'real-dist-v04-desire',
-        ending1: {
-          baseScore: end1.settlementColumns.find(c => c.id === 'baseScore').valueText,
-          totalScore: end1.settlementColumns.find(c => c.id === 'totalScore').valueText,
-          elapsed: end1.elapsed,
-          handoverSteps: end1.handoverSteps.map(s => s.label),
-        },
-        ending2: {
-          baseScore: end2.settlementColumns.find(c => c.id === 'baseScore').valueText,
-          totalScore: end2.settlementColumns.find(c => c.id === 'totalScore').valueText,
-          elapsed: end2.elapsed,
-          handoverSteps: end2.handoverSteps.map(s => s.label),
-        },
-        repeatContractRegression: {
-          firstElapsed: afterFirstDbg.elapsed,
-          secondElapsed: afterSecondDbg.elapsed,
-          elapsedDelta: afterSecondDbg.elapsed - afterFirstDbg.elapsed,
-          firstRenderedText: firstDraw.fillBody,
-          secondRenderedText: secondDraw.fillBody,
-          evidenceIds: afterSecondSave.evidence,
-          totalCount: afterSecondDbg.evidenceSummary.totalCount,
-          uniqueSourceCount: afterSecondDbg.evidenceSummary.uniqueSourceCount,
-          inputModes: ['mouse', 'touch'],
-        },
-        isolatedKeysVerified: ISOLATED_KEYS.length,
-        errors: errors.length,
-      }, null, 2)
-    );
+    assert.deepEqual(errors, [], 'Zero console/page errors during full real v0.4 S2 Chrome E2E QA');
+    summary.isolatedKeysVerified = ISOLATED_KEYS.length;
+    summary.errors = errors.length;
+    console.log(JSON.stringify(summary, null, 2));
   } finally {
-    repeatCdp?.close();
-    if (repeatTargetId) {
-      await browserCdp?.send('Target.closeTarget', { targetId: repeatTargetId }).catch(() => {});
+    for (const ctx of openContexts) {
+      await ctx.dispose().catch(() => {});
     }
-    if (repeatContextId) {
-      await browserCdp?.send('Target.disposeBrowserContext', { browserContextId: repeatContextId }).catch(() => {});
-    }
-    cdp?.close();
     browserCdp?.close();
     if (proc) {
       proc.kill('SIGTERM');

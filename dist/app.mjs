@@ -1,7 +1,7 @@
 import { STORAGE_KEY, saveKeyForProfile, knownProfile, createRun, loadSave, view, dispatch } from './game.mjs';
 import { createRenderer } from './webgl.mjs';
 import { SCENE, SAFE_SCENE, LAYOUT, drawHud, drawDialoguePortrait, drawMainMenu } from './hud-gl.mjs';
-import { drawScene } from './scene-gl.mjs';
+import { drawScene, pointInHotspot } from './scene-gl.mjs';
 import { overlayBounds, mainMenuButton, radialMenuLayout, confirmLayout } from './ui-logic.mjs';
 import {
   isKnownExpedition,
@@ -42,6 +42,8 @@ import {
   drawV04SettlementModal,
   drawV04Journal,
   v04SettlementLayout,
+  v04ResultSectionsLayout,
+  drawV04ReadOnlySections,
 } from './v04-ui.mjs';
 
 const canvas = document.getElementById('game');
@@ -102,7 +104,7 @@ if(!isV03Route) {
 
 const ui={selectedItem:null,hover:null,focus:null,notice:null,inDialogue:false,mapFeedbackNodeId:null,mapFeedbackText:null};
 const RECT=(x,y,w,h)=>({x,y,w,h});
-const pick=(p,list=hits)=>p&&list.findLast(h=>p.x>=h.x&&p.y>=h.y&&p.x<h.x+h.w&&p.y<h.y+h.h);
+const pick=(p,list=hits)=>p&&list.findLast(h=>pointInHotspot(h,p));
 const hit=(h)=>hits.push(h);
 const currentAction=(id)=>last?.actions?.find(a=>a.id===id&&!a.disabled)??null;
 const clearFocus=()=>{ keyboard=null; hover=null; };
@@ -420,10 +422,16 @@ function commitV03(action, obj=null, extraArgs=null) {
   } else if(last.position!==prior.position) {
     change(null);
   } else {
+    const priorEvIds=new Set((prior?.evidence??[]).map(e=>e.id));
+    const addedSectionEv=isV04DesireRoute
+      ? (last.evidence??[]).find(e=>!priorEvIds.has(e.id)&&Array.isArray(e.sections)&&e.sections.length>0)??null
+      : null;
     change({
       kind:'result',
       title:obj?.label??action.label??'现场记录',
       text:last.notice,
+      sections:addedSectionEv?.sections??null,
+      sectionSourceLabel:addedSectionEv?.sourceLabel??null,
       eye:obj?.dialogue&&obj.label,
       portrait:obj?.portrait,
       portraitKind:obj?.portraitKind,
@@ -1016,8 +1024,16 @@ function popup(current) {
     actionButtons(filtered,a,y+136,'confirm:',s=>last?.isV03?commitV03(s,obj):commit({type:'act',id:s.id},obj));
   } else if(k==='result') {
     const resText=String(current.text??'');
-    const resSize=resText.length>88?17:20;
-    r.text(resText,x,y+6,tOptions(resSize,COLORS.cream,500,{maxWidth:w,lineHeight:Math.round(resSize*1.45),maxLines:6}));
+    const secLayout=last?.isV04&&Array.isArray(current.sections)&&current.sections.length>0
+      ? v04ResultSectionsLayout(a,current.sections)
+      : null;
+    if(secLayout) {
+      r.text(resText,x,y,tOptions(15,COLORS.cream,500,{maxWidth:w,lineHeight:21,maxLines:2}));
+      drawV04ReadOnlySections(r,secLayout,{sRect,oRect,tOptions,COLORS,sourceLabel:current.sectionSourceLabel});
+    } else {
+      const resSize=resText.length>88?17:20;
+      r.text(resText,x,y+6,tOptions(resSize,COLORS.cream,500,{maxWidth:w,lineHeight:Math.round(resSize*1.45),maxLines:6}));
+    }
     button(RECT(x,a.y+a.h-64,180,42),'返回现场','result-back',()=>change(null));
   } else if(k==='journal') drawJournal(a,current);
   else if(k==='help') {
@@ -1146,6 +1162,8 @@ if(typeof globalThis!=='undefined') {
       saveKey:SAVE_KEY,
       v03Status,
       profile:last.profile??null,
+      configId:last.configId??null,
+      firstEntrance:last.firstEntrance??null,
       revision:last.revision??0,
       position:last.position,
       areaDescription:last.area?.description??null,
@@ -1190,6 +1208,7 @@ if(typeof globalThis!=='undefined') {
       }:null,
       usePickerItemId:dialog?.kind==='use-target-picker'?dialog.itemId:null,
       evidenceSummary:last.v03EvidenceSummary??null,
+      resultSections:dialog?.kind==='result'?(dialog.sections??null):null,
       journalEntry:journalEv?{
         id:journalEv.id,
         kind:journalEv.kind,
@@ -1205,6 +1224,7 @@ if(typeof globalThis!=='undefined') {
         sameSourceCount:journalEv.sameSourceCount,
         derivedFromLabel:journalEv.derivedFromLabel,
         capabilityNote:journalEv.capabilityNote,
+        sections:journalEv.sections??[],
       }:null,
       mapFeedbackText,
       minimapBounds:LAYOUT.map,
@@ -1253,7 +1273,7 @@ if(typeof globalThis!=='undefined') {
       hover,
       keyboard,
       ...v03Debug,
-      hits:hits.map(({x,y,w,h,id,label,kind,hidden,disabled,disabledReason,actionId,nodeId})=>({
+      hits:hits.map(({x,y,w,h,id,label,kind,hidden,disabled,disabledReason,actionId,nodeId,chip,hitRects})=>({
         x,y,w,h,id,label,
         ...(kind?{kind}:{}),
         ...(hidden?{hidden:true}:{}),
@@ -1261,6 +1281,8 @@ if(typeof globalThis!=='undefined') {
         ...(disabledReason?{disabledReason}:{}),
         ...(actionId?{actionId}:{}),
         ...(nodeId?{nodeId}:{}),
+        ...(chip?{chip}:{}),
+        ...(hitRects?{hitRects}:{}),
       })),
     };
   };

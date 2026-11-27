@@ -438,8 +438,91 @@ export function drawV04SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) 
 }
 
 /**
+ * Pure non-overlapping layout for read-only same-page evidence sections (e.g. ledger 总栏 / 现银栏 / 兑票栏)
+ * inside the Journal evidence card. Strictly read-only — registers zero hit boxes.
+ */
+export function v04JournalSectionsLayout(cardRect, sections = []) {
+  if (!cardRect || !Array.isArray(sections) || !sections.length) return null;
+  const padX = 18;
+  const gap = 10;
+  const innerX = cardRect.x + padX;
+  const innerW = cardRect.w - padX * 2;
+  const count = sections.length;
+  const colW = Math.floor((innerW - gap * (count - 1)) / count);
+  const captionY = cardRect.y + 72;
+  const colY = cardRect.y + 92;
+  const colH = 74;
+  const columns = sections.map((section, idx) => ({
+    section,
+    rect: rr(innerX + idx * (colW + gap), colY, colW, colH),
+  }));
+  return {
+    captionY,
+    columns,
+    footerY: colY + colH + 8,
+  };
+}
+
+/**
+ * Pure non-overlapping layout for read-only same-page evidence sections inside the immediate result modal.
+ * Strictly read-only — registers zero hit boxes.
+ */
+export function v04ResultSectionsLayout(panelRect, sections = []) {
+  if (!panelRect || !Array.isArray(sections) || !sections.length) return null;
+  const padX = 26;
+  const gap = 10;
+  const innerX = panelRect.x + padX;
+  const innerW = panelRect.w - padX * 2;
+  const count = sections.length;
+  const colW = Math.floor((innerW - gap * (count - 1)) / count);
+  const captionY = panelRect.y + 148;
+  const colY = panelRect.y + 168;
+  const colH = 76;
+  const columns = sections.map((section, idx) => ({
+    section,
+    rect: rr(innerX + idx * (colW + gap), colY, colW, colH),
+  }));
+  return {
+    captionY,
+    columns,
+    footerY: colY + colH + 8,
+  };
+}
+
+/**
+ * Render read-only same-page evidence sections (zero hit registration, no fabricated evidence sources).
+ */
+export function drawV04ReadOnlySections(r, secLayout, { sRect, oRect, tOptions, COLORS, sourceLabel } = {}) {
+  if (!secLayout || !Array.isArray(secLayout.columns) || !secLayout.columns.length) return;
+  const firstRect = secLayout.columns[0].rect;
+  const lastRect = secLayout.columns[secLayout.columns.length - 1].rect;
+  const totalW = lastRect.x + lastRect.w - firstRect.x;
+  const caption = sourceLabel
+    ? `同页只读分栏（来源：${sourceLabel} · 共属一源，不另增证据出处）`
+    : '同页只读分栏（共属同一来源，不另增证据出处）';
+  r.text(caption, firstRect.x, secLayout.captionY, tOptions(12, COLORS.muted, 580, { maxWidth: totalW, maxLines: 1 }));
+  for (let i = 0; i < secLayout.columns.length; i++) {
+    const { section, rect: box } = secLayout.columns[i];
+    sRect(box, '#171b27');
+    oRect(box, '#536d73', 1);
+    r.rect(box.x + 1, box.y + 1, box.w - 2, 3, i === 0 ? P.brass : P.teal);
+    r.text(section.label || `分栏 ${i + 1}`, box.x + 10, box.y + 7, tOptions(13, i === 0 ? P.brass : P.teal, 720, {
+      maxWidth: box.w - 20,
+      maxLines: 1,
+    }));
+    r.rect(box.x + 8, box.y + 27, box.w - 16, 1, '#363d4d');
+    r.text(section.text || '', box.x + 10, box.y + 33, tOptions(13, COLORS.cream, 520, {
+      maxWidth: box.w - 20,
+      lineHeight: 17,
+      maxLines: 2,
+    }));
+  }
+}
+
+/**
  * Draw the v0.4 Investigation Journal inside the shared journal panel,
- * clearly differentiating 人物说法 (claim) vs 查实事实 / 身份事实 (fact).
+ * clearly differentiating 人物说法 (claim) vs 查实事实 / 身份事实 (fact),
+ * and rendering read-only same-page sections when provided by the backend.
  */
 export function drawV04Journal(r, a, d, viewModel, { button, para, sRect, oRect, tOptions, COLORS, change }) {
   const x = a.x + 26;
@@ -511,17 +594,24 @@ export function drawV04Journal(r, a, d, viewModel, { button, para, sRect, oRect,
       tOptions(14, COLORS.muted, 650, { align: 'right' })
     );
     r.text(proof.title, x + 18, a.y + 184, tOptions(20, COLORS.cream, 700, { maxWidth: w - 34, maxLines: 1 }));
-    r.text(
-      proof.text || '已记入案卷。',
-      x + 18,
-      a.y + 214,
-      tOptions(16, COLORS.cream, 500, { maxWidth: w - 34, lineHeight: 23, maxLines: 3 })
-    );
 
+    const secLayout = v04JournalSectionsLayout(cardRect, proof.sections);
     let metaY = a.y + 290;
+    if (secLayout) {
+      drawV04ReadOnlySections(r, secLayout, { sRect, oRect, tOptions, COLORS, sourceLabel: proof.sourceLabel });
+      metaY = secLayout.footerY;
+    } else {
+      r.text(
+        proof.text || '已记入案卷。',
+        x + 18,
+        a.y + 214,
+        tOptions(16, COLORS.cream, 500, { maxWidth: w - 34, lineHeight: 23, maxLines: 3 })
+      );
+    }
+
     if (proof.derivedFromLabel) {
       r.text('拍自原件：' + proof.derivedFromLabel, x + 18, metaY, tOptions(13, P.teal, 650, { maxWidth: w - 34, maxLines: 1 }));
-      metaY += 20;
+      metaY += 19;
     }
     if (proof.sameSourcePeers?.length) {
       r.text(
@@ -530,7 +620,7 @@ export function drawV04Journal(r, a, d, viewModel, { button, para, sRect, oRect,
         metaY,
         tOptions(13, P.brass, 600, { maxWidth: w - 34, maxLines: 1 })
       );
-      metaY += 20;
+      metaY += 19;
     }
     if (proof.capabilityNote) {
       r.text(
@@ -540,9 +630,13 @@ export function drawV04Journal(r, a, d, viewModel, { button, para, sRect, oRect,
         tOptions(13, proof.isClaim ? P.amber : proof.cannotVerifySeal ? '#efb6a8' : COLORS.muted, 560, {
           maxWidth: w - 34,
           lineHeight: 18,
-          maxLines: 2,
+          maxLines: secLayout ? 1 : 2,
         })
       );
+      metaY += 19;
+    }
+    if (secLayout && proof.text && metaY <= cardRect.y + cardRect.h - 20) {
+      r.text(proof.text, x + 18, metaY, tOptions(12, COLORS.muted, 500, { maxWidth: w - 34, maxLines: 1 }));
     }
   } else {
     para('还没有收录材料。点击场景目标调查线索，或在右侧地区图前往可通行节点。', x + 18, a.y + 170, w - 36, 18, COLORS.muted);

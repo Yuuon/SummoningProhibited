@@ -9,7 +9,7 @@
  * - Strictly isolates save keys: `summoning-prototype-v04:desire:self-interested` & `:home`.
  * - Never reads or writes legacy v0.1/v0.2 or v0.3 save keys (except shared `:settings`).
  * - Never falls back to mock data in production when the backend engine module is absent.
- * - Never bypasses backend action gates or fabricates unreachable entrances (e.g. Entry B in S1).
+ * - Never bypasses backend action gates or fabricates unreachable entrances or evidence sources.
  */
 
 import { adaptV03View, reasonText } from './v03-adapter.mjs';
@@ -353,6 +353,19 @@ function normalizeReportNotes(rawView) {
     .map(item => item.trim());
 }
 
+function normalizeEvidenceSections(rawSections) {
+  if (!Array.isArray(rawSections) || !rawSections.length) return [];
+  const normalized = [];
+  for (const sec of rawSections) {
+    if (!sec || typeof sec !== 'object') continue;
+    const label = String(sec.label ?? sec.title ?? '').trim();
+    const text = String(sec.text ?? sec.detail ?? '').trim();
+    if (!label && !text) continue;
+    normalized.push(Object.freeze({ label, text, readOnly: true }));
+  }
+  return Object.freeze(normalized);
+}
+
 /**
  * Adapt backend v0.4 Desire `view(state)` snapshot into the unified WebGL view model,
  * preserving full compatibility with v0.3 mesh minimap, radial menus, confirm dialogs, and HUD.
@@ -363,6 +376,7 @@ export function adaptV04DesireView(
 ) {
   const base = adaptV03View(rawView, { saveNamespace, noticeOverride });
   const rawActionsById = new Map((rawView?.actions ?? []).map(a => [a.id, a]));
+  const rawEvidenceById = new Map((rawView?.evidence ?? []).map(e => [e.id, e]));
 
   const actions = base.actions.map(act => {
     const raw = rawActionsById.get(act.id);
@@ -376,6 +390,8 @@ export function adaptV04DesireView(
   });
 
   const evidence = base.evidence.map(ev => {
+    const rawEv = rawEvidenceById.get(ev.id);
+    const sections = normalizeEvidenceSections(rawEv?.sections);
     const isClaim = ev.kind === 'claim';
     const isFact = !isClaim;
     const isIdentityProof = Array.isArray(ev.capabilities) && ev.capabilities.includes('identity');
@@ -401,6 +417,8 @@ export function adaptV04DesireView(
 
     return {
       ...ev,
+      sections,
+      hasSections: sections.length > 0,
       isClaim,
       isFact,
       isIdentityProof,
@@ -446,6 +464,8 @@ export function adaptV04DesireView(
     isV04: true,
     routeKind: 'v04-desire',
     contractVersion: rawView?.contractVersion ?? '0.4',
+    configId: rawView?.configId ?? null,
+    firstEntrance: rawView?.firstEntrance ?? null,
     headerLabel: `v0.4 试玩  ·  ${base.title}`,
     clockBadge: base.parTime != null ? `基准 ${base.parTime}` : 'v0.4',
     walletBadge: base.parTime != null ? `基准 ${base.parTime} 时 · 独立档` : 'v0.4 独立档',

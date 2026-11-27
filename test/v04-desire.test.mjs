@@ -44,7 +44,7 @@ function confirmQuote(s,id) {
   return reportState;
 }
 
-test('Neon loads the real S1 route, isolated save slot and single empty-handed entrance',async () => {
+test('Neon loads the real S2 route, isolated save slot and equal-cost empty-handed entrances',async () => {
   const {ok,engine} = await loadV04DesireEngine();
   assert.ok(ok);
   assert.equal(engine.modulePath,'./v04-desire.mjs');
@@ -59,9 +59,9 @@ test('Neon loads the real S1 route, isolated save slot and single empty-handed e
   const ui = adaptV04DesireView(engine.v03View(s));
   assert.equal(ui.isV04,true);
   assert.deepEqual(ui.items,[]);
-  assert.deepEqual(ui.regionGraph.nodes.map(n => n.id),['market','broker']);
-  assert.deepEqual(ui.actions.filter(a => a.type === 'travel').map(a => a.label),['先找外来者 · 前往中介所']);
-  for (const id of ['market-clinic','market-witch','pickup-contract','shoot-ledger','record-witch']) denied(s,id);
+  assert.deepEqual(ui.regionGraph.nodes.map(n => n.id),['market','broker','witch']);
+  assert.deepEqual(ui.actions.filter(a => a.type === 'travel').map(a => a.label),['先找外来者 · 前往中介所','先追问魔女 · 前往魔女住处']);
+  for (const id of ['market-clinic','pickup-contract','shoot-ledger','record-witch']) denied(s,id);
   const asked = play(['ask-weigher']);
   assert.equal(view(asked).evidence[0].kind,'claim');
   assert.deepEqual(view(asked).identity.verifiedSources,[]);
@@ -242,12 +242,16 @@ test('Empty-handed reconciliation needs a visit together to the original ledger 
   assert.equal(paper.report.breakdown.total,66);
 });
 
-test('Weighted legal A minima replay through Neon with one shared parTime and both score breakdowns',() => {
+test('Weighted A and B minima replay through Neon with the global parTime and both score breakdowns',() => {
   const record = routeRecord();
   assert.equal(record.parTime,15);
-  assert.deepEqual(record.routes.map(r => [r.endingId,r.elapsed,r.report.breakdown.total]),
-    [['settle-one',15,70],['settle-two',23,74]]);
-  for (const r of record.routes) {
+  assert.deepEqual(record.routes.map(r => [r.firstEntrance,r.endingId,r.elapsed,r.report.breakdown.total]),
+    [['A','settle-one',15,70],['A','settle-two',23,74],['B','settle-one',18,64],['B','settle-two',25,70]]);
+  assert.deepEqual(record.firstExitMinima.map(r => [r.firstEntrance,r.endingId,r.elapsed]),
+    [['A','settle-one',15],['B','settle-one',16],['A','settle-two',23],['B','settle-two',24]]);
+  assert.equal(record.parTime,Math.min(...record.firstExitMinima.map(r => r.elapsed)));
+  assert.deepEqual(record.crossovers.map(r => r.elapsed),[16,24]);
+  for (const r of [...record.routes,...record.crossovers]) {
     const b = r.report.breakdown;
     assert.equal(b.parTime,record.parTime);
     assert.equal(b.baseScore,r.endingId === 'settle-one' ? 70 : 90);
@@ -259,6 +263,12 @@ test('Weighted legal A minima replay through Neon with one shared parTime and bo
       assert.ok(result.ok);
       s = result.state;
       assert.deepEqual(load(JSON.stringify(s)),s);
+    }
+    assert.equal(s.firstEntrance,r.firstEntrance);
+    assert.equal(s.history[0],r.firstEntrance === 'A' ? 'market-broker' : 'market-witch');
+    if (r.firstEntrance === 'B' && record.routes.includes(r)) {
+      const milestones = s.history.filter(id => ['ask-witch','read-ledger','trace-ticket'].includes(id));
+      assert.deepEqual(milestones,['ask-witch','read-ledger','trace-ticket']);
     }
     assert.deepEqual(s.report,r.report);
     const settlement = adaptV04DesireView(view(s)).settlement;

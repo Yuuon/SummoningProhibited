@@ -404,10 +404,17 @@ export function drawV03Minimap(r, regionGraph, panelRect, ui = {}, hit) {
       : null;
   const inspectId = hoverNodeId || focusNodeId || ui.mapFeedbackNodeId;
   const inspectNode = (regionGraph?.nodes ?? []).find(n => n.id === inspectId) ?? null;
-  const statusText =
-    ui.mapFeedbackText && !hoverNodeId && !focusNodeId
-      ? ui.mapFeedbackText
-      : describeV03NodeStatus(inspectNode);
+  let statusText;
+  if (ui.mapFeedbackText && !hoverNodeId && !focusNodeId) {
+    statusText = ui.mapFeedbackText;
+  } else if (inspectNode) {
+    statusText = describeV03NodeStatus(inspectNode);
+  } else {
+    const exits = (regionGraph?.nodes ?? []).filter(n => n.canTravel);
+    statusText = exits.length
+      ? '可前往：' + exits.map(n => `${n.shortName || n.label}${n.travelCost != null ? `(${n.travelCost}时)` : ''}`).join(' · ')
+      : describeV03NodeStatus(null);
+  }
   f(r, statusText, ml.statusStrip.x + 6, ml.statusStrip.y + 2, {
     size: 11,
     color: inspectNode?.blockedTravel ? P.red : inspectNode?.canTravel ? P.teal : P.note,
@@ -1573,26 +1580,28 @@ export function drawV03Backdrop(r, bounds, area, moment) {
     r.outline(cx - 140, y + 140, 280, 150, palette.accent, 1.5, 0.35);
   }
 
-  // Current location header plate inside safe top band
-  const plateW = 580;
+  // Current location header plate inside safe top band (supports 2-line neutral opening brief without modal)
+  const plateW = 736;
+  const plateH = 60;
   const plateX = Math.round(cx - plateW / 2);
-  const plateY = y + 18;
-  r.rect(plateX, plateY, plateW, 50, '#161822', 0.9);
-  r.outline(plateX, plateY, plateW, 50, palette.accent, 1.5, 0.72);
-  r.rect(plateX + 2, plateY + 2, 4, 46, palette.accent, 0.9);
-  f(r, area?.name || '外勤现场', plateX + 16, plateY + 6, {
-    size: 16,
+  const plateY = y + 12;
+  r.rect(plateX, plateY, plateW, plateH, '#161822', 0.9);
+  r.outline(plateX, plateY, plateW, plateH, palette.accent, 1.5, 0.72);
+  r.rect(plateX + 2, plateY + 2, 4, plateH - 4, palette.accent, 0.9);
+  f(r, area?.name || '外勤现场', plateX + 16, plateY + 5, {
+    size: 15,
     weight: 700,
     color: P.pale,
     maxWidth: plateW - 28,
     maxLines: 1,
   });
   if (area?.description) {
-    f(r, area.description, plateX + 16, plateY + 28, {
+    f(r, area.description, plateX + 16, plateY + 25, {
       size: 12,
       color: '#c4b4a4',
       maxWidth: plateW - 28,
-      maxLines: 1,
+      lineHeight: 16,
+      maxLines: 2,
     });
   }
 
