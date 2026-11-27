@@ -1,0 +1,42 @@
+{
+  "version": "v03-stage1",
+  "configId": "expedition-stage1-trial-1",
+  "caseId": "campaign",
+  "profile": "wary",
+  "seed": 71,
+  "revision": 11,
+  "phase": "explore",
+  "position": "Z05",
+  "visited": [
+    "Z01",
+    "Z02A",
+    "Z04",
+    "Z05"
+  ],
+  "elapsed": 11,
+  "firstEntrance": "gate",
+  "evidence": [
+    "receipt",
+    "gate-log",
+    "signature",
+    "medic",
+    "registrar",
+    "wrist-match",
+    "notch-match"
+  ],
+  "confirmed": true,
+  "report": null,
+  "history": [
+    "read-receipt",
+    "station-gate",
+    "sign-gate",
+    "check-window",
+    "register-gate",
+    "ask-medic",
+    "ask-registrar",
+    "post-warehouse",
+    "match-wrist",
+    "match-notch",
+    "identify"
+  ]
+}

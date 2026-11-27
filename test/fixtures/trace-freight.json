@@ -1,0 +1,378 @@
+{
+  "caseId": "campaign",
+  "profile": "wary",
+  "configId": "expedition-stage1-trial-1",
+  "seed": 0,
+  "initialPosition": "Z01",
+  "initialBox": {
+    "width": 3,
+    "height": 3,
+    "items": []
+  },
+  "parTime": 13,
+  "timeLimit": 36,
+  "steps": [
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "read-receipt",
+        "revision": 0,
+        "args": {}
+      },
+      "from": "Z01",
+      "to": "Z01",
+      "cost": 1,
+      "elapsed": 1,
+      "newEvidence": [
+        {
+          "id": "receipt",
+          "label": "送件回执的号码和日期",
+          "source": "dispatch-batch",
+          "sourceLabel": "驿站回执"
+        }
+      ],
+      "verifiedSources": [],
+      "firstEntrance": null,
+      "confirmed": false
+    },
+    {
+      "command": {
+        "type": "travel",
+        "actionId": "station-freight",
+        "revision": 1,
+        "args": {
+          "edgeId": "station-freight"
+        }
+      },
+      "from": "Z01",
+      "to": "Z02B",
+      "cost": 1,
+      "elapsed": 2,
+      "newEvidence": [],
+      "verifiedSources": [],
+      "firstEntrance": null,
+      "confirmed": false
+    },
+    {
+      "command": {
+        "type": "travel",
+        "actionId": "wait-freight",
+        "revision": 2,
+        "args": {
+          "edgeId": "wait-freight"
+        }
+      },
+      "from": "Z02B",
+      "to": "Z03",
+      "cost": 3,
+      "elapsed": 5,
+      "newEvidence": [
+        {
+          "id": "freight-log",
+          "label": "随班验货记录",
+          "source": "freight-receiver",
+          "sourceLabel": "当班接货人"
+        }
+      ],
+      "verifiedSources": [],
+      "firstEntrance": "freight",
+      "confirmed": false
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "compare-waybill",
+        "revision": 3,
+        "args": {}
+      },
+      "from": "Z03",
+      "to": "Z03",
+      "cost": 1,
+      "elapsed": 6,
+      "newEvidence": [
+        {
+          "id": "waybill",
+          "label": "两张同号联据",
+          "source": "shed-register",
+          "sourceLabel": "中转棚运粮签柜"
+        }
+      ],
+      "verifiedSources": [],
+      "firstEntrance": "freight",
+      "confirmed": false
+    },
+    {
+      "command": {
+        "type": "travel",
+        "actionId": "shed-post",
+        "revision": 4,
+        "args": {
+          "edgeId": "shed-post"
+        }
+      },
+      "from": "Z03",
+      "to": "Z04",
+      "cost": 1,
+      "elapsed": 7,
+      "newEvidence": [],
+      "verifiedSources": [],
+      "firstEntrance": "freight",
+      "confirmed": false
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "ask-medic",
+        "revision": 5,
+        "args": {}
+      },
+      "from": "Z04",
+      "to": "Z04",
+      "cost": 1,
+      "elapsed": 8,
+      "newEvidence": [
+        {
+          "id": "medic",
+          "label": "医官的私下引介",
+          "source": "M",
+          "sourceLabel": "旧关卡医官"
+        }
+      ],
+      "verifiedSources": [],
+      "firstEntrance": "freight",
+      "confirmed": false
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "ask-registrar",
+        "revision": 6,
+        "args": {}
+      },
+      "from": "Z04",
+      "to": "Z04",
+      "cost": 1,
+      "elapsed": 9,
+      "newEvidence": [
+        {
+          "id": "registrar",
+          "label": "登记员的缺口描述",
+          "source": "R",
+          "sourceLabel": "旧关卡登记员"
+        }
+      ],
+      "verifiedSources": [],
+      "firstEntrance": "freight",
+      "confirmed": false
+    },
+    {
+      "command": {
+        "type": "travel",
+        "actionId": "post-warehouse",
+        "revision": 7,
+        "args": {
+          "edgeId": "post-warehouse"
+        }
+      },
+      "from": "Z04",
+      "to": "Z05",
+      "cost": 1,
+      "elapsed": 10,
+      "newEvidence": [],
+      "verifiedSources": [],
+      "firstEntrance": "freight",
+      "confirmed": false
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "match-wrist",
+        "revision": 8,
+        "args": {}
+      },
+      "from": "Z05",
+      "to": "Z05",
+      "cost": 1,
+      "elapsed": 11,
+      "newEvidence": [
+        {
+          "id": "wrist-match",
+          "label": "左腕与诊治经过相符",
+          "source": "M",
+          "sourceLabel": "旧关卡医官"
+        }
+      ],
+      "verifiedSources": [
+        "M"
+      ],
+      "firstEntrance": "freight",
+      "confirmed": false
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "match-notch",
+        "revision": 9,
+        "args": {}
+      },
+      "from": "Z05",
+      "to": "Z05",
+      "cost": 1,
+      "elapsed": 12,
+      "newEvidence": [
+        {
+          "id": "notch-match",
+          "label": "实物缺口与登记员描述相符",
+          "source": "R",
+          "sourceLabel": "旧关卡登记员"
+        }
+      ],
+      "verifiedSources": [
+        "M",
+        "R"
+      ],
+      "firstEntrance": "freight",
+      "confirmed": false
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "identify",
+        "revision": 10,
+        "args": {
+          "suspectId": "warehouse-guest",
+          "evidenceIds": [
+            "wrist-match",
+            "notch-match"
+          ]
+        }
+      },
+      "from": "Z05",
+      "to": "Z05",
+      "cost": 1,
+      "elapsed": 13,
+      "newEvidence": [],
+      "verifiedSources": [
+        "M",
+        "R"
+      ],
+      "firstEntrance": "freight",
+      "confirmed": true
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "wary-neutral",
+        "revision": 11,
+        "args": {}
+      },
+      "from": "Z05",
+      "to": "Z07",
+      "cost": 3,
+      "elapsed": 16,
+      "newEvidence": [],
+      "verifiedSources": [
+        "M",
+        "R"
+      ],
+      "firstEntrance": "freight",
+      "confirmed": true
+    }
+  ],
+  "phase": "complete",
+  "firstEntrance": "freight",
+  "evidence": [
+    {
+      "id": "receipt",
+      "label": "送件回执的号码和日期",
+      "kind": "fact",
+      "source": "dispatch-batch",
+      "sourceLabel": "驿站回执",
+      "text": "封件交旧关卡。已记下编号与日期，原件留在现场。",
+      "derivedFrom": null,
+      "capabilities": []
+    },
+    {
+      "id": "freight-log",
+      "label": "随班验货记录",
+      "kind": "fact",
+      "source": "freight-receiver",
+      "sourceLabel": "当班接货人",
+      "text": "接货人随本班货车带调查员进棚，主门无此次登记。",
+      "derivedFrom": null,
+      "capabilities": []
+    },
+    {
+      "id": "waybill",
+      "label": "两张同号联据",
+      "kind": "fact",
+      "source": "shed-register",
+      "sourceLabel": "中转棚运粮签柜",
+      "text": "接货人指出同号的两行记录，并指明通往旧关卡的货道。",
+      "derivedFrom": null,
+      "capabilities": []
+    },
+    {
+      "id": "medic",
+      "label": "医官的私下引介",
+      "kind": "fact",
+      "source": "M",
+      "sourceLabel": "旧关卡医官",
+      "text": "医官亲见召唤、亲手包扎了左腕，私下介绍当事人。",
+      "derivedFrom": null,
+      "capabilities": []
+    },
+    {
+      "id": "registrar",
+      "label": "登记员的缺口描述",
+      "kind": "fact",
+      "source": "R",
+      "sourceLabel": "旧关卡登记员",
+      "text": "登记员亲眼见过异界物，并指出一处缺口。",
+      "derivedFrom": null,
+      "capabilities": []
+    },
+    {
+      "id": "wrist-match",
+      "label": "左腕与诊治经过相符",
+      "kind": "fact",
+      "source": "M",
+      "sourceLabel": "旧关卡医官",
+      "text": "当面核对左腕，与医官亲见的诊治经过相符。",
+      "derivedFrom": null,
+      "capabilities": [
+        "identity"
+      ]
+    },
+    {
+      "id": "notch-match",
+      "label": "实物缺口与登记员描述相符",
+      "kind": "fact",
+      "source": "R",
+      "sourceLabel": "旧关卡登记员",
+      "text": "当面核对实物，与登记员独立描述的缺口相符。",
+      "derivedFrom": null,
+      "capabilities": [
+        "identity"
+      ]
+    }
+  ],
+  "report": {
+    "caseId": "campaign",
+    "profile": "wary",
+    "endingId": "wary-neutral",
+    "breakdown": {
+      "policy": "v03-base-time",
+      "configId": "expedition-stage1-trial-1",
+      "solution": "约医官在中立地作证，确认后送返",
+      "baseTier": "other",
+      "baseScore": 70,
+      "elapsed": 16,
+      "parTime": 13,
+      "timeAdjustment": -6,
+      "total": 64,
+      "cleverBonus": null
+    }
+  },
+  "remaining": 20
+}
