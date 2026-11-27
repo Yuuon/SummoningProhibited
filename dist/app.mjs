@@ -11,6 +11,8 @@ import {
   getPairMatchActionsForItem,
   getDiscardActionForItem,
   getRearrangeActions,
+  getTransitionOption,
+  canResumeV03FromHome,
   buildPickupCommandArgs,
   buildPairMatchCommandArgs,
   computeRearrangeCandidates,
@@ -19,10 +21,18 @@ import {
   buildV03Command,
   reasonText,
 } from './v03-adapter.mjs';
-import { minimapLayout, expandedMapLayout, settlementLayout } from './v03-layout.mjs';
+import { createV03SlotCoordinator } from './v03-storage.mjs';
+import {
+  minimapLayout,
+  expandedMapLayout,
+  settlementLayout,
+  transitionPreviewLayout,
+} from './v03-layout.mjs';
 import {
   drawV03ExpandedMapModal,
   drawV03SettlementModal,
+  drawV03TransitionPreviewModal,
+  drawV03ReportsLedgerModal,
   drawV03UsePickerModal,
   drawV03PickupConfirmModal,
   drawV03PairMatchModal,
@@ -49,7 +59,7 @@ const HOME_KEY=SAVE_KEY?SAVE_KEY+':home':null;
 const SETTINGS_KEY=STORAGE_KEY+':settings';
 
 let initial=null, homeMode=null, settings={reducedMotion:false}, saveAvailable=true;
-let v03Engine=null, v03Status=isV03Route?'loading':'legacy', v03Error=null;
+let v03Engine=null, v03Slot=null, v03Status=isV03Route?'loading':'legacy', v03Error=null, v03HasVerifiedSave=false, v03Busy=false;
 let state=null, last=null;
 let item=null, hits=[], hover=null, keyboard=null,
   dialog=null, radial=null, radialReasonText=null,
@@ -125,14 +135,85 @@ function visitProfile(profile) {
   if(profile) next.searchParams.set('reform',profile); else next.searchParams.delete('reform');
   location.assign(next.href);
 }
+function v03SourceMeta() {
+  const meta=v03Slot?.getSnapshotMeta();
+  return {
+    sourceRevision:last?.revision??null,
+    sourceRawSave:meta?.expectedRawSave??null,
+    sourceCaseIndex:last?.caseIndex??null,
+    sourceCampaignStatus:last?.campaignStatus??null,
+  };
+}
+function runV03SlotOp(fn, onError=null) {
+  if(v03Busy) return false;
+  v03Busy=true;
+  queue();
+  Promise.resolve()
+    .then(fn)
+    .catch(err=>{
+      saveAvailable=false;
+      if(onError) onError(err);
+      else change({
+        kind:'result',
+        title:'存档操作未能完成',
+        text:err?.message||'本地存档协调出现异常，当前进度未改动。',
+        returnDialog:phaseDialog(),
+      });
+    })
+    .finally(()=>{
+      v03Busy=false;
+      queue();
+    });
+  return true;
+}
+function applyV03ConflictOutcome(res) {
+  if(res.status==='conflict-recovered') {
+    state=res.state;
+    homeMode=res.homeMode??null;
+    v03HasVerifiedSave=true;
+    v03Status='ready';
+    saveAvailable=true;
+    last=adaptV03View(res.rawView,{saveNamespace:SAVE_KEY,noticeOverride:res.message});
+    item=null; hudHidden=false; radial=null; radialReasonText=null;
+    mapFeedbackNodeId=null; mapFeedbackText=null;
+    change({
+      kind:'result',
+      title:'存档进度已更新',
+      text:res.message,
+      returnDialog:homeMode?{kind:'home'}:phaseDialog(),
+    });
+    return;
+  }
+  if(res.status==='conflict-corrupt') {
+    homeMode=res.homeMode??null;
+    v03HasVerifiedSave=false;
+    v03Status='corrupt-save';
+    item=null; hudHidden=false; radial=null; radialReasonText=null;
+    mapFeedbackNodeId=null; mapFeedbackText=null;
+    change({kind:'v03-corrupt-save',error:res.error});
+    return;
+  }
+  if(res.status==='conflict-empty') {
+    homeMode=res.homeMode??null;
+    v03HasVerifiedSave=false;
+    item=null; hudHidden=false; radial=null; radialReasonText=null;
+    mapFeedbackNodeId=null; mapFeedbackText=null;
+    change({
+      kind:'result',
+      title:'存档状态已变更',
+      text:res.message,
+      returnDialog:{kind:'home'},
+    });
+  }
+}
 function visitExpedition(profile='wary') {
   if(isV03Route&&expeditionParam===profile) {
-    if(!v03Engine) {
+    if(!v03Engine||!v03Slot) {
       change({kind:'v03-unavailable',error:v03Error||'v0.3 后端引擎尚未就绪。'});
       return;
     }
-    if(homeMode==='saved') continueRun(dialog);
-    else reset(0);
+    if(canResumeV03FromHome(homeMode,last,v03HasVerifiedSave)) continueRun(dialog);
+    else reset(0,dialog);
     return;
   }
   const next=new URL(location.href);
@@ -140,23 +221,46 @@ function visitExpedition(profile='wary') {
   next.searchParams.set('expedition',profile);
   location.assign(next.href);
 }
-function reset(seed) {
+function reset(seed, returnDialog=null, {allowOverwriteCorrupt=false}={}) {
   if(isV03Route) {
-    if(!v03Engine) return;
-    try {
-      state=createV03RunForProfile(v03Engine,seed,expeditionParam);
-    } catch (err) {
-      v03Status='unavailable';
-      v03Error=err?.message||'v0.3 后端引擎暂未支持当前性格配置。';
-      change({kind:'v03-unavailable',error:v03Error});
-      return;
-    }
-    v03Status='ready';
-    last=adaptV03View(v03Engine.v03View(state),{saveNamespace:SAVE_KEY});
-  } else {
-    state=createRun(seed,last?.wallet??0,routeProfile);
-    last=view(state);
+    if(!v03Engine||!v03Slot) return;
+    runV03SlotOp(async ()=>{
+      const res=await v03Slot.resetRun({
+        seed,
+        allowOverwriteCorrupt,
+        prevRevision:last?.revision??null,
+      });
+      if(res.status==='ok') {
+        state=res.state;
+        homeMode=null;
+        v03HasVerifiedSave=true;
+        v03Status='ready';
+        saveAvailable=true;
+        last=adaptV03View(res.rawView,{saveNamespace:SAVE_KEY});
+        item=null; hudHidden=false; radial=null; radialReasonText=null;
+        mapFeedbackNodeId=null; mapFeedbackText=null;
+        change(null);
+        return;
+      }
+      if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
+      if(res.status==='engine-error') {
+        v03Status='unavailable';
+        v03Error=res.error;
+        change({kind:'v03-unavailable',error:v03Error});
+        return;
+      }
+      saveAvailable=false;
+      if(res.status==='lock-unavailable') v03Status='read-only';
+      if(returnDialog&&(returnDialog.kind==='home'||returnDialog.kind==='v03-corrupt-save')) {
+        change({...returnDialog,error:res.error});
+      } else {
+        change({kind:'result',title:res.status==='lock-unavailable'?'只读模式：未能重新开始':'未能重新开始',text:res.error,returnDialog:returnDialog??phaseDialog()});
+      }
+    });
+    return;
   }
+  state=createRun(seed,last?.wallet??0,routeProfile);
+  last=view(state);
   item=null; hudHidden=false; radial=null; radialReasonText=null;
   mapFeedbackNodeId=null; mapFeedbackText=null;
   persist();
@@ -177,28 +281,104 @@ function setHome(mode) {
     return true;
   } catch { saveAvailable=false; return false; }
 }
-function pauseToHome(back) {
+function pauseToHome(back, {fromMenu=true}={}) {
+  if(isV03Route) {
+    if(!v03Slot) return;
+    runV03SlotOp(async ()=>{
+      const res=await v03Slot.pauseToHome({prevRevision:last?.revision??null});
+      if(res.status==='ok') {
+        homeMode='saved';
+        saveAvailable=true;
+        item=null; hudHidden=false; radial=null; radialReasonText=null;
+        mapFeedbackNodeId=null; mapFeedbackText=null;
+        change({kind:'home'});
+        return;
+      }
+      if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
+      saveAvailable=false;
+      if(res.status==='lock-unavailable') v03Status='read-only';
+      if(fromMenu) change({kind:'menu',back,error:res.error||'没能写入存档，尚未离开现场。'});
+      else change({kind:'result',title:res.status==='lock-unavailable'?'只读模式：未能保存进度':'未能保存进度',text:res.error||'没能写入存档，尚未离开现场。',returnDialog:back??phaseDialog()});
+    });
+    return;
+  }
   if(!persist()||!setHome('saved')) { change({kind:'menu',back,error:'没能写入存档，尚未离开现场。'}); return; }
   item=null; hudHidden=false; radial=null; radialReasonText=null;
   mapFeedbackNodeId=null; mapFeedbackText=null;
   change({kind:'home'});
 }
+function finishV03ToHomeIdle(back) {
+  if(!v03Slot) return;
+  runV03SlotOp(async ()=>{
+    const res=await v03Slot.finishToHomeIdle({prevRevision:last?.revision??null});
+    if(res.status==='ok') {
+      homeMode='idle';
+      saveAvailable=true;
+      item=null; hudHidden=false; radial=null; radialReasonText=null;
+      mapFeedbackNodeId=null; mapFeedbackText=null;
+      change({kind:'home'});
+      return;
+    }
+    if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
+    saveAvailable=false;
+    if(res.status==='lock-unavailable') v03Status='read-only';
+    change({kind:'result',title:res.status==='lock-unavailable'?'只读模式：未能返回主菜单':'未能返回主菜单',text:res.error||'没能更新本地存档。',returnDialog:back??phaseDialog()});
+  });
+}
 function continueRun(home) {
+  if(isV03Route) {
+    if(!v03Slot) return;
+    runV03SlotOp(async ()=>{
+      const res=await v03Slot.continueFromHome({prevRevision:last?.revision??null});
+      if(res.status==='ok') {
+        state=res.state;
+        homeMode=null;
+        v03HasVerifiedSave=true;
+        saveAvailable=true;
+        last=adaptV03View(res.rawView,{saveNamespace:SAVE_KEY});
+        change(phaseDialog());
+        return;
+      }
+      if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
+      saveAvailable=false;
+      if(res.status==='lock-unavailable') v03Status='read-only';
+      change({...home,error:res.error||'没能更新本地存档。请检查浏览器设置。'});
+    });
+    return;
+  }
   if(!setHome(null)) { change({...home,error:'没能更新本地存档。请检查浏览器设置。'}); return; }
   change(phaseDialog());
 }
 function abandonRun(back) {
+  if(isV03Route) {
+    if(!v03Engine||!v03Slot) return;
+    runV03SlotOp(async ()=>{
+      const res=await v03Slot.abandonRun({prevRevision:last?.revision??null});
+      if(res.status==='ok') {
+        state=res.state;
+        homeMode='idle';
+        v03HasVerifiedSave=true;
+        saveAvailable=true;
+        last=adaptV03View(res.rawView,{saveNamespace:SAVE_KEY});
+        item=null; hudHidden=false; radial=null; radialReasonText=null;
+        mapFeedbackNodeId=null; mapFeedbackText=null;
+        change({kind:'home'});
+        return;
+      }
+      if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
+      saveAvailable=false;
+      if(res.status==='lock-unavailable') v03Status='read-only';
+      change({kind:'menu',back,error:res.error||'没能保存更改。'});
+    });
+    return;
+  }
   let cleared=null;
   try {
-    cleared=isV03Route
-      ? (v03Engine?createV03RunForProfile(v03Engine,0,expeditionParam):null)
-      : createRun(0,last?.wallet??0,routeProfile);
+    cleared=createRun(0,last?.wallet??0,routeProfile);
   } catch { cleared=null; }
   if(!cleared||!persist(cleared)||!setHome('idle')) { change({kind:'menu',back,error:'没能保存更改。'}); return; }
   state=cleared;
-  last=isV03Route
-    ? adaptV03View(v03Engine.v03View(state),{saveNamespace:SAVE_KEY})
-    : view(state);
+  last=view(state);
   item=null; hudHidden=false; radial=null; radialReasonText=null;
   mapFeedbackNodeId=null; mapFeedbackText=null;
   change({kind:'home'});
@@ -269,11 +449,25 @@ function openConfirm(target, action, returnRadial=null, returnDialog=null, extra
       returnDialog,
       extraArgs:null,
       committed:false,
+      error:null,
+      ...v03SourceMeta(),
     });
     return;
   }
   const confirmMode=last?.isV03&&live.v03Type==='discard'?'discard':'standard';
-  change({kind:'confirm',confirmMode,target,action:live,actionId:live.id,returnRadial,returnDialog,extraArgs,committed:false});
+  change({
+    kind:'confirm',
+    confirmMode,
+    target,
+    action:live,
+    actionId:live.id,
+    returnRadial,
+    returnDialog,
+    extraArgs,
+    committed:false,
+    error:null,
+    ...(last?.isV03?v03SourceMeta():{}),
+  });
 }
 function cancelConfirm(current) {
   const backId=current?.returnRadial??null;
@@ -295,26 +489,52 @@ function confirmExecute(current) {
   }
   current.committed=true;
   if(last?.isV03) {
-    commitV03(live,current.target,finalArgs);
+    commitV03(live,current.target,finalArgs,current);
   } else {
     commit({type:'act',id:live.id},current.target);
   }
+}
+function confirmTransitionExecute(current) {
+  if(!inputAllowed()||!current||current.committed) return;
+  const live=currentAction(current.actionId);
+  if(!live||live.v03Type!=='transition'||live.disabled) {
+    change(phaseDialog());
+    return;
+  }
+  const opt=getTransitionOption(last,live.id);
+  const mode=opt?.mode??live.v03Args?.mode??live.target??current.mode;
+  current.committed=true;
+  commitV03(live,{label:opt?.label??live.label},mode?{mode}:null,current);
 }
 function dismiss() {
   if(dialog?.kind==='menu') closeMenu(dialog);
   else if(dialog?.kind==='settings'||dialog?.kind==='abandon')change(dialog.returnTo);
   else if(dialog?.kind==='handoff')change({kind:'resupply'});
+  else if(dialog?.kind==='v03-transition-preview')change({kind:'complete'});
+  else if(dialog?.kind==='v03-reports-ledger')change(dialog.returnDialog??phaseDialog());
   else if(dialog?.kind==='confirm'||dialog?.kind==='pair-match-picker')cancelConfirm(dialog);
   else if(dialog&&!['home','resupply','complete','failed','combat','v03-loading','v03-unavailable','v03-corrupt-save'].includes(dialog.kind))change(null);
   else if(radial)closeRadial();
   else if(item){item=null;clearFocus();queue();}
 }
-function inputAllowed() { return inputReady&&!r?.lost&&!r?.gl?.isContextLost(); }
+function inputAllowed() { return inputReady&&!v03Busy&&!r?.lost&&!r?.gl?.isContextLost(); }
 
 function synthesizeV03Notice(prior, nextRaw, action, dispatchResult=null) {
   const parts=[];
   if(typeof dispatchResult?.message==='string'&&dispatchResult.message.trim()) {
     parts.push(dispatchResult.message.trim());
+  }
+  if(action?.v03Type==='transition') {
+    const lt=nextRaw?.lastTransition??null;
+    const modeLabel=lt?.label??action?.label??'转场';
+    const deltaPts=Number.isFinite(Number(lt?.supplyPoints))?Number(lt.supplyPoints):0;
+    const totalPts=Number.isFinite(Number(nextRaw?.supplyPoints))?Number(nextRaw.supplyPoints):null;
+    const targetName=lt?.targetLabel??nextRaw?.title??'下一站';
+    const ptsTag=totalPts!=null?`（补给点 +${deltaPts}，累计 ${totalPts}）`:'';
+    if(nextRaw?.campaignStatus==='finished') {
+      return `已完成「${modeLabel}」返回${targetName}${ptsTag}。`;
+    }
+    return `已完成「${modeLabel}」${ptsTag}，进入${targetName}。${nextRaw?.description??''}`;
   }
   const priorBoxMap=new Map((prior?.rawV03?.box?.items??[]).map(it=>[it.instanceId,it]));
   const nextBoxItems=nextRaw?.box?.items??[];
@@ -356,40 +576,94 @@ function synthesizeV03Notice(prior, nextRaw, action, dispatchResult=null) {
   return nextRaw?.notice || `已完成：${action?.label??action?.id}`;
 }
 
-function commitV03(action, obj=null, extraArgs=null) {
-  if(!v03Engine||!last?.rawV03) return;
-  const prior=last;
-  radial=null; radialReasonText=null;
-  const cmd=buildV03Command(prior.rawV03,action,extraArgs);
-  const res=v03Engine.v03Dispatch(state,cmd);
-  if(!res||!res.ok) {
-    const errText=reasonText(res?.reason)||'该行动未能执行。';
-    last=adaptV03View(res?.view??v03Engine.v03View(state),{saveNamespace:SAVE_KEY,noticeOverride:errText});
-    change({kind:'result',title:'行动未执行',text:errText});
+function commitV03(action, obj=null, extraArgs=null, sourceDialog=null) {
+  if(!v03Engine||!v03Slot||!last?.rawV03) {
+    if(sourceDialog) sourceDialog.committed=false;
     return;
   }
-  state=res.state;
-  const nextRaw=res.view??v03Engine.v03View(state);
-  const noticeOverride=synthesizeV03Notice(prior,nextRaw,action,res);
-  last=adaptV03View(nextRaw,{saveNamespace:SAVE_KEY,noticeOverride});
-  persist();
-  item=null;
-  mapFeedbackNodeId=null;
-  mapFeedbackText=null;
-  if(last.phase==='complete'||last.phase==='failed'||last.settlement) {
-    change({kind:last.phase==='failed'?'failed':'complete'});
-  } else if(last.position!==prior.position) {
-    change(null);
-  } else {
-    change({
-      kind:'result',
-      title:obj?.label??action.label??'现场记录',
-      text:last.notice,
-      eye:obj?.dialogue&&obj.label,
-      portrait:obj?.portrait,
-      portraitKind:obj?.portraitKind,
+  const prior=last;
+  const fallbackMeta=v03SourceMeta();
+  const sourceRevision=sourceDialog?.sourceRevision??fallbackMeta.sourceRevision;
+  const sourceRawSave=sourceDialog?.sourceRawSave!==undefined?sourceDialog.sourceRawSave:fallbackMeta.sourceRawSave;
+  const sourceCaseIndex=sourceDialog?.sourceCaseIndex??fallbackMeta.sourceCaseIndex;
+  const sourceCampaignStatus=sourceDialog?.sourceCampaignStatus??fallbackMeta.sourceCampaignStatus;
+  const started=runV03SlotOp(async ()=>{
+    const res=await v03Slot.commitCommand({
+      buildCommand:diskRawView=>buildV03Command(diskRawView,action,extraArgs),
+      sourceRevision,
+      sourceRawSave,
+      sourceCaseIndex,
+      sourceCampaignStatus,
+      actionLabel:action?.v03Type==='transition'?'转场确认':'行动确认',
     });
-  }
+    if(res.status==='ok') {
+      radial=null; radialReasonText=null;
+      state=res.state;
+      saveAvailable=true;
+      v03HasVerifiedSave=true;
+      v03Status='ready';
+      const nextRaw=res.rawView;
+      const noticeOverride=synthesizeV03Notice(prior,nextRaw,action,res.dispatchResult);
+      last=adaptV03View(nextRaw,{saveNamespace:SAVE_KEY,noticeOverride});
+      item=null;
+      mapFeedbackNodeId=null;
+      mapFeedbackText=null;
+      if(last.phase==='complete'||last.phase==='failed'||last.settlement) {
+        change({kind:last.phase==='failed'?'failed':'complete'});
+      } else if(action?.v03Type==='transition'||last.caseIndex!==prior.caseIndex||last.position!==prior.position) {
+        change(null);
+      } else {
+        change({
+          kind:'result',
+          title:obj?.label??action.label??'现场记录',
+          text:last.notice,
+          eye:obj?.dialogue&&obj.label,
+          portrait:obj?.portrait,
+          portraitKind:obj?.portraitKind,
+        });
+      }
+      return;
+    }
+    if(res.status.startsWith('conflict-')) {
+      applyV03ConflictOutcome(res);
+      return;
+    }
+    if(res.status==='write-failed'||res.status==='storage-unavailable'||res.status==='lock-unavailable') {
+      saveAvailable=false;
+      if(res.status==='lock-unavailable') v03Status='read-only';
+      if(sourceDialog&&['v03-transition-preview','confirm','rearrange-box'].includes(sourceDialog.kind)) {
+        sourceDialog.committed=false;
+        change({...sourceDialog,committed:false,error:res.error});
+      } else {
+        if(sourceDialog) sourceDialog.committed=false;
+        change({
+          kind:'result',
+          title:res.status==='lock-unavailable'?'只读模式：未能写入存档':action?.v03Type==='transition'?'转场未能保存':'未能保存进度',
+          text:res.error,
+          returnDialog:phaseDialog(),
+        });
+      }
+      return;
+    }
+    if(sourceDialog) sourceDialog.committed=false;
+    const errText=reasonText(res.reason)||'该行动未能执行。';
+    last=adaptV03View(res.rawView??v03Engine.v03View(state),{saveNamespace:SAVE_KEY,noticeOverride:errText});
+    change({kind:'result',title:action?.v03Type==='transition'?'转场未执行':'行动未执行',text:errText,returnDialog:phaseDialog()});
+  }, err=>{
+    if(sourceDialog&&['v03-transition-preview','confirm','rearrange-box'].includes(sourceDialog.kind)) {
+      sourceDialog.committed=false;
+      change({...sourceDialog,committed:false,error:err?.message||'未能写入本地存档，当前进度未改动。'});
+    } else {
+      if(sourceDialog) sourceDialog.committed=false;
+      change({
+        kind:'result',
+        title:action?.v03Type==='transition'?'转场未能保存':'未能保存进度',
+        text:err?.message||'未能写入本地存档，当前进度未改动。',
+        returnDialog:phaseDialog(),
+      });
+    }
+  });
+  if(!started&&sourceDialog) sourceDialog.committed=false;
 }
 
 function commit(what, obj=null) {
@@ -518,7 +792,7 @@ function doHud(h) {
       const rearrAct=(h.actionId?currentAction(h.actionId):null)??getRearrangeActions(last).find(a=>!a.disabled)??null;
       if(rearrAct) {
         const candidates=computeRearrangeCandidates(last.v03Box);
-        change({kind:'rearrange-box',actionId:rearrAct.id,candidates,selectedIndex:0});
+        change({kind:'rearrange-box',actionId:rearrAct.id,candidates,selectedIndex:0,committed:false,error:null,...v03SourceMeta()});
       }
     }
     return;
@@ -541,11 +815,39 @@ function doHud(h) {
   }
   if(h.id.startsWith('map:node:')&&h.nodeId) { handleV03MapNodeClick(h.nodeId,false); return; }
   if(h.id.startsWith('expanded:node:')&&h.nodeId) { handleV03MapNodeClick(h.nodeId,true); return; }
-  if(h.id==='v03:restart') { reset(0); return; }
-  if(h.id==='v03:finish-home') { setHome('idle'); change({kind:'home'}); return; }
+  if(h.id==='v03:restart') { reset(0,dialog); return; }
+  if(h.id==='v03:finish-home') {
+    if(last?.settlement?.isAwaitingTransition) {
+      pauseToHome(dialog,{fromMenu:false});
+    } else {
+      finishV03ToHomeIdle(dialog);
+    }
+    return;
+  }
+  if(h.id==='v03:reports-ledger') {
+    if(last?.isV03 && (last.reports?.length??0)>0) {
+      change({
+        kind:'v03-reports-ledger',
+        caseIdx:Math.max(0,last.reports.length-1),
+        evidenceIdx:0,
+        returnDialog:dialog??phaseDialog(),
+      });
+    }
+    return;
+  }
   if(h.id.startsWith('v03:transition:')&&h.actionId) {
     const a=currentAction(h.actionId);
-    if(a) commitV03(a);
+    if(a&&a.v03Type==='transition') {
+      const opt=getTransitionOption(last,a.id);
+      change({
+        kind:'v03-transition-preview',
+        actionId:a.id,
+        mode:opt?.mode??a.v03Args?.mode??a.target??null,
+        committed:false,
+        error:null,
+        ...v03SourceMeta(),
+      });
+    }
     return;
   }
   if(h.id.startsWith('item:')) {
@@ -785,11 +1087,12 @@ function popup(current) {
       {...ui,hover:hover??keyboard,focus:keyboard},
       bind,
       {
-        onSelect:idx=>change({...current,selectedIndex:idx}),
+        onSelect:idx=>change({...current,selectedIndex:idx,error:null}),
         onApply:()=>{
           const cand=current.candidates?.[current.selectedIndex??0];
-          if(!liveRearr||liveRearr.disabled||!cand) return;
-          commitV03(liveRearr,{label:'整理手提箱'},{placements:cand.placements});
+          if(!liveRearr||liveRearr.disabled||!cand||current.committed) return;
+          current.committed=true;
+          commitV03(liveRearr,{label:'整理手提箱'},{placements:cand.placements},current);
         },
         onCancel:()=>change(null),
       }
@@ -808,14 +1111,51 @@ function popup(current) {
         {...ui,hover:hover??keyboard,focus:keyboard},
         bind,
         {
-          onSelectDiscard:idx=>change({...current,selectedDiscardIndex:idx,customPlacements:null}),
-          onToggleRotate:nextPlacements=>change({...current,customPlacements:nextPlacements}),
+          onSelectDiscard:idx=>change({...current,selectedDiscardIndex:idx,customPlacements:null,error:null}),
+          onToggleRotate:nextPlacements=>change({...current,customPlacements:nextPlacements,error:null}),
           onConfirm:()=>confirmExecute(current),
           onCancel:()=>cancelConfirm(current),
         }
       );
       return;
     }
+  }
+  if(k==='v03-transition-preview'&&last?.isV03&&last.settlement) {
+    hits=[];
+    drawV03TransitionPreviewModal(
+      r,
+      last,
+      current,
+      SCENE,
+      {...ui,hover:hover??keyboard,focus:keyboard},
+      bind,
+      {
+        onSelectOption:opt=>{
+          if(!opt||current.committed) return;
+          change({...current,actionId:opt.actionId,mode:opt.mode,committed:false,error:null});
+        },
+        onConfirm:()=>confirmTransitionExecute(current),
+        onCancel:()=>change({kind:'complete'}),
+      }
+    );
+    return;
+  }
+  if(k==='v03-reports-ledger'&&last?.isV03) {
+    hits=[];
+    drawV03ReportsLedgerModal(
+      r,
+      last,
+      current,
+      SCENE,
+      {...ui,hover:hover??keyboard,focus:keyboard},
+      bind,
+      {
+        onSelectCase:idx=>change({...current,caseIdx:idx,evidenceIdx:0}),
+        onStepEvidence:delta=>change({...current,evidenceIdx:Math.max(0,(current.evidenceIdx??0)+delta)}),
+        onBack:()=>change(current.returnDialog??phaseDialog()),
+      }
+    );
+    return;
   }
   if((k==='complete'||k==='failed')&&last?.isV03&&last.settlement) {
     hits=[];
@@ -842,7 +1182,7 @@ function popup(current) {
     : k==='v03-loading'
     ? '正在载入《征战》试玩…'
     : k==='v03-unavailable'
-    ? '《征战》试玩暂未就绪'
+    ? (current.readOnly?'《征战》只读保护（无法写入存档）':'《征战》试玩暂未就绪')
     : k==='v03-corrupt-save'
     ? '无法恢复本地存档'
     : ({home:'异世界召唤？禁止！',menu:'主菜单',settings:'设置',abandon:'放弃本轮？',weapon:'万用雨伞'})[k]??aLabels[k]??'外勤记录';
@@ -855,14 +1195,19 @@ function popup(current) {
   }
   if(k==='v03-unavailable') {
     para(current.error||'未能加载 v0.3 后端引擎（dist/v03-engine.mjs）。',x,y+18,w,20,'#efb6a8');
-    para('说明：生产页面不回退到 mock 数据，也不读写既有 v0.1/v0.2 存档键。',x,y+110,w,17,COLORS.muted);
+    para(
+      current.readOnly
+        ? '说明：因跨标签页存档锁（Web Locks）不可用，已阻止写入本地存档，也未改动既有 v0.1/v0.2 存档键。'
+        : '说明：生产页面不回退到 mock 数据，也不读写既有 v0.1/v0.2 存档键。',
+      x,y+110,w,17,COLORS.muted
+    );
     button(RECT(x,y+230,240,48),'返回原型 0.1 主菜单','v03-back-legacy',()=>visitProfile(),{quiet:true});
     return;
   }
   if(k==='v03-corrupt-save') {
     para(current.error||'该存档槽中的旧数据未通过校验，无法恢复。',x,y+16,w,20,'#efb6a8');
     para(`为避免误覆写，已保留 ${SAVE_KEY} 中的原值。如需重新开始，请明确确认开启新局。`,x,y+108,w,17,COLORS.muted);
-    button(RECT(x,y+230,260,48),'开启新局（覆盖此槽）','v03-corrupt-new',()=>reset(0));
+    button(RECT(x,y+230,260,48),'开启新局（覆盖此槽）','v03-corrupt-new',()=>reset(0,current,{allowOverwriteCorrupt:true}));
     button(RECT(x+278,y+230,220,48),'返回原型 0.1 主菜单','v03-corrupt-home',()=>visitProfile(),{quiet:true});
     return;
   }
@@ -887,8 +1232,9 @@ function popup(current) {
     }
     for(const [expProfile,expName] of [['wary','多疑'],['indecisive','没主见']]) {
       const own=isV03Route&&expeditionParam===expProfile;
+      const resumable=own&&canResumeV03FromHome(homeMode,last,v03HasVerifiedSave);
       const expLabel=own
-        ? (homeMode==='saved'?`继续征战 · ${expName} (v0.3)`:`重新征战 · ${expName} (v0.3)`)
+        ? (resumable?`继续征战 · ${expName} (v0.3)`:`重新征战 · ${expName} (v0.3)`)
         : `征战试玩 · ${expName} (v0.3)`;
       button(mainMenuButton(k,'expedition-'+expProfile),expLabel,'home-expedition-'+expProfile,()=>visitExpedition(expProfile),{chosen:own});
     }
@@ -905,6 +1251,18 @@ function popup(current) {
     button(mainMenuButton(k,'abandon'),'放弃本轮','menu-abandon',()=>change({kind:'abandon',returnTo:current}),{quiet:true,disabled:last?.phase==='complete'||last?.phase==='failed'});
     para(isV03Route?'H 显示／隐藏界面 · G 展开地区图 · Esc 关闭当前浮窗':'H 显示／隐藏现场界面　·　Esc 关闭当前浮窗',x,y+231,w,18,COLORS.muted);
     if(isV03Route||routeProfile) button(mainMenuButton(k,'legacy'),'返回原型 0.1','menu-legacy',()=>{
+      if(isV03Route) {
+        if(!v03Slot) { change({...current,error:'没能保存试玩进度，尚未离开。'}); return; }
+        runV03SlotOp(async ()=>{
+          const res=await v03Slot.verifyBeforeLeave({prevRevision:last?.revision??null});
+          if(res.status==='ok') { visitProfile(); return; }
+          if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
+          saveAvailable=false;
+          if(res.status==='lock-unavailable') v03Status='read-only';
+          change({...current,error:res.error||'没能保存试玩进度，尚未离开。'});
+        });
+        return;
+      }
       if(!persist()){change({...current,error:'没能保存试玩进度，尚未离开。'});return;}
       visitProfile();
     },{quiet:true});
@@ -946,11 +1304,16 @@ function popup(current) {
     r.text(toolLabel,x+14,y+34,tOptions(15,tools.length?'#8eeadb':COLORS.muted,600,{maxWidth:w-28,maxLines:1}));
     r.text(consumeLabel,x+14,y+60,tOptions(15,consumes.length||live?.v03Type==='discard'?'#efb6a8':COLORS.muted,600,{maxWidth:w-28,maxLines:1}));
     const defaultConfirmHint=live?.v03Type==='use'||live?.v03Type==='pairMatch'
-      ? '确认后使用该道具；取消不扣次数与时间。'
+      ? (consumes.length?'确认后使用该道具；取消不扣次数与时间。':'确认后使用该道具（不消耗次数）；取消不消耗时间。')
       : live?.v03Type==='discard'
       ? '确认后将移除该物件；取消保留原物，不消耗时间。'
       : '确认后执行该行动；取消不消耗时间。';
-    r.text(live?.detail||obj?.description||defaultConfirmHint,x,y+102,tOptions(17,COLORS.cream,500,{maxWidth:w,lineHeight:25,maxLines:3}));
+    r.text(
+      current.error||live?.detail||obj?.description||defaultConfirmHint,
+      x,
+      y+102,
+      tOptions(current.error?15:17,current.error?'#efb6a8':COLORS.cream,500,{maxWidth:w,lineHeight:current.error?22:25,maxLines:3})
+    );
     button(layout.confirm,'确定','confirm-ok',()=>confirmExecute(current),{disabled:unavailable});
     button(layout.cancel,'取消','confirm-cancel',()=>cancelConfirm(current),{quiet:true});
   } else if(k==='inspect') {
@@ -961,13 +1324,13 @@ function popup(current) {
     const resText=String(current.text??'');
     const resSize=resText.length>88?17:20;
     r.text(resText,x,y+6,tOptions(resSize,COLORS.cream,500,{maxWidth:w,lineHeight:Math.round(resSize*1.45),maxLines:6}));
-    button(RECT(x,a.y+a.h-64,180,42),'返回现场','result-back',()=>change(null));
+    button(RECT(x,a.y+a.h-64,180,42),current.returnDialog?'返回':'返回现场','result-back',()=>change(current.returnDialog??null));
   } else if(k==='journal') drawJournal(a,current);
   else if(k==='help') {
     para('点场景里泛金光的人物、物件或出口，确认后才会行动。地图也可以用来前往相邻区域。',x,y+5,w,19);
     para('有些线索不会发光，也没有悬停提示。选中手提箱里的回声夹，可以看到特定可调查位置。',x,y+84,w,19);
     para('Tab 切换可见目标，Enter 确认，Esc 关闭窗口或取消选中的道具。看案卷不会耗时。',x,y+163,w,19);
-    para(saveAvailable?'当前浏览器自动保存进度。':'当前浏览器无法保存进度。',x,y+238,w,18,COLORS.muted);
+    para(saveAvailable?'当前浏览器自动保存进度。':v03Status==='read-only'?'当前处于只读模式（Web Locks 不可用），无法写入存档。':'当前浏览器无法保存进度。',x,y+238,w,18,COLORS.muted);
     button(RECT(x,y+312,220,44),'回到现场','help-return',()=>change(null));
   } else if(k==='combat') {
     para(last.notice,x,y+12,w,21);
@@ -1034,7 +1397,7 @@ function paint(now) {
   }
   if(dialog) {
     popup(dialog);
-    if(!hudHidden&&!['home','settings','abandon','v03-loading','v03-unavailable','v03-corrupt-save','expanded-map','use-target-picker','pair-match-picker','rearrange-box'].includes(dialog.kind)&&!(last?.isV03&&dialog.confirmMode==='pickup')&&!(last?.isV03&&['complete','failed'].includes(dialog.kind)))
+    if(!hudHidden&&!['home','settings','abandon','v03-loading','v03-unavailable','v03-corrupt-save','expanded-map','use-target-picker','pair-match-picker','rearrange-box','v03-transition-preview','v03-reports-ledger'].includes(dialog.kind)&&!(last?.isV03&&dialog.confirmMode==='pickup')&&!(last?.isV03&&['complete','failed'].includes(dialog.kind)))
       drawMainMenu(r,{...ui,hover:hover??keyboard},bind);
   }
   const focus=keyboard&&hits.find(h=>h.id===keyboard);
@@ -1043,7 +1406,10 @@ function paint(now) {
   inputReady=!r.lost&&!r.gl?.isContextLost();
   if(last?.isV03) {
     const ariaParts=[last.title||'异世界召唤？禁止！',last.area?.name||last.position||''];
-    if(dialog?.kind==='confirm'&&dialog.confirmMode==='pickup') ariaParts.push('手提箱拾取预览确认窗口');
+    if(dialog?.kind==='v03-transition-preview') ariaParts.push('关间转场预览与确认窗口');
+    else if(dialog?.kind==='v03-reports-ledger') ariaParts.push('连关案卷与历史证据窗口');
+    else if(dialog?.kind==='complete'||dialog?.kind==='failed') ariaParts.push(last.settlement?.isCampaignFinished?'连关收官结案报告':'结案报告与转场选择');
+    else if(dialog?.kind==='confirm'&&dialog.confirmMode==='pickup') ariaParts.push('手提箱拾取预览确认窗口');
     else if(dialog?.kind==='pair-match-picker') ariaParts.push('双点取样配对窗口');
     else if(dialog?.kind==='rearrange-box') ariaParts.push('手提箱排格整理窗口');
     else if(dialog?.kind==='use-target-picker') ariaParts.push('道具对象选择窗口');
@@ -1083,9 +1449,25 @@ if(typeof globalThis!=='undefined') {
       ? (boxItems.find(it=>it.itemId==='I06'||it.instanceId.includes('camera'))??boxItems.find(it=>it.usesLeft!=null)??null)
       : null;
     const journalEv=last?.isV03&&dialog?.kind==='journal'?last.evidence?.[dialog.index]??null:null;
+    const activeTransitionPreview=last?.isV03&&dialog?.kind==='v03-transition-preview'
+      ? getTransitionOption(last,dialog.actionId||dialog.mode)
+      : null;
+    const activeLedgerReport=last?.isV03&&dialog?.kind==='v03-reports-ledger'
+      ? last.reports?.[Math.max(0,Math.min((last.reports?.length??1)-1,dialog.caseIdx??0))]??null
+      : null;
+    const activeLedgerEv=activeLedgerReport
+      ? activeLedgerReport.evidence?.[Math.max(0,Math.min((activeLedgerReport.evidence?.length??1)-1,dialog.evidenceIdx??0))]??null
+      : null;
     const v03Debug=last?.isV03?{
       mode:'v03',
       v03Status,
+      caseId:last.caseId??null,
+      caseIndex:last.caseIndex??0,
+      totalCaseCount:last.totalCaseCount??null,
+      campaignStatus:last.campaignStatus??null,
+      supplyPoints:last.supplyPoints??null,
+      reportsCount:last.reports?.length??0,
+      lastTransition:last.lastTransition??null,
       profile:last.profile??null,
       revision:last.revision??0,
       position:last.position,
@@ -1118,6 +1500,43 @@ if(typeof globalThis!=='undefined') {
         maxUses:it.maxUses,
       })),
       confirmMode:dialog?.kind==='confirm'?dialog.confirmMode??'standard':null,
+      transitionOptions:last.settlement?.transitionOptions?.map(o=>({
+        mode:o.mode,
+        actionId:o.actionId,
+        label:o.label,
+        targetLabel:o.targetLabel,
+        keepCount:o.keep.length,
+        refillsCount:o.refills.length,
+        exchangeCount:o.exchange.length,
+        supplyPoints:o.supplyPoints,
+      }))??null,
+      transitionPreviewDialog:activeTransitionPreview?{
+        actionId:activeTransitionPreview.actionId,
+        mode:activeTransitionPreview.mode,
+        label:activeTransitionPreview.label,
+        targetLabel:activeTransitionPreview.targetLabel,
+        committed:!!dialog.committed,
+        keep:activeTransitionPreview.keep,
+        refills:activeTransitionPreview.refills,
+        exchange:activeTransitionPreview.exchange,
+        deltaSupplyPoints:activeTransitionPreview.supplyPoints,
+        confirmedSupplyPoints:last.supplyPoints??0,
+        projectedSupplyPoints:(last.supplyPoints??0)+activeTransitionPreview.supplyPoints,
+        layout:transitionPreviewLayout(SCENE,last.settlement?.transitionOptions??[]),
+      }:null,
+      reportsLedgerDialog:dialog?.kind==='v03-reports-ledger'?{
+        caseIdx:dialog.caseIdx??0,
+        evidenceIdx:dialog.evidenceIdx??0,
+        reportCount:last.reports?.length??0,
+        caseId:activeLedgerReport?.caseId??null,
+        currentEvidence:activeLedgerEv?{
+          id:activeLedgerEv.id,
+          isPhoto:activeLedgerEv.isPhoto,
+          source:activeLedgerEv.source,
+          derivedFrom:activeLedgerEv.derivedFrom,
+          capabilities:activeLedgerEv.capabilities,
+        }:null,
+      }:null,
       pickupPreviewState:dialog?.kind==='confirm'&&dialog.confirmMode==='pickup'?{
         actionId:dialog.actionId,
         fits:!!dialog.action?.pickupPreview?.fits,
@@ -1168,7 +1587,7 @@ if(typeof globalThis!=='undefined') {
       settlementColumns:last.settlement?.scoreColumns?.map(c=>({id:c.id,title:c.title,valueText:c.valueText,numericValue:c.numericValue??null}))??null,
       settlementOutcomeLines:last.settlement?.caseHeader?.outcomeLines??null,
       settlementTime:last.settlement?.timeComparison??null,
-      settlementLayout:last.settlement?settlementLayout(SCENE,last.settlement.transitionActions):null,
+      settlementLayout:last.settlement?settlementLayout(SCENE,last.settlement.transitionActions,{reportsCount:last.reports?.length??0}):null,
     }:{
       mode:isV03Route?'v03':routeProfile?'reform':'legacy',
       v03Status,
@@ -1177,6 +1596,13 @@ if(typeof globalThis!=='undefined') {
       inputReady:inputAllowed(),
       hudHidden,
       dialogKind:dialog?.kind??null,
+      dialogTitle:dialog?.title??null,
+      dialogText:dialog?.text??null,
+      dialogError:dialog?.error??null,
+      homeMode,
+      v03LockMode:v03Slot?.lockMode??null,
+      v03ReadOnly:v03Status==='read-only',
+      v03Busy,
       radialTarget:radial?.targetId??null,
       radialReason:radialReasonText,
       hover,
@@ -1227,35 +1653,66 @@ if(isV03Route) {
       return;
     }
     v03Engine=res.engine;
-    let rawSaved=null;
-    try {
-      rawSaved=localStorage.getItem(SAVE_KEY);
-      if(rawSaved!==null&&rawSaved!=='') {
-        const stored=v03Engine.loadV03Save(rawSaved,expeditionParam);
-        if(stored && (!stored.profile || stored.profile===expeditionParam)) initial=stored;
+    v03Slot=createV03SlotCoordinator({
+      saveKey:SAVE_KEY,
+      homeKey:HOME_KEY,
+      profile:expeditionParam,
+      engine:v03Engine,
+    });
+    runV03SlotOp(async ()=>{
+      const boot=await v03Slot.boot();
+      if(boot.status==='storage-unavailable') {
+        saveAvailable=false;
+        v03Status='unavailable';
+        v03Error=boot.error;
+        change({kind:'v03-unavailable',error:v03Error});
+        return;
       }
-      homeMode=localStorage.getItem(HOME_KEY);
-    } catch { saveAvailable=false; }
-    if(rawSaved!==null&&rawSaved!==''&&!initial) {
-      v03Status='corrupt-save';
-      change({
-        kind:'v03-corrupt-save',
-        error:'本地存档损坏、版本不兼容或与当前性格槽位不匹配，无法恢复。',
-      });
-      return;
-    }
-    try {
-      state=initial??createV03RunForProfile(v03Engine,0,expeditionParam);
-    } catch (err) {
-      v03Status='unavailable';
-      v03Error=err?.message||'v0.3 后端引擎暂未支持当前性格配置。';
-      change({kind:'v03-unavailable',error:v03Error});
-      return;
-    }
-    v03Status='ready';
-    last=adaptV03View(v03Engine.v03View(state),{saveNamespace:SAVE_KEY});
-    if(!initial&&!homeMode) persist();
-    change(homeMode?{kind:'home'}:phaseDialog());
+      if(boot.status==='lock-unavailable') {
+        saveAvailable=false;
+        v03Status='read-only';
+        v03Error=boot.error;
+        homeMode=boot.homeMode??null;
+        v03HasVerifiedSave=false;
+        change({kind:'v03-unavailable',readOnly:true,error:v03Error});
+        return;
+      }
+      if(boot.status==='read-only') {
+        state=boot.state;
+        homeMode=boot.homeMode??null;
+        v03HasVerifiedSave=!!boot.hasVerifiedSave;
+        saveAvailable=false;
+        v03Status='read-only';
+        v03Error=boot.error;
+        last=adaptV03View(boot.rawView,{saveNamespace:SAVE_KEY,noticeOverride:boot.error});
+        change(
+          homeMode
+            ? {kind:'home',error:boot.error}
+            : {kind:'result',title:'只读模式（无法写入存档）',text:boot.error,returnDialog:phaseDialog()}
+        );
+        return;
+      }
+      if(boot.status==='corrupt') {
+        homeMode=boot.homeMode??null;
+        v03HasVerifiedSave=false;
+        v03Status='corrupt-save';
+        change({kind:'v03-corrupt-save',error:boot.error});
+        return;
+      }
+      if(boot.status==='engine-error') {
+        v03Status='unavailable';
+        v03Error=boot.error;
+        change({kind:'v03-unavailable',error:v03Error});
+        return;
+      }
+      state=boot.state;
+      homeMode=boot.homeMode??null;
+      v03HasVerifiedSave=!!boot.hasVerifiedSave;
+      saveAvailable=true;
+      v03Status='ready';
+      last=adaptV03View(boot.rawView,{saveNamespace:SAVE_KEY});
+      change(homeMode?{kind:'home'}:phaseDialog());
+    });
   });
 }
 

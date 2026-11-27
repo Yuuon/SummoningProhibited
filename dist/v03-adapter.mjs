@@ -846,7 +846,303 @@ function formatScoreNumber(value) {
   return String(Number(value));
 }
 
-function buildSettlementModel(rawView, saveNamespace) {
+function normalizeEvidenceList(rawList) {
+  const rawEvidence = Array.isArray(rawList) ? rawList : [];
+  const evLabelById = new Map(rawEvidence.map(ev => [ev.id, ev.label ?? ev.title ?? ev.id]));
+  const evBySource = new Map();
+  for (const ev of rawEvidence) {
+    if (!ev?.source) continue;
+    if (!evBySource.has(ev.source)) evBySource.set(ev.source, []);
+    evBySource.get(ev.source).push(ev);
+  }
+
+  const evidence = rawEvidence.map(ev => {
+    const capabilities = Array.isArray(ev.capabilities) ? ev.capabilities : [];
+    const mediaRaw = String(ev.media ?? ev.medium ?? ev.format ?? ev.role ?? '').toLowerCase();
+    const derivedFrom = ev.derivedFrom ?? ev.photoOf ?? ev.copiedFrom ?? null;
+    const isPhoto =
+      ev.isPhoto === true ||
+      ev.role === 'photo' ||
+      ev.kind === 'photo' ||
+      mediaRaw === 'photo' ||
+      Boolean(derivedFrom);
+    const hasSealInspect = capabilities.includes('seal.inspect');
+    const isTraitCue = ev.role === 'traitCue';
+    const isOriginal =
+      !isPhoto &&
+      (ev.isOriginal === true ||
+        mediaRaw === 'original' ||
+        hasSealInspect);
+
+    let mediaKind = 'fact';
+    let mediaBadge = '确定事实';
+    if (isPhoto) {
+      mediaKind = 'photo';
+      mediaBadge = '现场照片';
+    } else if (isOriginal) {
+      mediaKind = 'original';
+      mediaBadge = '原件';
+    } else if (isTraitCue) {
+      mediaKind = 'traitCue';
+      mediaBadge = '性格线索';
+    } else if (ev.kind === 'claim') {
+      mediaKind = 'claim';
+      mediaBadge = '人物说法';
+    }
+
+    const sameSourceGroup = ev.source ? evBySource.get(ev.source) ?? [ev] : [ev];
+    const sameSourcePeers = sameSourceGroup
+      .filter(other => other.id !== ev.id)
+      .map(other => other.label ?? other.title ?? other.id);
+    const derivedFromLabel =
+      ev.derivedFromLabel ??
+      (derivedFrom
+        ? evLabelById.get(derivedFrom) ?? `现场原件（${ev.sourceLabel ?? '现场物件'}）`
+        : null);
+    const capabilityLabels = capabilities.map(formatCapabilityLabel);
+    const cannotVerifySeal =
+      ev.canVerifySeal === false ||
+      ev.sealVerifiable === false ||
+      (isPhoto && !hasSealInspect);
+
+    let capabilityNote = ev.limitationText || ev.capabilityNote || '';
+    if (!capabilityNote) {
+      if (isPhoto) {
+        const capText = capabilityLabels.length ? `保留：${capabilityLabels.join('、')}；` : '';
+        capabilityNote = `${capText}照片不替代原件，不可核验火漆，也不增加独立来源。`;
+      } else if (hasSealInspect) {
+        capabilityNote = `原件持有（${capabilityLabels.join('、')}）。`;
+      } else if (isTraitCue) {
+        capabilityNote = '反映当事人行事特点，不计作身份核对来源。';
+      } else if (capabilityLabels.length) {
+        capabilityNote = `可证属性：${capabilityLabels.join('、')}`;
+      }
+    }
+
+    return {
+      id: ev.id,
+      title: ev.label ?? ev.title ?? ev.id,
+      label: ev.label ?? ev.title ?? ev.id,
+      text:
+        ev.text ??
+        ev.detail ??
+        (capabilityLabels.length ? `可证属性：${capabilityLabels.join('、')}` : ''),
+      kind: ev.kind ?? 'fact',
+      role: ev.role ?? null,
+      mediaKind,
+      mediaBadge,
+      isPhoto,
+      isOriginal,
+      isTraitCue,
+      cannotVerifySeal,
+      source: ev.source ?? null,
+      sourceLabel: ev.sourceLabel ?? ev.source ?? null,
+      sameSourceCount: sameSourceGroup.length,
+      sameSourcePeers,
+      derivedFrom,
+      derivedFromLabel,
+      capabilities,
+      capabilityLabels,
+      capabilityNote,
+    };
+  });
+
+  const summary = {
+    totalCount: evidence.length,
+    uniqueSourceCount: evBySource.size,
+    photoCount: evidence.filter(e => e.isPhoto).length,
+    originalCount: evidence.filter(e => e.isOriginal).length,
+    claimCount: evidence.filter(e => e.kind === 'claim').length,
+    traitCueCount: evidence.filter(e => e.isTraitCue).length,
+  };
+
+  return { evidence, summary };
+}
+
+function normalizeTransitionManifest(entry, box = null, matchedAction = null) {
+  if (!entry || typeof entry !== 'object') return null;
+  const boxByInst = new Map((box?.items ?? []).map(it => [it.instanceId, it]));
+  const mode = String(entry.mode ?? matchedAction?.v03Args?.mode ?? matchedAction?.target ?? '');
+  const actionId = String(entry.actionId ?? matchedAction?.id ?? (mode ? `transition-${mode}` : ''));
+  const label = String(entry.label ?? matchedAction?.label ?? mode ?? '转场');
+  const targetLabel = String(entry.targetLabel ?? matchedAction?.targetLabel ?? '');
+
+  const keep = Array.isArray(entry.keep)
+    ? entry.keep
+        .map(item => {
+          if (typeof item === 'string') {
+            const found = boxByInst.get(item);
+            return {
+              instanceId: item,
+              itemId: found?.itemId ?? '',
+              label: found?.name ?? item,
+              x: found?.x ?? null,
+              y: found?.y ?? null,
+              rotation: found?.rotation ?? 0,
+              usesLeft: found?.usesLeft ?? null,
+              maxUses: found?.maxUses ?? null,
+              width: found?.width ?? null,
+              height: found?.height ?? null,
+            };
+          }
+          if (!item || typeof item !== 'object') return null;
+          const instanceId = String(item.instanceId ?? item.id ?? '');
+          const found = boxByInst.get(instanceId);
+          return {
+            instanceId,
+            itemId: String(item.itemId ?? found?.itemId ?? ''),
+            label: String(item.label ?? item.name ?? found?.name ?? instanceId),
+            x: Number.isSafeInteger(item.x) ? item.x : found?.x ?? null,
+            y: Number.isSafeInteger(item.y) ? item.y : found?.y ?? null,
+            rotation: item.rotation === 90 ? 90 : 0,
+            usesLeft: item.usesLeft != null && Number.isFinite(Number(item.usesLeft)) ? Number(item.usesLeft) : null,
+            maxUses: item.maxUses != null && Number.isFinite(Number(item.maxUses)) ? Number(item.maxUses) : null,
+            width: found?.width ?? null,
+            height: found?.height ?? null,
+          };
+        })
+        .filter(Boolean)
+    : [];
+
+  const refills = Array.isArray(entry.refills)
+    ? entry.refills
+        .filter(rf => rf && typeof rf === 'object')
+        .map(rf => {
+          const instanceId = String(rf.instanceId ?? '');
+          const found = boxByInst.get(instanceId);
+          const from = Number.isFinite(Number(rf.from)) ? Number(rf.from) : 0;
+          const to = Number.isFinite(Number(rf.to)) ? Number(rf.to) : from;
+          return {
+            instanceId,
+            label: String(rf.label ?? found?.name ?? instanceId),
+            from,
+            to,
+            delta: to - from,
+            alreadyFull: from === to,
+          };
+        })
+    : [];
+
+  const exchange = Array.isArray(entry.exchange)
+    ? entry.exchange
+        .filter(ex => ex && typeof ex === 'object')
+        .map(ex => {
+          const instanceId = String(ex.instanceId ?? '');
+          const found = boxByInst.get(instanceId);
+          return {
+            instanceId,
+            itemId: String(ex.itemId ?? found?.itemId ?? ''),
+            label: String(ex.label ?? found?.name ?? instanceId),
+            points: Number.isFinite(Number(ex.points)) ? Number(ex.points) : 0,
+          };
+        })
+    : [];
+
+  const supplyPoints = Number.isFinite(Number(entry.supplyPoints))
+    ? Number(entry.supplyPoints)
+    : exchange.reduce((sum, row) => sum + row.points, 0);
+
+  return {
+    mode,
+    actionId,
+    label,
+    targetLabel,
+    cost: matchedAction?.cost ?? 0,
+    enabled: matchedAction ? !matchedAction.disabled : true,
+    disabled: matchedAction ? !!matchedAction.disabled : false,
+    disabledReason: matchedAction?.disabledReason ?? null,
+    keep,
+    refills,
+    exchange,
+    supplyPoints,
+    action: matchedAction ?? null,
+  };
+}
+
+function normalizeClosedReports(rawReports) {
+  if (!Array.isArray(rawReports)) return [];
+  return rawReports
+    .filter(rep => rep && typeof rep === 'object')
+    .map((rep, idx) => {
+      const { evidence, summary } = normalizeEvidenceList(rep.evidence);
+      const b = rep.breakdown ?? null;
+      return {
+        ...rep,
+        caseIndex: Number.isSafeInteger(rep.caseIndex) ? rep.caseIndex : idx,
+        caseTitle: rep.title || rep.caseTitle || rep.caseId || `第 ${idx + 1} 案`,
+        solutionLabel:
+          rep.solutionLabel ||
+          rep.endingLabel ||
+          b?.solutionLabel ||
+          b?.solution ||
+          rep.endingId ||
+          '已结案',
+        totalScore: b ? (b.total !== undefined ? b.total : b.totalScore ?? null) : null,
+        baseScore: b?.baseScore ?? null,
+        timeAdjustment: b?.timeAdjustment ?? null,
+        elapsed: b?.elapsed ?? null,
+        parTime: b?.parTime ?? null,
+        evidence,
+        evidenceSummary: summary,
+      };
+    });
+}
+
+export function getTransitionOption(viewModel, actionIdOrMode) {
+  const list = viewModel?.settlement?.transitionOptions ?? [];
+  if (!list.length) return null;
+  if (!actionIdOrMode) return list[0];
+  return (
+    list.find(o => o.actionId === actionIdOrMode || o.mode === actionIdOrMode) ??
+    null
+  );
+}
+
+/**
+ * Pure view-based predicate: true ONLY when the verified v0.3 view is explicitly
+ * awaiting its first inter-case transition (`campaignStatus === 'awaitingTransition'`,
+ * `caseIndex === 0`, no prior `lastTransition`, and at least one enabled transition action).
+ * Never inspects raw save shape or internal flags (`campaign`, `legacyRevision`, etc.).
+ */
+export function isV03AwaitingFirstTransitionRawView(rawView) {
+  if (!rawView || typeof rawView !== 'object') return false;
+  if (rawView.campaignStatus !== 'awaitingTransition') return false;
+  if (rawView.caseIndex !== 0) return false;
+  if (rawView.lastTransition != null) return false;
+  const actions = Array.isArray(rawView.actions) ? rawView.actions : [];
+  return actions.some(a => a && a.type === 'transition' && a.enabled !== false && a.disabled !== true);
+}
+
+export function isV03AwaitingFirstTransitionView(viewModel) {
+  if (!viewModel?.isV03) return false;
+  return (
+    isV03AwaitingFirstTransitionRawView(viewModel.rawV03) &&
+    Boolean(viewModel.settlement?.isAwaitingTransition) &&
+    (viewModel.settlement?.transitionOptions?.length ?? 0) > 0
+  );
+}
+
+/**
+ * Determines whether the current v0.3 slot's Home button should offer "继续征战" instead of "重新征战".
+ * - `homeMode === 'saved'` resumes as before.
+ * - `homeMode === 'idle'` resumes ONLY when a verified save is awaiting its first transition (e.g. a
+ *   published Stage 3 closed save loaded under Stage 4). Finished/abandoned/failed/Stage 1-2 closed
+ *   `idle` saves stay non-resumable and never have their `idle` marker changed to `saved`.
+ */
+export function canResumeV03FromHome(homeMode, viewModel, hasVerifiedSave = false) {
+  if (!hasVerifiedSave) return false;
+  if (homeMode === 'saved') return true;
+  if (homeMode === 'idle' && isV03AwaitingFirstTransitionView(viewModel)) {
+    return true;
+  }
+  return false;
+}
+
+function buildSettlementModel(
+  rawView,
+  saveNamespace,
+  { box = null, normalizedActions = [], normalizedReports = [], lastTransition = null, campaignStatus = null, caseIndex = 0, totalCaseCount = null, supplyPoints = null } = {}
+) {
   const report = rawView?.report ?? null;
   const b = report?.breakdown ?? null;
   const elapsed = b?.elapsed ?? rawView?.elapsed ?? 0;
@@ -901,13 +1197,49 @@ function buildSettlementModel(rawView, saveNamespace) {
     deltaLabel += ` · 剩余预算 ${remaining} 时`;
   }
 
-  const transitionActions = (rawView?.actions ?? [])
-    .filter(a => a.type === 'transition')
-    .map(a => ({
-      ...a,
-      disabled: a.enabled === false || a.disabled === true,
-      disabledReason: reasonText(a.disabledReason),
-    }));
+  const transitionActions = normalizedActions.filter(a => a.v03Type === 'transition');
+  const rawPreviews = Array.isArray(rawView?.transitionPreview) ? rawView.transitionPreview : [];
+  const transitionOptions = [];
+  const usedPreviewKeys = new Set();
+  for (const act of transitionActions) {
+    const mode = act.v03Args?.mode ?? act.target ?? '';
+    const rawPv =
+      rawPreviews.find(p => p && (p.actionId === act.id || (mode && p.mode === mode))) ?? null;
+    if (rawPv) usedPreviewKeys.add(rawPv);
+    const opt = normalizeTransitionManifest(
+      rawPv ?? {
+        mode,
+        actionId: act.id,
+        label: act.label,
+        targetLabel: act.targetLabel ?? '',
+        keep: [],
+        refills: [],
+        exchange: [],
+        supplyPoints: 0,
+      },
+      box,
+      act
+    );
+    if (opt) transitionOptions.push(opt);
+  }
+  for (const rawPv of rawPreviews) {
+    if (!rawPv || usedPreviewKeys.has(rawPv)) continue;
+    const opt = normalizeTransitionManifest(rawPv, box, null);
+    if (opt) transitionOptions.push(opt);
+  }
+
+  const resolvedCampaignStatus =
+    campaignStatus ??
+    (rawView?.phase === 'failed'
+      ? 'failed'
+      : transitionOptions.length > 0
+      ? 'awaitingTransition'
+      : 'finished');
+  const isAwaitingTransition =
+    resolvedCampaignStatus === 'awaitingTransition' ||
+    (rawView?.phase !== 'failed' && transitionActions.length > 0);
+  const isCampaignFinished =
+    resolvedCampaignStatus === 'finished' && !isAwaitingTransition;
 
   const outcomeLines = [];
   const rawOutcome = report?.outcome;
@@ -936,6 +1268,14 @@ function buildSettlementModel(rawView, saveNamespace) {
   return {
     report,
     breakdown: b,
+    caseIndex,
+    totalCaseCount,
+    campaignStatus: resolvedCampaignStatus,
+    isAwaitingTransition,
+    isCampaignFinished,
+    supplyPoints,
+    lastTransition,
+    reports: normalizedReports,
     entryContext: {
       entryLabel: `独立试玩入口 · v0.3${rawView?.profile ? ' · ' + rawView.profile : ''}`,
       saveNamespace,
@@ -946,6 +1286,10 @@ function buildSettlementModel(rawView, saveNamespace) {
       outcomeStatus:
         rawView?.phase === 'failed'
           ? '本轮中止'
+          : isCampaignFinished
+          ? '连关已收官'
+          : isAwaitingTransition
+          ? '结案待转场'
           : report?.endingLabel || report?.endingId || '已结案',
       summary: outcomeLines.join(' '),
       outcomeLines,
@@ -999,6 +1343,7 @@ function buildSettlementModel(rawView, saveNamespace) {
       comparisonState,
     },
     transitionPreview: Array.isArray(rawView?.transitionPreview) ? rawView.transitionPreview : null,
+    transitionOptions,
     transitionActions,
   };
 }
@@ -1008,8 +1353,14 @@ function buildSettlementModel(rawView, saveNamespace) {
  */
 export function buildV03Command(rawView, action, extraArgs = null) {
   const type = action?.v03Type || action?.type || 'interact';
+  const baseArgs =
+    action?.v03Args && typeof action.v03Args === 'object'
+      ? action.v03Args
+      : action?.args && typeof action.args === 'object'
+      ? action.args
+      : {};
   const merged = {
-    ...(action?.v03Args && typeof action.v03Args === 'object' ? action.v03Args : {}),
+    ...baseArgs,
     ...(extraArgs && typeof extraArgs === 'object' ? extraArgs : {}),
   };
   const args = {};
@@ -1020,9 +1371,14 @@ export function buildV03Command(rawView, action, extraArgs = null) {
     const edgeId = action?.edgeId || action?.target || null;
     if (edgeId) args.edgeId = edgeId;
   }
-  if (type === 'transition' && !args.mode) {
-    const mode = action?.mode || action?.target || null;
-    if (mode) args.mode = mode;
+  if (type === 'transition') {
+    const mode = args.mode || action?.mode || action?.target || null;
+    return {
+      type,
+      actionId: action.id ?? action.actionId,
+      revision: rawView?.revision ?? 0,
+      args: mode ? { mode } : {},
+    };
   }
   if ((type === 'pickup' || type === 'discard') && !args.instanceId) {
     const inst = action?.pickupPreview?.incomingInstanceId || action?.target || null;
@@ -1269,114 +1625,28 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
   const remaining = timeLimit != null ? Math.max(0, timeLimit - elapsed) : null;
   const phase = rawView?.report ? 'complete' : rawView?.phase ?? 'explore';
 
-  const rawEvidence = Array.isArray(rawView?.evidence) ? rawView.evidence : [];
-  const evLabelById = new Map(rawEvidence.map(ev => [ev.id, ev.label ?? ev.title ?? ev.id]));
-  const evBySource = new Map();
-  for (const ev of rawEvidence) {
-    if (!ev?.source) continue;
-    if (!evBySource.has(ev.source)) evBySource.set(ev.source, []);
-    evBySource.get(ev.source).push(ev);
-  }
-
-  const evidence = rawEvidence.map(ev => {
-    const capabilities = Array.isArray(ev.capabilities) ? ev.capabilities : [];
-    const mediaRaw = String(ev.media ?? ev.medium ?? ev.format ?? ev.role ?? '').toLowerCase();
-    const derivedFrom = ev.derivedFrom ?? ev.photoOf ?? ev.copiedFrom ?? null;
-    const isPhoto =
-      ev.isPhoto === true ||
-      ev.role === 'photo' ||
-      ev.kind === 'photo' ||
-      mediaRaw === 'photo' ||
-      Boolean(derivedFrom);
-    const hasSealInspect = capabilities.includes('seal.inspect');
-    const isTraitCue = ev.role === 'traitCue';
-    const isOriginal =
-      !isPhoto &&
-      (ev.isOriginal === true ||
-        mediaRaw === 'original' ||
-        hasSealInspect);
-
-    let mediaKind = 'fact';
-    let mediaBadge = '确定事实';
-    if (isPhoto) {
-      mediaKind = 'photo';
-      mediaBadge = '现场照片';
-    } else if (isOriginal) {
-      mediaKind = 'original';
-      mediaBadge = '原件';
-    } else if (isTraitCue) {
-      mediaKind = 'traitCue';
-      mediaBadge = '性格线索';
-    } else if (ev.kind === 'claim') {
-      mediaKind = 'claim';
-      mediaBadge = '人物说法';
-    }
-
-    const sameSourceGroup = ev.source ? evBySource.get(ev.source) ?? [ev] : [ev];
-    const sameSourcePeers = sameSourceGroup
-      .filter(other => other.id !== ev.id)
-      .map(other => other.label ?? other.title ?? other.id);
-    const derivedFromLabel =
-      ev.derivedFromLabel ??
-      (derivedFrom
-        ? evLabelById.get(derivedFrom) ?? `现场原件（${ev.sourceLabel ?? '现场物件'}）`
-        : null);
-    const capabilityLabels = capabilities.map(formatCapabilityLabel);
-    const cannotVerifySeal =
-      ev.canVerifySeal === false ||
-      ev.sealVerifiable === false ||
-      (isPhoto && !hasSealInspect);
-
-    let capabilityNote = ev.limitationText || ev.capabilityNote || '';
-    if (!capabilityNote) {
-      if (isPhoto) {
-        const capText = capabilityLabels.length ? `保留：${capabilityLabels.join('、')}；` : '';
-        capabilityNote = `${capText}照片不替代原件，不可核验火漆，也不增加独立来源。`;
-      } else if (hasSealInspect) {
-        capabilityNote = `原件持有（${capabilityLabels.join('、')}）。`;
-      } else if (isTraitCue) {
-        capabilityNote = '反映当事人行事特点，不计作身份核对来源。';
-      } else if (capabilityLabels.length) {
-        capabilityNote = `可证属性：${capabilityLabels.join('、')}`;
-      }
-    }
-
-    return {
-      id: ev.id,
-      title: ev.label ?? ev.title ?? ev.id,
-      label: ev.label ?? ev.title ?? ev.id,
-      text:
-        ev.text ??
-        ev.detail ??
-        (capabilityLabels.length ? `可证属性：${capabilityLabels.join('、')}` : ''),
-      kind: ev.kind ?? 'fact',
-      role: ev.role ?? null,
-      mediaKind,
-      mediaBadge,
-      isPhoto,
-      isOriginal,
-      isTraitCue,
-      cannotVerifySeal,
-      source: ev.source ?? null,
-      sourceLabel: ev.sourceLabel ?? ev.source ?? null,
-      sameSourceCount: sameSourceGroup.length,
-      sameSourcePeers,
-      derivedFrom,
-      derivedFromLabel,
-      capabilities,
-      capabilityLabels,
-      capabilityNote,
-    };
-  });
-
-  const v03EvidenceSummary = {
-    totalCount: evidence.length,
-    uniqueSourceCount: evBySource.size,
-    photoCount: evidence.filter(e => e.isPhoto).length,
-    originalCount: evidence.filter(e => e.isOriginal).length,
-    claimCount: evidence.filter(e => e.kind === 'claim').length,
-    traitCueCount: evidence.filter(e => e.isTraitCue).length,
-  };
+  const { evidence, summary: v03EvidenceSummary } = normalizeEvidenceList(rawView?.evidence);
+  const normalizedReports = normalizeClosedReports(rawView?.reports);
+  const lastTransition = normalizeTransitionManifest(rawView?.lastTransition, box, null);
+  const caseIndex = Number.isSafeInteger(rawView?.caseIndex) ? rawView.caseIndex : 0;
+  const totalCaseCount =
+    Number.isSafeInteger(rawView?.totalCaseCount) && rawView.totalCaseCount > 0
+      ? rawView.totalCaseCount
+      : null;
+  const supplyPoints =
+    rawView?.supplyPoints != null && Number.isFinite(Number(rawView.supplyPoints))
+      ? Number(rawView.supplyPoints)
+      : null;
+  const campaignStatus =
+    typeof rawView?.campaignStatus === 'string' && rawView.campaignStatus
+      ? rawView.campaignStatus
+      : phase === 'failed'
+      ? 'failed'
+      : phase === 'complete'
+      ? normalizedActions.some(a => a.v03Type === 'transition')
+        ? 'awaitingTransition'
+        : 'finished'
+      : 'active';
 
   const rawIdentity = rawView?.identity;
   const identityConfirmed =
@@ -1392,6 +1662,10 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
   const title = rawView?.title || rawView?.caseTitle || rawView?.caseId || 'v0.3 试玩';
   const areaDescription = currentRawNode?.description || rawView?.description || '';
   const notice = noticeOverride ?? rawView?.notice ?? areaDescription;
+  const headerLabel =
+    totalCaseCount != null
+      ? `v0.3 ${caseIndex + 1}/${totalCaseCount}  ·  ${title}`
+      : `v0.3 试玩  ·  ${title}`;
 
   return {
     isV03: true,
@@ -1401,9 +1675,13 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
     caseId: rawView?.caseId ?? null,
     profile: rawView?.profile ?? null,
     phase,
-    caseIndex: 0,
+    caseIndex,
+    totalCaseCount,
+    campaignStatus,
+    supplyPoints,
+    lastTransition,
     title,
-    headerLabel: `v0.3 试玩  ·  ${title}`,
+    headerLabel,
     area: {
       id: currentRawNode?.id ?? position ?? 'unknown',
       name: currentRawNode?.label ?? currentRawNode?.name ?? position ?? '未知地点',
@@ -1442,9 +1720,18 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
     },
     settlement:
       phase === 'complete' || phase === 'failed' || rawView?.report
-        ? buildSettlementModel(rawView, saveNamespace)
+        ? buildSettlementModel(rawView, saveNamespace, {
+            box,
+            normalizedActions,
+            normalizedReports,
+            lastTransition,
+            campaignStatus,
+            caseIndex,
+            totalCaseCount,
+            supplyPoints,
+          })
         : null,
-    reports: [],
+    reports: normalizedReports,
     currentReport: rawView?.report ?? null,
     budget: 0,
     guard: null,

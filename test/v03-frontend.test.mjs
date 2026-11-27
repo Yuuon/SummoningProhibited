@@ -13,6 +13,9 @@ import {
   getPairMatchActionsForItem,
   getDiscardActionForItem,
   getRearrangeActions,
+  getTransitionOption,
+  isV03AwaitingFirstTransitionView,
+  canResumeV03FromHome,
   resolvePreviewGridItems,
   buildPickupCommandArgs,
   buildPairMatchCommandArgs,
@@ -21,10 +24,17 @@ import {
   adaptV03View,
   buildV03Command,
 } from '../dist/v03-adapter.mjs';
+import { createV03SlotCoordinator } from '../dist/v03-storage.mjs';
+import { stageTwoPack, stageThreePack } from '../dist/v03-overlay.mjs';
+import expeditionBase from '../dist/v03-expedition.json' with { type: 'json' };
+import stageTwoAdd from '../dist/v03-stage2.json' with { type: 'json' };
+import stageThreeAdd from '../dist/v03-stage3.json' with { type: 'json' };
 import {
   minimapLayout,
   expandedMapLayout,
   settlementLayout,
+  transitionPreviewLayout,
+  reportsLedgerLayout,
   usePickerLayout,
   pickupConfirmLayout,
   pairMatchLayout,
@@ -33,9 +43,9 @@ import {
   inside,
 } from '../dist/v03-layout.mjs';
 import { SCENE, SAFE_SCENE, LAYOUT } from '../dist/hud-gl.mjs';
-import { overlayBounds, mainMenuButton } from '../dist/ui-logic.mjs';
+import { overlayBounds, mainMenuButton, radialMenuLayout } from '../dist/ui-logic.mjs';
 import { hotspots } from '../dist/scene-gl.mjs';
-import { createV03Run, v03View, v03Dispatch, loadV03Save } from '../dist/v03-engine.mjs';
+import { createV03Run, v03View, v03Dispatch, loadV03Save, createV03Engine } from '../dist/v03-engine.mjs';
 
 test('v0.3 save namespace is strictly isolated from legacy 6 keys and rejects unknown profiles', () => {
   assert.equal(V03_EXPEDITION_WARY_KEY, 'summoning-prototype-v03:expedition:wary');
@@ -1027,4 +1037,780 @@ test('Stage 3 real engine integration: I05/I01/I02/I03 atomic discard+pickup and
   assert.ok(vmMatched.v03Identity.verifiedSources.includes('M') && vmMatched.v03Identity.verifiedSources.includes('S'));
   s = step(s, 'identify');
   assert.equal(adaptV03View(v03View(s)).v03Identity.confirmed, true, 'M+S confirms identity without R');
+});
+
+test('Stage 4 synthetic contract mock: transitionPreview, separate supplyPoints ledger, refills (incl. already full), finale, and pure WebGL layouts', () => {
+  const synthAwaiting = {
+    contractVersion: '0.3',
+    revision: 18,
+    caseId: 'synth-case-1',
+    profile: 'custom',
+    title: '合成首案',
+    phase: 'complete',
+    caseIndex: 0,
+    totalCaseCount: 2,
+    campaignStatus: 'awaitingTransition',
+    supplyPoints: 0,
+    position: 'END1',
+    region: { id: 'reg-1', nodes: [{ id: 'END1', label: '首案结案', x: 0.8, y: 0.5, visited: true }], edges: [] },
+    hotspots: [],
+    elapsed: 11,
+    parTime: 12,
+    timeLimit: 30,
+    box: {
+      width: 3,
+      height: 3,
+      items: [
+        { instanceId: 'cam-1', itemId: 'I06', label: '即时相机', origin: 'bureau', width: 1, height: 1, x: 0, y: 0, rotation: 0, usesLeft: 1, maxUses: 5 },
+        { instanceId: 'gear-1', itemId: 'B02', label: '测光表', origin: 'bureau', width: 1, height: 1, x: 1, y: 0, rotation: 0, usesLeft: 3, maxUses: 3 },
+        { instanceId: 'doc-1', itemId: 'I01', label: '回执原件', origin: 'world', width: 1, height: 1, x: 2, y: 0, rotation: 0, usesLeft: null, maxUses: null },
+        { instanceId: 'cab-1', itemId: 'I03', label: '双联签柜', origin: 'world', width: 2, height: 2, x: 0, y: 1, rotation: 0, usesLeft: null, maxUses: null },
+      ],
+    },
+    evidence: [
+      { id: 'photo-1', label: '原件照片', kind: 'fact', role: 'photo', source: 'batch-a', sourceLabel: '驿站', derivedFrom: 'doc-read', capabilities: ['paper.number'] },
+    ],
+    identity: { confirmed: true, verifiedSources: ['M', 'R'] },
+    report: {
+      caseId: 'synth-case-1',
+      profile: 'custom',
+      endingId: 'opt-1',
+      breakdown: { policy: 'v03-base-time', configId: 'mock-4', solution: '最优结案', baseTier: 'optimal', baseScore: 90, elapsed: 11, parTime: 12, timeAdjustment: 2, total: 92, cleverBonus: null },
+    },
+    reports: [
+      {
+        caseIndex: 0,
+        caseId: 'synth-case-1',
+        profile: 'custom',
+        endingId: 'opt-1',
+        breakdown: { policy: 'v03-base-time', configId: 'mock-4', solution: '最优结案', baseTier: 'optimal', baseScore: 90, elapsed: 11, parTime: 12, timeAdjustment: 2, total: 92, cleverBonus: null },
+        evidence: [
+          { id: 'photo-1', label: '原件照片', kind: 'fact', role: 'photo', source: 'batch-a', sourceLabel: '驿站', derivedFrom: 'doc-read', capabilities: ['paper.number'] },
+        ],
+      },
+    ],
+    lastTransition: null,
+    transitionPreview: [
+      {
+        mode: 'direct',
+        actionId: 'transition-direct',
+        label: '带物直行',
+        targetLabel: '合成次案',
+        keep: [
+          { instanceId: 'cam-1', itemId: 'I06', label: '即时相机', x: 0, y: 0, rotation: 0, usesLeft: 1, maxUses: 5 },
+          { instanceId: 'gear-1', itemId: 'B02', label: '测光表', x: 1, y: 0, rotation: 0, usesLeft: 3, maxUses: 3 },
+          { instanceId: 'doc-1', itemId: 'I01', label: '回执原件', x: 2, y: 0, rotation: 0, usesLeft: null, maxUses: null },
+          { instanceId: 'cab-1', itemId: 'I03', label: '双联签柜', x: 0, y: 1, rotation: 0, usesLeft: null, maxUses: null },
+        ],
+        refills: [],
+        exchange: [],
+        supplyPoints: 0,
+      },
+      {
+        mode: 'resupply',
+        actionId: 'transition-resupply',
+        label: '途中回补',
+        targetLabel: '合成次案',
+        keep: [
+          { instanceId: 'cam-1', itemId: 'I06', label: '即时相机', x: 0, y: 0, rotation: 0, usesLeft: 1, maxUses: 5 },
+          { instanceId: 'gear-1', itemId: 'B02', label: '测光表', x: 1, y: 0, rotation: 0, usesLeft: 3, maxUses: 3 },
+        ],
+        refills: [
+          { instanceId: 'cam-1', label: '即时相机', from: 1, to: 5 },
+          { instanceId: 'gear-1', label: '测光表', from: 3, to: 3 },
+        ],
+        exchange: [
+          { instanceId: 'doc-1', itemId: 'I01', label: '回执原件', points: 1 },
+          { instanceId: 'cab-1', itemId: 'I03', label: '双联签柜', points: 2 },
+        ],
+        supplyPoints: 3,
+      },
+    ],
+    actions: [
+      { id: 'transition-direct', type: 'transition', target: 'direct', label: '带物直行', targetLabel: '合成次案', cost: 0, enabled: true, disabledReason: null, args: { mode: 'direct' } },
+      { id: 'transition-resupply', type: 'transition', target: 'resupply', label: '途中回补', targetLabel: '合成次案', cost: 0, enabled: true, disabledReason: null, args: { mode: 'resupply' } },
+    ],
+  };
+
+  const vm = adaptV03View(synthAwaiting);
+  assert.equal(vm.caseIndex, 0);
+  assert.equal(vm.totalCaseCount, 2);
+  assert.equal(vm.campaignStatus, 'awaitingTransition');
+  assert.equal(vm.supplyPoints, 0);
+  assert.equal(vm.wallet, null, 'v0.3 never mixes supplyPoints into legacy wallet');
+  assert.equal(vm.headerLabel, 'v0.3 1/2  ·  合成首案');
+
+  // 4 score columns stay strictly untouched & separate from supplyPoints
+  assert.deepEqual(vm.settlement.scoreColumns.map(c => c.title), ['解法', '起评分', '耗时调整', '总分']);
+  assert.equal(vm.settlement.scoreColumns[3].valueText, '92');
+  assert.equal(vm.settlement.supplyPoints, 0);
+  assert.equal(vm.settlement.isAwaitingTransition, true);
+  assert.equal(vm.settlement.isCampaignFinished, false);
+  assert.equal(vm.settlement.transitionOptions.length, 2);
+
+  const resupplyOpt = getTransitionOption(vm, 'transition-resupply');
+  assert.ok(resupplyOpt);
+  assert.equal(resupplyOpt.keep.length, 2);
+  assert.equal(resupplyOpt.keep[0].usesLeft, 1, 'keep reflects pre-execution usesLeft');
+  assert.equal(resupplyOpt.refills.length, 2);
+  assert.equal(resupplyOpt.refills[0].delta, 4);
+  assert.equal(resupplyOpt.refills[0].alreadyFull, false);
+  assert.equal(resupplyOpt.refills[1].alreadyFull, true, 'already-full bureau supply preserved in refills');
+  assert.equal(resupplyOpt.exchange.length, 2);
+  assert.equal(resupplyOpt.exchange[0].points, 1);
+  assert.equal(resupplyOpt.exchange[1].points, 2);
+  assert.equal(resupplyOpt.supplyPoints, 3);
+
+  // Command matches exact interface.md contract (1-key args: {mode})
+  const cmd = buildV03Command(synthAwaiting, resupplyOpt.action);
+  assert.deepEqual(cmd, {
+    type: 'transition',
+    actionId: 'transition-resupply',
+    revision: 18,
+    args: { mode: 'resupply' },
+  });
+
+  // Pure WebGL layouts: settlement, transitionPreview, reportsLedger all stay inside panel with zero overlap
+  const sl = settlementLayout(SCENE, vm.settlement.transitionActions, { reportsCount: vm.reports.length });
+  const slBoxes = [
+    sl.isolationBanner,
+    sl.summaryBox,
+    ...sl.scoreColumns.map(c => c.rect),
+    sl.timeBox,
+    sl.supplyBalanceBox,
+    sl.campaignLedgerBox,
+    ...sl.transitionButtons.map(b => b.rect),
+    sl.reportsReviewBtn,
+    sl.restartBtn,
+    sl.returnHomeBtn,
+  ].filter(Boolean);
+  for (let i = 0; i < slBoxes.length; i++) {
+    assert.ok(inside(slBoxes[i], sl.panel), `settlement box ${i} inside panel`);
+    for (let j = i + 1; j < slBoxes.length; j++) {
+      assert.ok(!overlaps(slBoxes[i], slBoxes[j]), `settlement box ${i} does not overlap ${j}`);
+    }
+  }
+
+  const tpl = transitionPreviewLayout(SCENE, vm.settlement.transitionOptions);
+  const tplBoxes = [
+    tpl.modeBar,
+    tpl.keepBox,
+    tpl.refillsBox,
+    tpl.exchangeBox,
+    tpl.pointsBox,
+    tpl.noticeBar,
+    tpl.confirmBtn,
+    tpl.cancelBtn,
+  ];
+  for (let i = 0; i < tplBoxes.length; i++) {
+    assert.ok(inside(tplBoxes[i], tpl.panel), `transitionPreview box ${i} inside panel`);
+    for (let j = i + 1; j < tplBoxes.length; j++) {
+      assert.ok(!overlaps(tplBoxes[i], tplBoxes[j]), `transitionPreview box ${i} does not overlap ${j}`);
+    }
+  }
+  for (const tab of tpl.modeTabs) {
+    assert.ok(inside(tab.rect, tpl.modeBar));
+    assert.ok(!overlaps(tab.rect, tpl.targetBadge));
+  }
+
+  const rll = reportsLedgerLayout(SCENE, vm.reports);
+  const rllBoxes = [...rll.caseTabs.map(t => t.rect), rll.summaryBox, rll.evidenceBox, rll.prevEvBtn, rll.nextEvBtn, rll.backBtn];
+  for (let i = 0; i < rllBoxes.length; i++) {
+    assert.ok(inside(rllBoxes[i], rll.panel), `reportsLedger box ${i} inside panel`);
+    for (let j = i + 1; j < rllBoxes.length; j++) {
+      assert.ok(!overlaps(rllBoxes[i], rllBoxes[j]), `reportsLedger box ${i} does not overlap ${j}`);
+    }
+  }
+
+  // Archived photo in reports preserves derivedFrom, source, capabilities
+  assert.equal(vm.reports.length, 1);
+  assert.equal(vm.reports[0].evidence[0].isPhoto, true);
+  assert.equal(vm.reports[0].evidence[0].derivedFrom, 'doc-read');
+  assert.equal(vm.reports[0].evidence[0].source, 'batch-a');
+  assert.deepEqual(vm.reports[0].evidence[0].capabilities, ['paper.number']);
+});
+
+test('Stage 4 real engine integration: Z07->G01 direct (with cabinet-1) and resupply (without cabinet-1 dual ledgers) both reach optimal ending and finalReturn finale', () => {
+  const step = (state, actionId, extraArgs = null) => {
+    const raw = v03View(state);
+    const vm = adaptV03View(raw);
+    const act = vm.actions.find(a => a.id === actionId);
+    assert.ok(act && act.enabled, `action ${actionId} enabled at ${raw.position} (case ${raw.caseId})`);
+    const res = v03Dispatch(state, buildV03Command(raw, act, extraArgs));
+    assert.equal(res.ok, true, `dispatch ${actionId} succeeded`);
+    return res.state;
+  };
+
+  // Close Case 1 (Z07) holding camera-1 (4/5), receipt-1 (I01), cabinet-1 (I03)
+  let s1 = createV03Run(0, 'wary');
+  s1 = step(s1, 'read-receipt');
+  s1 = step(s1, 'shoot-receipt'); // camera 5 -> 4, photo archived in Case 1 report
+  s1 = step(s1, 'take-original');
+  s1 = step(s1, 'station-freight');
+  s1 = step(s1, 'wait-freight');
+  s1 = step(s1, 'compare-waybill');
+  s1 = step(s1, 'take-cabinet');
+  s1 = step(s1, 'shed-post');
+  s1 = step(s1, 'ask-medic');
+  s1 = step(s1, 'ask-registrar');
+  s1 = step(s1, 'post-warehouse');
+  s1 = step(s1, 'match-wrist');
+  s1 = step(s1, 'match-notch');
+  s1 = step(s1, 'identify');
+  s1 = step(s1, 'wary-neutral');
+
+  const rawZ07 = v03View(s1);
+  const vmZ07 = adaptV03View(rawZ07);
+  assert.equal(vmZ07.campaignStatus, 'awaitingTransition');
+  assert.equal(vmZ07.supplyPoints, 0);
+  assert.equal(vmZ07.settlement.transitionOptions.length, 2);
+
+  const directOpt = getTransitionOption(vmZ07, 'direct');
+  const resupplyOpt = getTransitionOption(vmZ07, 'resupply');
+  assert.equal(directOpt.keep.length, 3);
+  assert.equal(directOpt.supplyPoints, 0);
+  assert.equal(resupplyOpt.keep.length, 1);
+  assert.equal(resupplyOpt.refills[0].from, 4);
+  assert.equal(resupplyOpt.refills[0].to, 5);
+  assert.equal(resupplyOpt.exchange.length, 2);
+  assert.equal(resupplyOpt.supplyPoints, 3);
+
+  // Branch A: direct -> G01 with cabinet-1 -> single-canvas use compare-batch + pump device -> optimal -> finalReturn
+  let sDirect = step(s1, 'transition-direct');
+  // Stale revision rejected without double-settlement
+  const staleRes = v03Dispatch(sDirect, buildV03Command(rawZ07, directOpt.action));
+  assert.equal(staleRes.ok, false);
+  assert.equal(staleRes.reason.code, 'staleRevision');
+
+  const vmG01Direct = adaptV03View(v03View(sDirect));
+  assert.equal(vmG01Direct.caseIndex, 1);
+  assert.equal(vmG01Direct.position, 'G01');
+  assert.equal(vmG01Direct.supplyPoints, 0);
+  assert.equal(vmG01Direct.v03Box.items.find(i => i.instanceId === 'camera-1').usesLeft, 4);
+  assert.ok(vmG01Direct.v03Box.items.some(i => i.instanceId === 'cabinet-1'));
+  // G01-desk 8-action radial menu stays inside SCENE with zero overlap
+  const g01Spot = hotspots(SAFE_SCENE, vmG01Direct, 'cabinet-1')[0];
+  assert.ok(g01Spot && g01Spot.actions.length >= 6);
+  const rad = radialMenuLayout(g01Spot, g01Spot.actions, SCENE);
+  assert.ok(rad && inside(rad.header, SCENE));
+  for (const it of rad.items) assert.ok(inside(it.rect, SCENE));
+  // Cabinet tool use exposed via getUseActionsForItem (non-consumable)
+  const cabUse = getUseActionsForItem(vmG01Direct, 'cabinet-1');
+  assert.equal(cabUse.length, 1);
+  assert.equal(cabUse[0].action.id, 'compare-batch');
+  assert.equal(cabUse[0].action.meta.consumes.length, 0);
+
+  sDirect = step(sDirect, 'compare-batch');
+  sDirect = step(sDirect, 'visit-pump');
+  sDirect = step(sDirect, 'inspect-gauge');
+  sDirect = step(sDirect, 'back-pump');
+  sDirect = step(sDirect, 'discuss-handoff');
+  sDirect = step(sDirect, 'confirm-handoff');
+  sDirect = step(sDirect, 'file-handoff');
+
+  const vmG01DirectSettled = adaptV03View(v03View(sDirect));
+  assert.equal(vmG01DirectSettled.campaignStatus, 'awaitingTransition');
+  assert.equal(vmG01DirectSettled.settlement.breakdown.baseTier, 'optimal');
+  assert.equal(vmG01DirectSettled.settlement.transitionOptions.length, 1);
+  const finDirectOpt = getTransitionOption(vmG01DirectSettled, 'finalReturn');
+  assert.equal(finDirectOpt.targetLabel, '管理局');
+  assert.equal(finDirectOpt.supplyPoints, 3);
+  assert.equal(finDirectOpt.refills[0].from, 4);
+  assert.equal(finDirectOpt.refills[0].to, 5);
+
+  sDirect = step(sDirect, 'transition-finalReturn');
+  const vmDirectDone = adaptV03View(v03View(sDirect));
+  assert.equal(vmDirectDone.campaignStatus, 'finished');
+  assert.equal(vmDirectDone.supplyPoints, 3);
+  assert.equal(vmDirectDone.actions.length, 0);
+  assert.equal(vmDirectDone.reports.length, 2);
+  assert.ok(vmDirectDone.reports[0].evidence.some(e => e.isPhoto && e.derivedFrom === 'receipt'));
+  assert.equal(vmDirectDone.lastTransition.mode, 'finalReturn');
+  assert.deepEqual(loadV03Save(JSON.stringify(sDirect), 'wary'), sDirect);
+
+  // Branch B: resupply -> G01 without cabinet-1 -> dual ledgers + pump device -> same optimal ending -> finalReturn
+  let sResupply = step(s1, 'transition-resupply');
+  const vmG01Resupply = adaptV03View(v03View(sResupply));
+  assert.equal(vmG01Resupply.caseIndex, 1);
+  assert.equal(vmG01Resupply.supplyPoints, 3);
+  assert.equal(vmG01Resupply.v03Box.items.find(i => i.instanceId === 'camera-1').usesLeft, 5);
+  assert.equal(vmG01Resupply.v03Box.items.some(i => i.instanceId === 'cabinet-1'), false);
+  assert.equal(vmG01Resupply.actions.some(a => a.id === 'compare-batch'), false);
+
+  sResupply = step(sResupply, 'visit-intake');
+  sResupply = step(sResupply, 'ask-intake');
+  sResupply = step(sResupply, 'back-intake');
+  sResupply = step(sResupply, 'visit-outlet');
+  sResupply = step(sResupply, 'ask-outlet');
+  sResupply = step(sResupply, 'back-outlet');
+  sResupply = step(sResupply, 'link-rows');
+  sResupply = step(sResupply, 'visit-pump');
+  sResupply = step(sResupply, 'inspect-gauge');
+  sResupply = step(sResupply, 'back-pump');
+  sResupply = step(sResupply, 'discuss-handoff');
+  sResupply = step(sResupply, 'confirm-handoff');
+  sResupply = step(sResupply, 'file-handoff');
+
+  const vmG01ResupplySettled = adaptV03View(v03View(sResupply));
+  assert.equal(vmG01ResupplySettled.settlement.breakdown.baseTier, 'optimal');
+  assert.equal(vmG01ResupplySettled.settlement.report.endingId, vmG01DirectSettled.settlement.report.endingId);
+  const finResupplyOpt = getTransitionOption(vmG01ResupplySettled, 'finalReturn');
+  assert.equal(finResupplyOpt.refills[0].from, 5);
+  assert.equal(finResupplyOpt.refills[0].to, 5);
+  assert.equal(finResupplyOpt.refills[0].alreadyFull, true);
+  assert.equal(finResupplyOpt.supplyPoints, 0);
+
+  sResupply = step(sResupply, 'transition-finalReturn');
+  const vmResupplyDone = adaptV03View(v03View(sResupply));
+  assert.equal(vmResupplyDone.campaignStatus, 'finished');
+  assert.equal(vmResupplyDone.supplyPoints, 3);
+  assert.equal(vmResupplyDone.reports.length, 2);
+  assert.deepEqual(loadV03Save(JSON.stringify(sResupply), 'wary'), sResupply);
+});
+
+function createMockWebLocks() {
+  const tails = new Map();
+  const acquired = [];
+  return {
+    acquired,
+    request(name, options, callback) {
+      const fn = typeof options === 'function' ? options : callback;
+      const prev = tails.get(name) ?? Promise.resolve();
+      const next = prev.then(async () => {
+        acquired.push(name);
+        await Promise.resolve();
+        return fn({ name, mode: options?.mode ?? 'exclusive' });
+      });
+      tails.set(name, next.catch(() => {}));
+      return next;
+    },
+  };
+}
+
+function createMockStorage(initialEntries = {}) {
+  const data = new Map(Object.entries(initialEntries));
+  return {
+    data,
+    failGet: null,
+    failSet: null,
+    failRemove: null,
+    getItem(k) {
+      if (this.failGet) {
+        const err = typeof this.failGet === 'function' ? this.failGet(k) : this.failGet;
+        if (err) throw err;
+      }
+      return data.has(k) ? data.get(k) : null;
+    },
+    setItem(k, v) {
+      if (this.failSet) {
+        const err = typeof this.failSet === 'function' ? this.failSet(k, v) : this.failSet;
+        if (err) throw err;
+      }
+      data.set(k, String(v));
+    },
+    removeItem(k) {
+      if (this.failRemove) {
+        const err = typeof this.failRemove === 'function' ? this.failRemove(k) : this.failRemove;
+        if (err) throw err;
+      }
+      data.delete(k);
+    },
+  };
+}
+
+function playEngineActions(engine, state, actionIds) {
+  let s = state;
+  for (const id of actionIds) {
+    const raw = engine.v03View(s);
+    const act = raw.actions.find(a => a.id === id);
+    assert.ok(act && act.enabled, `expected enabled action ${id} at ${raw.position}`);
+    const res = engine.v03Dispatch(s, buildV03Command(raw, act));
+    assert.equal(res.ok, true, `dispatch ${id} failed: ${res.reason?.text}`);
+    s = res.state;
+  }
+  return s;
+}
+
+const REAL_V03_ENGINE = { createV03Run, v03View, v03Dispatch, loadV03Save };
+
+test('Stage 4 review P1: published Stage 3 closed save with home=idle is resumable via view awaitingTransition/caseIndex=0 without affecting Stage 2 closed, Stage 4 finished, or legacy saves', async () => {
+  const stage2Pack = stageTwoPack(expeditionBase, stageTwoAdd, 'wary');
+  const stage2Engine = createV03Engine(stage2Pack);
+  const stage3Engine = createV03Engine(stageThreePack(stage2Pack, stageThreeAdd), stage2Engine);
+
+  const stage2Route = [
+    'read-receipt', 'station-gate', 'sign-gate', 'register-gate',
+    'ask-medic', 'ask-registrar', 'post-warehouse', 'match-wrist', 'match-notch', 'identify', 'wary-neutral',
+  ];
+  const stage3Route = [
+    'read-receipt', 'shoot-receipt', 'take-original', 'station-freight', 'wait-freight',
+    'compare-waybill', 'take-cabinet', 'shed-post', 'ask-medic', 'ask-registrar',
+    'post-warehouse', 'match-wrist', 'match-notch', 'identify', 'wary-neutral',
+  ];
+
+  // 1. Genuine published Stage 3 closed save (no `campaign` field) with home='idle'
+  const stage3Closed = playEngineActions(stage3Engine, stage3Engine.createV03Run(0), stage3Route);
+  assert.equal(Object.hasOwn(stage3Closed, 'campaign'), false);
+  assert.equal(stage3Closed.phase, 'complete');
+
+  const locks = createMockWebLocks();
+  const storage = createMockStorage({
+    [V03_EXPEDITION_WARY_KEY]: JSON.stringify(stage3Closed),
+    [V03_EXPEDITION_WARY_HOME_KEY]: 'idle',
+    'summoning-prototype-v01:home': 'idle',
+  });
+  const slot = createV03SlotCoordinator({
+    saveKey: V03_EXPEDITION_WARY_KEY,
+    homeKey: V03_EXPEDITION_WARY_HOME_KEY,
+    profile: 'wary',
+    engine: REAL_V03_ENGINE,
+    storage,
+    locks,
+  });
+  const boot = await slot.boot();
+  assert.equal(boot.status, 'ok');
+  assert.equal(boot.homeMode, 'idle');
+  assert.equal(boot.hasVerifiedSave, true);
+  assert.equal(storage.getItem(V03_EXPEDITION_WARY_HOME_KEY), 'idle', 'boot never mutates :home on disk');
+  const vmStage3 = adaptV03View(boot.rawView, { saveNamespace: V03_EXPEDITION_WARY_KEY });
+  assert.equal(vmStage3.campaignStatus, 'awaitingTransition');
+  assert.equal(vmStage3.caseIndex, 0);
+  assert.equal(isV03AwaitingFirstTransitionView(vmStage3), true);
+  assert.equal(canResumeV03FromHome('idle', vmStage3, true), true);
+  assert.equal(canResumeV03FromHome('idle', vmStage3, false), false, 'unverified save must not resume');
+
+  const cont = await slot.continueFromHome({ prevRevision: vmStage3.revision });
+  assert.equal(cont.status, 'ok');
+  assert.equal(cont.homeMode, null);
+  assert.equal(storage.getItem(V03_EXPEDITION_WARY_HOME_KEY), null);
+  assert.equal(cont.state.revision, stage3Closed.revision, 'continuing Stage 3 save keeps exact revision without reset');
+
+  // 2. Genuine published Stage 2 closed save with home='idle' stays non-resumable (`重新征战`) and keeps home='idle'
+  const stage2Closed = playEngineActions(stage2Engine, stage2Engine.createV03Run(0), stage2Route);
+  const storage2 = createMockStorage({
+    [V03_EXPEDITION_WARY_KEY]: JSON.stringify(stage2Closed),
+    [V03_EXPEDITION_WARY_HOME_KEY]: 'idle',
+  });
+  const slot2 = createV03SlotCoordinator({
+    saveKey: V03_EXPEDITION_WARY_KEY,
+    homeKey: V03_EXPEDITION_WARY_HOME_KEY,
+    profile: 'wary',
+    engine: REAL_V03_ENGINE,
+    storage: storage2,
+    locks,
+  });
+  const boot2 = await slot2.boot();
+  assert.equal(boot2.status, 'ok');
+  assert.equal(storage2.getItem(V03_EXPEDITION_WARY_HOME_KEY), 'idle', 'Stage 2 closed idle never flipped to saved');
+  const vmStage2 = adaptV03View(boot2.rawView, { saveNamespace: V03_EXPEDITION_WARY_KEY });
+  assert.equal(isV03AwaitingFirstTransitionView(vmStage2), false);
+  assert.equal(canResumeV03FromHome('idle', vmStage2, true), false);
+
+  // 3. Stage 4 finished finale save with home='idle' stays non-resumable and keeps home='idle'
+  const finishedState = playEngineActions(REAL_V03_ENGINE, createV03Run(0, 'wary'), [
+    ...stage3Route,
+    'transition-direct',
+    'compare-batch',
+    'visit-pump',
+    'inspect-gauge',
+    'back-pump',
+    'discuss-handoff',
+    'confirm-handoff',
+    'file-handoff',
+    'transition-finalReturn',
+  ]);
+  const storage3 = createMockStorage({
+    [V03_EXPEDITION_WARY_KEY]: JSON.stringify(finishedState),
+    [V03_EXPEDITION_WARY_HOME_KEY]: 'idle',
+  });
+  const slot3 = createV03SlotCoordinator({
+    saveKey: V03_EXPEDITION_WARY_KEY,
+    homeKey: V03_EXPEDITION_WARY_HOME_KEY,
+    profile: 'wary',
+    engine: REAL_V03_ENGINE,
+    storage: storage3,
+    locks,
+  });
+  const boot3 = await slot3.boot();
+  assert.equal(boot3.status, 'ok');
+  assert.equal(storage3.getItem(V03_EXPEDITION_WARY_HOME_KEY), 'idle', 'finished finale idle never misclassified as saved');
+  const vmFinished = adaptV03View(boot3.rawView, { saveNamespace: V03_EXPEDITION_WARY_KEY });
+  assert.equal(vmFinished.campaignStatus, 'finished');
+  assert.equal(isV03AwaitingFirstTransitionView(vmFinished), false);
+  assert.equal(canResumeV03FromHome('idle', vmFinished, true), false);
+
+  // 4. Case 2 (G01, caseIndex=1) awaitingTransition is NOT first transition for idle, only resumes on 'saved'
+  const g01Awaiting = playEngineActions(REAL_V03_ENGINE, createV03Run(0, 'wary'), [
+    ...stage3Route,
+    'transition-direct',
+    'compare-batch',
+    'visit-pump',
+    'inspect-gauge',
+    'back-pump',
+    'discuss-handoff',
+    'confirm-handoff',
+    'file-handoff',
+  ]);
+  const vmG01Awaiting = adaptV03View(v03View(g01Awaiting), { saveNamespace: V03_EXPEDITION_WARY_KEY });
+  assert.equal(vmG01Awaiting.caseIndex, 1);
+  assert.equal(isV03AwaitingFirstTransitionView(vmG01Awaiting), false);
+  assert.equal(canResumeV03FromHome('idle', vmG01Awaiting, true), false);
+  assert.equal(canResumeV03FromHome('saved', vmG01Awaiting, true), true);
+
+  // Legacy key completely untouched
+  assert.equal(storage.getItem('summoning-prototype-v01:home'), 'idle');
+});
+
+test('Stage 4 review P1: Web Locks cross-tab coordination rejects stale Z07 confirm, protects all v0.3 write paths, serializes simultaneous races, and conservatively refuses unavailable storage', async () => {
+  const z07State = playEngineActions(REAL_V03_ENGINE, createV03Run(0, 'wary'), [
+    'read-receipt', 'shoot-receipt', 'take-original', 'station-freight', 'wait-freight',
+    'compare-waybill', 'take-cabinet', 'shed-post', 'ask-medic', 'ask-registrar',
+    'post-warehouse', 'match-wrist', 'match-notch', 'identify', 'wary-neutral',
+  ]);
+  const z07Raw = JSON.stringify(z07State);
+  const z07Rev = z07State.revision;
+
+  const locks = createMockWebLocks();
+  const storage = createMockStorage({
+    [V03_EXPEDITION_WARY_KEY]: z07Raw,
+    [V03_EXPEDITION_INDECISIVE_KEY]: JSON.stringify(createV03Run(0, 'indecisive')),
+  });
+  const tabA = createV03SlotCoordinator({
+    saveKey: V03_EXPEDITION_WARY_KEY,
+    homeKey: V03_EXPEDITION_WARY_HOME_KEY,
+    profile: 'wary',
+    engine: REAL_V03_ENGINE,
+    storage,
+    locks,
+  });
+  const tabB = createV03SlotCoordinator({
+    saveKey: V03_EXPEDITION_WARY_KEY,
+    homeKey: V03_EXPEDITION_WARY_HOME_KEY,
+    profile: 'wary',
+    engine: REAL_V03_ENGINE,
+    storage,
+    locks,
+  });
+
+  const bootA = await tabA.boot();
+  const bootB = await tabB.boot();
+  assert.equal(bootA.status, 'ok');
+  assert.equal(bootB.status, 'ok');
+  assert.equal(tabA.lockMode, 'web-locks');
+
+  // Tab A opens old resupply preview at z07Rev
+  const previewMetaA = {
+    sourceRevision: bootA.rawView.revision,
+    sourceRawSave: tabA.getSnapshotMeta().expectedRawSave,
+    sourceCaseIndex: bootA.rawView.caseIndex,
+    sourceCampaignStatus: bootA.rawView.campaignStatus,
+  };
+  const resupplyAction = bootA.rawView.actions.find(a => a.id === 'transition-resupply');
+
+  // Tab B goes direct (z07Rev + 1) and advances inside G01 (z07Rev + 2)
+  const directAction = bootB.rawView.actions.find(a => a.id === 'transition-direct');
+  const resB1 = await tabB.commitCommand({
+    buildCommand: raw => buildV03Command(raw, directAction),
+    sourceRevision: z07Rev,
+    sourceRawSave: z07Raw,
+    actionLabel: '转场确认',
+  });
+  assert.equal(resB1.status, 'ok');
+  assert.equal(resB1.state.revision, z07Rev + 1);
+
+  const cmpAct = resB1.rawView.actions.find(a => a.id === 'compare-batch');
+  const resB2 = await tabB.commitCommand({
+    buildCommand: raw => buildV03Command(raw, cmpAct),
+    sourceRevision: resB1.state.revision,
+    sourceRawSave: tabB.getSnapshotMeta().expectedRawSave,
+    actionLabel: '行动确认',
+  });
+  assert.equal(resB2.status, 'ok');
+  assert.equal(resB2.state.revision, z07Rev + 2);
+  const rawAfterB2 = storage.getItem(V03_EXPEDITION_WARY_KEY);
+
+  // Tab A clicks old confirm for resupply -> MUST reject and recover rev z07Rev + 2 without overwriting!
+  const staleA = await tabA.commitCommand({
+    buildCommand: raw => buildV03Command(raw, resupplyAction),
+    ...previewMetaA,
+    actionLabel: '转场确认',
+  });
+  assert.equal(staleA.status, 'conflict-recovered');
+  assert.equal(staleA.state.revision, z07Rev + 2);
+  assert.equal(staleA.rawView.caseIndex, 1);
+  assert.equal(staleA.rawView.supplyPoints, 0);
+  assert.ok(staleA.message.includes('其他标签页') && staleA.message.includes(String(z07Rev + 2)));
+  assert.equal(storage.getItem(V03_EXPEDITION_WARY_KEY), rawAfterB2, 'disk save strictly preserved at B latest revision');
+
+  // Now test ALL other v0.3 write paths from a stale Tab C cannot overwrite Tab B's newer progress
+  const staleTabC = createV03SlotCoordinator({
+    saveKey: V03_EXPEDITION_WARY_KEY,
+    homeKey: V03_EXPEDITION_WARY_HOME_KEY,
+    profile: 'wary',
+    engine: REAL_V03_ENGINE,
+    storage,
+    locks,
+  });
+  await staleTabC.boot(); // boots at z07Rev + 2
+  // Tab B advances one more step (visit-pump -> z07Rev + 3)
+  const visitPump = resB2.rawView.actions.find(a => a.id === 'visit-pump');
+  const resB3 = await tabB.commitCommand({
+    buildCommand: raw => buildV03Command(raw, visitPump),
+    sourceRevision: resB2.state.revision,
+    sourceRawSave: tabB.getSnapshotMeta().expectedRawSave,
+  });
+  assert.equal(resB3.status, 'ok');
+  const rawAfterB3 = storage.getItem(V03_EXPEDITION_WARY_KEY);
+
+  for (const opName of ['pauseToHome', 'finishToHomeIdle', 'resetRun', 'abandonRun', 'verifyBeforeLeave', 'continueFromHome']) {
+    // Prepare a fresh stale tab pinned to rawAfterB2
+    const staleOther = createV03SlotCoordinator({
+      saveKey: V03_EXPEDITION_WARY_KEY,
+      homeKey: V03_EXPEDITION_WARY_HOME_KEY,
+      profile: 'wary',
+      engine: REAL_V03_ENGINE,
+      storage: createMockStorage({ [V03_EXPEDITION_WARY_KEY]: rawAfterB2 }),
+      locks,
+    });
+    await staleOther.boot();
+    // Point to shared storage by booting a coordinator before B3, so test via fresh storage swap:
+    const shared = createMockStorage({ [V03_EXPEDITION_WARY_KEY]: rawAfterB2 });
+    const tOld = createV03SlotCoordinator({
+      saveKey: V03_EXPEDITION_WARY_KEY,
+      homeKey: V03_EXPEDITION_WARY_HOME_KEY,
+      profile: 'wary',
+      engine: REAL_V03_ENGINE,
+      storage: shared,
+      locks,
+    });
+    await tOld.boot();
+    shared.setItem(V03_EXPEDITION_WARY_KEY, rawAfterB3);
+    const out = await tOld[opName]({ prevRevision: z07Rev + 2 });
+    assert.equal(out.status, 'conflict-recovered', `${opName} must detect external progress change`);
+    assert.equal(out.state.revision, z07Rev + 3, `${opName} recovers latest revision`);
+    assert.equal(shared.getItem(V03_EXPEDITION_WARY_KEY), rawAfterB3, `${opName} never overwrites newer save`);
+    assert.equal(shared.getItem(V03_EXPEDITION_WARY_HOME_KEY), null, `${opName} never overwrites :home`);
+  }
+
+  // Simultaneous concurrent race on same Z07 save via Promise.all
+  const raceStorage = createMockStorage({ [V03_EXPEDITION_WARY_KEY]: z07Raw });
+  const raceLocks = createMockWebLocks();
+  const rA = createV03SlotCoordinator({
+    saveKey: V03_EXPEDITION_WARY_KEY,
+    homeKey: V03_EXPEDITION_WARY_HOME_KEY,
+    profile: 'wary',
+    engine: REAL_V03_ENGINE,
+    storage: raceStorage,
+    locks: raceLocks,
+  });
+  const rB = createV03SlotCoordinator({
+    saveKey: V03_EXPEDITION_WARY_KEY,
+    homeKey: V03_EXPEDITION_WARY_HOME_KEY,
+    profile: 'wary',
+    engine: REAL_V03_ENGINE,
+    storage: raceStorage,
+    locks: raceLocks,
+  });
+  await Promise.all([rA.boot(), rB.boot()]);
+  const [raceResA, raceResB] = await Promise.all([
+    rA.commitCommand({ buildCommand: raw => buildV03Command(raw, resupplyAction), sourceRevision: z07Rev, sourceRawSave: z07Raw }),
+    rB.commitCommand({ buildCommand: raw => buildV03Command(raw, directAction), sourceRevision: z07Rev, sourceRawSave: z07Raw }),
+  ]);
+  const statuses = [raceResA.status, raceResB.status].sort();
+  assert.deepEqual(statuses, ['conflict-recovered', 'ok'], 'exactly one concurrent transition wins under Web Lock');
+  const winner = raceResA.status === 'ok' ? raceResA : raceResB;
+  const loser = raceResA.status === 'ok' ? raceResB : raceResA;
+  assert.equal(winner.state.revision, z07Rev + 1);
+  assert.equal(loser.state.revision, z07Rev + 1);
+  assert.equal(loser.rawView.supplyPoints, winner.rawView.supplyPoints);
+  assert.ok(raceLocks.acquired.every(name => name === `v03-slot:${V03_EXPEDITION_WARY_KEY}`));
+
+  // Storage unavailable conservatively refuses all operations without pretending to continue
+  const brokenStorage = createMockStorage();
+  brokenStorage.failGet = new DOMException('Access denied', 'SecurityError');
+  brokenStorage.failSet = new DOMException('Access denied', 'SecurityError');
+  const brokenSlot = createV03SlotCoordinator({
+    saveKey: V03_EXPEDITION_WARY_KEY,
+    homeKey: V03_EXPEDITION_WARY_HOME_KEY,
+    profile: 'wary',
+    engine: REAL_V03_ENGINE,
+    storage: brokenStorage,
+    locks,
+  });
+  assert.equal((await brokenSlot.boot()).status, 'storage-unavailable');
+  assert.equal((await brokenSlot.continueFromHome()).status, 'storage-unavailable');
+  assert.equal((await brokenSlot.pauseToHome()).status, 'storage-unavailable');
+  assert.equal((await brokenSlot.resetRun()).status, 'storage-unavailable');
+  assert.equal((await brokenSlot.abandonRun()).status, 'storage-unavailable');
+});
+
+test('Stage 4 review P2: QuotaExceededError leaves state/revision/balance untouched, supports single-settlement retry, and rolls back partial two-key writes', async () => {
+  const z07State = playEngineActions(REAL_V03_ENGINE, createV03Run(0, 'indecisive'), [
+    'read-receipt', 'shoot-receipt', 'take-original', 'station-freight', 'wait-freight',
+    'compare-waybill', 'take-cabinet', 'shed-post', 'ask-medic', 'ask-registrar',
+    'post-warehouse', 'match-wrist', 'match-notch', 'identify', 'explain-return', 'personal-confirm',
+  ]);
+  const z07Raw = JSON.stringify(z07State);
+  const z07Rev = z07State.revision;
+
+  const locks = createMockWebLocks();
+  const warySaved = JSON.stringify(createV03Run(0, 'wary'));
+  const storage = createMockStorage({
+    [V03_EXPEDITION_INDECISIVE_KEY]: z07Raw,
+    [V03_EXPEDITION_WARY_KEY]: warySaved,
+  });
+  const slot = createV03SlotCoordinator({
+    saveKey: V03_EXPEDITION_INDECISIVE_KEY,
+    homeKey: V03_EXPEDITION_INDECISIVE_HOME_KEY,
+    profile: 'indecisive',
+    engine: REAL_V03_ENGINE,
+    storage,
+    locks,
+  });
+  const boot = await slot.boot();
+  assert.equal(boot.status, 'ok');
+  const resupplyAct = boot.rawView.actions.find(a => a.id === 'transition-resupply');
+
+  // Inject QuotaExceededError on SAVE_KEY write
+  storage.failSet = key =>
+    key === V03_EXPEDITION_INDECISIVE_KEY ? new DOMException('Quota exceeded', 'QuotaExceededError') : null;
+
+  const failed = await slot.commitCommand({
+    buildCommand: raw => buildV03Command(raw, resupplyAct),
+    sourceRevision: z07Rev,
+    sourceRawSave: z07Raw,
+    sourceCaseIndex: 0,
+    sourceCampaignStatus: 'awaitingTransition',
+    actionLabel: '转场确认',
+  });
+  assert.equal(failed.status, 'write-failed');
+  assert.ok(failed.error.includes('QuotaExceededError'));
+  assert.equal(storage.getItem(V03_EXPEDITION_INDECISIVE_KEY), z07Raw, 'failed write leaves disk save untouched');
+  assert.equal(slot.getSnapshotMeta().expectedRawSave, z07Raw, 'coordinator snapshot meta untouched after failed write');
+
+  // Clear QuotaExceededError and retry -> settles strictly ONCE
+  storage.failSet = null;
+  const retried = await slot.commitCommand({
+    buildCommand: raw => buildV03Command(raw, resupplyAct),
+    sourceRevision: z07Rev,
+    sourceRawSave: z07Raw,
+    sourceCaseIndex: 0,
+    sourceCampaignStatus: 'awaitingTransition',
+    actionLabel: '转场确认',
+  });
+  assert.equal(retried.status, 'ok');
+  assert.equal(retried.state.revision, z07Rev + 1, 'settled strictly once on retry');
+  assert.equal(retried.rawView.caseIndex, 1);
+  assert.equal(retried.rawView.position, 'G01');
+  assert.equal(retried.rawView.supplyPoints, 3, 'supplyPoints credited strictly once');
+  assert.equal(storage.getItem(V03_EXPEDITION_WARY_KEY), warySaved, 'other profile slot untouched');
+
+  // Partial two-key write failure (HOME_KEY throws QuotaExceededError during abandonRun) rolls back SAVE_KEY!
+  const g01Raw = storage.getItem(V03_EXPEDITION_INDECISIVE_KEY);
+  storage.failSet = key =>
+    key === V03_EXPEDITION_INDECISIVE_HOME_KEY ? new DOMException('Quota exceeded', 'QuotaExceededError') : null;
+  const failedAbandon = await slot.abandonRun({ prevRevision: retried.state.revision });
+  assert.equal(failedAbandon.status, 'write-failed');
+  assert.equal(storage.getItem(V03_EXPEDITION_INDECISIVE_KEY), g01Raw, 'SAVE_KEY rolled back when HOME_KEY write failed');
+  assert.equal(storage.getItem(V03_EXPEDITION_INDECISIVE_HOME_KEY), null);
 });

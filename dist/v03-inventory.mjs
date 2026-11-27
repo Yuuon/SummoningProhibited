@@ -27,7 +27,7 @@ export function createInventory(pack) {
     if (!Array.isArray(list) || new Set(list).size !== list.length || list.some(id => !items.has(id))) invalid();
   }
   for (const t of tools.values()) {
-    if (!items.get(t.instanceId)?.maxUses || !nonempty(t.protocol) || typeof t.removeWhenEmpty !== 'boolean') invalid();
+    if (!items.has(t.instanceId) || (items.get(t.instanceId).maxUses === null && t.removeWhenEmpty) || !nonempty(t.protocol) || typeof t.removeWhenEmpty !== 'boolean') invalid();
   }
   for (const t of targets.values()) if (!local(t.at) || !nonempty(t.protocol)) invalid();
   const observations = new Set();
@@ -46,6 +46,8 @@ export function createInventory(pack) {
       pickups.add(a.instanceId);
     }
     if (a.type === 'discard' && !data.discardable.includes(a.instanceId)) invalid();
+    if (a.fillWith !== undefined && (a.type !== 'use' || !a.instanceId || !nonempty(a.fillWith) ||
+        items.get(a.instanceId)?.maxUses !== null)) invalid();
     if (a.type === 'use' && a.instanceId) {
       const target = targets.get(a.target);
       if (!target || target.at !== a.at || tools.get(a.instanceId)?.protocol !== target.protocol) invalid();
@@ -90,6 +92,7 @@ export function createInventory(pack) {
     } else {
       if (!held) return null;
       if (a.type === 'use') {
+        if (a.fillWith && held.contents) info.blocked = reason('containerFull','容器中已有样本。');
         args.targetId = a.target;
         info.targetLabel = targets.get(a.target).label;
       }
@@ -131,6 +134,7 @@ export function createInventory(pack) {
       const tool = tools.get(a.instanceId);
       nextItems = s.items.flatMap(i => {
         if (i.instanceId !== a.instanceId) return [i];
+        if (i.usesLeft === null) return [a.fillWith ? {...i,contents:a.fillWith} : i];
         if (i.usesLeft === 1 && tool.removeWhenEmpty) return [];
         return [{...i,usesLeft:i.usesLeft-1}];
       });
