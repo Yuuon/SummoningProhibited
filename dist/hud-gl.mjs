@@ -1,5 +1,11 @@
 import { drawWorldPortrait } from './scene-gl.mjs';
 import { drawV03Minimap, drawV03BoxItems } from './v03-ui.mjs';
+import {
+  getUseActionsForItem,
+  getPairMatchActionsForItem,
+  getDiscardActionForItem,
+  getRearrangeActions,
+} from './v03-adapter.mjs';
 const W=1440, H=810;
 const P=Object.freeze({
   edge:'#0d1019', ink:'#17202c', plate:'#202431', plateHi:'#272c39',
@@ -197,18 +203,116 @@ function suitcasePanel(r,v,ui,hit,theme) {
   }
   heading(r,b,'随身手提箱',v.v03Box?null:'3 × 3');
   if(v.v03Box) {
-    const selectedObj=(v.v03Box.items??[]).find(it=>it.id===ui.selectedItem)??null;
-    const useTool=selectedObj?.consumableUses
+    const boxItems=v.v03Box.items??[];
+    const selectedObj=boxItems.find(it=>it.id===ui.selectedItem)??null;
+    const selectedUse=selectedObj?getUseActionsForItem(v,selectedObj.id):[];
+    const selectedPair=selectedObj?getPairMatchActionsForItem(v,selectedObj.id):[];
+    const selectedDiscard=selectedObj?getDiscardActionForItem(v,selectedObj.id):null;
+    const anyUseTool=selectedUse.length
       ? selectedObj
-      : (v.v03Box.items??[]).find(it=>it.consumableUses)??null;
-    const hasUseHere=useTool&&(v.actions??[]).some(a=>a.v03Type==='use'&&(a.itemId===useTool.id||a.rawItemId===useTool.itemId||a.v03Args?.instanceId===useTool.instanceId));
-    if(hasUseHere) {
-      const pb=rr(b.x+b.w-74,b.y+11,62,24);
-      const over=isHot(ui,'v03:use-picker');
-      fill(r,pb,over?'#3d5a62':ui.selectedItem===useTool.id?'#2a444b':'#26303d');
-      stroke(r,pb,over?P.brass:ui.selectedItem===useTool.id?'#8eeadb':P.dim);
-      f(r,'选对象',pb.x+pb.w*0.5,pb.y+4,{size:12,align:'center',weight:700,color:over?'#fff1d7':'#8eeadb'});
-      reg(hit,pb,'v03:use-picker','选对象','use-picker',{itemId:useTool.id});
+      : boxItems.find(it=>getUseActionsForItem(v,it.id).length>0)??null;
+    const anyPairTool=selectedPair.length
+      ? selectedObj
+      : boxItems.find(it=>getPairMatchActionsForItem(v,it.id).length>0)??null;
+    const rearrangeAct=getRearrangeActions(v).find(a=>!a.disabled)??null;
+
+    // Build up to 2 compact non-overlapping contextual buttons in suitcase heading (right side)
+    const headerBtns=[];
+    if(selectedDiscard && !selectedDiscard.disabled) {
+      headerBtns.push({
+        id:'v03:discard-item',
+        label:'舍弃',
+        kind:'discard-item',
+        accent:'coral',
+        w:46,
+        props:{itemId:selectedObj.id,actionId:selectedDiscard.id},
+      });
+    } else if(rearrangeAct && boxItems.length>0) {
+      headerBtns.push({
+        id:'v03:rearrange-open',
+        label:'整理',
+        kind:'rearrange-open',
+        accent:'brass',
+        w:46,
+        props:{actionId:rearrangeAct.id},
+      });
+    }
+
+    if(selectedPair.length>0) {
+      headerBtns.push({
+        id:'v03:pair-picker',
+        label:'配对',
+        kind:'pair-picker',
+        accent:'teal',
+        w:52,
+        props:{itemId:selectedObj.id,actionId:selectedPair[0].id},
+      });
+    } else if(selectedUse.length>0) {
+      headerBtns.push({
+        id:'v03:use-picker',
+        label:'选对象',
+        kind:'use-picker',
+        accent:'teal',
+        w:60,
+        props:{itemId:selectedObj.id},
+      });
+    } else if(!selectedObj && anyUseTool) {
+      headerBtns.push({
+        id:'v03:use-picker',
+        label:'选对象',
+        kind:'use-picker',
+        accent:'teal',
+        w:60,
+        props:{itemId:anyUseTool.id},
+      });
+    } else if(!selectedObj && anyPairTool) {
+      headerBtns.push({
+        id:'v03:pair-picker',
+        label:'配对',
+        kind:'pair-picker',
+        accent:'teal',
+        w:52,
+        props:{itemId:anyPairTool.id,actionId:getPairMatchActionsForItem(v,anyPairTool.id)[0]?.id},
+      });
+    } else if(anyUseTool && headerBtns.length<2) {
+      headerBtns.push({
+        id:'v03:use-picker',
+        label:'选对象',
+        kind:'use-picker',
+        accent:'teal',
+        w:60,
+        props:{itemId:anyUseTool.id},
+      });
+    }
+
+    if(headerBtns.length>0) {
+      let rx=b.x+b.w-10;
+      for(let i=headerBtns.length-1;i>=0;i--) {
+        const hb=headerBtns[i];
+        rx-=hb.w;
+        const pb=rr(rx,b.y+11,hb.w,24);
+        const over=isHot(ui,hb.id);
+        const bg=over
+          ? (hb.accent==='coral'?'#6b393c':'#3d5a62')
+          : hb.accent==='coral'
+          ? '#43252a'
+          : hb.accent==='brass'
+          ? '#3a3029'
+          : '#26303d';
+        const br=over
+          ? P.brass
+          : hb.accent==='coral'
+          ? P.red
+          : hb.accent==='brass'
+          ? P.brass
+          : '#8eeadb';
+        const fg=over?'#fff1d7':hb.accent==='coral'?P.red:hb.accent==='brass'?P.brass:'#8eeadb';
+        fill(r,pb,bg);
+        stroke(r,pb,br);
+        f(r,hb.label,pb.x+pb.w*0.5,pb.y+4,{size:12,align:'center',weight:700,color:fg});
+        reg(hit,pb,hb.id,hb.label,hb.kind,hb.props);
+        rx-=4;
+      }
     } else {
       f(r,'3 × 3',b.x+b.w-16,b.y+16,{size:13,color:P.note,align:'right'});
     }
@@ -245,24 +349,37 @@ function suitcasePanel(r,v,ui,hit,theme) {
   rivet(r,b.x+12,b.y+b.h-13);rivet(r,b.x+b.w-12,b.y+b.h-13);
   let bagHint='选择道具后，点击场景目标';
   if(v.v03Box) {
-    const sel=(v.v03Box.items??[]).find(it=>it.id===ui.selectedItem)??null;
-    if(!(v.v03Box.items?.length)) {
+    const boxItems=v.v03Box.items??[];
+    const sel=boxItems.find(it=>it.id===ui.selectedItem)??null;
+    if(!boxItems.length) {
       bagHint='空手调查中 · 无需专用道具';
-    } else if(sel && sel.usesLeft != null) {
-      const rem=sel.maxUses!=null?`${sel.usesLeft}/${sel.maxUses}`:`×${sel.usesLeft}`;
-      const localUse=(v.actions??[]).some(a=>a.v03Type==='use'&&(a.itemId===sel.id||a.rawItemId===sel.itemId));
-      bagHint=sel.usesLeft<=0
-        ? `${sel.name}已用完（${rem}）`
-        : localUse
-        ? `${sel.name} 剩 ${rem} · 点目标或「选对象」`
-        : `${sel.name} 剩 ${rem} · 此处无拍摄对象`;
     } else if(sel) {
-      bagHint=`已选${sel.name} · 再点取消`;
+      const localUse=getUseActionsForItem(v,sel.id).length>0;
+      const localPair=getPairMatchActionsForItem(v,sel.id).length>0;
+      const canDiscard=!!getDiscardActionForItem(v,sel.id);
+      const rem=sel.usesLeft!=null?(sel.maxUses!=null?`${sel.usesLeft}/${sel.maxUses}`:`×${sel.usesLeft}`):null;
+      if(sel.usesLeft!=null && sel.usesLeft<=0) {
+        bagHint=`${sel.name}已用完（${rem}）`;
+      } else if(localPair) {
+        bagHint=`${sel.name}${rem?' 剩 '+rem:''} · 点「配对」选双端`;
+      } else if(localUse) {
+        bagHint=`${sel.name}${rem?' 剩 '+rem:''} · 点目标或「选对象」`;
+      } else if(canDiscard) {
+        bagHint=`${sel.name}（${sel.width}×${sel.height}）· 可「舍弃」或再点取消`;
+      } else {
+        bagHint=`已选${sel.name}${rem?' 剩 '+rem:''} · 再点取消`;
+      }
     } else {
-      const cam=(v.v03Box.items??[]).find(it=>it.usesLeft!=null);
-      bagHint=cam
-        ? `${cam.name}剩 ${cam.usesLeft}/${cam.maxUses ?? cam.usesLeft} · 选中或点「选对象」`
-        : '选择道具后，点击场景目标';
+      const anyUse=boxItems.find(it=>getUseActionsForItem(v,it.id).length>0)??null;
+      const anyPair=boxItems.find(it=>getPairMatchActionsForItem(v,it.id).length>0)??null;
+      if(anyUse && anyUse.usesLeft!=null) {
+        bagHint=`${anyUse.name}剩 ${anyUse.usesLeft}/${anyUse.maxUses??anyUse.usesLeft} · 选中或点「选对象」`;
+      } else if(anyPair) {
+        const rem=anyPair.usesLeft!=null?`剩 ${anyPair.usesLeft}/${anyPair.maxUses??anyPair.usesLeft}`:'可配对';
+        bagHint=`${anyPair.name}${rem} · 选中或点「配对」`;
+      } else {
+        bagHint=`已占 ${v.v03Box.usedCells??0}/9 格 · 点物件选用或舍弃`;
+      }
     }
   } else if(ui.selectedItem) {
     bagHint='使用中 · 再点道具取消';

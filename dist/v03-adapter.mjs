@@ -232,7 +232,7 @@ function extractHotspots(rawView, currentNode) {
 
 function normalizeBox(rawBox) {
   if (!rawBox || typeof rawBox !== 'object') {
-    return { width: 3, height: 3, items: [] };
+    return { width: 3, height: 3, items: [], usedCells: 0, freeCells: 9 };
   }
   const width = Number.isSafeInteger(rawBox.width) && rawBox.width > 0 ? rawBox.width : 3;
   const height = Number.isSafeInteger(rawBox.height) && rawBox.height > 0 ? rawBox.height : 3;
@@ -241,19 +241,27 @@ function normalizeBox(rawBox) {
         const rotation = it?.rotation === 90 ? 90 : 0;
         const baseW = Number.isSafeInteger(it?.width) && it.width > 0 ? it.width : 1;
         const baseH = Number.isSafeInteger(it?.height) && it.height > 0 ? it.height : 1;
+        const spanW = rotation === 90 ? baseH : baseW;
+        const spanH = rotation === 90 ? baseW : baseH;
         const usesLeft = it?.usesLeft ?? it?.remainingUses ?? it?.charges ?? it?.shotsLeft ?? null;
         const maxUses = it?.maxUses ?? it?.capacity ?? it?.maxCharges ?? it?.maxShots ?? null;
+        const instanceId = String(it?.instanceId ?? it?.id ?? it?.itemId ?? '');
+        const itemId = String(it?.itemId ?? it?.id ?? '');
+        const label = String(it?.label ?? it?.name ?? it?.itemId ?? '物件');
         return {
-          instanceId: String(it?.instanceId ?? it?.id ?? it?.itemId ?? ''),
-          itemId: String(it?.itemId ?? it?.id ?? ''),
-          id: String(it?.instanceId ?? it?.itemId ?? it?.id ?? ''),
-          name: String(it?.label ?? it?.name ?? it?.itemId ?? '物件'),
+          instanceId,
+          itemId,
+          id: instanceId || itemId,
+          label,
+          name: label,
           detail: String(it?.detail ?? it?.description ?? ''),
           origin: it?.origin ?? null,
           x: Number.isSafeInteger(it?.x) ? it.x : null,
           y: Number.isSafeInteger(it?.y) ? it.y : null,
-          width: rotation === 90 ? baseH : baseW,
-          height: rotation === 90 ? baseW : baseH,
+          baseWidth: baseW,
+          baseHeight: baseH,
+          width: spanW,
+          height: spanH,
           rotation,
           rotatable: !!it?.rotatable,
           usesLeft: usesLeft != null && Number.isFinite(Number(usesLeft)) ? Number(usesLeft) : null,
@@ -262,7 +270,405 @@ function normalizeBox(rawBox) {
         };
       })
     : [];
-  return { width, height, items };
+  const totalCells = width * height;
+  const usedCells = Math.min(
+    totalCells,
+    items.reduce((sum, it) => sum + (it.width || 1) * (it.height || 1), 0)
+  );
+  return { width, height, items, usedCells, freeCells: Math.max(0, totalCells - usedCells) };
+}
+
+function normalizePlacementsList(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter(p => p && typeof p === 'object' && typeof p.instanceId === 'string' && p.instanceId)
+    .map(p => ({
+      instanceId: p.instanceId,
+      x: Number.isSafeInteger(p.x) ? p.x : 0,
+      y: Number.isSafeInteger(p.y) ? p.y : 0,
+      rotation: p.rotation === 90 ? 90 : 0,
+      ...(Number.isSafeInteger(p.width) && p.width > 0 ? { width: p.width } : {}),
+      ...(Number.isSafeInteger(p.height) && p.height > 0 ? { height: p.height } : {}),
+      ...(typeof p.label === 'string' && p.label ? { label: p.label } : {}),
+      ...(typeof p.itemId === 'string' && p.itemId ? { itemId: p.itemId } : {}),
+    }));
+}
+
+function normalizePickupPreview(action, box) {
+  const raw = action?.pickupPreview;
+  if (!raw || typeof raw !== 'object') return null;
+  const byInstance = new Map((box?.items ?? []).map(it => [it.instanceId, it]));
+  const fits = !!raw.fits;
+  const placements = normalizePlacementsList(raw.placements);
+  const incomingRaw = raw.item ?? action?.item ?? null;
+  const incomingInstanceId = String(
+    incomingRaw?.instanceId ?? action?.args?.instanceId ?? action?.target ?? ''
+  );
+  const incomingBaseW =
+    Number.isSafeInteger(incomingRaw?.width) && incomingRaw.width > 0
+      ? incomingRaw.width
+      : Number.isSafeInteger(action?.width) && action.width > 0
+      ? action.width
+      : null;
+  const incomingBaseH =
+    Number.isSafeInteger(incomingRaw?.height) && incomingRaw.height > 0
+      ? incomingRaw.height
+      : Number.isSafeInteger(action?.height) && action.height > 0
+      ? action.height
+      : null;
+  const incomingItem = {
+    instanceId: incomingInstanceId,
+    itemId: String(incomingRaw?.itemId ?? action?.itemId ?? ''),
+    label: String(
+      incomingRaw?.label ??
+        incomingRaw?.name ??
+        action?.targetLabel ??
+        action?.label ??
+        incomingInstanceId ??
+        '新物件'
+    ),
+    baseWidth: incomingBaseW,
+    baseHeight: incomingBaseH,
+    rotatable: !!(incomingRaw?.rotatable ?? action?.rotatable),
+    usesLeft: incomingRaw?.usesLeft ?? null,
+    maxUses: incomingRaw?.maxUses ?? null,
+    origin: incomingRaw?.origin ?? 'world',
+  };
+
+  const discardOptions = Array.isArray(raw.discardOptions)
+    ? raw.discardOptions
+        .filter(opt => opt && typeof opt === 'object' && Array.isArray(opt.instanceIds))
+        .map((opt, index) => {
+          const instanceIds = opt.instanceIds.filter(id => typeof id === 'string' && id);
+          const items = instanceIds.map(id => {
+            const found = byInstance.get(id);
+            return found
+              ? {
+                  instanceId: found.instanceId,
+                  itemId: found.itemId,
+                  label: found.name,
+                  width: found.width,
+                  height: found.height,
+                  baseWidth: found.baseWidth,
+                  baseHeight: found.baseHeight,
+                  usesLeft: found.usesLeft,
+                  maxUses: found.maxUses,
+                }
+              : { instanceId: id, itemId: '', label: id, width: 1, height: 1, baseWidth: 1, baseHeight: 1, usesLeft: null, maxUses: null };
+          });
+          const summary = items.map(it => `${it.label}（${it.width}×${it.height}）`).join(' + ');
+          return {
+            index,
+            instanceIds,
+            items,
+            summary,
+            placements: normalizePlacementsList(opt.placements),
+          };
+        })
+    : [];
+
+  return {
+    fits,
+    placements,
+    discardOptions,
+    incomingInstanceId,
+    incomingItem,
+  };
+}
+
+function normalizePairOptionList(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map(entry => {
+      if (!entry) return null;
+      if (typeof entry === 'object') {
+        const id = String(entry.id ?? entry.targetId ?? '');
+        if (!id) return null;
+        const disabled = entry.enabled === false || entry.disabled === true;
+        return {
+          id,
+          label: String(entry.label ?? entry.name ?? id),
+          description: String(entry.description ?? entry.detail ?? ''),
+          enabled: !disabled,
+          disabled,
+          disabledReason: reasonText(entry.disabledReason),
+        };
+      }
+      const id = String(entry);
+      return { id, label: id, description: '', enabled: true, disabled: false, disabledReason: null };
+    })
+    .filter(Boolean);
+}
+
+function normalizePairOptions(action, rawView) {
+  const raw =
+    action?.pairOptions ??
+    (rawView?.pairOptions && typeof rawView.pairOptions === 'object'
+      ? rawView.pairOptions[action?.id] ?? (action?.type === 'pairMatch' ? rawView.pairOptions : null)
+      : null);
+  if (!raw || typeof raw !== 'object') return null;
+  if (!Array.isArray(raw.first) && !Array.isArray(raw.second)) return null;
+  return {
+    first: normalizePairOptionList(raw.first),
+    second: normalizePairOptionList(raw.second),
+  };
+}
+
+/**
+ * Resolve concrete 3x3 preview tiles from a placement list against current box items + incoming pickup item.
+ */
+export function resolvePreviewGridItems(box, action, placements = []) {
+  const byInstance = new Map((box?.items ?? []).map(it => [it.instanceId, it]));
+  const preview = action?.pickupPreview ?? null;
+  const incoming = preview?.incomingItem ?? null;
+  return (placements ?? []).map(p => {
+    const existing = byInstance.get(p.instanceId) ?? null;
+    const rotation = p.rotation === 90 ? 90 : 0;
+    if (existing) {
+      const baseW = existing.baseWidth ?? existing.width ?? 1;
+      const baseH = existing.baseHeight ?? existing.height ?? 1;
+      return {
+        instanceId: existing.instanceId,
+        itemId: existing.itemId,
+        label: existing.name,
+        origin: existing.origin,
+        x: p.x,
+        y: p.y,
+        baseWidth: baseW,
+        baseHeight: baseH,
+        width: rotation === 90 ? baseH : baseW,
+        height: rotation === 90 ? baseW : baseH,
+        rotation,
+        rotatable: existing.rotatable,
+        usesLeft: existing.usesLeft,
+        maxUses: existing.maxUses,
+        isNew: false,
+        moved: existing.x !== p.x || existing.y !== p.y,
+        rotated: existing.rotation !== rotation,
+      };
+    }
+    const baseW = p.width ?? incoming?.baseWidth ?? 1;
+    const baseH = p.height ?? incoming?.baseHeight ?? 1;
+    return {
+      instanceId: p.instanceId,
+      itemId: p.itemId ?? incoming?.itemId ?? '',
+      label: p.label ?? incoming?.label ?? action?.targetLabel ?? action?.label ?? p.instanceId,
+      origin: incoming?.origin ?? 'world',
+      x: p.x,
+      y: p.y,
+      baseWidth: baseW,
+      baseHeight: baseH,
+      width: rotation === 90 ? baseH : baseW,
+      height: rotation === 90 ? baseW : baseH,
+      rotation,
+      rotatable: !!incoming?.rotatable,
+      usesLeft: incoming?.usesLeft ?? null,
+      maxUses: incoming?.maxUses ?? null,
+      isNew: true,
+      moved: false,
+      rotated: false,
+    };
+  });
+}
+
+/**
+ * Build atomic command args for a Stage 3 `pickup` action.
+ */
+export function buildPickupCommandArgs(action, selectedDiscardIndex = null, customPlacements = null) {
+  const preview = action?.pickupPreview ?? null;
+  const instanceId = action?.v03Args?.instanceId ?? preview?.incomingInstanceId ?? action?.target ?? null;
+  const args = {};
+  if (instanceId) args.instanceId = instanceId;
+  if (preview && !preview.fits) {
+    const opt =
+      selectedDiscardIndex != null && preview.discardOptions?.[selectedDiscardIndex]
+        ? preview.discardOptions[selectedDiscardIndex]
+        : null;
+    if (opt) {
+      args.discardInstanceIds = [...opt.instanceIds];
+      const pl = customPlacements ?? opt.placements;
+      if (Array.isArray(pl) && pl.length > 0) {
+        args.placements = pl.map(({ instanceId: id, x, y, rotation }) => ({
+          instanceId: id,
+          x,
+          y,
+          rotation: rotation === 90 ? 90 : 0,
+        }));
+      }
+    }
+  } else if (Array.isArray(customPlacements) && customPlacements.length > 0) {
+    args.placements = customPlacements.map(({ instanceId: id, x, y, rotation }) => ({
+      instanceId: id,
+      x,
+      y,
+      rotation: rotation === 90 ? 90 : 0,
+    }));
+  }
+  return args;
+}
+
+/**
+ * Build command args for a Stage 3 `pairMatch` action.
+ */
+export function buildPairMatchCommandArgs(action, firstTargetId, secondTargetId) {
+  const instanceId = action?.v03Args?.instanceId ?? action?.itemId ?? null;
+  return {
+    ...(instanceId ? { instanceId } : {}),
+    firstTargetId,
+    secondTargetId,
+  };
+}
+
+/**
+ * Pure deterministic layout candidate generator for optional zero-cost `rearrange` modal.
+ * Only used when backend explicitly exposes a `rearrange` action.
+ */
+export function computeRearrangeCandidates(box) {
+  const items = box?.items ?? [];
+  const bw = box?.width || 3;
+  const bh = box?.height || 3;
+  if (!items.length) return [];
+
+  const fitsMask = (item, x, y, rot) => {
+    if (rot !== 0 && !(rot === 90 && item.rotatable)) return 0;
+    const w = rot === 90 ? item.baseHeight ?? item.width : item.baseWidth ?? item.width;
+    const h = rot === 90 ? item.baseWidth ?? item.height : item.baseHeight ?? item.height;
+    if (x < 0 || y < 0 || x + w > bw || y + h > bh) return 0;
+    let m = 0;
+    for (let r = y; r < y + h; r++) {
+      for (let c = x; c < x + w; c++) m |= 1 << (r * bw + c);
+    }
+    return m;
+  };
+
+  const currentKey = items
+    .map(it => `${it.instanceId}@${it.x},${it.y},${it.rotation}`)
+    .sort()
+    .join('|');
+  const seen = new Set([currentKey]);
+  const results = [];
+
+  const packWithPref = (ordered, preferRotated, scanReversed, label) => {
+    const placed = [];
+    let found = null;
+    const xs = scanReversed ? [2, 1, 0].filter(v => v < bw) : [0, 1, 2].filter(v => v < bw);
+    const ys = scanReversed ? [2, 1, 0].filter(v => v < bh) : [0, 1, 2].filter(v => v < bh);
+    const dfs = (idx, occ) => {
+      if (found) return;
+      if (idx === ordered.length) {
+        found = placed.slice();
+        return;
+      }
+      const it = ordered[idx];
+      const rots = it.rotatable
+        ? preferRotated
+          ? [it.rotation === 90 ? 0 : 90, it.rotation]
+          : [it.rotation, it.rotation === 90 ? 0 : 90]
+        : [0];
+      for (const rot of rots) {
+        for (const y of ys) {
+          for (const x of xs) {
+            const m = fitsMask(it, x, y, rot);
+            if (!m || (occ & m)) continue;
+            placed.push({ instanceId: it.instanceId, x, y, rotation: rot });
+            dfs(idx + 1, occ | m);
+            placed.pop();
+            if (found) return;
+          }
+        }
+      }
+    };
+    dfs(0, 0);
+    if (!found) return;
+    const key = found
+      .map(p => `${p.instanceId}@${p.x},${p.y},${p.rotation}`)
+      .sort()
+      .join('|');
+    if (seen.has(key)) return;
+    seen.add(key);
+    results.push({ label, placements: found });
+  };
+
+  const sorted = [...items].sort((a, b) => (b.width * b.height) - (a.width * a.height) || a.instanceId.localeCompare(b.instanceId));
+  if (items.some(it => it.rotatable)) {
+    packWithPref(sorted, true, false, '旋转可转物件并紧凑排布');
+    packWithPref(sorted, true, true, '旋转可转物件并靠右下排布');
+  }
+  packWithPref(sorted, false, false, '向左上紧凑整理');
+  packWithPref(sorted, false, true, '向右下紧凑整理');
+  packWithPref([...sorted].reverse(), false, false, '调整物件次序排布');
+  return results;
+}
+
+/**
+ * Find a valid 3x3 placement array where the incoming rotatable pickup item uses the opposite 0°/90° rotation.
+ * Returns null if no valid layout exists with that flipped rotation.
+ */
+export function findAlternatePickupRotation(box, action, currentPlacements = [], discardInstanceIds = []) {
+  const incoming = action?.pickupPreview?.incomingItem;
+  if (!incoming?.rotatable || !incoming.instanceId) return null;
+  const curEntry = (currentPlacements ?? []).find(p => p.instanceId === incoming.instanceId);
+  if (!curEntry) return null;
+  const targetRot = curEntry.rotation === 90 ? 0 : 90;
+  const bw = box?.width || 3;
+  const bh = box?.height || 3;
+  const dropSet = new Set(discardInstanceIds ?? []);
+  const kept = (box?.items ?? [])
+    .filter(it => !dropSet.has(it.instanceId))
+    .map(it => ({
+      instanceId: it.instanceId,
+      baseWidth: it.baseWidth ?? it.width ?? 1,
+      baseHeight: it.baseHeight ?? it.height ?? 1,
+      rotatable: !!it.rotatable,
+      fixedRotation: null,
+    }));
+  const all = [
+    {
+      instanceId: incoming.instanceId,
+      baseWidth: incoming.baseWidth ?? 1,
+      baseHeight: incoming.baseHeight ?? 1,
+      rotatable: true,
+      fixedRotation: targetRot,
+    },
+    ...kept,
+  ].sort((a, b) => (b.baseWidth * b.baseHeight) - (a.baseWidth * a.baseHeight) || a.instanceId.localeCompare(b.instanceId));
+
+  const maskOf = (it, x, y, rot) => {
+    const w = rot === 90 ? it.baseHeight : it.baseWidth;
+    const h = rot === 90 ? it.baseWidth : it.baseHeight;
+    if (x < 0 || y < 0 || x + w > bw || y + h > bh) return 0;
+    let m = 0;
+    for (let r = y; r < y + h; r++) {
+      for (let c = x; c < x + w; c++) m |= 1 << (r * bw + c);
+    }
+    return m;
+  };
+
+  const placed = [];
+  let found = null;
+  const dfs = (idx, occ) => {
+    if (found) return;
+    if (idx === all.length) {
+      found = placed.slice();
+      return;
+    }
+    const it = all[idx];
+    const rots = it.fixedRotation != null ? [it.fixedRotation] : it.rotatable ? [0, 90] : [0];
+    for (let y = 0; y < bh; y++) {
+      for (let x = 0; x < bw; x++) {
+        for (const rot of rots) {
+          const m = maskOf(it, x, y, rot);
+          if (!m || (occ & m)) continue;
+          placed.push({ instanceId: it.instanceId, x, y, rotation: rot });
+          dfs(idx + 1, occ | m);
+          placed.pop();
+          if (found) return;
+        }
+      }
+    }
+  };
+  dfs(0, 0);
+  return found;
 }
 
 const CAPABILITY_LABELS = Object.freeze({
@@ -319,6 +725,16 @@ function normalizeUseTargets(action) {
   });
 }
 
+function actionMatchesBoxItem(act, boxItem, queryId) {
+  const actInstanceId = act?.v03Args?.instanceId ?? act?.instanceId ?? null;
+  if (actInstanceId && boxItem?.instanceId) {
+    return actInstanceId === boxItem.instanceId;
+  }
+  const matchIds = new Set([queryId, boxItem?.id, boxItem?.instanceId, boxItem?.itemId].filter(Boolean));
+  const actItemIds = [act.itemId, act.rawItemId, actInstanceId, act.v03Args?.itemId].filter(Boolean);
+  return actItemIds.some(id => matchIds.has(id));
+}
+
 /**
  * Expand all `use` target choices for a specific box item at the current location.
  * Works identically for per-target `use` actions and parameterized `use` actions.
@@ -328,12 +744,10 @@ export function getUseActionsForItem(viewModel, itemId) {
   const boxItem = (viewModel.v03Box?.items ?? []).find(
     it => it.id === itemId || it.instanceId === itemId || it.itemId === itemId
   );
-  const matchIds = new Set([itemId, boxItem?.id, boxItem?.instanceId, boxItem?.itemId].filter(Boolean));
   const out = [];
   for (const act of viewModel.actions ?? []) {
     if (act.v03Type !== 'use') continue;
-    const actItemIds = [act.itemId, act.rawItemId, act.v03Args?.instanceId, act.v03Args?.itemId].filter(Boolean);
-    if (!actItemIds.some(id => matchIds.has(id))) continue;
+    if (!actionMatchesBoxItem(act, boxItem, itemId)) continue;
     if (Array.isArray(act.useTargets) && act.useTargets.length > 0) {
       for (const t of act.useTargets) {
         const disabled = act.disabled || t.disabled;
@@ -367,10 +781,54 @@ export function getUseActionsForItem(viewModel, itemId) {
   return out;
 }
 
+/**
+ * Return all `pairMatch` actions available (or inspectable when disabled) for a specific box item.
+ */
+export function getPairMatchActionsForItem(viewModel, itemId = null) {
+  if (!viewModel) return [];
+  const boxItem = itemId
+    ? (viewModel.v03Box?.items ?? []).find(
+        it => it.id === itemId || it.instanceId === itemId || it.itemId === itemId
+      )
+    : null;
+  return (viewModel.actions ?? []).filter(act => {
+    if (act.v03Type !== 'pairMatch') return false;
+    if (!itemId) return true;
+    return actionMatchesBoxItem(act, boxItem, itemId);
+  });
+}
+
+/**
+ * Return the independent `discard` action matching a specific box item instance, if exposed.
+ */
+export function getDiscardActionForItem(viewModel, itemId) {
+  if (!viewModel || !itemId) return null;
+  const boxItem = (viewModel.v03Box?.items ?? []).find(
+    it => it.id === itemId || it.instanceId === itemId || it.itemId === itemId
+  );
+  return (
+    (viewModel.actions ?? []).find(act => {
+      if (act.v03Type !== 'discard') return false;
+      const targetInst = act.v03Args?.instanceId ?? act.target ?? act.itemId ?? null;
+      if (boxItem?.instanceId && targetInst) return targetInst === boxItem.instanceId;
+      return actionMatchesBoxItem(act, boxItem, itemId);
+    }) ?? null
+  );
+}
+
+/**
+ * Return all zero-cost `rearrange` actions exposed by the backend view.
+ */
+export function getRearrangeActions(viewModel) {
+  if (!viewModel) return [];
+  return (viewModel.actions ?? []).filter(act => act.v03Type === 'rearrange');
+}
+
 function actionGroupFromV03(a) {
   if (a.group) return a.group;
   if (a.type === 'travel') return 'navigate';
-  if (a.type === 'use' || a.type === 'pairMatch') return 'item';
+  if (a.type === 'use' || a.type === 'pairMatch' || a.type === 'discard') return 'item';
+  if (a.type === 'rearrange') return 'inventory';
   if (a.type === 'wait') return 'wait';
   if (a.type === 'transition') return 'resupply';
   return 'inspect';
@@ -550,10 +1008,14 @@ function buildSettlementModel(rawView, saveNamespace) {
  */
 export function buildV03Command(rawView, action, extraArgs = null) {
   const type = action?.v03Type || action?.type || 'interact';
-  const args = {
+  const merged = {
     ...(action?.v03Args && typeof action.v03Args === 'object' ? action.v03Args : {}),
     ...(extraArgs && typeof extraArgs === 'object' ? extraArgs : {}),
   };
+  const args = {};
+  for (const [k, v] of Object.entries(merged)) {
+    if (v !== undefined) args[k] = v;
+  }
   if (type === 'travel' && !args.edgeId) {
     const edgeId = action?.edgeId || action?.target || null;
     if (edgeId) args.edgeId = edgeId;
@@ -561,6 +1023,10 @@ export function buildV03Command(rawView, action, extraArgs = null) {
   if (type === 'transition' && !args.mode) {
     const mode = action?.mode || action?.target || null;
     if (mode) args.mode = mode;
+  }
+  if ((type === 'pickup' || type === 'discard') && !args.instanceId) {
+    const inst = action?.pickupPreview?.incomingInstanceId || action?.target || null;
+    if (inst) args.instanceId = inst;
   }
   return {
     type,
@@ -598,20 +1064,22 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
         null
       : null;
     const destNode = matchedEdge ? rawNodeById.get(matchedEdge.to) : null;
-    const toolId = a.itemId ?? a.instanceId ?? a.toolId ?? a.args?.instanceId ?? a.args?.itemId ?? null;
-    const toolObj = toolId
-      ? box.items.find(it => it.instanceId === toolId || it.itemId === toolId || it.id === toolId)
-      : a.type === 'use'
-      ? box.items.find(it => it.consumableUses) ?? null
-      : null;
+    const explicitInstId = a.args?.instanceId ?? a.instanceId ?? null;
+    const toolId = explicitInstId ?? a.itemId ?? a.toolId ?? a.args?.itemId ?? (a.type === 'discard' ? a.target ?? null : null);
+    const toolObj =
+      (explicitInstId ? box.items.find(it => it.instanceId === explicitInstId) : null) ??
+      (toolId ? box.items.find(it => it.instanceId === toolId || it.itemId === toolId || it.id === toolId) : null) ??
+      (!toolId && a.type === 'use' && box.items.filter(it => it.consumableUses).length === 1
+        ? box.items.find(it => it.consumableUses)
+        : null);
     const tools = Array.isArray(a.meta?.tools)
       ? a.meta.tools
-      : toolObj
+      : toolObj && (a.type === 'use' || a.type === 'pairMatch')
       ? [toolObj.name]
       : [];
     const consumes = Array.isArray(a.meta?.consumes)
       ? a.meta.consumes
-      : a.type === 'use' && toolObj?.consumableUses
+      : (a.type === 'use' || a.type === 'pairMatch') && toolObj?.consumableUses
       ? [
           {
             label: `${toolObj.name}使用次数`,
@@ -623,9 +1091,13 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
           },
         ]
       : [];
+    const pickupPreview = a.type === 'pickup' ? normalizePickupPreview(a, box) : null;
+    const pairOptions = a.type === 'pairMatch' ? normalizePairOptions(a, rawView) : null;
     const targetLabel =
       a.meta?.target ||
       a.targetLabel ||
+      (a.type === 'discard' && toolObj ? toolObj.name : null) ||
+      (a.type === 'pickup' && pickupPreview?.incomingItem?.label ? pickupPreview.incomingItem.label : null) ||
       (isTravel && destNode ? destNode.label || destNode.name || destNode.id : null) ||
       null;
     const useTargets = a.type === 'use' ? normalizeUseTargets(a) : null;
@@ -643,11 +1115,14 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
       detail: a.detail ?? a.description ?? (isTravel && destNode?.description ? destNode.description : ''),
       group: actionGroupFromV03(a),
       itemId: toolObj?.id ?? toolId,
-      rawItemId: toolId,
+      rawItemId: a.itemId ?? toolId,
+      instanceId: explicitInstId ?? toolObj?.instanceId ?? null,
       toolName: toolObj?.name ?? a.toolName ?? null,
       toolUsesLeft: toolObj?.usesLeft ?? null,
       toolMaxUses: toolObj?.maxUses ?? null,
       useTargets,
+      pickupPreview,
+      pairOptions,
       disabled,
       enabled: !disabled,
       posture: disabled ? 'locked' : 'available',

@@ -9,7 +9,16 @@
  * Strictly single-canvas WebGL via `dist/webgl.mjs` — zero HTML UI elements.
  */
 
-import { minimapLayout, expandedMapLayout, settlementLayout, usePickerLayout } from './v03-layout.mjs';
+import {
+  minimapLayout,
+  expandedMapLayout,
+  settlementLayout,
+  usePickerLayout,
+  pickupConfirmLayout,
+  pairMatchLayout,
+  rearrangeLayout,
+} from './v03-layout.mjs';
+import { resolvePreviewGridItems, findAlternatePickupRotation } from './v03-adapter.mjs';
 
 const P = Object.freeze({
   ink: '#17202c',
@@ -689,8 +698,76 @@ export function drawV03SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) 
   modalButton(r, layout.returnHomeBtn, ui, hit, 'v03:finish-home', '返回主菜单', { quiet: true });
 }
 
+function drawBoxItemEmblem(r, obj, n, active, depleted) {
+  const accent = active ? P.teal : depleted ? P.dim : P.brass;
+  const ix = n.x + 6;
+  const iy = n.y + 5;
+  const itemId = obj.itemId || '';
+
+  if (itemId === 'I06' || (obj.consumableUses && obj.width === 1 && obj.height === 1 && itemId !== 'I04')) {
+    // Instant camera glyph
+    r.rect(ix, iy + 3, 14, 9, accent);
+    r.rect(ix + 3, iy + 1, 5, 2, active ? P.teal : P.dim);
+    r.circle(ix + 7, iy + 7.5, 3, '#1d222e');
+    r.circle(ix + 7, iy + 7.5, 1.5, active ? P.jade : P.blue);
+    return;
+  }
+  if (itemId === 'I04') {
+    // Twin-pad sampling strip glyph
+    r.rect(ix + 1, iy + 2, 12, 11, '#263940');
+    r.outline(ix + 1, iy + 2, 12, 11, active ? P.jade : P.teal, 1);
+    r.rect(ix + 3, iy + 4, 3, 7, P.teal);
+    r.rect(ix + 8, iy + 4, 3, 7, P.brass);
+    return;
+  }
+  if (itemId === 'I02' || obj.rotatable) {
+    // Rotatable wooden wedge glyph reflecting 0° (vertical) vs 90° (horizontal)
+    if (obj.rotation === 90) {
+      r.rect(ix, iy + 4, 18, 7, '#a5744f');
+      r.rect(ix + 12, iy + 5, 6, 5, '#c99768');
+      r.rect(ix + 2, iy + 6, 8, 2, '#5c3c29');
+    } else {
+      r.rect(ix + 2, iy + 1, 8, 16, '#a5744f');
+      r.rect(ix + 3, iy + 11, 6, 6, '#c99768');
+      r.rect(ix + 5, iy + 3, 2, 7, '#5c3c29');
+    }
+    return;
+  }
+  if (itemId === 'I03') {
+    // Twin-drawer filing cabinet (2x2)
+    r.rect(ix + 1, iy + 2, 22, 18, '#6f5542');
+    r.outline(ix + 1, iy + 2, 22, 18, accent, 1.2);
+    r.rect(ix + 4, iy + 5, 16, 5, '#46342c');
+    r.rect(ix + 10, iy + 7, 4, 1.5, P.brass);
+    r.rect(ix + 4, iy + 12, 16, 5, '#46342c');
+    r.rect(ix + 10, iy + 14, 4, 1.5, P.brass);
+    return;
+  }
+  if (itemId === 'I05') {
+    // Spill-proof cup inside hard case (2x2)
+    r.rect(ix + 1, iy + 2, 22, 18, '#303b49');
+    r.outline(ix + 1, iy + 2, 22, 18, P.blue, 1.2);
+    r.rect(ix + 7, iy + 6, 10, 12, '#8cb8be');
+    r.rect(ix + 6, iy + 5, 12, 3, P.brass);
+    r.rect(ix + 11, iy + 2, 2, 4, P.pale);
+    return;
+  }
+  if (itemId === 'I01' || obj.origin === 'world') {
+    // Receipt / document with wax seal
+    r.rect(ix, iy + 1, 10, 12, '#cbb58d');
+    r.rect(ix + 2, iy + 4, 6, 1.5, '#684f46');
+    r.rect(ix + 2, iy + 7, 5, 1.5, '#684f46');
+    r.circle(ix + 8, iy + 10, 2.5, '#b65b54');
+    return;
+  }
+  // Generic geometric emblem for any synthetic/future item
+  r.rect(ix + 2, iy + 3, 10, 10, '#303846');
+  r.outline(ix + 2, iy + 3, 10, 10, accent, 1.2);
+  r.circle(ix + 7, iy + 8, 2.5, accent);
+}
+
 /**
- * Draw v0.3 box items using explicit (x, y, width, height) grid coordinates & usesLeft/maxUses.
+ * Draw v0.3 box items using explicit (x, y, width, height, rotation) grid coordinates & usesLeft/maxUses.
  */
 export function drawV03BoxItems(r, box, panelRect, ui = {}, hit) {
   const cx = panelRect.x + 20;
@@ -737,35 +814,14 @@ export function drawV03BoxItems(r, box, panelRect, ui = {}, hit) {
     const active = ui.selectedItem === obj.id;
     const over = isHot(ui, id);
     const depleted = obj.usesLeft != null && obj.usesLeft <= 0;
-    fill(r, n, active ? '#51413d' : depleted ? '#2a222b' : over ? '#433537' : '#37303a');
-    stroke(r, n, active ? P.jade : depleted ? P.lockedBorder : over ? P.brass : P.dim, active ? 2 : 1);
+    const multiCell = tw * th > 1;
+    fill(r, n, active ? '#51413d' : depleted ? '#2a222b' : over ? '#433537' : multiCell ? '#332e3d' : '#37303a');
+    stroke(r, n, active ? P.jade : depleted ? P.lockedBorder : over ? P.brass : multiCell ? '#a88362' : P.dim, active ? 2 : 1.2);
+    if (active) r.rect(n.x + 1, n.y + 1, 3, n.h - 2, P.jade);
 
-    // Compact pixel emblem for consumable-use tools vs carried originals
-    if (obj.consumableUses) {
-      const ix = n.x + 6;
-      const iy = n.y + 5;
-      r.rect(ix, iy + 3, 14, 9, active ? P.teal : depleted ? P.dim : P.brass);
-      r.rect(ix + 3, iy + 1, 5, 2, active ? P.teal : P.dim);
-      r.circle(ix + 7, iy + 7.5, 3, '#1d222e');
-      r.circle(ix + 7, iy + 7.5, 1.5, active ? P.jade : P.blue);
-    } else if (obj.origin === 'world') {
-      const ix = n.x + 6;
-      const iy = n.y + 5;
-      r.rect(ix, iy + 1, 10, 12, '#cbb58d');
-      r.rect(ix + 2, iy + 4, 6, 1.5, '#684f46');
-      r.rect(ix + 2, iy + 7, 5, 1.5, '#684f46');
-      r.circle(ix + 8, iy + 10, 2.5, '#b65b54');
-    }
+    drawBoxItemEmblem(r, obj, n, active, depleted);
 
-    const labelY = n.y + (obj.usesLeft != null || obj.origin === 'world' ? 18 : Math.max(6, Math.floor((n.h - 18) / 2)));
-    f(r, obj.name, n.x + n.w / 2, labelY, {
-      size: tw === 1 ? (obj.name.length > 4 ? 11 : 13) : 15,
-      align: 'center',
-      weight: 700,
-      color: active ? '#d3e6cf' : depleted ? '#b89a97' : P.pale,
-      maxWidth: n.w - 6,
-      maxLines: 1,
-    });
+    // Top-right badge: remaining uses or size/origin
     if (obj.usesLeft != null) {
       const usesStr = obj.maxUses != null ? `${obj.usesLeft}/${obj.maxUses}` : `×${obj.usesLeft}`;
       f(r, usesStr, n.x + n.w - 5, n.y + 4, {
@@ -773,6 +829,13 @@ export function drawV03BoxItems(r, box, panelRect, ui = {}, hit) {
         align: 'right',
         weight: 720,
         color: depleted ? P.red : active ? P.teal : P.brass,
+      });
+    } else if (multiCell) {
+      f(r, `${tw}×${th}`, n.x + n.w - 5, n.y + 4, {
+        size: 11,
+        align: 'right',
+        weight: 700,
+        color: active ? P.teal : P.blue,
       });
     } else if (obj.origin === 'world') {
       f(r, '原件', n.x + n.w - 5, n.y + 4, {
@@ -782,8 +845,598 @@ export function drawV03BoxItems(r, box, panelRect, ui = {}, hit) {
         color: P.jade,
       });
     }
-    reg(hit, n, id, obj.name, 'item', { itemId: obj.id, detail: obj.detail });
+
+    // Label placement tailored to 1x1, 2x1, 1x2, and 2x2 footprints
+    if (tw >= 2 && th >= 2) {
+      f(r, obj.name, n.x + n.w / 2, n.y + 34, {
+        size: 14,
+        align: 'center',
+        weight: 720,
+        color: active ? '#d3e6cf' : depleted ? '#b89a97' : P.pale,
+        maxWidth: n.w - 12,
+        lineHeight: 18,
+        maxLines: 2,
+      });
+      f(r, obj.origin === 'world' ? '异界物件' : '随身装备', n.x + n.w / 2, n.y + n.h - 19, {
+        size: 11,
+        align: 'center',
+        color: P.note,
+        maxWidth: n.w - 12,
+        maxLines: 1,
+      });
+    } else if (tw >= 2 && th === 1) {
+      f(r, obj.name, n.x + 28, n.y + 16, {
+        size: 13,
+        align: 'left',
+        weight: 700,
+        color: active ? '#d3e6cf' : depleted ? '#b89a97' : P.pale,
+        maxWidth: n.w - 36,
+        maxLines: 1,
+      });
+      if (obj.rotatable) {
+        f(r, `${tw}×${th}·90°`, n.x + n.w - 5, n.y + n.h - 15, {
+          size: 10,
+          align: 'right',
+          color: P.teal,
+        });
+      }
+    } else if (tw === 1 && th >= 2) {
+      f(r, obj.name, n.x + n.w / 2, n.y + 32, {
+        size: 12,
+        align: 'center',
+        weight: 700,
+        color: active ? '#d3e6cf' : depleted ? '#b89a97' : P.pale,
+        maxWidth: n.w - 8,
+        lineHeight: 16,
+        maxLines: 3,
+      });
+      const footTag = obj.rotatable ? `${tw}×${th}↻` : `${tw}×${th}`;
+      f(r, footTag, n.x + n.w / 2, n.y + n.h - 17, {
+        size: 10,
+        align: 'center',
+        color: obj.rotatable ? P.teal : P.note,
+      });
+    } else {
+      const labelY = n.y + (obj.usesLeft != null || obj.origin === 'world' ? 19 : Math.max(6, Math.floor((n.h - 18) / 2)));
+      f(r, obj.name, n.x + n.w / 2, labelY, {
+        size: obj.name.length > 4 ? 11 : 13,
+        align: 'center',
+        weight: 700,
+        color: active ? '#d3e6cf' : depleted ? '#b89a97' : P.pale,
+        maxWidth: n.w - 6,
+        maxLines: 1,
+      });
+    }
+
+    reg(hit, n, id, obj.name, 'item', {
+      itemId: obj.id,
+      instanceId: obj.instanceId,
+      detail: obj.detail,
+    });
   }
+}
+
+function drawPreviewGrid(r, gridBox, gridPad, cellSize, gridStep, tiles = []) {
+  fill(r, gridBox, '#181a24');
+  stroke(r, gridBox, '#64524c', 1.5);
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 3; col++) {
+      const cRect = rr(gridBox.x + gridPad + col * gridStep, gridBox.y + gridPad + row * gridStep, cellSize, cellSize);
+      fill(r, cRect, '#222431');
+      stroke(r, cRect, '#3e4154', 1);
+      f(r, `${col},${row}`, cRect.x + 5, cRect.y + 4, { size: 10, color: '#585d74' });
+    }
+  }
+  for (const tile of tiles) {
+    const tw = Math.min(3, Math.max(1, tile.width || 1));
+    const th = Math.min(3, Math.max(1, tile.height || 1));
+    const tx = Math.max(0, Math.min(3 - tw, tile.x ?? 0));
+    const ty = Math.max(0, Math.min(3 - th, tile.y ?? 0));
+    const gap = gridStep - cellSize;
+    const b = rr(
+      gridBox.x + gridPad + tx * gridStep,
+      gridBox.y + gridPad + ty * gridStep,
+      tw * cellSize + (tw - 1) * gap,
+      th * cellSize + (th - 1) * gap
+    );
+    const fillCol = tile.isNew ? '#1f4247' : tile.moved || tile.rotated ? '#453629' : '#312c3c';
+    const borderCol = tile.isNew ? P.teal : tile.moved || tile.rotated ? P.brass : '#9a7a60';
+    fill(r, b, fillCol, 0.96);
+    stroke(r, b, borderCol, tile.isNew ? 2.2 : 1.5);
+    if (tile.isNew) r.rect(b.x + 1, b.y + 1, 4, b.h - 2, P.teal);
+    const badge = tile.isNew
+      ? '新入箱'
+      : tile.rotated
+      ? '转90°'
+      : tile.moved
+      ? '调位'
+      : `${tw}×${th}`;
+    f(r, badge, b.x + b.w - 6, b.y + 5, {
+      size: 11,
+      align: 'right',
+      weight: 720,
+      color: tile.isNew ? P.teal : tile.moved || tile.rotated ? P.brass : P.note,
+    });
+    const labelSize = tw >= 2 ? 14 : tile.label.length > 4 ? 11 : 12;
+    f(r, tile.label, b.x + b.w / 2, b.y + Math.max(22, Math.floor(b.h * 0.36)), {
+      size: labelSize,
+      align: 'center',
+      weight: 720,
+      color: P.pale,
+      maxWidth: b.w - 10,
+      lineHeight: 16,
+      maxLines: th >= 2 ? 3 : 2,
+    });
+    const subParts = [`${tw}×${th}`];
+    if (tile.rotation === 90) subParts.push('90°');
+    if (tile.usesLeft != null) subParts.push(`剩${tile.usesLeft}/${tile.maxUses ?? tile.usesLeft}`);
+    f(r, subParts.join(' · '), b.x + b.w / 2, b.y + b.h - 18, {
+      size: 10,
+      align: 'center',
+      color: tile.isNew ? '#b9f3ea' : P.note,
+      maxWidth: b.w - 8,
+      maxLines: 1,
+    });
+  }
+}
+
+/**
+ * Single-canvas WebGL Pickup Preview & Atomic Discard-and-Pickup Confirmation modal.
+ */
+export function drawV03PickupConfirmModal(r, viewModel, currentDialog, sceneBounds, ui = {}, hit, callbacks = {}) {
+  r.rect(0, 0, sceneBounds.w, sceneBounds.h, '#0d0b12', 0.74);
+  const action = currentDialog?.action;
+  const preview = action?.pickupPreview;
+  if (!action || !preview) return;
+  const layout = pickupConfirmLayout(sceneBounds, preview);
+  const selectedIdx =
+    !preview.fits && preview.discardOptions.length > 0
+      ? Math.max(0, Math.min(preview.discardOptions.length - 1, currentDialog.selectedDiscardIndex ?? 0))
+      : null;
+  const activeOption = selectedIdx != null ? preview.discardOptions[selectedIdx] : null;
+  const basePlacements = preview.fits ? preview.placements : activeOption?.placements ?? [];
+  const activePlacements =
+    Array.isArray(currentDialog.customPlacements) && currentDialog.customPlacements.length > 0
+      ? currentDialog.customPlacements
+      : basePlacements;
+  const altRotationPlacements = findAlternatePickupRotation(
+    viewModel.v03Box,
+    action,
+    activePlacements,
+    activeOption?.instanceIds ?? []
+  );
+  const previewTiles = resolvePreviewGridItems(viewModel.v03Box, action, activePlacements);
+
+  panelFrame(
+    r,
+    layout.panel,
+    action.label || '拾取确认',
+    '随身手提箱 3×3 · 拾取预览与原子确认',
+    ui,
+    hit,
+    true
+  );
+
+  // Left: 3x3 grid preview
+  f(r, '3×3 落位预览', layout.gridHeader.x, layout.gridHeader.y + 4, {
+    size: 15,
+    weight: 740,
+    color: P.brass,
+  });
+  f(r, `当前 ${viewModel.v03Box?.usedCells ?? 0}/9 格`, layout.gridHeader.x + layout.gridHeader.w, layout.gridHeader.y + 6, {
+    size: 12,
+    color: P.note,
+    align: 'right',
+  });
+  drawPreviewGrid(r, layout.gridBox, layout.gridPad, layout.cellSize, layout.gridStep, previewTiles);
+
+  fill(r, layout.gridLegend, '#1c1e2a');
+  stroke(r, layout.gridLegend, '#4b4349', 1);
+  const legendItems = [
+    { label: '新入箱', color: P.teal },
+    { label: '调位/旋转', color: P.brass },
+    { label: '保留原位', color: '#9a7a60' },
+  ];
+  legendItems.forEach((it, idx) => {
+    const lx = layout.gridLegend.x + 12 + idx * 90;
+    const ly = layout.gridLegend.y + 18;
+    r.rect(lx, ly - 5, 10, 10, it.color);
+    f(r, it.label, lx + 15, ly - 7, { size: 11, color: P.note });
+  });
+  f(r, '切换方案仅预览，不改动背包与时钟', layout.gridLegend.x + 12, layout.gridLegend.y + 32, {
+    size: 11,
+    color: '#9fb0b6',
+    maxWidth: layout.gridLegend.w - 20,
+    maxLines: 1,
+  });
+
+  // Right: Status banner
+  const sb = layout.statusBanner;
+  const canConfirm = !action.disabled && (preview.fits || !!activeOption);
+  fill(r, sb, preview.fits ? '#1d2b30' : activeOption ? '#312327' : '#2c1e24');
+  stroke(r, sb, preview.fits ? P.teal : activeOption ? P.brass : P.red, 1.5);
+  r.rect(sb.x + 1, sb.y + 1, 5, sb.h - 2, preview.fits ? P.teal : activeOption ? P.brass : P.red);
+  const statusHeadline = preview.fits
+    ? '可直接放入手提箱（无需舍弃）'
+    : activeOption
+    ? '当前格形放不下 · 需先舍弃旧物再拾取'
+    : '当前无法放入手提箱';
+  const costText = action.cost > 0 ? `耗时 ${action.cost} 时` : '不消耗时间';
+  f(r, statusHeadline, sb.x + 16, sb.y + 10, {
+    size: 16,
+    weight: 740,
+    color: preview.fits ? P.teal : activeOption ? P.brass : P.red,
+    maxWidth: sb.w - 110,
+    maxLines: 1,
+  });
+  f(r, costText, sb.x + sb.w - 14, sb.y + 12, {
+    size: 14,
+    weight: 700,
+    color: P.brass,
+    align: 'right',
+  });
+  const statusSub = preview.fits
+    ? `确认后装入「${preview.incomingItem?.label || action.label}」，箱内现有物件全部保留。`
+    : activeOption
+    ? `当前余 ${viewModel.v03Box?.freeCells ?? 0} 格但形状不相容；确认后将原子舍弃所选旧物并装入新件。`
+    : action.disabledReason || '没有可用的舍弃方案可腾出相容格形；可直接取消并保留原物。';
+  f(r, statusSub, sb.x + 16, sb.y + 36, {
+    size: 12,
+    color: P.pale,
+    maxWidth: sb.w - 28,
+    lineHeight: 16,
+    maxLines: 2,
+  });
+
+  // Right: Options / Placement summary
+  const oa = layout.optionsArea;
+  fill(r, oa, '#1b1d28');
+  stroke(r, oa, '#4c454d', 1);
+  if (preview.fits) {
+    f(r, '入箱后布局明细', oa.x + 12, oa.y + 8, { size: 13, weight: 700, color: P.brass });
+    const lines = previewTiles.map(t => {
+      const tag = t.isNew ? '[新] ' : t.rotated ? '[转90°] ' : t.moved ? '[调位] ' : '';
+      return `${tag}${t.label}（${t.width}×${t.height}）→ (${t.x}, ${t.y})`;
+    });
+    if (!lines.length) {
+      f(r, '确认后将由引擎自动落位至 3×3 手提箱。', oa.x + 12, oa.y + 36, { size: 13, color: P.note });
+    } else {
+      lines.slice(0, 6).forEach((ln, i) => {
+        f(r, ln, oa.x + 14, oa.y + 34 + i * 27, {
+          size: 13,
+          color: i === 0 || ln.startsWith('[新]') ? P.teal : P.pale,
+          maxWidth: oa.w - 24,
+          maxLines: 1,
+        });
+      });
+    }
+  } else if (layout.discardButtons.length > 0) {
+    f(r, `可选舍弃方案（共 ${layout.discardButtons.length} 种，点击切换预览）`, oa.x + 12, oa.y + 7, {
+      size: 13,
+      weight: 700,
+      color: P.brass,
+    });
+    for (const btn of layout.discardButtons) {
+      const id = 'pickup-discard:' + btn.index;
+      const chosen = btn.index === selectedIdx;
+      const over = isHot(ui, id);
+      const b = btn.rect;
+      fill(r, b, chosen ? '#4f3334' : over ? '#3b2c35' : '#252332');
+      stroke(r, b, chosen ? P.brass : over ? P.red : '#5b4b53', chosen ? 2 : 1);
+      r.rect(b.x + 1, b.y + 1, 4, b.h - 2, chosen ? P.red : '#785a60');
+      f(r, `方案 ${btn.index + 1}：舍弃 ${btn.option.summary}`, b.x + 12, b.y + 6, {
+        size: 13,
+        weight: 720,
+        color: chosen ? '#ffe9d2' : P.pale,
+        maxWidth: b.w - 22,
+        maxLines: 1,
+      });
+      f(
+        r,
+        chosen ? '已选中 · 左侧为舍弃并拾取后的 3×3 排格' : '点击预览此舍弃方案',
+        b.x + 12,
+        b.y + 25,
+        {
+          size: 11,
+          color: chosen ? P.brass : P.note,
+          maxWidth: b.w - 22,
+          maxLines: 1,
+        }
+      );
+      reg(hit, b, id, `舍弃 ${btn.option.summary}`, 'pickup-discard', {
+        discardIndex: btn.index,
+        run: callbacks.onSelectDiscard ? () => callbacks.onSelectDiscard(btn.index) : undefined,
+      });
+    }
+  } else {
+    f(r, '无可舍弃恢复方案', oa.x + 12, oa.y + 10, { size: 14, weight: 700, color: P.red });
+    f(
+      r,
+      '手提箱内无足够可舍弃物件以腾出该格形。您可以直接取消并保留当前物件，不消耗任何行动时间。',
+      oa.x + 12,
+      oa.y + 40,
+      { size: 13, color: P.note, maxWidth: oa.w - 24, lineHeight: 20, maxLines: 4 }
+    );
+  }
+
+  // Right: Detail box
+  const db = layout.detailBox;
+  fill(r, db, '#1c1d28');
+  stroke(r, db, '#4a434a', 1);
+  f(
+    r,
+    action.detail || currentDialog?.target?.description || '确认后由后端原子复算背包格形；取消保留原物且不消耗时间。',
+    db.x + 12,
+    db.y + 10,
+    { size: 13, color: P.note, maxWidth: db.w - 24, lineHeight: 18, maxLines: 3 }
+  );
+
+  // Footer
+  modalButton(
+    r,
+    layout.confirmBtn,
+    ui,
+    hit,
+    'confirm-ok',
+    preview.fits ? '确认携带' : '舍弃并携带',
+    {
+      disabled: !canConfirm,
+      props: { run: callbacks.onConfirm },
+    }
+  );
+  modalButton(r, layout.cancelBtn, ui, hit, 'confirm-cancel', '取消（保留原物）', {
+    quiet: true,
+    props: { run: callbacks.onCancel },
+  });
+  if (altRotationPlacements && callbacks.onToggleRotate) {
+    const rotBtn = rr(layout.panel.x + layout.panel.w - 226, layout.confirmBtn.y, 200, 44);
+    modalButton(r, rotBtn, ui, hit, 'pickup-rotate', '旋转预览（0°↔90°）', {
+      quiet: true,
+      props: { run: () => callbacks.onToggleRotate(altRotationPlacements) },
+    });
+  } else {
+    f(r, '取消不发送操作 · 0 耗时', layout.hintRect.x, layout.hintRect.y, {
+      size: 12,
+      color: P.note,
+      maxWidth: layout.hintRect.w,
+      maxLines: 1,
+    });
+  }
+}
+
+/**
+ * Single-canvas WebGL Dual-Point Sampling (`pairMatch`) picker modal.
+ * Only projects player-contacted endpoints from `action.pairOptions`.
+ */
+export function drawV03PairMatchModal(r, viewModel, action, itemObj, currentDialog, sceneBounds, ui = {}, hit, callbacks = {}) {
+  r.rect(0, 0, sceneBounds.w, sceneBounds.h, '#0d0b12', 0.74);
+  const pairOptions = action?.pairOptions ?? { first: [], second: [] };
+  const layout = pairMatchLayout(sceneBounds, pairOptions);
+  const title = `${itemObj?.name || action?.label || '取样配对'} · 双点取样`;
+
+  panelFrame(
+    r,
+    layout.panel,
+    title,
+    '双端比对 · 仅列出已接触的合格取样点，确认合法配对后才扣一次',
+    ui,
+    hit,
+    true
+  );
+
+  const firstId = currentDialog?.firstTargetId ?? null;
+  const secondId = currentDialog?.secondTargetId ?? null;
+  const firstOpt = (pairOptions.first ?? []).find(o => o.id === firstId) ?? null;
+  const secondOpt = (pairOptions.second ?? []).find(o => o.id === secondId) ?? null;
+
+  // Status bar
+  const sb = layout.statusBar;
+  fill(r, sb, '#1c232d');
+  stroke(r, sb, '#54787d', 1.2);
+  r.rect(sb.x + 1, sb.y + 1, 4, sb.h - 2, P.teal);
+  const usesText =
+    itemObj && itemObj.usesLeft != null
+      ? `剩余次数：${itemObj.usesLeft}${itemObj.maxUses != null ? ' / ' + itemObj.maxUses : ''} 次`
+      : '次数由后端核验';
+  const depleted = itemObj && itemObj.usesLeft != null && itemObj.usesLeft <= 0;
+  f(r, usesText, sb.x + 16, sb.y + 8, {
+    size: 15,
+    weight: 740,
+    color: depleted ? P.red : P.teal,
+  });
+  f(r, action?.cost > 0 ? `配对耗时：${action.cost} 时` : '不消耗时间', sb.x + 16, sb.y + 30, {
+    size: 12,
+    color: P.brass,
+  });
+  const pairSummary = `已选：${firstOpt?.label || '未选第一点'}  ↔  ${secondOpt?.label || '未选第二点'}`;
+  f(r, pairSummary, sb.x + sb.w - 16, sb.y + 16, {
+    size: 14,
+    weight: 680,
+    color: firstOpt && secondOpt ? P.jade : P.pale,
+    align: 'right',
+    maxWidth: sb.w - 230,
+    maxLines: 1,
+  });
+
+  const drawEndpointColumn = (colRect, titleText, items, chosenId, otherChosenId, idPrefix, onSelect) => {
+    fill(r, colRect, '#1b1d28');
+    stroke(r, colRect, '#4f4650', 1.2);
+    r.rect(colRect.x + 1, colRect.y + 1, colRect.w - 2, 28, '#252434');
+    f(r, titleText, colRect.x + 12, colRect.y + 6, { size: 13, weight: 740, color: P.brass });
+    f(r, `已接触 ${items.length} 处`, colRect.x + colRect.w - 12, colRect.y + 7, {
+      size: 11,
+      color: P.note,
+      align: 'right',
+    });
+
+    if (!items.length) {
+      f(r, '尚未亲自接触可比对的残留取样点。', colRect.x + 14, colRect.y + 52, {
+        size: 13,
+        color: P.note,
+        maxWidth: colRect.w - 28,
+        lineHeight: 20,
+        maxLines: 3,
+      });
+      return;
+    }
+
+    for (const { option, rect: b } of items) {
+      const id = idPrefix + option.id;
+      const isSelected = chosenId === option.id;
+      const isDupOther = otherChosenId != null && otherChosenId === option.id;
+      const disabled = !!option.disabled || isDupOther;
+      const over = !disabled && isHot(ui, id);
+      fill(r, b, disabled ? '#231f2a' : isSelected ? '#284a4c' : over ? '#32424d' : '#232836');
+      stroke(r, b, disabled ? '#4c424c' : isSelected ? P.jade : over ? P.brass : '#557379', isSelected || over ? 2 : 1.2);
+      r.rect(b.x + 1, b.y + 1, 4, b.h - 2, disabled ? '#685762' : isSelected ? P.jade : P.teal);
+      f(r, option.label, b.x + 14, b.y + 7, {
+        size: 14,
+        weight: 700,
+        color: disabled ? '#968a92' : isSelected ? '#e7fff6' : P.pale,
+        maxWidth: b.w - 60,
+        maxLines: 1,
+      });
+      if (isSelected) {
+        f(r, '已选', b.x + b.w - 12, b.y + 8, { size: 12, weight: 740, color: P.jade, align: 'right' });
+      }
+      const sub = isDupOther
+        ? '已选作另一端，不可同端重复配对'
+        : option.disabled
+        ? option.disabledReason || '当前不可选作采样端点'
+        : isSelected
+        ? '再次点击可取消此端选择'
+        : option.description || '点击选定为采样端点';
+      f(r, sub, b.x + 14, b.y + 27, {
+        size: 11,
+        color: disabled ? '#c89a95' : isSelected ? P.teal : P.note,
+        maxWidth: b.w - 24,
+        maxLines: 1,
+      });
+      reg(hit, b, id, option.label, 'pair-option', {
+        disabled,
+        disabledReason: isDupOther ? '已选作另一端，不可同端重复配对' : option.disabledReason,
+        run: disabled ? undefined : () => onSelect?.(option.id),
+      });
+    }
+  };
+
+  drawEndpointColumn(
+    layout.firstCol,
+    '第一取样点',
+    layout.firstItems,
+    firstId,
+    secondId,
+    'pair-first:',
+    callbacks.onSelectFirst
+  );
+  drawEndpointColumn(
+    layout.secondCol,
+    '第二取样点',
+    layout.secondItems,
+    secondId,
+    firstId,
+    'pair-second:',
+    callbacks.onSelectSecond
+  );
+
+  // Hint bar
+  const hb = layout.hintBar;
+  const ready = !action?.disabled && !!firstOpt && !!secondOpt && firstId !== secondId;
+  fill(r, hb, '#1c1d28');
+  stroke(r, hb, action?.disabled ? P.lockedBorder : ready ? P.jade : '#4f464e', 1);
+  const hintMsg = action?.disabled && action.disabledReason
+    ? action.disabledReason
+    : ready
+    ? `已选定「${firstOpt.label}」与「${secondOpt.label}」。点击下一步确认后才扣 1 次。`
+    : '照片不具备实物残留取样资格。请分别选定两处已亲自接触的不同采样端点。';
+  f(r, hintMsg, hb.x + 14, hb.y + 13, {
+    size: 13,
+    color: action?.disabled ? P.red : ready ? P.jade : P.note,
+    maxWidth: hb.w - 28,
+    maxLines: 1,
+  });
+
+  modalButton(r, layout.proceedBtn, ui, hit, 'pair-proceed', '下一步：确认配对', {
+    disabled: !ready,
+    props: { run: callbacks.onProceed },
+  });
+  modalButton(r, layout.cancelBtn, ui, hit, 'pair-cancel', '取消（不扣次）', {
+    quiet: true,
+    props: { run: callbacks.onCancel },
+  });
+}
+
+/**
+ * Single-canvas WebGL optional zero-cost suitcase rearrange modal.
+ */
+export function drawV03RearrangeModal(r, viewModel, action, currentDialog, sceneBounds, ui = {}, hit, callbacks = {}) {
+  r.rect(0, 0, sceneBounds.w, sceneBounds.h, '#0d0b12', 0.74);
+  const candidates = Array.isArray(currentDialog?.candidates) ? currentDialog.candidates : [];
+  const layout = rearrangeLayout(sceneBounds, candidates);
+  const selectedIdx = candidates.length
+    ? Math.max(0, Math.min(candidates.length - 1, currentDialog?.selectedIndex ?? 0))
+    : null;
+  const activeCand = selectedIdx != null ? candidates[selectedIdx] : null;
+  const tiles = activeCand
+    ? resolvePreviewGridItems(viewModel.v03Box, null, activeCand.placements)
+    : resolvePreviewGridItems(
+        viewModel.v03Box,
+        null,
+        (viewModel.v03Box?.items ?? []).map(it => ({
+          instanceId: it.instanceId,
+          x: it.x ?? 0,
+          y: it.y ?? 0,
+          rotation: it.rotation ?? 0,
+        }))
+      );
+
+  panelFrame(r, layout.panel, '整理手提箱排格', '3×3 合法排格 · 零耗时调整，取消不改动', ui, hit, true);
+  drawPreviewGrid(r, layout.gridBox, layout.gridPad, layout.cellSize, layout.gridStep, tiles);
+
+  fill(r, layout.infoBar, '#1c232d');
+  stroke(r, layout.infoBar, '#54787d', 1.2);
+  f(r, '可在合法 3×3 格形内调整位置或旋转可转物件（0 行动时间）。', layout.infoBar.x + 14, layout.infoBar.y + 18, {
+    size: 13,
+    color: P.pale,
+    maxWidth: layout.infoBar.w - 28,
+    maxLines: 1,
+  });
+
+  fill(r, layout.listArea, '#1b1d28');
+  stroke(r, layout.listArea, '#4d454e', 1);
+  if (!layout.optionButtons.length) {
+    f(r, '当前箱内暂无其他可切换的合法排格方案。', layout.listArea.x + 14, layout.listArea.y + 20, {
+      size: 13,
+      color: P.note,
+    });
+  } else {
+    for (const btn of layout.optionButtons) {
+      const id = 'rearrange-opt:' + btn.index;
+      const chosen = btn.index === selectedIdx;
+      const over = isHot(ui, id);
+      fill(r, btn.rect, chosen ? '#35494d' : over ? '#2f3844' : '#232533');
+      stroke(r, btn.rect, chosen ? P.jade : over ? P.brass : '#514a56', chosen ? 2 : 1);
+      f(r, btn.option.label, btn.rect.x + 14, btn.rect.y + Math.max(8, Math.floor((btn.rect.h - 16) / 2)), {
+        size: 14,
+        weight: chosen ? 720 : 600,
+        color: P.pale,
+        maxWidth: btn.rect.w - 28,
+        maxLines: 1,
+      });
+      reg(hit, btn.rect, id, btn.option.label, 'rearrange-opt', {
+        run: () => callbacks.onSelect?.(btn.index),
+      });
+    }
+  }
+
+  modalButton(r, layout.applyBtn, ui, hit, 'rearrange-apply', '确认整理（0 时）', {
+    disabled: !activeCand || action?.disabled,
+    props: { run: callbacks.onApply },
+  });
+  modalButton(r, layout.cancelBtn, ui, hit, 'rearrange-cancel', '取消', {
+    quiet: true,
+    props: { run: callbacks.onCancel },
+  });
 }
 
 /**

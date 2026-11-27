@@ -10,6 +10,13 @@ import {
   homeKeyForExpedition,
   createV03RunForProfile,
   getUseActionsForItem,
+  getPairMatchActionsForItem,
+  getDiscardActionForItem,
+  getRearrangeActions,
+  resolvePreviewGridItems,
+  buildPickupCommandArgs,
+  buildPairMatchCommandArgs,
+  computeRearrangeCandidates,
   loadV03Engine,
   adaptV03View,
   buildV03Command,
@@ -19,6 +26,9 @@ import {
   expandedMapLayout,
   settlementLayout,
   usePickerLayout,
+  pickupConfirmLayout,
+  pairMatchLayout,
+  rearrangeLayout,
   overlaps,
   inside,
 } from '../dist/v03-layout.mjs';
@@ -746,4 +756,275 @@ test('Stage 2 real engine integration: camera shoot before read avoids leaking r
   const legacyVm = adaptV03View(v03View(loaded));
   assert.equal(legacyVm.v03Box.items.length, 0);
   assert.equal(legacyVm.regionGraph.nodes.length, 6);
+});
+
+test('Stage 3 adapter & pure modal layouts handle 3x3 rotation, pickupPreview discard options, pairMatch, discard, and rearrange without hardcoding story names', () => {
+  const synthStage3 = {
+    contractVersion: '0.3',
+    revision: 9,
+    caseId: 'synthetic-box-case',
+    profile: 'custom',
+    title: '合成阶段三',
+    phase: 'explore',
+    position: 'R1',
+    description: '测试真实 3×3 背包与双点配对。',
+    region: {
+      id: 'synth-reg',
+      nodes: [{ id: 'R1', label: '仓库', shortLabel: '仓库', x: 0.5, y: 0.5, visited: true }],
+      edges: [],
+    },
+    hotspots: [
+      { id: 'R1-shelf', label: '货架', kind: 'crate', u: 0.5, v: 0.6, mode: 'visible', actions: ['take-big', 'match-pair'] },
+      { id: 'R1-bag', label: '随身箱', kind: 'crate', u: 0.85, v: 0.78, mode: 'tool', actions: ['discard-box'] },
+    ],
+    elapsed: 4,
+    parTime: 12,
+    timeLimit: 30,
+    box: {
+      width: 3,
+      height: 3,
+      items: [
+        { instanceId: 'box-a', itemId: 'X05', label: '硬壳方盒', origin: 'world', width: 2, height: 2, x: 0, y: 0, rotation: 0, rotatable: false, usesLeft: null, maxUses: null },
+        { instanceId: 'wedge-a', itemId: 'X02', label: '长条木塞', origin: 'world', width: 1, height: 2, x: 0, y: 2, rotation: 90, rotatable: true, usesLeft: 1, maxUses: 1 },
+        { instanceId: 'strip-a', itemId: 'X04', label: '双端试纸', origin: 'world', width: 1, height: 1, x: 2, y: 0, rotation: 0, rotatable: false, usesLeft: 1, maxUses: 1 },
+      ],
+    },
+    evidence: [],
+    identity: { confirmed: false, verifiedSources: [] },
+    actions: [
+      {
+        id: 'take-big',
+        type: 'pickup',
+        target: 'box-b',
+        label: '携带索引柜',
+        cost: 1,
+        enabled: true,
+        disabledReason: null,
+        item: { instanceId: 'box-b', itemId: 'X03', label: '索引柜', origin: 'world', width: 2, height: 2, rotatable: false, usesLeft: null, maxUses: null },
+        args: { instanceId: 'box-b' },
+        pickupPreview: {
+          fits: false,
+          placements: [],
+          discardOptions: [
+            {
+              instanceIds: ['box-a'],
+              placements: [
+                { instanceId: 'box-b', x: 0, y: 0, rotation: 0 },
+                { instanceId: 'wedge-a', x: 0, y: 2, rotation: 90 },
+                { instanceId: 'strip-a', x: 2, y: 0, rotation: 0 },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        id: 'match-pair',
+        type: 'pairMatch',
+        target: 'R1',
+        itemId: 'X04',
+        label: '比对两处样本',
+        cost: 2,
+        enabled: true,
+        disabledReason: null,
+        args: { instanceId: 'strip-a' },
+        pairOptions: {
+          first: [
+            { id: 'ep-1', label: '端点甲' },
+            { id: 'ep-2', label: '端点乙' },
+          ],
+          second: [
+            { id: 'ep-1', label: '端点甲' },
+            { id: 'ep-2', label: '端点乙' },
+          ],
+        },
+      },
+      {
+        id: 'discard-box',
+        type: 'discard',
+        target: 'box-a',
+        instanceId: 'box-a',
+        label: '舍弃硬壳方盒',
+        cost: 0,
+        enabled: true,
+        disabledReason: null,
+        args: { instanceId: 'box-a' },
+      },
+      {
+        id: 'rearrange-1',
+        type: 'rearrange',
+        target: 'R1',
+        label: '整理排格',
+        cost: 0,
+        enabled: true,
+        disabledReason: null,
+        args: {},
+      },
+    ],
+    report: null,
+    transitionPreview: null,
+  };
+
+  const vm = adaptV03View(synthStage3);
+  assert.equal(vm.v03Box.usedCells, 7);
+  assert.equal(vm.v03Box.freeCells, 2);
+
+  // Rotated 1x2 item at 90° occupies 2x1 on the grid while retaining baseWidth/baseHeight
+  const wedge = vm.v03Box.items.find(it => it.instanceId === 'wedge-a');
+  assert.equal(wedge.baseWidth, 1);
+  assert.equal(wedge.baseHeight, 2);
+  assert.equal(wedge.width, 2);
+  assert.equal(wedge.height, 1);
+  assert.equal(wedge.rotation, 90);
+  assert.equal(wedge.rotatable, true);
+
+  // Bag tool hotspot stays hidden until discardable item is selected
+  assert.deepEqual(hotspots(SAFE_SCENE, vm, null).map(h => h.id), ['R1-shelf']);
+  assert.deepEqual(hotspots(SAFE_SCENE, vm, 'box-a').map(h => h.id), ['R1-shelf', 'R1-bag']);
+
+  // Pickup preview + atomic discard command builder
+  const pickupAct = vm.actions.find(a => a.id === 'take-big');
+  assert.equal(pickupAct.pickupPreview.fits, false);
+  assert.equal(pickupAct.pickupPreview.discardOptions.length, 1);
+  const tiles = resolvePreviewGridItems(vm.v03Box, pickupAct, pickupAct.pickupPreview.discardOptions[0].placements);
+  const newTile = tiles.find(t => t.instanceId === 'box-b');
+  assert.ok(newTile && newTile.isNew && newTile.width === 2 && newTile.height === 2);
+  const pickupArgs = buildPickupCommandArgs(pickupAct, 0);
+  const pickupCmd = buildV03Command(synthStage3, pickupAct, pickupArgs);
+  assert.deepEqual(pickupCmd, {
+    type: 'pickup',
+    actionId: 'take-big',
+    revision: 9,
+    args: {
+      instanceId: 'box-b',
+      discardInstanceIds: ['box-a'],
+      placements: [
+        { instanceId: 'box-b', x: 0, y: 0, rotation: 0 },
+        { instanceId: 'wedge-a', x: 0, y: 2, rotation: 90 },
+        { instanceId: 'strip-a', x: 2, y: 0, rotation: 0 },
+      ],
+    },
+  });
+
+  // PairMatch helper & command builder
+  const pairActs = getPairMatchActionsForItem(vm, 'strip-a');
+  assert.equal(pairActs.length, 1);
+  const pairArgs = buildPairMatchCommandArgs(pairActs[0], 'ep-1', 'ep-2');
+  assert.deepEqual(buildV03Command(synthStage3, pairActs[0], pairArgs), {
+    type: 'pairMatch',
+    actionId: 'match-pair',
+    revision: 9,
+    args: { instanceId: 'strip-a', firstTargetId: 'ep-1', secondTargetId: 'ep-2' },
+  });
+
+  // Discard & rearrange helpers
+  assert.equal(getDiscardActionForItem(vm, 'box-a')?.id, 'discard-box');
+  assert.equal(getDiscardActionForItem(vm, 'strip-a'), null);
+  assert.equal(getRearrangeActions(vm).length, 1);
+  const candidates = computeRearrangeCandidates(vm.v03Box);
+  assert.ok(candidates.length >= 1, 'rearrange generates at least one alternative valid 3x3 layout');
+
+  // Pure WebGL modal layouts stay inside panel bounds with zero overlap
+  const pl = pickupConfirmLayout(SCENE, pickupAct.pickupPreview);
+  assert.ok(inside(pl.gridBox, pl.panel));
+  assert.ok(inside(pl.statusBanner, pl.panel));
+  assert.ok(inside(pl.optionsArea, pl.panel));
+  assert.ok(inside(pl.detailBox, pl.panel));
+  assert.ok(inside(pl.confirmBtn, pl.panel));
+  assert.ok(inside(pl.cancelBtn, pl.panel));
+  assert.ok(!overlaps(pl.gridBox, pl.statusBanner));
+  assert.ok(!overlaps(pl.gridBox, pl.optionsArea));
+  assert.ok(!overlaps(pl.confirmBtn, pl.cancelBtn));
+  for (const b of pl.discardButtons) {
+    assert.ok(inside(b.rect, pl.optionsArea));
+  }
+
+  const pml = pairMatchLayout(SCENE, pairActs[0].pairOptions);
+  assert.ok(inside(pml.statusBar, pml.panel));
+  assert.ok(inside(pml.firstCol, pml.panel));
+  assert.ok(inside(pml.secondCol, pml.panel));
+  assert.ok(!overlaps(pml.firstCol, pml.secondCol));
+  assert.ok(!overlaps(pml.proceedBtn, pml.cancelBtn));
+  for (const it of pml.firstItems) assert.ok(inside(it.rect, pml.firstCol));
+  for (const it of pml.secondItems) assert.ok(inside(it.rect, pml.secondCol));
+
+  const rl = rearrangeLayout(SCENE, candidates);
+  assert.ok(inside(rl.gridBox, rl.panel));
+  assert.ok(inside(rl.listArea, rl.panel));
+  assert.ok(!overlaps(rl.gridBox, rl.listArea));
+  assert.ok(!overlaps(rl.applyBtn, rl.cancelBtn));
+});
+
+test('Stage 3 real engine integration: I05/I01/I02/I03 atomic discard+pickup and I04 M+S dual-point sampling', () => {
+  const step = (state, actionId, extraArgs = null) => {
+    const raw = v03View(state);
+    const vm = adaptV03View(raw);
+    const act = vm.actions.find(a => a.id === actionId);
+    assert.ok(act && act.enabled, `action ${actionId} enabled at ${raw.position}`);
+    const res = v03Dispatch(state, buildV03Command(raw, act, extraArgs));
+    assert.equal(res.ok, true, `dispatch ${actionId} succeeded`);
+    return res.state;
+  };
+
+  let s = createV03Run(0, 'wary');
+  s = step(s, 'read-receipt');
+  s = step(s, 'take-cup');
+  s = step(s, 'take-original');
+  s = step(s, 'station-freight');
+  // Take I02 wooden wedge (1x2 rotatable) and explicitly choose 90° horizontal rotation via buildPickupCommandArgs
+  const rawAtZ02B = v03View(s);
+  const vmAtZ02B = adaptV03View(rawAtZ02B);
+  const takeWedge = vmAtZ02B.actions.find(a => a.id === 'take-wedge');
+  assert.ok(takeWedge && takeWedge.enabled && takeWedge.pickupPreview.fits === true);
+  assert.equal(takeWedge.pickupPreview.incomingItem.rotatable, true);
+  const rotatedLayout = [
+    { instanceId: 'cup-1', x: 0, y: 0, rotation: 0 },
+    { instanceId: 'wedge-1', x: 0, y: 2, rotation: 90 },
+    { instanceId: 'camera-1', x: 2, y: 0, rotation: 0 },
+    { instanceId: 'receipt-1', x: 2, y: 1, rotation: 0 },
+  ];
+  s = step(s, 'take-wedge', buildPickupCommandArgs(takeWedge, null, rotatedLayout));
+  const vmWithWedge = adaptV03View(v03View(s));
+  const wedgeItem = vmWithWedge.v03Box.items.find(it => it.instanceId === 'wedge-1');
+  assert.ok(wedgeItem && wedgeItem.rotatable && wedgeItem.rotation === 90 && wedgeItem.width === 2 && wedgeItem.height === 1);
+  // Use wedge to enter Z03 early
+  s = step(s, 'use-wedge');
+  const vmAtZ03 = adaptV03View(v03View(s));
+  assert.equal(vmAtZ03.position, 'Z03');
+  assert.equal(vmAtZ03.v03Box.items.some(it => it.instanceId === 'wedge-1'), false, 'consumed wedge removed');
+
+  // At Z03 holding cup-1 (2x2) + camera-1 (1x1) + receipt-1 (1x1): take-cabinet (2x2) must require discarding cup-1
+  const takeCab = vmAtZ03.actions.find(a => a.id === 'take-cabinet');
+  assert.ok(takeCab && takeCab.enabled && takeCab.pickupPreview.fits === false);
+  assert.equal(takeCab.pickupPreview.discardOptions.length, 1);
+  assert.deepEqual(takeCab.pickupPreview.discardOptions[0].instanceIds, ['cup-1']);
+  s = step(s, 'take-cabinet', buildPickupCommandArgs(takeCab, 0));
+  const vmAfterSwap = adaptV03View(v03View(s));
+  assert.equal(vmAfterSwap.v03Box.items.some(it => it.instanceId === 'cup-1'), false);
+  assert.equal(vmAfterSwap.v03Box.items.some(it => it.instanceId === 'cabinet-1'), true);
+  assert.equal(vmAfterSwap.v03Box.items.some(it => it.instanceId === 'receipt-1'), true);
+
+  // Move to Z04 -> take I04 strip, touch stone, ask medic -> verify single contact blocks pairMatch
+  s = step(s, 'compare-waybill');
+  s = step(s, 'shed-post');
+  s = step(s, 'take-strip');
+  s = step(s, 'touch-stone');
+  s = step(s, 'ask-medic');
+  const vmSingleContact = adaptV03View(v03View(s));
+  const pairIncomplete = getPairMatchActionsForItem(vmSingleContact, 'strip-1')[0];
+  assert.ok(pairIncomplete && pairIncomplete.disabled && pairIncomplete.disabledCode === 'pairIncomplete');
+  assert.equal(pairIncomplete.pairOptions.first.length, 1);
+
+  // Move to Z05 -> touch object -> pairMatch grants S -> M+S identifies without R!
+  s = step(s, 'post-warehouse');
+  s = step(s, 'match-wrist');
+  s = step(s, 'touch-object');
+  const vmDualContact = adaptV03View(v03View(s));
+  const pairReady = getPairMatchActionsForItem(vmDualContact, 'strip-1')[0];
+  assert.ok(pairReady && pairReady.enabled && pairReady.pairOptions.first.length === 2);
+  s = step(s, 'match-residue', buildPairMatchCommandArgs(pairReady, 'stone-residue', 'object-residue'));
+  const vmMatched = adaptV03View(v03View(s));
+  assert.equal(vmMatched.v03Box.items.some(it => it.instanceId === 'strip-1'), false, 'strip consumed after valid pairMatch');
+  assert.ok(vmMatched.v03Identity.verifiedSources.includes('M') && vmMatched.v03Identity.verifiedSources.includes('S'));
+  s = step(s, 'identify');
+  assert.equal(adaptV03View(v03View(s)).v03Identity.confirmed, true, 'M+S confirms identity without R');
 });

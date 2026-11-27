@@ -8,6 +8,12 @@ import {
   saveKeyForExpedition,
   createV03RunForProfile,
   getUseActionsForItem,
+  getPairMatchActionsForItem,
+  getDiscardActionForItem,
+  getRearrangeActions,
+  buildPickupCommandArgs,
+  buildPairMatchCommandArgs,
+  computeRearrangeCandidates,
   loadV03Engine,
   adaptV03View,
   buildV03Command,
@@ -18,6 +24,9 @@ import {
   drawV03ExpandedMapModal,
   drawV03SettlementModal,
   drawV03UsePickerModal,
+  drawV03PickupConfirmModal,
+  drawV03PairMatchModal,
+  drawV03RearrangeModal,
   describeV03NodeStatus,
 } from './v03-ui.mjs';
 
@@ -234,7 +243,37 @@ function openConfirm(target, action, returnRadial=null, returnDialog=null, extra
     change({kind:'use-target-picker',itemId:live.itemId});
     return;
   }
-  change({kind:'confirm',target,action:live,actionId:live.id,returnRadial,returnDialog,extraArgs,committed:false});
+  if(last?.isV03 && live.v03Type==='pairMatch' && !extraArgs) {
+    change({
+      kind:'pair-match-picker',
+      actionId:live.id,
+      itemId:live.itemId,
+      firstTargetId:null,
+      secondTargetId:null,
+      returnRadial,
+      returnDialog,
+    });
+    return;
+  }
+  if(last?.isV03 && live.v03Type==='pickup' && live.pickupPreview) {
+    const pv=live.pickupPreview;
+    const defaultDiscard=!pv.fits&&pv.discardOptions.length>0?0:null;
+    change({
+      kind:'confirm',
+      confirmMode:'pickup',
+      target,
+      action:live,
+      actionId:live.id,
+      selectedDiscardIndex:defaultDiscard,
+      returnRadial,
+      returnDialog,
+      extraArgs:null,
+      committed:false,
+    });
+    return;
+  }
+  const confirmMode=last?.isV03&&live.v03Type==='discard'?'discard':'standard';
+  change({kind:'confirm',confirmMode,target,action:live,actionId:live.id,returnRadial,returnDialog,extraArgs,committed:false});
 }
 function cancelConfirm(current) {
   const backId=current?.returnRadial??null;
@@ -246,9 +285,17 @@ function confirmExecute(current) {
   if(!inputAllowed()||current.committed) return;
   const live=currentAction(current.actionId);
   if(!live||(live.group==='item'&&item!==live.itemId)) { cancelConfirm(current); return; }
+  let finalArgs=current.extraArgs??null;
+  if(last?.isV03 && current.confirmMode==='pickup' && live.pickupPreview) {
+    const pv=live.pickupPreview;
+    if(!pv.fits && (current.selectedDiscardIndex==null || !pv.discardOptions?.[current.selectedDiscardIndex])) {
+      return;
+    }
+    finalArgs=buildPickupCommandArgs(live,current.selectedDiscardIndex,current.customPlacements??null);
+  }
   current.committed=true;
   if(last?.isV03) {
-    commitV03(live,current.target,current.extraArgs??null);
+    commitV03(live,current.target,finalArgs);
   } else {
     commit({type:'act',id:live.id},current.target);
   }
@@ -257,7 +304,7 @@ function dismiss() {
   if(dialog?.kind==='menu') closeMenu(dialog);
   else if(dialog?.kind==='settings'||dialog?.kind==='abandon')change(dialog.returnTo);
   else if(dialog?.kind==='handoff')change({kind:'resupply'});
-  else if(dialog?.kind==='confirm')cancelConfirm(dialog);
+  else if(dialog?.kind==='confirm'||dialog?.kind==='pair-match-picker')cancelConfirm(dialog);
   else if(dialog&&!['home','resupply','complete','failed','combat','v03-loading','v03-unavailable','v03-corrupt-save'].includes(dialog.kind))change(null);
   else if(radial)closeRadial();
   else if(item){item=null;clearFocus();queue();}
@@ -268,6 +315,22 @@ function synthesizeV03Notice(prior, nextRaw, action, dispatchResult=null) {
   const parts=[];
   if(typeof dispatchResult?.message==='string'&&dispatchResult.message.trim()) {
     parts.push(dispatchResult.message.trim());
+  }
+  const priorBoxMap=new Map((prior?.rawV03?.box?.items??[]).map(it=>[it.instanceId,it]));
+  const nextBoxItems=nextRaw?.box?.items??[];
+  const nextBoxMap=new Map(nextBoxItems.map(it=>[it.instanceId,it]));
+  const gainedItems=nextBoxItems.filter(it=>!priorBoxMap.has(it.instanceId));
+  const removedItems=(prior?.rawV03?.box?.items??[]).filter(it=>!nextBoxMap.has(it.instanceId));
+  if(removedItems.length && action?.v03Type==='pickup') {
+    parts.push(`已舍弃：${removedItems.map(it=>it.label??it.instanceId).join('、')}`);
+  } else if(removedItems.length && action?.v03Type==='discard') {
+    parts.push(`已从手提箱舍弃：${removedItems.map(it=>it.label??it.instanceId).join('、')}`);
+  }
+  if(gainedItems.length) {
+    parts.push(`已放入手提箱：${gainedItems.map(it=>it.label??it.instanceId).join('、')}`);
+  }
+  if(action?.v03Type==='rearrange' && !gainedItems.length && !removedItems.length) {
+    parts.push('已更新手提箱 3×3 排格（未消耗行动时间）。');
   }
   const priorEvIds=new Set((prior?.rawV03?.evidence??[]).map(e=>e.id));
   const added=(nextRaw?.evidence??[]).filter(e=>!priorEvIds.has(e.id));
@@ -408,6 +471,55 @@ function doHud(h) {
     if(last?.isV03&&last.phase==='explore') {
       const targetItemId=h.itemId??item;
       if(targetItemId) { item=targetItemId; change({kind:'use-target-picker',itemId:targetItemId}); }
+    }
+    return;
+  }
+  if(h.id==='v03:pair-picker') {
+    if(last?.isV03&&last.phase==='explore') {
+      const pairAct=(h.actionId?(last.actions??[]).find(a=>a.id===h.actionId):null)??getPairMatchActionsForItem(last,h.itemId??item)[0]??null;
+      if(pairAct) {
+        item=h.itemId??pairAct.itemId??item;
+        change({
+          kind:'pair-match-picker',
+          actionId:pairAct.id,
+          itemId:item,
+          firstTargetId:null,
+          secondTargetId:null,
+          returnRadial:null,
+          returnDialog:null,
+        });
+      }
+    }
+    return;
+  }
+  if(h.id==='v03:discard-item') {
+    if(last?.isV03&&last.phase==='explore') {
+      const targetItemId=h.itemId??item;
+      const discardAct=(h.actionId?currentAction(h.actionId):null)??getDiscardActionForItem(last,targetItemId);
+      if(discardAct&&!discardAct.disabled) {
+        item=targetItemId??discardAct.itemId??item;
+        const boxItem=(last.v03Box?.items??[]).find(it=>it.id===targetItemId||it.instanceId===discardAct.instanceId)??null;
+        openConfirm(
+          {
+            label:boxItem?.name||discardAct.label,
+            description:'确认后将该物件从 3×3 手提箱中移除（现场库存不会重新刷新）；取消将保留原物且不消耗行动时间。',
+          },
+          discardAct,
+          null,
+          null,
+          null
+        );
+      }
+    }
+    return;
+  }
+  if(h.id==='v03:rearrange-open') {
+    if(last?.isV03&&last.phase==='explore') {
+      const rearrAct=(h.actionId?currentAction(h.actionId):null)??getRearrangeActions(last).find(a=>!a.disabled)??null;
+      if(rearrAct) {
+        const candidates=computeRearrangeCandidates(last.v03Box);
+        change({kind:'rearrange-box',actionId:rearrAct.id,candidates,selectedIndex:0});
+      }
     }
     return;
   }
@@ -578,8 +690,10 @@ function drawJournal(a,d){
     }
     button(RECT(x,a.y+382,120,38),'上一条','proof-prev',()=>change({...d,index:d.index-1}),{quiet:true,disabled:d.index<=0});
     button(RECT(x+130,a.y+382,120,38),'下一条','proof-next',()=>change({...d,index:d.index+1}),{quiet:true,disabled:d.index>=last.evidence.length-1});
-    const cam=(last.v03Box?.items??[]).find(it=>it.usesLeft!=null);
-    const camText=cam?` · ${cam.name}剩 ${cam.usesLeft}/${cam.maxUses??cam.usesLeft}`:'';
+    const consumables=(last.v03Box?.items??[]).filter(it=>it.usesLeft!=null);
+    const camText=consumables.length
+      ? ' · '+consumables.map(c=>`${c.name}剩 ${c.usesLeft}/${c.maxUses??c.usesLeft}`).join(' · ')
+      : '';
     const summaryText=`累计耗时 ${last.elapsed} 时${last.parTime!=null?' · 基准 parTime '+last.parTime+' 时':''}${last.timeLimit!=null?' · 预算 '+last.timeLimit+' 时':''}${camText}`;
     para(summaryText,x,a.y+434,w,15,COLORS.brass);
     return;
@@ -619,6 +733,89 @@ function popup(current) {
     const entries=getUseActionsForItem(last,current.itemId);
     drawV03UsePickerModal(r,last,itemObj,entries,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind);
     return;
+  }
+  if(k==='pair-match-picker'&&last?.isV03) {
+    hits=[];
+    const livePair=(last.actions??[]).find(a=>a.id===current.actionId)??null;
+    const itemObj=(last.v03Box?.items??[]).find(it=>it.id===current.itemId||it.instanceId===livePair?.instanceId)??null;
+    drawV03PairMatchModal(
+      r,
+      last,
+      livePair,
+      itemObj,
+      current,
+      SCENE,
+      {...ui,hover:hover??keyboard,focus:keyboard},
+      bind,
+      {
+        onSelectFirst:id=>change({...current,firstTargetId:current.firstTargetId===id?null:id}),
+        onSelectSecond:id=>change({...current,secondTargetId:current.secondTargetId===id?null:id}),
+        onProceed:()=>{
+          if(!livePair||livePair.disabled||!current.firstTargetId||!current.secondTargetId||current.firstTargetId===current.secondTargetId) return;
+          const opts=livePair.pairOptions??{first:[],second:[]};
+          const fOpt=opts.first.find(o=>o.id===current.firstTargetId);
+          const sOpt=opts.second.find(o=>o.id===current.secondTargetId);
+          if(!fOpt||!sOpt||fOpt.disabled||sOpt.disabled) return;
+          item=itemObj?.id??current.itemId??livePair.itemId;
+          openConfirm(
+            {
+              label:`${fOpt.label} ↔ ${sOpt.label}`,
+              description:`使用「${itemObj?.name||livePair.toolName||'取样片'}」比对「${fOpt.label}」与「${sOpt.label}」。确认合法配对后扣 1 次，取消不扣次数与时间。`,
+            },
+            livePair,
+            current.returnRadial??null,
+            {...current},
+            buildPairMatchCommandArgs(livePair,current.firstTargetId,current.secondTargetId)
+          );
+        },
+        onCancel:()=>cancelConfirm(current),
+      }
+    );
+    return;
+  }
+  if(k==='rearrange-box'&&last?.isV03) {
+    hits=[];
+    const liveRearr=currentAction(current.actionId);
+    drawV03RearrangeModal(
+      r,
+      last,
+      liveRearr,
+      current,
+      SCENE,
+      {...ui,hover:hover??keyboard,focus:keyboard},
+      bind,
+      {
+        onSelect:idx=>change({...current,selectedIndex:idx}),
+        onApply:()=>{
+          const cand=current.candidates?.[current.selectedIndex??0];
+          if(!liveRearr||liveRearr.disabled||!cand) return;
+          commitV03(liveRearr,{label:'整理手提箱'},{placements:cand.placements});
+        },
+        onCancel:()=>change(null),
+      }
+    );
+    return;
+  }
+  if(k==='confirm'&&current.confirmMode==='pickup'&&last?.isV03) {
+    hits=[];
+    const livePickup=currentAction(current.actionId)??current.action;
+    if(livePickup?.pickupPreview) {
+      drawV03PickupConfirmModal(
+        r,
+        last,
+        {...current,action:livePickup},
+        SCENE,
+        {...ui,hover:hover??keyboard,focus:keyboard},
+        bind,
+        {
+          onSelectDiscard:idx=>change({...current,selectedDiscardIndex:idx,customPlacements:null}),
+          onToggleRotate:nextPlacements=>change({...current,customPlacements:nextPlacements}),
+          onConfirm:()=>confirmExecute(current),
+          onCancel:()=>cancelConfirm(current),
+        }
+      );
+      return;
+    }
   }
   if((k==='complete'||k==='failed')&&last?.isV03&&last.settlement) {
     hits=[];
@@ -739,15 +936,19 @@ function popup(current) {
       : '使用工具：无';
     const consumeLabel='物品消耗：'+(consumes.length
       ?consumes.map(c=>c.amount!=null?`${c.label} × ${c.amount}${c.unit??''}`:c.label).join('、')
+      :live?.v03Type==='discard'
+      ?`移除「${targetName}」（现场库存不刷新）`
       :'无');
     sRect(RECT(x,y-4,w,92),'#1e1c27');
     oRect(RECT(x,y-4,w,92),COLORS.cut,1);
     r.text('目标：'+targetName,x+14,y+6,tOptions(16,COLORS.cream,650,{maxWidth:w-180,maxLines:1}));
     r.text('耗时：'+costLabel,x+w-14,y+6,tOptions(16,COLORS.brass,700,{align:'right'}));
     r.text(toolLabel,x+14,y+34,tOptions(15,tools.length?'#8eeadb':COLORS.muted,600,{maxWidth:w-28,maxLines:1}));
-    r.text(consumeLabel,x+14,y+60,tOptions(15,consumes.length?'#efb6a8':COLORS.muted,600,{maxWidth:w-28,maxLines:1}));
-    const defaultConfirmHint=live?.v03Type==='use'
+    r.text(consumeLabel,x+14,y+60,tOptions(15,consumes.length||live?.v03Type==='discard'?'#efb6a8':COLORS.muted,600,{maxWidth:w-28,maxLines:1}));
+    const defaultConfirmHint=live?.v03Type==='use'||live?.v03Type==='pairMatch'
       ? '确认后使用该道具；取消不扣次数与时间。'
+      : live?.v03Type==='discard'
+      ? '确认后将移除该物件；取消保留原物，不消耗时间。'
       : '确认后执行该行动；取消不消耗时间。';
     r.text(live?.detail||obj?.description||defaultConfirmHint,x,y+102,tOptions(17,COLORS.cream,500,{maxWidth:w,lineHeight:25,maxLines:3}));
     button(layout.confirm,'确定','confirm-ok',()=>confirmExecute(current),{disabled:unavailable});
@@ -833,13 +1034,24 @@ function paint(now) {
   }
   if(dialog) {
     popup(dialog);
-    if(!hudHidden&&!['home','settings','abandon','v03-loading','v03-unavailable','v03-corrupt-save','expanded-map','use-target-picker'].includes(dialog.kind)&&!(last?.isV03&&['complete','failed'].includes(dialog.kind)))
+    if(!hudHidden&&!['home','settings','abandon','v03-loading','v03-unavailable','v03-corrupt-save','expanded-map','use-target-picker','pair-match-picker','rearrange-box'].includes(dialog.kind)&&!(last?.isV03&&dialog.confirmMode==='pickup')&&!(last?.isV03&&['complete','failed'].includes(dialog.kind)))
       drawMainMenu(r,{...ui,hover:hover??keyboard},bind);
   }
   const focus=keyboard&&hits.find(h=>h.id===keyboard);
   if(focus&&!focus.hidden) oRect(focus,COLORS.cream,2);
   r.end();
   inputReady=!r.lost&&!r.gl?.isContextLost();
+  if(last?.isV03) {
+    const ariaParts=[last.title||'异世界召唤？禁止！',last.area?.name||last.position||''];
+    if(dialog?.kind==='confirm'&&dialog.confirmMode==='pickup') ariaParts.push('手提箱拾取预览确认窗口');
+    else if(dialog?.kind==='pair-match-picker') ariaParts.push('双点取样配对窗口');
+    else if(dialog?.kind==='rearrange-box') ariaParts.push('手提箱排格整理窗口');
+    else if(dialog?.kind==='use-target-picker') ariaParts.push('道具对象选择窗口');
+    else if(dialog?.kind==='confirm') ariaParts.push('行动确认窗口');
+    else if(dialog?.kind==='journal') ariaParts.push('调查案卷');
+    const nextAria=ariaParts.filter(Boolean).join(' · ')+'。使用鼠标、触控或 Tab/Enter/Esc 操作。';
+    if(canvas.getAttribute('aria-label')!==nextAria) canvas.setAttribute('aria-label',nextAria);
+  }
 }
 function queue() {
   if(!scheduled){ scheduled=true; requestAnimationFrame(frame); }
@@ -866,12 +1078,16 @@ function fire(h){
 }
 if(typeof globalThis!=='undefined') {
   globalThis.__uiHitDebug=()=>{
-    const camItem=last?.isV03?(last.v03Box?.items??[]).find(it=>it.usesLeft!=null)??null:null;
+    const boxItems=last?.isV03?(last.v03Box?.items??[]):[];
+    const camItem=last?.isV03
+      ? (boxItems.find(it=>it.itemId==='I06'||it.instanceId.includes('camera'))??boxItems.find(it=>it.usesLeft!=null)??null)
+      : null;
     const journalEv=last?.isV03&&dialog?.kind==='journal'?last.evidence?.[dialog.index]??null:null;
     const v03Debug=last?.isV03?{
       mode:'v03',
       v03Status,
       profile:last.profile??null,
+      revision:last.revision??0,
       position:last.position,
       areaDescription:last.area?.description??null,
       elapsed:last.elapsed,
@@ -879,9 +1095,40 @@ if(typeof globalThis!=='undefined') {
       timeLimit:last.timeLimit,
       phase:last.phase,
       identityConfirmed:last.v03Identity?.confirmed??false,
+      verifiedSources:last.v03Identity?.verifiedSources??[],
       cameraUsesLeft:camItem?.usesLeft??null,
       cameraMaxUses:camItem?.maxUses??null,
       selectedItem:item,
+      boxWidth:last.v03Box?.width??3,
+      boxHeight:last.v03Box?.height??3,
+      boxUsedCells:last.v03Box?.usedCells??0,
+      boxSlots:boxItems.map(it=>({
+        instanceId:it.instanceId,
+        itemId:it.itemId,
+        label:it.name,
+        x:it.x,
+        y:it.y,
+        width:it.width,
+        height:it.height,
+        baseWidth:it.baseWidth,
+        baseHeight:it.baseHeight,
+        rotation:it.rotation,
+        rotatable:it.rotatable,
+        usesLeft:it.usesLeft,
+        maxUses:it.maxUses,
+      })),
+      confirmMode:dialog?.kind==='confirm'?dialog.confirmMode??'standard':null,
+      pickupPreviewState:dialog?.kind==='confirm'&&dialog.confirmMode==='pickup'?{
+        actionId:dialog.actionId,
+        fits:!!dialog.action?.pickupPreview?.fits,
+        discardOptionCount:dialog.action?.pickupPreview?.discardOptions?.length??0,
+        selectedDiscardIndex:dialog.selectedDiscardIndex??null,
+      }:null,
+      pairMatchState:dialog?.kind==='pair-match-picker'?{
+        actionId:dialog.actionId,
+        firstTargetId:dialog.firstTargetId??null,
+        secondTargetId:dialog.secondTargetId??null,
+      }:null,
       usePickerItemId:dialog?.kind==='use-target-picker'?dialog.itemId:null,
       evidenceSummary:last.v03EvidenceSummary??null,
       journalEntry:journalEv?{

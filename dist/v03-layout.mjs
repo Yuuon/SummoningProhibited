@@ -329,3 +329,193 @@ export function usePickerLayout(sceneBounds, entries = []) {
     cancelBtn,
   };
 }
+
+/**
+ * Single-canvas WebGL layout for Stage 3 Pickup Preview & Atomic Discard-and-Pickup Confirmation.
+ * Displays real 3x3 grid preview on the left and status / discard options / confirmation on the right.
+ */
+export function pickupConfirmLayout(sceneBounds, pickupPreview = null) {
+  const panel = rect(
+    Math.round((sceneBounds.w - 860) / 2),
+    Math.round((sceneBounds.h - 560) / 2),
+    860,
+    560
+  );
+  const closeBtn = rect(panel.x + panel.w - 71, panel.y + 22, 48, 37);
+  const lx = panel.x + 26;
+  const gridHeader = rect(lx, panel.y + 92, 282, 28);
+  const gridBox = rect(lx, panel.y + 124, 282, 282);
+  const gridPad = 6;
+  const cellSize = 86;
+  const gridStep = 92;
+  const gridCells = [];
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 3; col++) {
+      gridCells.push({
+        x: col,
+        y: row,
+        rect: rect(gridBox.x + gridPad + col * gridStep, gridBox.y + gridPad + row * gridStep, cellSize, cellSize),
+      });
+    }
+  }
+  const gridLegend = rect(lx, panel.y + 414, 282, 52);
+
+  const rx = lx + 304;
+  const rw = panel.w - 52 - 304;
+  const statusBanner = rect(rx, panel.y + 92, rw, 74);
+  const optionsArea = rect(rx, panel.y + 176, rw, 212);
+  const detailBox = rect(rx, panel.y + 398, rw, 68);
+
+  const discardOpts = Array.isArray(pickupPreview?.discardOptions) ? pickupPreview.discardOptions : [];
+  const count = discardOpts.length;
+  const cols = count > 3 ? 2 : 1;
+  const colGap = 10;
+  const rowGap = 8;
+  const headerInset = 28;
+  const innerY = optionsArea.y + headerInset;
+  const innerH = Math.max(40, optionsArea.h - headerInset - 8);
+  const rows = Math.max(1, Math.ceil(Math.max(1, count) / cols));
+  const rowH = Math.min(54, Math.max(38, Math.floor((innerH - (rows - 1) * rowGap) / rows)));
+  const itemW = cols === 1 ? optionsArea.w - 20 : Math.floor((optionsArea.w - 20 - colGap) / 2);
+
+  const discardButtons = discardOpts.map((option, index) => {
+    const col = index % cols;
+    const row = Math.floor(index / cols);
+    return {
+      index,
+      option,
+      rect: rect(optionsArea.x + 10 + col * (itemW + colGap), innerY + row * (rowH + rowGap), itemW, rowH),
+    };
+  });
+
+  const fy = panel.y + 490;
+  const confirmBtn = rect(panel.x + 26, fy, 236, 44);
+  const cancelBtn = rect(panel.x + 278, fy, 200, 44);
+  const hintRect = rect(panel.x + 494, fy + 10, panel.w - 520, 26);
+
+  return {
+    panel,
+    closeBtn,
+    gridHeader,
+    gridBox,
+    gridPad,
+    cellSize,
+    gridStep,
+    gridCells,
+    gridLegend,
+    statusBanner,
+    optionsArea,
+    discardButtons,
+    detailBox,
+    confirmBtn,
+    cancelBtn,
+    hintRect,
+  };
+}
+
+/**
+ * Single-canvas WebGL layout for Stage 3 Dual-Point Sampling (`pairMatch`) picker modal.
+ * Shows remaining uses, two side-by-side endpoint columns (first & second), and confirm/cancel footer.
+ */
+export function pairMatchLayout(sceneBounds, pairOptions = null) {
+  const panel = rect(
+    Math.round((sceneBounds.w - 860) / 2),
+    Math.round((sceneBounds.h - 560) / 2),
+    860,
+    560
+  );
+  const x = panel.x + 26;
+  const w = panel.w - 52;
+  const closeBtn = rect(panel.x + panel.w - 71, panel.y + 22, 48, 37);
+  const statusBar = rect(x, panel.y + 92, w, 54);
+
+  const colGap = 18;
+  const colW = Math.floor((w - colGap) / 2);
+  const firstCol = rect(x, panel.y + 158, colW, 258);
+  const secondCol = rect(x + colW + colGap, panel.y + 158, colW, 258);
+
+  const layoutColumnItems = (colRect, list) => {
+    const arr = Array.isArray(list) ? list : [];
+    const headerH = 34;
+    const padX = 10;
+    const gapY = 8;
+    const availH = colRect.h - headerH - 12;
+    const rows = Math.max(1, arr.length);
+    const rowH = Math.min(54, Math.max(38, Math.floor((availH - (rows - 1) * gapY) / rows)));
+    return arr.map((option, idx) => ({
+      option,
+      rect: rect(colRect.x + padX, colRect.y + headerH + idx * (rowH + gapY), colRect.w - padX * 2, rowH),
+    }));
+  };
+
+  const firstItems = layoutColumnItems(firstCol, pairOptions?.first);
+  const secondItems = layoutColumnItems(secondCol, pairOptions?.second);
+
+  const hintBar = rect(x, panel.y + 426, w, 44);
+  const fy = panel.y + 490;
+  const proceedBtn = rect(x, fy, 240, 44);
+  const cancelBtn = rect(x + w - 188, fy, 188, 44);
+
+  return {
+    panel,
+    closeBtn,
+    statusBar,
+    firstCol,
+    secondCol,
+    firstItems,
+    secondItems,
+    hintBar,
+    proceedBtn,
+    cancelBtn,
+  };
+}
+
+/**
+ * Single-canvas WebGL layout for optional zero-cost suitcase rearrange modal.
+ */
+export function rearrangeLayout(sceneBounds, options = []) {
+  const panel = rect(
+    Math.round((sceneBounds.w - 820) / 2),
+    Math.round((sceneBounds.h - 520) / 2),
+    820,
+    520
+  );
+  const closeBtn = rect(panel.x + panel.w - 71, panel.y + 22, 48, 37);
+  const lx = panel.x + 26;
+  const gridBox = rect(lx, panel.y + 104, 258, 258);
+  const gridPad = 6;
+  const cellSize = 78;
+  const gridStep = 84;
+  const rx = lx + 276;
+  const rw = panel.w - 52 - 276;
+  const infoBar = rect(rx, panel.y + 104, rw, 56);
+  const listArea = rect(rx, panel.y + 172, rw, 232);
+
+  const arr = Array.isArray(options) ? options : [];
+  const gapY = 8;
+  const rows = Math.max(1, arr.length);
+  const rowH = Math.min(50, Math.max(36, Math.floor((listArea.h - 16 - (rows - 1) * gapY) / rows)));
+  const optionButtons = arr.map((option, index) => ({
+    index,
+    option,
+    rect: rect(listArea.x + 10, listArea.y + 8 + index * (rowH + gapY), listArea.w - 20, rowH),
+  }));
+
+  const fy = panel.y + 448;
+  const applyBtn = rect(panel.x + 26, fy, 230, 44);
+  const cancelBtn = rect(panel.x + 272, fy, 176, 44);
+
+  return {
+    panel,
+    closeBtn,
+    gridBox,
+    gridPad,
+    cellSize,
+    gridStep,
+    infoBar,
+    listArea,
+    optionButtons,
+    applyBtn,
+    cancelBtn,
+  };
+}
