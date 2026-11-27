@@ -1,32 +1,82 @@
 import { STORAGE_KEY, saveKeyForProfile, knownProfile, createRun, loadSave, view, dispatch } from './game.mjs';
 import { createRenderer } from './webgl.mjs';
-import { SCENE, SAFE_SCENE, drawHud, drawDialoguePortrait, drawMainMenu } from './hud-gl.mjs';
+import { SCENE, SAFE_SCENE, LAYOUT, drawHud, drawDialoguePortrait, drawMainMenu } from './hud-gl.mjs';
 import { drawScene } from './scene-gl.mjs';
 import { overlayBounds, mainMenuButton, radialMenuLayout, confirmLayout } from './ui-logic.mjs';
+import {
+  isKnownExpedition,
+  saveKeyForExpedition,
+  createV03RunForProfile,
+  getUseActionsForItem,
+  loadV03Engine,
+  adaptV03View,
+  buildV03Command,
+  reasonText,
+} from './v03-adapter.mjs';
+import { minimapLayout, expandedMapLayout, settlementLayout } from './v03-layout.mjs';
+import {
+  drawV03ExpandedMapModal,
+  drawV03SettlementModal,
+  drawV03UsePickerModal,
+  describeV03NodeStatus,
+} from './v03-ui.mjs';
 
 const canvas = document.getElementById('game');
 const COLORS = { cream:'#f9e7cb', brass:'#edbf82', line:'#9c7350', cut:'#5b4442', muted:'#cbb8a8', paper:'#272331', ink:'#181721', shadow:'#100f15' };
 const W=1440, H=810;
-const profileParam=new URL(location.href).searchParams.get('reform');
-const routeProfile=knownProfile(profileParam)?profileParam:undefined;
-const SAVE_KEY=saveKeyForProfile(routeProfile), HOME_KEY=SAVE_KEY+':home', SETTINGS_KEY=STORAGE_KEY+':settings';
-let initial, homeMode=null, settings={reducedMotion:false}, saveAvailable=true;
+
+const urlParams=new URL(location.href).searchParams;
+const expeditionParam=urlParams.get('expedition');
+const profileParam=urlParams.get('reform');
+const isV03Route=isKnownExpedition(expeditionParam);
+const unknownRouteParam=(expeditionParam!==null&&!isV03Route)||(!isV03Route&&profileParam!==null&&!knownProfile(profileParam));
+const routeProfile=!isV03Route&&knownProfile(profileParam)?profileParam:undefined;
+const SAVE_KEY=isV03Route
+  ? saveKeyForExpedition(expeditionParam)
+  : unknownRouteParam
+  ? null
+  : saveKeyForProfile(routeProfile);
+const HOME_KEY=SAVE_KEY?SAVE_KEY+':home':null;
+const SETTINGS_KEY=STORAGE_KEY+':settings';
+
+let initial=null, homeMode=null, settings={reducedMotion:false}, saveAvailable=true;
+let v03Engine=null, v03Status=isV03Route?'loading':'legacy', v03Error=null;
+let state=null, last=null;
+let item=null, hits=[], hover=null, keyboard=null,
+  dialog=null, radial=null, radialReasonText=null,
+  mapFeedbackNodeId=null, mapFeedbackText=null,
+  lastPaint=0, scheduled=false, hudHidden=false, inputReady=false;
+
 try {
-  const stored=loadSave(localStorage.getItem(SAVE_KEY));
-  if(stored?.reform===routeProfile) initial=stored;
-  homeMode=localStorage.getItem(HOME_KEY);
   const savedSettings=JSON.parse(localStorage.getItem(SETTINGS_KEY));
   if(savedSettings?.reducedMotion===true) settings.reducedMotion=true;
 } catch { saveAvailable=false; }
-let state=initial??createRun(0,0,routeProfile), last=view(state), item=null, hits=[], hover=null, keyboard=null,
-  dialog=homeMode||(!initial&&!routeProfile)?{kind:'home'}:phaseDialog(), radial=null, radialReasonText=null,
-  lastPaint=0, scheduled=false, hudHidden=false, inputReady=false;
-if(!initial&&routeProfile&&!homeMode) persist();
-const ui={selectedItem:null,hover:null,notice:null,inDialogue:false};
+
+if(!isV03Route) {
+  try {
+    if(SAVE_KEY) {
+      const stored=loadSave(localStorage.getItem(SAVE_KEY));
+      if(stored?.reform===routeProfile) initial=stored;
+      homeMode=localStorage.getItem(HOME_KEY);
+    }
+  } catch { saveAvailable=false; }
+  state=initial??createRun(0,0,routeProfile);
+  last=view(state);
+  dialog=unknownRouteParam
+    ? {kind:'home',error:'未识别的试玩参数；为保护既有存档，未写入默认存档键。'}
+    : homeMode||(!initial&&!routeProfile)
+    ? {kind:'home'}
+    : phaseDialog();
+  if(!initial&&routeProfile&&!homeMode&&SAVE_KEY) persist();
+} else {
+  dialog={kind:'v03-loading'};
+}
+
+const ui={selectedItem:null,hover:null,focus:null,notice:null,inDialogue:false,mapFeedbackNodeId:null,mapFeedbackText:null};
 const RECT=(x,y,w,h)=>({x,y,w,h});
 const pick=(p,list=hits)=>p&&list.findLast(h=>p.x>=h.x&&p.y>=h.y&&p.x<h.x+h.w&&p.y<h.y+h.h);
 const hit=(h)=>hits.push(h);
-const currentAction=(id)=>last.actions.find(a=>a.id===id&&!a.disabled);
+const currentAction=(id)=>last?.actions?.find(a=>a.id===id&&!a.disabled)??null;
 const clearFocus=()=>{ keyboard=null; hover=null; };
 const tOptions=(size=19,color=COLORS.cream,weight=500,extra={})=>({size,color,weight,...extra});
 let r;
@@ -43,33 +93,74 @@ const P = {
   corners:(a)=>[[a.x,a.y,1,1],[a.x+a.w,a.y,-1,1],[a.x,a.y+a.h,1,-1],[a.x+a.w,a.y+a.h,-1,-1]]
 };
 const aLabels={help:'外勤手册',journal:'调查案卷',combat:'现场交手',resupply:'关间交接与补给',complete:'本轮外勤已结',failed:'本轮外勤中止'};
+
 function change(next) {
   dialog=next;
   if(next){radial=null;radialReasonText=null;}
+  inputReady=false; lastPaint=0;
   hits=[]; clearFocus(); canvas.style.cursor='default'; queue();
 }
-function phaseDialog() { return last.phase==='explore'?null:{kind:last.phase}; }
+function phaseDialog() {
+  if(!last) return null;
+  if(last.isV03) return last.phase==='explore'&&!last.settlement?null:{kind:last.phase==='failed'?'failed':'complete'};
+  return last.phase==='explore'?null:{kind:last.phase};
+}
 function visitProfile(profile) {
-  if(profile===routeProfile) {
+  if(!isV03Route&&!unknownRouteParam&&profile===routeProfile) {
     if(homeMode==='saved') continueRun(dialog);
     else reset(0);
     return;
   }
   const next=new URL(location.href);
+  next.searchParams.delete('expedition');
   if(profile) next.searchParams.set('reform',profile); else next.searchParams.delete('reform');
   location.assign(next.href);
 }
+function visitExpedition(profile='wary') {
+  if(isV03Route&&expeditionParam===profile) {
+    if(!v03Engine) {
+      change({kind:'v03-unavailable',error:v03Error||'v0.3 后端引擎尚未就绪。'});
+      return;
+    }
+    if(homeMode==='saved') continueRun(dialog);
+    else reset(0);
+    return;
+  }
+  const next=new URL(location.href);
+  next.searchParams.delete('reform');
+  next.searchParams.set('expedition',profile);
+  location.assign(next.href);
+}
 function reset(seed) {
-  state=createRun(seed,last.wallet,routeProfile); last=view(state); item=null; hudHidden=false; radial=null; radialReasonText=null;
+  if(isV03Route) {
+    if(!v03Engine) return;
+    try {
+      state=createV03RunForProfile(v03Engine,seed,expeditionParam);
+    } catch (err) {
+      v03Status='unavailable';
+      v03Error=err?.message||'v0.3 后端引擎暂未支持当前性格配置。';
+      change({kind:'v03-unavailable',error:v03Error});
+      return;
+    }
+    v03Status='ready';
+    last=adaptV03View(v03Engine.v03View(state),{saveNamespace:SAVE_KEY});
+  } else {
+    state=createRun(seed,last?.wallet??0,routeProfile);
+    last=view(state);
+  }
+  item=null; hudHidden=false; radial=null; radialReasonText=null;
+  mapFeedbackNodeId=null; mapFeedbackText=null;
   persist();
   setHome(null);
   change(null);
 }
 function persist(value=state) {
+  if(!SAVE_KEY) return false;
   try { localStorage.setItem(SAVE_KEY,JSON.stringify(value)); saveAvailable=true; return true; }
   catch { saveAvailable=false; return false; }
 }
 function setHome(mode) {
+  if(!HOME_KEY) return false;
   try {
     if(mode) localStorage.setItem(HOME_KEY,mode);
     else localStorage.removeItem(HOME_KEY);
@@ -79,16 +170,28 @@ function setHome(mode) {
 }
 function pauseToHome(back) {
   if(!persist()||!setHome('saved')) { change({kind:'menu',back,error:'没能写入存档，尚未离开现场。'}); return; }
-  item=null; hudHidden=false; radial=null; radialReasonText=null; change({kind:'home'});
+  item=null; hudHidden=false; radial=null; radialReasonText=null;
+  mapFeedbackNodeId=null; mapFeedbackText=null;
+  change({kind:'home'});
 }
 function continueRun(home) {
   if(!setHome(null)) { change({...home,error:'没能更新本地存档。请检查浏览器设置。'}); return; }
   change(phaseDialog());
 }
 function abandonRun(back) {
-  const cleared=createRun(0,last.wallet,routeProfile);
-  if(!persist(cleared)||!setHome('idle')) { change({kind:'menu',back,error:'没能保存更改。'}); return; }
-  state=cleared; last=view(state); item=null; hudHidden=false; radial=null; radialReasonText=null;
+  let cleared=null;
+  try {
+    cleared=isV03Route
+      ? (v03Engine?createV03RunForProfile(v03Engine,0,expeditionParam):null)
+      : createRun(0,last?.wallet??0,routeProfile);
+  } catch { cleared=null; }
+  if(!cleared||!persist(cleared)||!setHome('idle')) { change({kind:'menu',back,error:'没能保存更改。'}); return; }
+  state=cleared;
+  last=isV03Route
+    ? adaptV03View(v03Engine.v03View(state),{saveNamespace:SAVE_KEY})
+    : view(state);
+  item=null; hudHidden=false; radial=null; radialReasonText=null;
+  mapFeedbackNodeId=null; mapFeedbackText=null;
   change({kind:'home'});
 }
 function toggleMotion(screen) {
@@ -102,10 +205,10 @@ function toggleMotion(screen) {
 function closeMenu(screen) {
   const backRadial=screen?.backRadial??null;
   change(screen?.back??null);
-  if(!dialog&&backRadial&&last.phase==='explore'){radial={targetId:backRadial,inspectedId:null};queue();}
+  if(!dialog&&backRadial&&last?.phase==='explore'){radial={targetId:backRadial,inspectedId:null};queue();}
 }
 function openMenu() {
-  if(dialog?.kind==='home')return;
+  if(dialog?.kind==='home'||dialog?.kind==='v03-loading'||dialog?.kind==='v03-unavailable'||dialog?.kind==='v03-corrupt-save')return;
   if(dialog?.kind==='menu') { closeMenu(dialog); return; }
   if(dialog?.kind==='settings'||dialog?.kind==='abandon') { change(dialog.returnTo); return; }
   const backRadial=!dialog&&radial?radial.targetId:null;
@@ -124,33 +227,108 @@ function actionUsable(a) {
   const live=currentAction(a.id);
   return !!live&&(live.group!=='item'||item===live.itemId);
 }
-function openConfirm(target, action, returnRadial=null) {
+function openConfirm(target, action, returnRadial=null, returnDialog=null, extraArgs=null) {
   if(!actionUsable(action)) return;
   const live=currentAction(action.id);
-  change({kind:'confirm',target,action:live,actionId:live.id,returnRadial,committed:false});
+  if(last?.isV03 && live.v03Type==='use' && Array.isArray(live.useTargets) && live.useTargets.length>0 && !extraArgs) {
+    change({kind:'use-target-picker',itemId:live.itemId});
+    return;
+  }
+  change({kind:'confirm',target,action:live,actionId:live.id,returnRadial,returnDialog,extraArgs,committed:false});
 }
 function cancelConfirm(current) {
   const backId=current?.returnRadial??null;
-  change(null);
-  if(backId&&last.phase==='explore'){radial={targetId:backId,inspectedId:null};queue();}
+  const backDialog=current?.returnDialog??null;
+  change(backDialog);
+  if(!backDialog&&backId&&last?.phase==='explore'){radial={targetId:backId,inspectedId:null};queue();}
 }
 function confirmExecute(current) {
   if(!inputAllowed()||current.committed) return;
   const live=currentAction(current.actionId);
   if(!live||(live.group==='item'&&item!==live.itemId)) { cancelConfirm(current); return; }
   current.committed=true;
-  commit({type:'act',id:live.id},current.target);
+  if(last?.isV03) {
+    commitV03(live,current.target,current.extraArgs??null);
+  } else {
+    commit({type:'act',id:live.id},current.target);
+  }
 }
 function dismiss() {
   if(dialog?.kind==='menu') closeMenu(dialog);
   else if(dialog?.kind==='settings'||dialog?.kind==='abandon')change(dialog.returnTo);
   else if(dialog?.kind==='handoff')change({kind:'resupply'});
   else if(dialog?.kind==='confirm')cancelConfirm(dialog);
-  else if(dialog&&!['home','resupply','complete','failed','combat'].includes(dialog.kind))change(null);
+  else if(dialog&&!['home','resupply','complete','failed','combat','v03-loading','v03-unavailable','v03-corrupt-save'].includes(dialog.kind))change(null);
   else if(radial)closeRadial();
   else if(item){item=null;clearFocus();queue();}
 }
 function inputAllowed() { return inputReady&&!r?.lost&&!r?.gl?.isContextLost(); }
+
+function synthesizeV03Notice(prior, nextRaw, action, dispatchResult=null) {
+  const parts=[];
+  if(typeof dispatchResult?.message==='string'&&dispatchResult.message.trim()) {
+    parts.push(dispatchResult.message.trim());
+  }
+  const priorEvIds=new Set((prior?.rawV03?.evidence??[]).map(e=>e.id));
+  const added=(nextRaw?.evidence??[]).filter(e=>!priorEvIds.has(e.id));
+  if(added.length) {
+    parts.push(added.map(e=>{
+      const tag=e.role==='photo'||e.derivedFrom?'[照片] ':e.capabilities?.includes('seal.inspect')?'[原件] ':'';
+      return `${tag}${e.label??e.title??e.id}${e.text?'：'+e.text:''}`;
+    }).join('；'));
+  }
+  if(!prior?.v03Identity?.confirmed && nextRaw?.identity?.confirmed) {
+    const confLine=nextRaw?.description && nextRaw.description!==prior?.area?.description
+      ? `身份核对已确认。${nextRaw.description}`
+      : '身份核对已确认，可继续推进后续交涉或送返。';
+    parts.push(confLine);
+  } else if(nextRaw?.position && nextRaw.position===prior?.position && nextRaw?.description && nextRaw.description!==prior?.area?.description) {
+    parts.push(nextRaw.description);
+  }
+  if(parts.length) return parts.join('\n');
+  if(nextRaw?.position && nextRaw.position!==prior?.position) {
+    const dest=(nextRaw.region?.nodes??[]).find(n=>n.id===nextRaw.position);
+    return `已到达${dest?.label??nextRaw.position}。${nextRaw.description??''}`;
+  }
+  return nextRaw?.notice || `已完成：${action?.label??action?.id}`;
+}
+
+function commitV03(action, obj=null, extraArgs=null) {
+  if(!v03Engine||!last?.rawV03) return;
+  const prior=last;
+  radial=null; radialReasonText=null;
+  const cmd=buildV03Command(prior.rawV03,action,extraArgs);
+  const res=v03Engine.v03Dispatch(state,cmd);
+  if(!res||!res.ok) {
+    const errText=reasonText(res?.reason)||'该行动未能执行。';
+    last=adaptV03View(res?.view??v03Engine.v03View(state),{saveNamespace:SAVE_KEY,noticeOverride:errText});
+    change({kind:'result',title:'行动未执行',text:errText});
+    return;
+  }
+  state=res.state;
+  const nextRaw=res.view??v03Engine.v03View(state);
+  const noticeOverride=synthesizeV03Notice(prior,nextRaw,action,res);
+  last=adaptV03View(nextRaw,{saveNamespace:SAVE_KEY,noticeOverride});
+  persist();
+  item=null;
+  mapFeedbackNodeId=null;
+  mapFeedbackText=null;
+  if(last.phase==='complete'||last.phase==='failed'||last.settlement) {
+    change({kind:last.phase==='failed'?'failed':'complete'});
+  } else if(last.position!==prior.position) {
+    change(null);
+  } else {
+    change({
+      kind:'result',
+      title:obj?.label??action.label??'现场记录',
+      text:last.notice,
+      eye:obj?.dialogue&&obj.label,
+      portrait:obj?.portrait,
+      portraitKind:obj?.portraitKind,
+    });
+  }
+}
+
 function commit(what, obj=null) {
   const prior=last;
   radial=null; radialReasonText=null;
@@ -167,6 +345,27 @@ function commit(what, obj=null) {
         eye:obj?.dialogue&&obj.label, portrait:obj?.portrait, portraitKind:obj?.portraitKind});
   }
 }
+
+function handleV03MapNodeClick(nodeId, fromExpanded=false) {
+  const node=(last?.regionGraph?.nodes??[]).find(n=>n.id===nodeId);
+  if(!node) return;
+  mapFeedbackNodeId=node.id;
+  mapFeedbackText=describeV03NodeStatus(node);
+  const enabledTravel=(node.travelActions??[]).find(a=>!a.disabled)??null;
+  if(enabledTravel) {
+    openConfirm(
+      {label:node.label,description:enabledTravel.detail||node.description||`前往 ${node.label}。`},
+      enabledTravel,
+      null,
+      fromExpanded?{kind:'expanded-map'}:null
+    );
+    return;
+  }
+  // Current, non-adjacent, blocked, or map-info-only edge without visible travel action:
+  // never bypass action gates, never open confirm, never spend time.
+  queue();
+}
+
 function bind(h){
   if (!h?.id) return;
   hit(h);
@@ -197,12 +396,46 @@ function actionButtons(actions,a,y,idPrefix,run) {
   actions.forEach((s,i)=>button(RECT(a.x+26+(ww+12)*(i%cols),y+47*Math.floor(i/cols),ww,40),
     s.label+(s.cost?' · '+s.cost+' 时':''),idPrefix+s.id,()=>run(s),{disabled:s.disabled}));
 }
-function showJournal() { change({kind:'journal',index:Math.max(0,last.evidence.length-1),suspect:null}); }
+function showJournal() { change({kind:'journal',index:Math.max(0,(last?.evidence?.length??0)-1),suspect:null}); }
 function doHud(h) {
-  if(h.id==='journal') { if(last.phase==='explore') showJournal(); return; }
+  if(h.id==='modal-close') { dismiss(); return; }
+  if(h.id==='journal') { if(last?.phase==='explore') showJournal(); return; }
   if(h.id==='menu') { openMenu(); return; }
   if(h.id==='weapon') { change({kind:'weapon'}); return; }
   if(h.id==='help') { change({kind:'help'}); return; }
+  if(h.id==='map:expand') { if(last?.isV03&&last.phase==='explore') change({kind:'expanded-map'}); return; }
+  if(h.id==='v03:use-picker') {
+    if(last?.isV03&&last.phase==='explore') {
+      const targetItemId=h.itemId??item;
+      if(targetItemId) { item=targetItemId; change({kind:'use-target-picker',itemId:targetItemId}); }
+    }
+    return;
+  }
+  if(h.id==='use-pick:cancel') { item=null; change(null); return; }
+  if(h.id.startsWith('use-pick:')&&h.pickKey&&dialog?.kind==='use-target-picker') {
+    const entries=getUseActionsForItem(last,dialog.itemId);
+    const chosen=entries.find(e=>e.key===h.pickKey);
+    if(chosen&&!chosen.disabled) {
+      item=dialog.itemId;
+      openConfirm(
+        {label:chosen.targetLabel||chosen.label,description:chosen.description||`${chosen.label}。取消不消耗次数与时间。`},
+        chosen.action,
+        null,
+        {kind:'use-target-picker',itemId:dialog.itemId},
+        chosen.extraArgs
+      );
+    }
+    return;
+  }
+  if(h.id.startsWith('map:node:')&&h.nodeId) { handleV03MapNodeClick(h.nodeId,false); return; }
+  if(h.id.startsWith('expanded:node:')&&h.nodeId) { handleV03MapNodeClick(h.nodeId,true); return; }
+  if(h.id==='v03:restart') { reset(0); return; }
+  if(h.id==='v03:finish-home') { setHome('idle'); change({kind:'home'}); return; }
+  if(h.id.startsWith('v03:transition:')&&h.actionId) {
+    const a=currentAction(h.actionId);
+    if(a) commitV03(a);
+    return;
+  }
   if(h.id.startsWith('item:')) {
     item=item===h.itemId?null:h.itemId??h.id.slice(5);
     clearFocus(); queue(); return;
@@ -297,6 +530,60 @@ function reportText(reports){return reports.map(o=>o.title+'：'+o.grade).join('
 function drawJournal(a,d){
   const x=a.x+26,w=a.w-52;
   const proof=last.evidence[d.index];
+  if(last.isV03) {
+    const idInfo=last.v03Identity;
+    const summary=last.v03EvidenceSummary??{totalCount:last.evidence.length,uniqueSourceCount:0,photoCount:0,originalCount:0,claimCount:0};
+    const sourcesStr=idInfo.verifiedSources.length?idInfo.verifiedSources.join('、'):'暂无';
+    const headerMsg=idInfo.confirmed
+      ? `身份已确认（独立核对来源：${sourcesStr}）。`
+      : `身份待确认 · 已核实独立来源：${sourcesStr}。`;
+    r.text(headerMsg,x,a.y+92,tOptions(16,idInfo.confirmed?'#a2c2ae':COLORS.cream,650,{maxWidth:w,maxLines:1}));
+    const countMsg=`共收录 ${summary.totalCount} 条（${summary.uniqueSourceCount} 处来源；原件 ${summary.originalCount} · 照片 ${summary.photoCount} · 说法 ${summary.claimCount}；同源不叠加独立来源）`;
+    r.text(countMsg,x,a.y+116,tOptions(13,COLORS.muted,500,{maxWidth:w,maxLines:1}));
+    sRect(RECT(x,a.y+142,w,226),'#1e1c27');
+    oRect(RECT(x,a.y+142,w,226),COLORS.cut,1);
+    if(proof) {
+      const badgeStyles={
+        photo:{bg:'#1f3b40',border:'#8eeadb',fg:'#8eeadb'},
+        original:{bg:'#243a2e',border:'#a2c2ae',fg:'#a2c2ae'},
+        traitCue:{bg:'#383125',border:'#e0ae79',fg:'#e0ae79'},
+        claim:{bg:'#322834',border:'#b89db0',fg:'#d7c1d0'},
+        fact:{bg:'#2d2a38',border:'#a9c5c8',fg:'#a9c5c8'},
+      };
+      const bs=badgeStyles[proof.mediaKind]||badgeStyles.fact;
+      const badgeLabel=proof.mediaBadge||(proof.kind==='fact'?'确定事实':'人物说法');
+      const badgeW=Math.max(66,badgeLabel.length*14+20);
+      sRect(RECT(x+14,a.y+152,badgeW,24),bs.bg);
+      oRect(RECT(x+14,a.y+152,badgeW,24),bs.border,1);
+      r.text(badgeLabel,x+14+badgeW/2,a.y+156,tOptions(13,bs.fg,720,{align:'center'}));
+      const source=proof.sourceLabel;
+      r.text(source?'来源：'+source:'来源：现场记录',x+24+badgeW,a.y+156,tOptions(14,COLORS.brass,650,{maxWidth:w-badgeW-110,maxLines:1}));
+      r.text((d.index+1)+'／'+last.evidence.length,x+w-16,a.y+156,tOptions(14,COLORS.muted,650,{align:'right'}));
+      r.text(proof.title,x+16,a.y+184,tOptions(20,COLORS.cream,700,{maxWidth:w-32,maxLines:1}));
+      r.text(proof.text||'已记入案卷。',x+16,a.y+214,tOptions(16,COLORS.cream,500,{maxWidth:w-32,lineHeight:23,maxLines:3}));
+      let metaY=a.y+288;
+      if(proof.derivedFromLabel) {
+        r.text('拍自原件：'+proof.derivedFromLabel,x+16,metaY,tOptions(13,'#8eeadb',650,{maxWidth:w-32,maxLines:1}));
+        metaY+=20;
+      }
+      if(proof.sameSourcePeers?.length) {
+        r.text('同源不叠加：与「'+proof.sameSourcePeers.join('、')+'」同属一源',x+16,metaY,tOptions(13,'#e0ae79',600,{maxWidth:w-32,maxLines:1}));
+        metaY+=20;
+      }
+      if(proof.capabilityNote) {
+        r.text(proof.capabilityNote,x+16,metaY,tOptions(13,proof.cannotVerifySeal?'#efb6a8':COLORS.muted,550,{maxWidth:w-32,lineHeight:18,maxLines:2}));
+      }
+    } else {
+      para('还没有收录材料。点击场景目标调查线索，或在右侧地区图前往可通行节点。',x+16,a.y+170,w-32,18,COLORS.muted);
+    }
+    button(RECT(x,a.y+382,120,38),'上一条','proof-prev',()=>change({...d,index:d.index-1}),{quiet:true,disabled:d.index<=0});
+    button(RECT(x+130,a.y+382,120,38),'下一条','proof-next',()=>change({...d,index:d.index+1}),{quiet:true,disabled:d.index>=last.evidence.length-1});
+    const cam=(last.v03Box?.items??[]).find(it=>it.usesLeft!=null);
+    const camText=cam?` · ${cam.name}剩 ${cam.usesLeft}/${cam.maxUses??cam.usesLeft}`:'';
+    const summaryText=`累计耗时 ${last.elapsed} 时${last.parTime!=null?' · 基准 parTime '+last.parTime+' 时':''}${last.timeLimit!=null?' · 预算 '+last.timeLimit+' 时':''}${camText}`;
+    para(summaryText,x,a.y+434,w,15,COLORS.brass);
+    return;
+  }
   para(last.identity?'身份已确认，可回到主要区域选择收尾。':last.identitySourcesRequired>1?'选择人选和一条身份事实，案卷须能从 '+last.identitySourcesRequired+' 处独立来源佐证。':'选择一条已收录的证据，再选择被召唤者。',x,a.y+96,w,18,COLORS.muted);
   sRect(RECT(x,a.y+132,w,159),'#1e1c27');
   oRect(RECT(x,a.y+132,w,159),COLORS.cut,1);
@@ -321,6 +608,23 @@ function drawJournal(a,d){
 function popup(current) {
   if(!current)return;
   const k=current.kind;
+  if(k==='expanded-map'&&last?.isV03) {
+    hits=[];
+    drawV03ExpandedMapModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind);
+    return;
+  }
+  if(k==='use-target-picker'&&last?.isV03) {
+    hits=[];
+    const itemObj=(last.v03Box?.items??[]).find(it=>it.id===current.itemId)??null;
+    const entries=getUseActionsForItem(last,current.itemId);
+    drawV03UsePickerModal(r,last,itemObj,entries,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind);
+    return;
+  }
+  if((k==='complete'||k==='failed')&&last?.isV03&&last.settlement) {
+    hits=[];
+    drawV03SettlementModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind);
+    return;
+  }
   const phase=['resupply','complete','failed','combat'].includes(k);
   const context=k==='inspect'||k==='confirm'||k==='result';
   const a=overlayBounds(k,current);
@@ -330,32 +634,80 @@ function popup(current) {
   }
   hits=[];
   const liveConfirm=k==='confirm'?(currentAction(current.actionId)??current.action):null;
-  const title=k==='confirm'?(liveConfirm?.label??'确认行动'):k==='inspect'?current.target.label:k==='result'?current.title:k==='handoff'?'确认关间安排':({home:'异世界召唤？禁止！',menu:'主菜单',settings:'设置',abandon:'放弃本轮？',weapon:'万用雨伞'})[k]??aLabels[k]??'外勤记录';
-  const canClose=!phase&&k!=='home';
+  const title=k==='confirm'
+    ? (liveConfirm?.label??'确认行动')
+    : k==='inspect'
+    ? current.target.label
+    : k==='result'
+    ? current.title
+    : k==='handoff'
+    ? '确认关间安排'
+    : k==='v03-loading'
+    ? '正在载入《征战》试玩…'
+    : k==='v03-unavailable'
+    ? '《征战》试玩暂未就绪'
+    : k==='v03-corrupt-save'
+    ? '无法恢复本地存档'
+    : ({home:'异世界召唤？禁止！',menu:'主菜单',settings:'设置',abandon:'放弃本轮？',weapon:'万用雨伞'})[k]??aLabels[k]??'外勤记录';
+  const canClose=!phase&&!['home','v03-loading','v03-unavailable','v03-corrupt-save'].includes(k);
   panel(a,title,k==='confirm'?'行动确认':context?'现场交互':undefined,canClose);
   const x=a.x+26,w=a.w-52,y=a.y+96;
+  if(k==='v03-loading') {
+    para('正在通过本地模块加载 dist/v03-engine.mjs，未改动既有旧档。',x,y+24,w,20,COLORS.muted);
+    return;
+  }
+  if(k==='v03-unavailable') {
+    para(current.error||'未能加载 v0.3 后端引擎（dist/v03-engine.mjs）。',x,y+18,w,20,'#efb6a8');
+    para('说明：生产页面不回退到 mock 数据，也不读写既有 v0.1/v0.2 存档键。',x,y+110,w,17,COLORS.muted);
+    button(RECT(x,y+230,240,48),'返回原型 0.1 主菜单','v03-back-legacy',()=>visitProfile(),{quiet:true});
+    return;
+  }
+  if(k==='v03-corrupt-save') {
+    para(current.error||'该存档槽中的旧数据未通过校验，无法恢复。',x,y+16,w,20,'#efb6a8');
+    para(`为避免误覆写，已保留 ${SAVE_KEY} 中的原值。如需重新开始，请明确确认开启新局。`,x,y+108,w,17,COLORS.muted);
+    button(RECT(x,y+230,260,48),'开启新局（覆盖此槽）','v03-corrupt-new',()=>reset(0));
+    button(RECT(x+278,y+230,220,48),'返回原型 0.1 主菜单','v03-corrupt-home',()=>visitProfile(),{quiet:true});
+    return;
+  }
   if(k==='home') {
-    para(routeProfile?'《改革》试玩：每个版本各自保存，不会替换原型 0.1 的调查。':'外勤工单等着你。查清谁被召来，再决定怎么处理。',x,y+15,w,23);
-    para(current.error??'点发光的目标展开行动；有些线索只在选中回声夹后显形。',x,y+76,w,17,current.error?'#efb6a8':COLORS.muted);
+    const activeExpTitle=last?.title||(expeditionParam==='indecisive'?'征战 · 没主见':'征战 · 多疑');
+    const homeLead=isV03Route
+      ? `《${activeExpTitle}》试玩（v0.3）：独立存档空间，不改动其他性格或既有旧档。`
+      : routeProfile
+      ? '《改革》试玩：每个版本各自保存，不会替换原型 0.1 的调查。'
+      : '外勤工单等着你。查清谁被召来，再决定怎么处理。';
+    para(homeLead,x,y+15,w,22);
+    para(current.error??'点发光的目标展开行动；有些线索只在选中对应道具后显形或启用。',x,y+76,w,17,current.error?'#efb6a8':COLORS.muted);
     for(const [p,name] of [['justice','正义感'],['wary','多疑']]) {
-      const own=routeProfile===p, label=own?(homeMode==='saved'?'继续试玩 · ':'重新试玩 · '):'试办改革 · ';
+      const own=!isV03Route&&routeProfile===p, label=own?(homeMode==='saved'?'继续试玩 · ':'重新试玩 · '):'试办改革 · ';
       button(mainMenuButton(k,'reform-'+p),label+name,'home-reform-'+p,()=>visitProfile(p),{chosen:own});
     }
-    if(routeProfile) button(mainMenuButton(k,'new'),'返回原型 0.1','home-legacy',()=>visitProfile(),{quiet:true});
+    if(isV03Route||routeProfile) button(mainMenuButton(k,'new'),'返回原型 0.1','home-legacy',()=>visitProfile(),{quiet:true});
     else if(homeMode==='saved')button(mainMenuButton(k,'continue'),'继续调查','home-continue',()=>continueRun(current));
     else {
       button(mainMenuButton(k,'new'),'原型 0.1 · 开始调查','home-new',()=>reset(0));
       button(mainMenuButton(k,'alternate'),'证物换位版','home-alternate',()=>reset(1),{quiet:true});
     }
+    for(const [expProfile,expName] of [['wary','多疑'],['indecisive','没主见']]) {
+      const own=isV03Route&&expeditionParam===expProfile;
+      const expLabel=own
+        ? (homeMode==='saved'?`继续征战 · ${expName} (v0.3)`:`重新征战 · ${expName} (v0.3)`)
+        : `征战试玩 · ${expName} (v0.3)`;
+      button(mainMenuButton(k,'expedition-'+expProfile),expLabel,'home-expedition-'+expProfile,()=>visitExpedition(expProfile),{chosen:own});
+    }
     button(mainMenuButton(k,'settings'),'设置','home-settings',()=>change({kind:'settings',returnTo:current}),{quiet:true});
+    const isoNote=isV03Route
+      ? `当前独立存档：${SAVE_KEY}（与旧档及其他性格隔离）`
+      : 'v0.3 独立存档：expedition:wary 与 expedition:indecisive 各自隔离，不改旧档';
+    r.text(isoNote,x+186,a.y+418,tOptions(13,COLORS.muted,500,{maxWidth:w-186,lineHeight:18,maxLines:2}));
   } else if(k==='menu') {
     para(current.error??'现场已暂停。返回调查不会消耗行动时间。',x,y+14,w,21,current.error?'#efb6a8':COLORS.muted);
     button(mainMenuButton(k,'resume'),'返回调查','menu-resume',()=>closeMenu(current),{quiet:true});
     button(mainMenuButton(k,'save-home'),'保存并返回主菜单','menu-save-home',()=>pauseToHome(current.back));
     button(mainMenuButton(k,'settings'),'设置','menu-settings',()=>change({kind:'settings',returnTo:current}),{quiet:true});
-    button(mainMenuButton(k,'abandon'),'放弃本轮','menu-abandon',()=>change({kind:'abandon',returnTo:current}),{quiet:true,disabled:last.phase==='complete'||last.phase==='failed'});
-    para('H 显示／隐藏现场界面　·　Esc 关闭当前浮窗',x,y+231,w,18,COLORS.muted);
-    if(routeProfile) button(mainMenuButton(k,'legacy'),'返回原型 0.1','menu-legacy',()=>{
+    button(mainMenuButton(k,'abandon'),'放弃本轮','menu-abandon',()=>change({kind:'abandon',returnTo:current}),{quiet:true,disabled:last?.phase==='complete'||last?.phase==='failed'});
+    para(isV03Route?'H 显示／隐藏界面 · G 展开地区图 · Esc 关闭当前浮窗':'H 显示／隐藏现场界面　·　Esc 关闭当前浮窗',x,y+231,w,18,COLORS.muted);
+    if(isV03Route||routeProfile) button(mainMenuButton(k,'legacy'),'返回原型 0.1','menu-legacy',()=>{
       if(!persist()){change({...current,error:'没能保存试玩进度，尚未离开。'});return;}
       visitProfile();
     },{quiet:true});
@@ -364,7 +716,7 @@ function popup(current) {
     button(mainMenuButton(k,'reduced-motion'),'减少光效动画：'+(settings.reducedMotion?'开':'关'),'settings-reduced-motion',()=>toggleMotion(current),{chosen:settings.reducedMotion});
     button(mainMenuButton(k,'back'),'返回','settings-back',dismiss,{quiet:true});
   } else if(k==='abandon') {
-    para('本轮的行动和案卷将结束，已经取得的局外货币会保留。',x,y+16,w,22);
+    para(isV03Route?'本轮《征战》试玩进度将重置，其他性格与既有旧版三份存档不受影响。':'本轮的行动和案卷将结束，已经取得的局外货币会保留。',x,y+16,w,22);
     button(mainMenuButton(k,'confirm'),'确认放弃本轮','abandon-confirm',()=>abandonRun(current.returnTo.back));
     button(mainMenuButton(k,'cancel'),'取消','abandon-cancel',dismiss,{quiet:true});
   } else if(k==='weapon') {
@@ -382,7 +734,9 @@ function popup(current) {
     const costLabel=(live?.cost??0)>0?live.cost+' 行动时间':'不消耗行动时间';
     const tools=live?.meta?.tools??[];
     const consumes=live?.meta?.consumes??[];
-    const toolLabel=tools.length?'使用工具（不消耗）：'+tools.join('、'):'使用工具：无';
+    const toolLabel=tools.length
+      ? (consumes.length?'使用工具：':'使用工具（不消耗）：')+tools.join('、')
+      : '使用工具：无';
     const consumeLabel='物品消耗：'+(consumes.length
       ?consumes.map(c=>c.amount!=null?`${c.label} × ${c.amount}${c.unit??''}`:c.label).join('、')
       :'无');
@@ -392,16 +746,21 @@ function popup(current) {
     r.text('耗时：'+costLabel,x+w-14,y+6,tOptions(16,COLORS.brass,700,{align:'right'}));
     r.text(toolLabel,x+14,y+34,tOptions(15,tools.length?'#8eeadb':COLORS.muted,600,{maxWidth:w-28,maxLines:1}));
     r.text(consumeLabel,x+14,y+60,tOptions(15,consumes.length?'#efb6a8':COLORS.muted,600,{maxWidth:w-28,maxLines:1}));
-    para(live?.detail||obj?.description||'确认后执行该行动；取消不消耗时间。',x,y+102,w,18,COLORS.cream);
+    const defaultConfirmHint=live?.v03Type==='use'
+      ? '确认后使用该道具；取消不扣次数与时间。'
+      : '确认后执行该行动；取消不消耗时间。';
+    r.text(live?.detail||obj?.description||defaultConfirmHint,x,y+102,tOptions(17,COLORS.cream,500,{maxWidth:w,lineHeight:25,maxLines:3}));
     button(layout.confirm,'确定','confirm-ok',()=>confirmExecute(current),{disabled:unavailable});
     button(layout.cancel,'取消','confirm-cancel',()=>cancelConfirm(current),{quiet:true});
   } else if(k==='inspect') {
     const obj=current.target, filtered=obj.actions.map(a=>currentAction(a.id)??{...a,disabled:true});
     para(obj.description||'确认后执行互动；离开不消耗时间。',x,y+6,w,21);
-    actionButtons(filtered,a,y+136,'confirm:',s=>commit({type:'act',id:s.id},obj));
+    actionButtons(filtered,a,y+136,'confirm:',s=>last?.isV03?commitV03(s,obj):commit({type:'act',id:s.id},obj));
   } else if(k==='result') {
-    para(current.text??'',x,y+8,w,21);
-    button(RECT(x,y+166,180,42),'返回现场','result-back',()=>change(null));
+    const resText=String(current.text??'');
+    const resSize=resText.length>88?17:20;
+    r.text(resText,x,y+6,tOptions(resSize,COLORS.cream,500,{maxWidth:w,lineHeight:Math.round(resSize*1.45),maxLines:6}));
+    button(RECT(x,a.y+a.h-64,180,42),'返回现场','result-back',()=>change(null));
   } else if(k==='journal') drawJournal(a,current);
   else if(k==='help') {
     para('点场景里泛金光的人物、物件或出口，确认后才会行动。地图也可以用来前往相邻区域。',x,y+5,w,19);
@@ -438,31 +797,43 @@ function paint(now) {
   if(!r.begin('#15131a'))return;
   const viewHover=dialog?null:(hover??keyboard);
   const worldHover=viewHover?.startsWith('scene:')?viewHover.slice(6):viewHover;
-  Object.assign(ui,{selectedItem:item,hover:radial?null:viewHover,notice:last.notice,inDialogue:!!(dialog?.target?.dialogue||dialog?.eye),reducedMotion:settings.reducedMotion});
-  const world=drawScene(r,SCENE,last,item,now,worldHover,SAFE_SCENE,settings)??[];
-  const activeRadialTarget=!dialog&&last.phase==='explore'&&radial
-    ?world.find(h=>h.id===radial.targetId)??null
-    :null;
-  if(radial&&!dialog&&!activeRadialTarget) { radial=null; radialReasonText=null; }
-  if(last.phase==='explore'&&!activeRadialTarget) {
-    for(const obj of world) bind({...obj,id:'scene:'+obj.id,label:obj.label,kind:'scene',hidden:obj.mode==='hidden',run:()=>openRadial(obj)});
-  }
-  if(!hudHidden&&dialog?.kind!=='home') drawHud(r,last,ui,activeRadialTarget?null:bind,now);
-  if(activeRadialTarget) {
-    bind({x:0,y:0,w:W,h:H,id:'radial:dismiss',label:'关闭菜单',kind:'radial-dismiss',hidden:true,tabSkip:true,run:closeRadial});
-    for(const obj of world) {
-      const same=obj.id===activeRadialTarget.id;
-      bind({...obj,id:'scene:'+obj.id,label:obj.label,kind:'scene',hidden:obj.mode==='hidden',tabSkip:true,
-        run:()=>(same?closeRadial():openRadial(obj))});
+  Object.assign(ui,{
+    selectedItem:item,
+    hover:radial?null:viewHover,
+    focus:keyboard,
+    notice:last?.notice??null,
+    inDialogue:!!(dialog?.target?.dialogue||dialog?.eye),
+    reducedMotion:settings.reducedMotion,
+    mapFeedbackNodeId,
+    mapFeedbackText,
+  });
+
+  if(last) {
+    const world=drawScene(r,SCENE,last,item,now,worldHover,SAFE_SCENE,settings)??[];
+    const activeRadialTarget=!dialog&&last.phase==='explore'&&radial
+      ?world.find(h=>h.id===radial.targetId)??null
+      :null;
+    if(radial&&!dialog&&!activeRadialTarget) { radial=null; radialReasonText=null; }
+    if(last.phase==='explore'&&!activeRadialTarget) {
+      for(const obj of world) bind({...obj,id:'scene:'+obj.id,label:obj.label,kind:'scene',hidden:obj.mode==='hidden',run:()=>openRadial(obj)});
     }
-    drawRadial(activeRadialTarget);
-  } else {
-    radialReasonText=null;
+    if(!hudHidden&&dialog?.kind!=='home') drawHud(r,last,ui,activeRadialTarget?null:bind,now);
+    if(activeRadialTarget) {
+      bind({x:0,y:0,w:W,h:H,id:'radial:dismiss',label:'关闭菜单',kind:'radial-dismiss',hidden:true,tabSkip:true,run:closeRadial});
+      for(const obj of world) {
+        const same=obj.id===activeRadialTarget.id;
+        bind({...obj,id:'scene:'+obj.id,label:obj.label,kind:'scene',hidden:obj.mode==='hidden',tabSkip:true,
+          run:()=>(same?closeRadial():openRadial(obj))});
+      }
+      drawRadial(activeRadialTarget);
+    } else {
+      radialReasonText=null;
+    }
+    if(!dialog&&last.phase!=='explore') dialog=phaseDialog();
   }
-  if(!dialog&&last.phase!=='explore') dialog=phaseDialog();
   if(dialog) {
     popup(dialog);
-    if(!hudHidden&&!['home','settings','abandon'].includes(dialog.kind))
+    if(!hudHidden&&!['home','settings','abandon','v03-loading','v03-unavailable','v03-corrupt-save','expanded-map','use-target-picker'].includes(dialog.kind)&&!(last?.isV03&&['complete','failed'].includes(dialog.kind)))
       drawMainMenu(r,{...ui,hover:hover??keyboard},bind);
   }
   const focus=keyboard&&hits.find(h=>h.id===keyboard);
@@ -494,23 +865,87 @@ function fire(h){
   }
 }
 if(typeof globalThis!=='undefined') {
-  globalThis.__uiHitDebug=()=>({
-    inputReady:inputAllowed(),
-    hudHidden,
-    dialogKind:dialog?.kind??null,
-    radialTarget:radial?.targetId??null,
-    radialReason:radialReasonText,
-    hover,
-    keyboard,
-    hits:hits.map(({x,y,w,h,id,label,kind,hidden,disabled,disabledReason,actionId})=>({
-      x,y,w,h,id,label,
-      ...(kind?{kind}:{}),
-      ...(hidden?{hidden:true}:{}),
-      ...(disabled?{disabled:true}:{}),
-      ...(disabledReason?{disabledReason}:{}),
-      ...(actionId?{actionId}:{}),
-    })),
-  });
+  globalThis.__uiHitDebug=()=>{
+    const camItem=last?.isV03?(last.v03Box?.items??[]).find(it=>it.usesLeft!=null)??null:null;
+    const journalEv=last?.isV03&&dialog?.kind==='journal'?last.evidence?.[dialog.index]??null:null;
+    const v03Debug=last?.isV03?{
+      mode:'v03',
+      v03Status,
+      profile:last.profile??null,
+      position:last.position,
+      areaDescription:last.area?.description??null,
+      elapsed:last.elapsed,
+      parTime:last.parTime,
+      timeLimit:last.timeLimit,
+      phase:last.phase,
+      identityConfirmed:last.v03Identity?.confirmed??false,
+      cameraUsesLeft:camItem?.usesLeft??null,
+      cameraMaxUses:camItem?.maxUses??null,
+      selectedItem:item,
+      usePickerItemId:dialog?.kind==='use-target-picker'?dialog.itemId:null,
+      evidenceSummary:last.v03EvidenceSummary??null,
+      journalEntry:journalEv?{
+        id:journalEv.id,
+        mediaKind:journalEv.mediaKind,
+        mediaBadge:journalEv.mediaBadge,
+        isPhoto:journalEv.isPhoto,
+        isOriginal:journalEv.isOriginal,
+        cannotVerifySeal:journalEv.cannotVerifySeal,
+        sourceLabel:journalEv.sourceLabel,
+        sameSourceCount:journalEv.sameSourceCount,
+        derivedFromLabel:journalEv.derivedFromLabel,
+        capabilityNote:journalEv.capabilityNote,
+      }:null,
+      mapFeedbackText,
+      minimapBounds:LAYOUT.map,
+      minimapNodes:minimapLayout(last.regionGraph,LAYOUT.map).nodes.map(({node,rect})=>({
+        id:node.id,label:node.label,shortName:node.shortName,visited:node.visited,
+        canTravel:node.canTravel,blockedTravel:node.blockedTravel,displayState:node.displayState,
+        travelCost:node.travelCost,disabledReason:node.disabledReason,rect,
+      })),
+      minimapEdges:minimapLayout(last.regionGraph,LAYOUT.map).edges.map(({edge})=>({
+        id:edge.id,from:edge.from,to:edge.to,bidirectional:edge.bidirectional,
+        cost:edge.cost,activeFromCurrent:edge.activeFromCurrent,
+        blockedFromCurrent:edge.blockedFromCurrent,infoOnlyFromCurrent:edge.infoOnlyFromCurrent,
+      })),
+      expandedMapNodes:dialog?.kind==='expanded-map'
+        ? expandedMapLayout(last.regionGraph,SCENE).nodes.map(({node,rect})=>({id:node.id,displayState:node.displayState,rect}))
+        : null,
+      expandedMapEdges:dialog?.kind==='expanded-map'
+        ? expandedMapLayout(last.regionGraph,SCENE).edges.map(({edge})=>({
+            id:edge.id,from:edge.from,to:edge.to,bidirectional:edge.bidirectional,
+            cost:edge.cost,activeFromCurrent:edge.activeFromCurrent,
+            blockedFromCurrent:edge.blockedFromCurrent,infoOnlyFromCurrent:edge.infoOnlyFromCurrent,
+          }))
+        : null,
+      settlementColumns:last.settlement?.scoreColumns?.map(c=>({id:c.id,title:c.title,valueText:c.valueText,numericValue:c.numericValue??null}))??null,
+      settlementOutcomeLines:last.settlement?.caseHeader?.outcomeLines??null,
+      settlementTime:last.settlement?.timeComparison??null,
+      settlementLayout:last.settlement?settlementLayout(SCENE,last.settlement.transitionActions):null,
+    }:{
+      mode:isV03Route?'v03':routeProfile?'reform':'legacy',
+      v03Status,
+    };
+    return {
+      inputReady:inputAllowed(),
+      hudHidden,
+      dialogKind:dialog?.kind??null,
+      radialTarget:radial?.targetId??null,
+      radialReason:radialReasonText,
+      hover,
+      keyboard,
+      ...v03Debug,
+      hits:hits.map(({x,y,w,h,id,label,kind,hidden,disabled,disabledReason,actionId,nodeId})=>({
+        x,y,w,h,id,label,
+        ...(kind?{kind}:{}),
+        ...(hidden?{hidden:true}:{}),
+        ...(disabled?{disabled:true}:{}),
+        ...(disabledReason?{disabledReason}:{}),
+        ...(actionId?{actionId}:{}),
+        ...(nodeId?{nodeId}:{}),
+      })),
+    };
+  };
 }
 canvas.addEventListener('pointermove',e=>{
   if(!inputAllowed())return;
@@ -522,13 +957,59 @@ canvas.addEventListener('pointerleave',()=>{hover=null;canvas.style.cursor='defa
 canvas.addEventListener('pointerup',e=>{if(inputAllowed()&&(e.button===0||e.pointerType==='touch')){canvas.focus({preventScroll:true});fire(pick(r.toLogical(e)));}});
 window.addEventListener('keydown',e=>{
   if(!inputAllowed())return;
-  if(e.key.toLowerCase()==='h'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+  const k=e.key.toLowerCase();
+  if(k==='h'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
     hudHidden=!hudHidden; hits=[]; clearFocus(); canvas.style.cursor='default'; queue();
-  } else if(e.key.toLowerCase()==='m'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey)openMenu();
+  } else if(k==='m'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey)openMenu();
+  else if(k==='g'&&last?.isV03&&last.phase==='explore'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey) {
+    if(dialog?.kind==='expanded-map') change(null);
+    else if(!dialog) change({kind:'expanded-map'});
+  }
   else if(e.key==='Tab'){e.preventDefault();keyStep(e.shiftKey?-1:1);}
   else if(e.key==='Enter'||e.key===' '){const h=hits.find(k=>k.id===keyboard); if(h){e.preventDefault();fire(h);}}
   else if(e.key==='Escape')dismiss();
 });
 canvas.addEventListener('webglcontextlost',()=>{inputReady=false;hits=[];radialReasonText=null;clearFocus();canvas.style.cursor='default';});
+
+if(isV03Route) {
+  loadV03Engine('./v03-engine.mjs').then(res=>{
+    if(!res.ok) {
+      v03Status='unavailable';
+      v03Error=res.error;
+      change({kind:'v03-unavailable',error:v03Error});
+      return;
+    }
+    v03Engine=res.engine;
+    let rawSaved=null;
+    try {
+      rawSaved=localStorage.getItem(SAVE_KEY);
+      if(rawSaved!==null&&rawSaved!=='') {
+        const stored=v03Engine.loadV03Save(rawSaved,expeditionParam);
+        if(stored && (!stored.profile || stored.profile===expeditionParam)) initial=stored;
+      }
+      homeMode=localStorage.getItem(HOME_KEY);
+    } catch { saveAvailable=false; }
+    if(rawSaved!==null&&rawSaved!==''&&!initial) {
+      v03Status='corrupt-save';
+      change({
+        kind:'v03-corrupt-save',
+        error:'本地存档损坏、版本不兼容或与当前性格槽位不匹配，无法恢复。',
+      });
+      return;
+    }
+    try {
+      state=initial??createV03RunForProfile(v03Engine,0,expeditionParam);
+    } catch (err) {
+      v03Status='unavailable';
+      v03Error=err?.message||'v0.3 后端引擎暂未支持当前性格配置。';
+      change({kind:'v03-unavailable',error:v03Error});
+      return;
+    }
+    v03Status='ready';
+    last=adaptV03View(v03Engine.v03View(state),{saveNamespace:SAVE_KEY});
+    if(!initial&&!homeMode) persist();
+    change(homeMode?{kind:'home'}:phaseDialog());
+  });
+}
 
 if(r){canvas.focus({preventScroll:true});queue();}

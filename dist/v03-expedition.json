@@ -1,0 +1,652 @@
+{
+  "id": "campaign",
+  "profile": "wary",
+  "title": "征战 · 多疑",
+  "regionId": "outer-city",
+  "start": "Z01",
+  "settlement": "Z07",
+  "configId": "expedition-stage1-trial-1",
+  "timeLimit": 36,
+  "parTime": 13,
+  "scoringPolicy": {
+    "id": "v03-base-time",
+    "base": {
+      "optimal": 90,
+      "other": 70
+    },
+    "pointsPerUnit": 2
+  },
+  "identityRule": {
+    "suspectId": "warehouse-guest",
+    "proof": ["wrist-match", "notch-match"],
+    "sources": ["M", "R"]
+  },
+  "nodes": [
+    {
+      "id": "Z01",
+      "label": "外城驿站",
+      "shortLabel": "驿站",
+      "description": "榜文指向兵营。座椅旁压着送件回执，路牌另指向外城粮仓。",
+      "x": 0.14,
+      "y": 0.5
+    },
+    {
+      "id": "Z01B",
+      "label": "外城兵营门口",
+      "shortLabel": "兵营",
+      "description": "榜文没有目击者署名。守卫翻开当日的值勤簿。",
+      "x": 0.2,
+      "y": 0.18
+    },
+    {
+      "id": "Z02A",
+      "label": "主门登记",
+      "shortLabel": "主门",
+      "description": "门卫要登记来访目的。旁边的窗口保存官面签收登簿。",
+      "x": 0.42,
+      "y": 0.26,
+      "requires": ["receipt"]
+    },
+    {
+      "id": "Z02B",
+      "label": "运粮道",
+      "shortLabel": "粮道",
+      "description": "车旁挂着下一班验货告示；可等候接货人带路。",
+      "x": 0.42,
+      "y": 0.77,
+      "requires": ["receipt"]
+    },
+    {
+      "id": "Z03",
+      "label": "中转棚",
+      "shortLabel": "货棚",
+      "description": "接货人指向签柜，两张同编号联据分占两行。",
+      "x": 0.61,
+      "y": 0.78,
+      "requires": ["receipt"],
+      "revealFrom": ["Z02B", "Z04"]
+    },
+    {
+      "id": "Z04",
+      "label": "旧关卡",
+      "shortLabel": "关卡",
+      "description": "医官、登记员在此当值，遗址边的阵石已经破损。",
+      "x": 0.66,
+      "y": 0.36,
+      "requires": ["receipt"]
+    },
+    {
+      "id": "Z05",
+      "label": "外城粮仓",
+      "shortLabel": "粮仓",
+      "description": "躲避搜查的人正护着异界物。左腕包扎过，物件边缘有缺口。",
+      "x": 0.86,
+      "y": 0.51
+    },
+    {
+      "id": "Z07",
+      "label": "结案交接",
+      "shortLabel": "结案",
+      "description": "本案调查结束。",
+      "x": 0.88,
+      "y": 0.18,
+      "terminal": true
+    }
+  ],
+  "edges": [
+    {
+      "from": "Z01",
+      "to": "Z01B",
+      "id": "station-barracks",
+      "label": "循榜文去兵营",
+      "cost": 1
+    },
+    {
+      "from": "Z01B",
+      "to": "Z01",
+      "id": "barracks-station",
+      "label": "折返驿站",
+      "cost": 1
+    },
+    {
+      "from": "Z01B",
+      "to": "Z02A",
+      "id": "barracks-gate",
+      "label": "转去主门",
+      "cost": 2
+    },
+    {
+      "from": "Z01",
+      "to": "Z02A",
+      "id": "station-gate",
+      "label": "去主门登记处",
+      "cost": 1
+    },
+    {
+      "from": "Z02A",
+      "to": "Z01",
+      "id": "gate-station",
+      "label": "回驿站",
+      "cost": 1
+    },
+    {
+      "from": "Z01",
+      "to": "Z02B",
+      "id": "station-freight",
+      "label": "去运粮道",
+      "cost": 1
+    },
+    {
+      "from": "Z02B",
+      "to": "Z01",
+      "id": "freight-station",
+      "label": "回驿站",
+      "cost": 1
+    },
+    {
+      "from": "Z02A",
+      "to": "Z04",
+      "id": "register-gate",
+      "publicHints": {"evidenceRequired": "请先向门卫登记来访目的。"},
+      "label": "经过登记口进入旧关卡",
+      "cost": 1,
+      "entrance": "gate",
+      "requires": ["gate-log"]
+    },
+    {
+      "from": "Z04",
+      "to": "Z02A",
+      "id": "post-gate",
+      "label": "回主门窗口",
+      "cost": 1
+    },
+    {
+      "from": "Z02B",
+      "to": "Z03",
+      "id": "wait-freight",
+      "label": "等下一班验货，随接货人进棚",
+      "cost": 2,
+      "entrance": "freight",
+      "grant": "freight-log",
+      "departurePeriod": 3
+    },
+    {
+      "from": "Z03",
+      "to": "Z02B",
+      "id": "shed-freight",
+      "label": "回运粮道",
+      "cost": 1
+    },
+    {
+      "from": "Z03",
+      "to": "Z04",
+      "id": "shed-post",
+      "publicHints": {"evidenceRequired": "可以先问问眼前的接货人，确认该往哪边走。"},
+      "label": "沿路标去旧关卡",
+      "cost": 1,
+      "requires": ["waybill"]
+    },
+    {
+      "from": "Z04",
+      "to": "Z03",
+      "id": "post-shed",
+      "label": "沿公共货道去棚内",
+      "cost": 1
+    },
+    {
+      "from": "Z01",
+      "to": "Z05",
+      "id": "station-warehouse",
+      "label": "沿外城路牌去粮仓",
+      "cost": 2
+    },
+    {
+      "from": "Z05",
+      "to": "Z01",
+      "id": "warehouse-station",
+      "label": "沿路牌回驿站",
+      "cost": 2
+    },
+    {
+      "from": "Z04",
+      "to": "Z05",
+      "id": "post-warehouse",
+      "label": "去粮仓",
+      "cost": 1
+    },
+    {
+      "from": "Z05",
+      "to": "Z04",
+      "id": "warehouse-post",
+      "publicHints": {"entryRequired": "先从地图上标出的入口进入，再回来走这条路。"},
+      "label": "返回旧关卡",
+      "cost": 1,
+      "needsAdmission": true
+    }
+  ],
+  "evidence": [
+    {
+      "id": "rumor",
+      "label": "外城告示的说法",
+      "kind": "claim",
+      "source": "dispatch-rumor",
+      "sourceLabel": "外城告示",
+      "text": "榜文说勇者去了兵营，没有署名目击者。"
+    },
+    {
+      "id": "driver",
+      "label": "车夫复述榜文",
+      "kind": "claim",
+      "source": "dispatch-rumor",
+      "sourceLabel": "外城榜文转述链",
+      "text": "车夫听到同一消息，却亲见邮差绕道。"
+    },
+    {
+      "id": "barracks-log",
+      "label": "兵营转发值勤簿",
+      "kind": "claim",
+      "source": "dispatch-rumor",
+      "sourceLabel": "兵营转发的外城榜文",
+      "text": "守卫只签收过转发命令，没有见到勇者。"
+    },
+    {
+      "id": "receipt",
+      "label": "送件回执的号码和日期",
+      "kind": "fact",
+      "source": "dispatch-batch",
+      "sourceLabel": "驿站回执",
+      "text": "封件交旧关卡。已记下编号与日期，原件留在现场。"
+    },
+    {
+      "id": "seal",
+      "label": "信使核实封印与交接",
+      "kind": "fact",
+      "source": "courier",
+      "sourceLabel": "驿站交件信使",
+      "text": "信使当面核验火漆，说明该编号封件的交接对象与范围。"
+    },
+    {
+      "id": "gate-log",
+      "label": "主门到访登记",
+      "kind": "fact",
+      "source": "gate-duty",
+      "sourceLabel": "主门值守",
+      "text": "门卫登记了调查员来访，没有询问藏身地点。"
+    },
+    {
+      "id": "signature",
+      "label": "窗口签收记录",
+      "kind": "fact",
+      "source": "gate-window",
+      "sourceLabel": "主门签收窗口",
+      "text": "登簿能佐证此批封件的官面签收与经手范围。"
+    },
+    {
+      "id": "freight-log",
+      "label": "随班验货记录",
+      "kind": "fact",
+      "source": "freight-receiver",
+      "sourceLabel": "当班接货人",
+      "text": "接货人随本班货车带调查员进棚，主门无此次登记。"
+    },
+    {
+      "id": "waybill",
+      "label": "两张同号联据",
+      "kind": "fact",
+      "source": "shed-register",
+      "sourceLabel": "中转棚运粮签柜",
+      "text": "接货人指出同号的两行记录，并指明通往旧关卡的货道。"
+    },
+    {
+      "id": "medic",
+      "label": "医官的私下引介",
+      "kind": "fact",
+      "source": "M",
+      "sourceLabel": "旧关卡医官",
+      "text": "医官亲见召唤、亲手包扎了左腕，私下介绍当事人。"
+    },
+    {
+      "id": "registrar",
+      "label": "登记员的缺口描述",
+      "kind": "fact",
+      "source": "R",
+      "sourceLabel": "旧关卡登记员",
+      "text": "登记员亲眼见过异界物，并指出一处缺口。"
+    },
+    {
+      "id": "wrist",
+      "label": "粮仓所见左腕",
+      "kind": "fact",
+      "source": "warehouse",
+      "sourceLabel": "粮仓现场",
+      "text": "已记下左腕特征；单凭外观不能认人。"
+    },
+    {
+      "id": "wrist-match",
+      "label": "左腕与诊治经过相符",
+      "kind": "fact",
+      "source": "M",
+      "sourceLabel": "旧关卡医官",
+      "text": "当面核对左腕，与医官亲见的诊治经过相符。"
+    },
+    {
+      "id": "notch-match",
+      "label": "实物缺口与登记员描述相符",
+      "kind": "fact",
+      "source": "R",
+      "sourceLabel": "旧关卡登记员",
+      "text": "当面核对实物，与登记员独立描述的缺口相符。"
+    },
+    {
+      "id": "chains",
+      "label": "官面送件和私下引介已分清",
+      "kind": "fact",
+      "source": "chain-check",
+      "sourceLabel": "信使交接与医官引介的核对记录",
+      "text": "封件的经手范围与粮仓引介各有来处。勇者可自己决定送返地点。"
+    }
+  ],
+  "actions": [
+    {
+      "at": "Z01",
+      "id": "read-notice",
+      "label": "读兵营告示",
+      "cost": 1,
+      "grant": "rumor"
+    },
+    {
+      "at": "Z01",
+      "id": "ask-driver",
+      "label": "询问车夫",
+      "cost": 1,
+      "grant": "driver"
+    },
+    {
+      "at": "Z01",
+      "id": "read-receipt",
+      "label": "读回执号码与日期",
+      "cost": 1,
+      "grant": "receipt"
+    },
+    {
+      "at": "Z01",
+      "id": "ask-courier",
+      "publicHints": {"evidenceRequired": "先看看座椅旁的回执，再向信使核实。"},
+      "label": "请信使现场核验封印与交接",
+      "cost": 2,
+      "requires": ["receipt"],
+      "grant": "seal"
+    },
+    {
+      "at": "Z01B",
+      "id": "check-barracks",
+      "label": "问守卫并核对转发时间",
+      "cost": 1,
+      "grant": "barracks-log"
+    },
+    {
+      "at": "Z02A",
+      "id": "sign-gate",
+      "label": "向门卫登记来访目的",
+      "cost": 1,
+      "grant": "gate-log"
+    },
+    {
+      "at": "Z02A",
+      "id": "check-window",
+      "publicHints": {"evidenceRequired": "先向门卫登记，再到窗口查询。"},
+      "label": "核查签收窗口",
+      "cost": 1,
+      "requires": ["gate-log"],
+      "grant": "signature"
+    },
+    {
+      "at": "Z03",
+      "id": "compare-waybill",
+      "label": "请接货人核对联据、指路",
+      "cost": 1,
+      "grant": "waybill"
+    },
+    {
+      "at": "Z04",
+      "id": "ask-medic",
+      "label": "私下问医官诊治经过",
+      "cost": 1,
+      "target": "Z04A",
+      "grant": "medic"
+    },
+    {
+      "at": "Z04",
+      "id": "ask-registrar",
+      "label": "问登记员实物特征",
+      "cost": 1,
+      "target": "Z04B",
+      "grant": "registrar"
+    },
+    {
+      "at": "Z05",
+      "id": "observe-wrist",
+      "label": "记下左腕特征",
+      "cost": 1,
+      "grant": "wrist"
+    },
+    {
+      "at": "Z05",
+      "id": "match-wrist",
+      "publicHints": {"evidenceRequired": "可以先记下左腕的特征，再问问谁亲眼见过这处伤。"},
+      "label": "当面核对包扎的左腕",
+      "cost": 1,
+      "requires": ["medic"],
+      "grant": "wrist-match"
+    },
+    {
+      "at": "Z05",
+      "id": "match-notch",
+      "publicHints": {"evidenceRequired": "记住眼前的缺口，去问问有没有人亲眼见过这件物品。"},
+      "label": "当面核对异界物缺口",
+      "cost": 1,
+      "requires": ["registrar"],
+      "grant": "notch-match"
+    },
+    {
+      "at": "Z05",
+      "id": "identify",
+      "publicHints": {"identityProofRequired": "请分别从两处独立来源核对现场特征，再确认身份。"},
+      "label": "用两份现场核对记录确认身份",
+      "cost": 1,
+      "identify": true
+    },
+    {
+      "at": "Z05",
+      "id": "compare-chains",
+      "publicHints": {"evidenceRequired": "先找经手人核实封件的交接经过，再回来对照。"},
+      "label": "说明官面送件与私下引介的分别",
+      "cost": 1,
+      "target": "Z06A",
+      "afterIdentity": true,
+      "requires": ["seal", "medic"],
+      "grant": "chains"
+    },
+    {
+      "at": "Z05",
+      "id": "wary-neutral",
+      "label": "约医官在中立地作证，确认后送返",
+      "cost": 3,
+      "target": "Z06A",
+      "afterIdentity": true,
+      "ending": "other"
+    },
+    {
+      "at": "Z05",
+      "id": "wary-private",
+      "publicHints": {"evidenceRequired": "先向对方说清消息的来路，再问他想在哪里送返。"},
+      "label": "由勇者选定私密地点送返",
+      "cost": 1,
+      "target": "Z06A",
+      "afterIdentity": true,
+      "requires": ["chains"],
+      "ending": "optimal"
+    }
+  ],
+  "hotspots": {
+    "Z01": [
+      {
+        "id": "Z01-roads",
+        "label": "道路",
+        "kind": "door",
+        "u": 0.26,
+        "v": 0.48,
+        "mode": "visible",
+        "actions": ["station-barracks", "station-gate", "station-freight", "station-warehouse"]
+      },
+      {
+        "id": "Z01-0",
+        "label": "告示与车夫",
+        "kind": "notice",
+        "u": 0.48,
+        "v": 0.65,
+        "mode": "visible",
+        "actions": ["read-notice", "ask-driver"]
+      },
+      {
+        "id": "Z01-1",
+        "label": "回执与信使",
+        "kind": "clerk",
+        "u": 0.6799999999999999,
+        "v": 0.65,
+        "mode": "visible",
+        "actions": ["read-receipt", "ask-courier"]
+      }
+    ],
+    "Z01B": [
+      {
+        "id": "Z01B-roads",
+        "label": "道路",
+        "kind": "door",
+        "u": 0.26,
+        "v": 0.48,
+        "mode": "visible",
+        "actions": ["barracks-station", "barracks-gate"]
+      },
+      {
+        "id": "Z01B-0",
+        "label": "值勤守卫",
+        "kind": "guard",
+        "u": 0.48,
+        "v": 0.65,
+        "mode": "visible",
+        "actions": ["check-barracks"]
+      }
+    ],
+    "Z02A": [
+      {
+        "id": "Z02A-roads",
+        "label": "道路",
+        "kind": "door",
+        "u": 0.26,
+        "v": 0.48,
+        "mode": "visible",
+        "actions": ["gate-station", "register-gate"]
+      },
+      {
+        "id": "Z02A-0",
+        "label": "签收窗口",
+        "kind": "clerk",
+        "u": 0.48,
+        "v": 0.65,
+        "mode": "visible",
+        "actions": ["sign-gate", "check-window"]
+      }
+    ],
+    "Z02B": [
+      {
+        "id": "Z02B-roads",
+        "label": "道路",
+        "kind": "door",
+        "u": 0.26,
+        "v": 0.48,
+        "mode": "visible",
+        "actions": ["freight-station", "wait-freight"]
+      }
+    ],
+    "Z03": [
+      {
+        "id": "Z03-roads",
+        "label": "道路",
+        "kind": "door",
+        "u": 0.26,
+        "v": 0.48,
+        "mode": "visible",
+        "actions": ["shed-freight", "shed-post"]
+      },
+      {
+        "id": "Z03-0",
+        "label": "运粮签柜",
+        "kind": "crate",
+        "u": 0.48,
+        "v": 0.65,
+        "mode": "visible",
+        "actions": ["compare-waybill"]
+      }
+    ],
+    "Z04": [
+      {
+        "id": "Z04-roads",
+        "label": "道路",
+        "kind": "door",
+        "u": 0.26,
+        "v": 0.48,
+        "mode": "visible",
+        "actions": ["post-gate", "post-shed", "post-warehouse"]
+      },
+      {
+        "id": "Z04-0",
+        "label": "医官",
+        "kind": "worker",
+        "u": 0.48,
+        "v": 0.65,
+        "mode": "visible",
+        "actions": ["ask-medic"]
+      },
+      {
+        "id": "Z04-1",
+        "label": "登记员",
+        "kind": "clerk",
+        "u": 0.6799999999999999,
+        "v": 0.65,
+        "mode": "visible",
+        "actions": ["ask-registrar"]
+      }
+    ],
+    "Z05": [
+      {
+        "id": "Z05-roads",
+        "label": "道路",
+        "kind": "door",
+        "u": 0.26,
+        "v": 0.48,
+        "mode": "visible",
+        "actions": ["warehouse-station", "warehouse-post"]
+      },
+      {
+        "id": "Z05-0",
+        "label": "现场特征",
+        "kind": "book",
+        "u": 0.48,
+        "v": 0.65,
+        "mode": "visible",
+        "actions": ["observe-wrist", "match-wrist", "match-notch", "identify"]
+      },
+      {
+        "id": "Z05-1",
+        "label": "交谈与送返",
+        "kind": "worker",
+        "u": 0.6799999999999999,
+        "v": 0.65,
+        "mode": "visible",
+        "actions": ["compare-chains", "wary-neutral", "wary-private"]
+      }
+    ],
+    "Z07": []
+  }
+}

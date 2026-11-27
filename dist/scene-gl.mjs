@@ -1,4 +1,5 @@
 /** Intrinsic world-scene hit geometry; positions are normalized within the rendered scene. */
+import { drawV03Backdrop } from './v03-ui.mjs';
 const sceneFiles = {
   square: 'plaza', office: 'records', tower: 'belfry', pier: 'ferry', store: 'warehouse',
 };
@@ -43,6 +44,7 @@ const guard = object('guard', '钟楼守卫', '盾牌拦在路中央。行动前
 function sceneObjects(view) {
   if (view.phase === 'combat') return [guard];
   if (view.phase !== 'explore') return [];
+  if (view.isV03) return view.authoredHotspots ?? [];
   return [...(scenes[view.area?.id]??[]),...(view.authoredHotspots??[])];
 }
 function boundsOf(bounds, obj) {
@@ -180,9 +182,10 @@ const GOLD='#efba72', TOOL='#8eeadb', LOCKED='#b7a598';
 export function drawScene(r, bounds, view, selectedItem, t=0, hover=null, playBounds=bounds, settings={}) {
   const {x,y,w,h}=bounds, area=view.area?.id;
   r.rect(x,y,w,h,'#233447');
-  const image=view.area?.image?new URL('./assets/'+view.area.image,import.meta.url).href:imageURLs[area];
+  const image=view.area?.image?new URL('./assets/'+view.area.image,import.meta.url).href:(view.isV03?null:imageURLs[area]);
   if(image) r.image(image,x,y,w,h,{fit:'cover'});
-  if (view.moment==='黄昏') r.rect(x,y,w,h,'#362447',.21);
+  else if(view.isV03) drawV03Backdrop(r,bounds,view.area,view.moment);
+  if (!view.isV03 && view.moment==='黄昏') r.rect(x,y,w,h,'#362447',.21);
   const active = hotspots(playBounds,view,selectedItem);
   const hoverId=typeof hover==='string'?hover:hover?.id;
   for (const obj of sceneObjects(view)) {
