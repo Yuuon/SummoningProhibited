@@ -2,6 +2,8 @@ import expedition from './v03-expedition.json' with {type: 'json'};
 
 import stageTwo from './v03-stage2.json' with {type:'json'};
 import stageThree from './v03-stage3.json' with {type:'json'};
+import stageFour from './v03-stage4.json' with {type:'json'};
+import {campaignEngine} from './v03-campaign.mjs';
 import {createInventory} from './v03-inventory.mjs';
 import {stageThreePack,stageTwoPack} from './v03-overlay.mjs';
 
@@ -62,7 +64,7 @@ export function createV03Engine(pack, previousEngine) {
     }
   }
   if (camera && !isCost(camera.maxUses)) throw new TypeError('Invalid camera use limit');
-  const identity = pack.identityRule;
+  const identity = pack.identityRule ?? {sources:[],proof:[]};
   const policy = pack.scoringPolicy;
   const groups = identity.sourceGroups ?? identity.sources.map(source => [source]);
   if (!places.has(pack.start) || !places.has(pack.settlement) || !isCost(pack.timeLimit) ||
@@ -70,11 +72,11 @@ export function createV03Engine(pack, previousEngine) {
       !Number.isSafeInteger(policy.base.optimal) || !Number.isSafeInteger(policy.base.other) ||
       policy.base.optimal <= policy.base.other || !Number.isSafeInteger(policy.pointsPerUnit) ||
       policy.pointsPerUnit < 0) throw new TypeError('Invalid case configuration');
-  if (!identity.sources.length || unique(identity.sources).length !== identity.sources.length ||
+  if (pack.identityRule && (!identity.sources.length || unique(identity.sources).length !== identity.sources.length ||
       !Array.isArray(groups) || !groups.length || groups.some(g => !Array.isArray(g) || !g.length ||
         g.some(source => !identity.sources.includes(source))) ||
       identity.proof.some(id => clues.get(id)?.kind !== 'fact' || clues.get(id).derivedFrom) ||
-      identity.sources.some(source => !identity.proof.some(id => clues.get(id).source === source))) {
+      identity.sources.some(source => !identity.proof.some(id => clues.get(id).source === source)))) {
     throw new TypeError('Invalid identity proof');
   }
   const validEvidenceRefs = ids => Array.isArray(ids) && ids.every(id => clues.has(id));
@@ -107,7 +109,8 @@ export function createV03Engine(pack, previousEngine) {
         (a.type === 'use' && !a.instanceId && (!camera || !clues.get(a.grant)?.derivedFrom)) ||
         (a.grant && !clues.has(a.grant)) ||
         ![a.visibleIf,a.requires,a.requiresAny,a.alsoGrant].every(ids => validEvidenceRefs(ids ?? [])) ||
-        (a.ending && (!own(policy.base, a.ending) || !a.afterIdentity))) {
+        (a.identify && !pack.identityRule) ||
+        (a.ending && (!own(policy.base, a.ending) || (pack.identityRule ? !a.afterIdentity : !a.requires?.length)))) {
       throw new TypeError('Invalid authored action: ' + a.id);
     }
   }
@@ -329,6 +332,30 @@ const previousEngines = new Map([...previousPacks].map(([p,pack]) => [p,createV0
 const packs = new Map([...previousPacks].map(([p,pack]) => [p,stageThreePack(pack,stageThree)]));
 const engines = new Map([...packs].map(([p,pack]) => [p,createV03Engine(pack,previousEngines.get(p))]));
 
+// Test and author entry point. Supply ordered case packs with globally stable instance IDs.
+export function createV03Campaign(casePacks, config=stageFour, firstEngine) {
+  return campaignEngine(casePacks,casePacks.map((p,i)=>i===0 && firstEngine ? firstEngine : createV03Engine(p)),config,sameJSON);
+}
+
+const campaigns=new Map([...packs].map(([profile,first])=>{
+  const registry=new Map([[first.id,first]]);
+  for (const definition of stageFour.casePacks) {
+    const pack=structuredClone(definition);
+    pack.profile=profile;
+    // Later cases can bind inherited instances and author additional local pickups.
+    const catalogue=new Map(first.inventory.items.map(item=>[item.instanceId,item]));
+    for (const item of pack.inventory.items) catalogue.set(item.instanceId,item);
+    pack.inventory.items=[...catalogue.values()];
+    if (registry.has(pack.id)) throw new TypeError('Duplicate campaign case: '+pack.id);
+    registry.set(pack.id,pack);
+  }
+  const order=stageFour.cases.map(id=>{
+    if (!registry.has(id)) throw new TypeError('Unknown campaign case: '+id);
+    return registry.get(id);
+  });
+  return [profile,{order,engine:createV03Campaign(order,stageFour,engines.get(profile))}];
+}));
+
 export function v03SaveKeyForProfile(profile) {
   return engines.has(profile) ? 'summoning-prototype-v03:expedition:'+profile : null;
 }
@@ -336,10 +363,16 @@ export function v03SaveKeyForProfile(profile) {
 export function createV03Run(seed = 0, profile = 'wary') {
   const engine = engines.get(profile);
   if (!engine) throw new RangeError('Unknown v0.3 profile');
-  return engine.createV03Run(seed);
+  return campaigns.get(profile).engine.createV03Run(seed);
 }
 
 function engineFor(s) {
+  if (s && own(s,'campaign')) {
+    const campaign=campaigns.get(s.profile);
+    const pack=campaign?.order[s.campaign?.caseIndex];
+    return pack && s.campaign.id===stageFour.id && s.caseId===pack.id &&
+      s.configId===pack.configId && s.version===pack.version ? campaign.engine : null;
+  }
   if (s?.caseId !== expedition.id) return null;
   if (s.version === 'v03-stage1' && s.profile === expedition.profile && s.configId === expedition.configId) {
     return legacyEngine;
@@ -368,7 +401,16 @@ export function loadV03Save(raw, expectedProfile) {
     if (expectedProfile !== undefined && state?.profile !== expectedProfile) return null;
     const engine = engineFor(state);
     if (!engine) return null;
-    if (engine === previousEngines.get(state.profile)) return engines.get(state.profile).loadV03Save(state);
+    if (!own(state,'campaign') && (engine === engines.get(state.profile) || engine === previousEngines.get(state.profile))) {
+      const verified=engines.get(state.profile).loadV03Save(state);
+      if (!verified) return null;
+      // After replay, legacyRevision counts the prefix executed under stage-two rules.
+      // An equal revision means the case was already filed before the inventory upgrade.
+      const filedInStageTwo = verified.phase === 'complete' && verified.legacyRevision === verified.revision;
+      const migratedFailure = verified.phase === 'failed' && own(verified,'legacyRevision');
+      if (filedInStageTwo || migratedFailure) return verified;
+      return campaigns.get(state.profile).engine.adopt(verified);
+    }
     return engine.loadV03Save(state);
   } catch { return null; }
 }

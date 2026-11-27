@@ -374,6 +374,8 @@ function suitcasePanel(r,v,ui,hit,theme) {
       const anyPair=boxItems.find(it=>getPairMatchActionsForItem(v,it.id).length>0)??null;
       if(anyUse && anyUse.usesLeft!=null) {
         bagHint=`${anyUse.name}剩 ${anyUse.usesLeft}/${anyUse.maxUses??anyUse.usesLeft} · 选中或点「选对象」`;
+      } else if(anyUse) {
+        bagHint=`${anyUse.name}可用 · 选中或点「选对象」`;
       } else if(anyPair) {
         const rem=anyPair.usesLeft!=null?`剩 ${anyPair.usesLeft}/${anyPair.maxUses??anyPair.usesLeft}`:'可配对';
         bagHint=`${anyPair.name}${rem} · 选中或点「配对」`;
@@ -436,7 +438,12 @@ export function drawHud(r,v,ui={},hit,now=0) {
   r.rect(16,17,296,32,'#181821',.85);
   f(r,v.headerLabel||('外勤 '+String((v.caseIndex??0)+1).padStart(2,'0')+' / 02  ·  '+name),25,22,
     {size:18,color:P.pale,weight:660,maxWidth:281});
-  f(r,v.isV03?(v.parTime!=null?'基准 '+v.parTime+' 时 · 独立档':'v0.3 独立档'):('局外货币 '+(v.wallet??0)),157,67,{size:15,color:P.brass,weight:650});
+  const v03SubHeader = v.isV03
+    ? v.supplyPoints != null
+      ? (v.parTime != null ? `补给点 ${v.supplyPoints} · 基准 ${v.parTime} 时` : `补给点 ${v.supplyPoints} · 独立档`)
+      : (v.parTime != null ? `基准 ${v.parTime} 时 · 独立档` : 'v0.3 独立档')
+    : '局外货币 ' + (v.wallet ?? 0);
+  f(r,v03SubHeader,157,67,{size:15,color:P.brass,weight:650});
   leftPortrait(r,v,ui,hit,theme);
   hangingRack(r,theme);
   clockPanel(r,v,{...ui,now},hit,theme);
