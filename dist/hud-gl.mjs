@@ -1,4 +1,5 @@
 import { drawWorldPortrait } from './scene-gl.mjs';
+import { drawV03Minimap, drawV03BoxItems } from './v03-ui.mjs';
 const W=1440, H=810;
 const P=Object.freeze({
   edge:'#0d1019', ink:'#17202c', plate:'#202431', plateHi:'#272c39',
@@ -111,7 +112,9 @@ function leftPortrait(r,v,ui,hit,theme) {
   button(r,LAYOUT.journal,ui,hit,'journal','调查案卷',{accent:true,compact:true,kind:'journal'});
 }
 function clockPanel(r,v,ui,hit,theme) {
-  const b=LAYOUT.clock, x=b.x+67, y=b.y+66, n=Math.min(30,Math.max(0,v.time??30));
+  const b=LAYOUT.clock, x=b.x+67, y=b.y+66;
+  const maxT=v.isV03&&Number.isFinite(v.timeLimit)&&v.timeLimit>0?v.timeLimit:30;
+  const n=Math.min(maxT,Math.max(0,v.time??maxT));
   const tone=n<=6?P.red:n<=12?P.brass:P.jade;
   const pulse=!ui.reducedMotion&&n<=6&&Math.floor((ui.now||0)*1.82)%2===1;
   r.line(x,y-77,x+15,y-61,theme.metal,2);
@@ -125,13 +128,18 @@ function clockPanel(r,v,ui,hit,theme) {
     const t=i*Math.PI/6-Math.PI*.5, a=i%3===0?39:43;
     r.line(x+Math.cos(t)*a,y+Math.sin(t)*a,x+Math.cos(t)*47,y+Math.sin(t)*47,i%3===0?P.brass:P.dim,i%3===0?2:1);
   }
-  const t=(30-n)*Math.PI*2/30-Math.PI/2;
+  const t=(maxT-n)*Math.PI*2/Math.max(1,maxT)-Math.PI/2;
   r.line(x,y,x+Math.cos(t)*33,y+Math.sin(t)*33,pulse?P.pale:tone,3);
   r.circle(x,y,4,P.brass);
   r.rect(b.x+140,b.y+13,113,67,'#2a2020',.92);
   f(r,String(n).padStart(2,'0'),b.x+151,b.y+17,{size:34,color:pulse?P.pale:tone,weight:800});
-  f(r,v.moment||'日间',b.x+244,b.y+30,{size:15,color:P.note,align:'right'});
-  f(r,'剩余行动时间',b.x+151,b.y+55,{size:14,color:P.note});
+  if(v.isV03) {
+    f(r,v.parTime!=null?'基准 '+v.parTime:'v0.3',b.x+244,b.y+28,{size:14,color:P.brass,align:'right'});
+    f(r,'已耗 '+(v.elapsed??0)+' 时',b.x+151,b.y+55,{size:14,color:P.note});
+  } else {
+    f(r,v.moment||'日间',b.x+244,b.y+30,{size:15,color:P.note,align:'right'});
+    f(r,'剩余行动时间',b.x+151,b.y+55,{size:14,color:P.note});
+  }
   const wait=(v.actions??[]).find(a=>a.id==='wait'&&!a.disabled);
   if(wait)button(r,rr(1285,177,115,31),ui,hit,'action:wait','原地等候',
     {kind:'wait',compact:true,props:{actionId:wait.id}});
@@ -145,6 +153,10 @@ function mapArrangement(areas,b) {
 }
 function mapPanel(r,v,ui,hit) {
   const b=LAYOUT.map;
+  if(v.regionGraph) {
+    drawV03Minimap(r,v.regionGraph,b,ui,hit);
+    return;
+  }
   woodFrame(r,b,'#242533');
   heading(r,b,'地区图','现场点位');
   for(let yy=b.y+47;yy<b.y+b.h-6;yy+=16)horizontal(r,b.x+8,yy,b.w-16,'#2e303c');
@@ -183,14 +195,33 @@ function suitcasePanel(r,v,ui,hit,theme) {
     r.rect(b.x+dx,b.y+2,16,8,'#846145');
     rivet(r,b.x+dx+8,b.y+6);
   }
-  heading(r,b,'随身手提箱','3 × 3');
+  heading(r,b,'随身手提箱',v.v03Box?null:'3 × 3');
+  if(v.v03Box) {
+    const selectedObj=(v.v03Box.items??[]).find(it=>it.id===ui.selectedItem)??null;
+    const useTool=selectedObj?.consumableUses
+      ? selectedObj
+      : (v.v03Box.items??[]).find(it=>it.consumableUses)??null;
+    const hasUseHere=useTool&&(v.actions??[]).some(a=>a.v03Type==='use'&&(a.itemId===useTool.id||a.rawItemId===useTool.itemId||a.v03Args?.instanceId===useTool.instanceId));
+    if(hasUseHere) {
+      const pb=rr(b.x+b.w-74,b.y+11,62,24);
+      const over=isHot(ui,'v03:use-picker');
+      fill(r,pb,over?'#3d5a62':ui.selectedItem===useTool.id?'#2a444b':'#26303d');
+      stroke(r,pb,over?P.brass:ui.selectedItem===useTool.id?'#8eeadb':P.dim);
+      f(r,'选对象',pb.x+pb.w*0.5,pb.y+4,{size:12,align:'center',weight:700,color:over?'#fff1d7':'#8eeadb'});
+      reg(hit,pb,'v03:use-picker','选对象','use-picker',{itemId:useTool.id});
+    } else {
+      f(r,'3 × 3',b.x+b.w-16,b.y+16,{size:13,color:P.note,align:'right'});
+    }
+  }
   for(let i=0;i<9;i++){
     const x=cx+(i%3)*dx, y=cy+Math.floor(i/3)*dy;
     fill(r,rr(x,y,sw,sh),'#231e28');
     stroke(r,rr(x,y,sw,sh),P.line);
     for(let z=2;z<sw-4;z+=6)r.rect(x+z,y+4,2,1,'#392d34');
   }
-  for(const obj of v.items??[]){
+  if(v.v03Box) {
+    drawV03BoxItems(r,v.v03Box,b,ui,hit);
+  } else for(const obj of v.items??[]){
     const tw=Math.min(3,Math.max(1,obj.width||1)), th=Math.min(3,Math.max(1,obj.height||1));
     let slot=-1, cover=[];
     for(let i=0;i<9;i++){
@@ -212,7 +243,31 @@ function suitcasePanel(r,v,ui,hit,theme) {
   }
   // Latches and inventory hint drawn separately; no HTML tooltips.
   rivet(r,b.x+12,b.y+b.h-13);rivet(r,b.x+b.w-12,b.y+b.h-13);
-  f(r,ui.selectedItem?'使用中 · 再点道具取消':'选择道具后，点击场景目标',b.x+b.w/2,b.y+b.h-24,{size:15,color:ui.selectedItem?P.jade:P.note,align:'center'});
+  let bagHint='选择道具后，点击场景目标';
+  if(v.v03Box) {
+    const sel=(v.v03Box.items??[]).find(it=>it.id===ui.selectedItem)??null;
+    if(!(v.v03Box.items?.length)) {
+      bagHint='空手调查中 · 无需专用道具';
+    } else if(sel && sel.usesLeft != null) {
+      const rem=sel.maxUses!=null?`${sel.usesLeft}/${sel.maxUses}`:`×${sel.usesLeft}`;
+      const localUse=(v.actions??[]).some(a=>a.v03Type==='use'&&(a.itemId===sel.id||a.rawItemId===sel.itemId));
+      bagHint=sel.usesLeft<=0
+        ? `${sel.name}已用完（${rem}）`
+        : localUse
+        ? `${sel.name} 剩 ${rem} · 点目标或「选对象」`
+        : `${sel.name} 剩 ${rem} · 此处无拍摄对象`;
+    } else if(sel) {
+      bagHint=`已选${sel.name} · 再点取消`;
+    } else {
+      const cam=(v.v03Box.items??[]).find(it=>it.usesLeft!=null);
+      bagHint=cam
+        ? `${cam.name}剩 ${cam.usesLeft}/${cam.maxUses ?? cam.usesLeft} · 选中或点「选对象」`
+        : '选择道具后，点击场景目标';
+    }
+  } else if(ui.selectedItem) {
+    bagHint='使用中 · 再点道具取消';
+  }
+  f(r,bagHint,b.x+b.w/2,b.y+b.h-24,{size:v.v03Box?13:15,color:ui.selectedItem?P.jade:P.note,align:'center',maxWidth:b.w-34});
 }
 function hangingRack(r,theme) {
   // Solid post and projecting branches connect the individual physical objects.
@@ -262,9 +317,9 @@ export function drawHud(r,v,ui={},hit,now=0) {
   const theme=themeFor(v,ui);
   const name=v.title||'外勤现场';
   r.rect(16,17,296,32,'#181821',.85);
-  f(r,'外勤 '+String((v.caseIndex??0)+1).padStart(2,'0')+' / 02  ·  '+name,25,22,
+  f(r,v.headerLabel||('外勤 '+String((v.caseIndex??0)+1).padStart(2,'0')+' / 02  ·  '+name),25,22,
     {size:18,color:P.pale,weight:660,maxWidth:281});
-  f(r,'局外货币 '+(v.wallet??0),157,67,{size:15,color:P.brass,weight:650});
+  f(r,v.isV03?(v.parTime!=null?'基准 '+v.parTime+' 时 · 独立档':'v0.3 独立档'):('局外货币 '+(v.wallet??0)),157,67,{size:15,color:P.brass,weight:650});
   leftPortrait(r,v,ui,hit,theme);
   hangingRack(r,theme);
   clockPanel(r,v,{...ui,now},hit,theme);
@@ -272,6 +327,12 @@ export function drawHud(r,v,ui={},hit,now=0) {
   umbrella(r,ui,hit,theme);
   suitcasePanel(r,v,ui,hit,theme);
   drawMainMenu(r,ui,hit);
+  if(v.isV03&&v.notice) {
+    const nb=rr(336,756,756,36);
+    fill(r,nb,'#171923',.88);
+    stroke(r,nb,'#534644',1);
+    f(r,v.notice,nb.x+14,nb.y+8,{size:14,color:P.note,maxWidth:nb.w-28,maxLines:1});
+  }
 }
 export function drawMainMenu(r,ui={},hit) {
   button(r,LAYOUT.menu,ui,hit,'menu','主菜单',{accent:true,compact:true,kind:'menu'});

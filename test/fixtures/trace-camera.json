@@ -1,0 +1,628 @@
+{
+  "version": "v03-stage2",
+  "configId": "expedition-wary-stage2-1",
+  "profile": "wary",
+  "seed": 0,
+  "steps": [
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "read-receipt",
+        "revision": 0,
+        "args": {}
+      },
+      "ok": true,
+      "reason": null,
+      "position": "Z01",
+      "revision": 1,
+      "elapsed": 1,
+      "usesLeft": 5,
+      "evidence": [
+        "receipt"
+      ],
+      "verifiedSources": []
+    },
+    {
+      "command": {
+        "type": "cancel",
+        "actionId": "shoot-receipt",
+        "revision": 1,
+        "args": {
+          "instanceId": "camera-1",
+          "targetId": "receipt"
+        }
+      },
+      "ok": false,
+      "reason": "unavailable",
+      "position": "Z01",
+      "revision": 1,
+      "elapsed": 1,
+      "usesLeft": 5,
+      "evidence": [
+        "receipt"
+      ],
+      "verifiedSources": []
+    },
+    {
+      "command": {
+        "type": "use",
+        "actionId": "shoot-receipt",
+        "revision": 1,
+        "args": {
+          "instanceId": "camera-1",
+          "targetId": "missing"
+        }
+      },
+      "ok": false,
+      "reason": "invalidArgs",
+      "position": "Z01",
+      "revision": 1,
+      "elapsed": 1,
+      "usesLeft": 5,
+      "evidence": [
+        "receipt"
+      ],
+      "verifiedSources": []
+    },
+    {
+      "command": {
+        "type": "use",
+        "actionId": "shoot-receipt",
+        "revision": 1,
+        "args": {
+          "instanceId": "camera-1",
+          "targetId": "receipt"
+        }
+      },
+      "ok": true,
+      "reason": null,
+      "position": "Z01",
+      "revision": 2,
+      "elapsed": 2,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt"
+      ],
+      "verifiedSources": []
+    },
+    {
+      "command": {
+        "type": "use",
+        "actionId": "shoot-receipt",
+        "revision": 2,
+        "args": {
+          "instanceId": "camera-1",
+          "targetId": "receipt"
+        }
+      },
+      "ok": false,
+      "reason": "alreadyDone",
+      "position": "Z01",
+      "revision": 2,
+      "elapsed": 2,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt"
+      ],
+      "verifiedSources": []
+    },
+    {
+      "command": {
+        "type": "travel",
+        "actionId": "station-gate",
+        "revision": 2,
+        "args": {
+          "edgeId": "station-gate"
+        }
+      },
+      "ok": true,
+      "reason": null,
+      "position": "Z02A",
+      "revision": 3,
+      "elapsed": 3,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt"
+      ],
+      "verifiedSources": []
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "sign-gate",
+        "revision": 3,
+        "args": {}
+      },
+      "ok": true,
+      "reason": null,
+      "position": "Z02A",
+      "revision": 4,
+      "elapsed": 4,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt",
+        "gate-log"
+      ],
+      "verifiedSources": []
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "check-window",
+        "revision": 4,
+        "args": {}
+      },
+      "ok": true,
+      "reason": null,
+      "position": "Z02A",
+      "revision": 5,
+      "elapsed": 5,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt",
+        "gate-log",
+        "signature"
+      ],
+      "verifiedSources": []
+    },
+    {
+      "command": {
+        "type": "travel",
+        "actionId": "register-gate",
+        "revision": 5,
+        "args": {
+          "edgeId": "register-gate"
+        }
+      },
+      "ok": true,
+      "reason": null,
+      "position": "Z04",
+      "revision": 6,
+      "elapsed": 6,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt",
+        "gate-log",
+        "signature"
+      ],
+      "verifiedSources": []
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "ask-medic",
+        "revision": 6,
+        "args": {}
+      },
+      "ok": true,
+      "reason": null,
+      "position": "Z04",
+      "revision": 7,
+      "elapsed": 7,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt",
+        "gate-log",
+        "signature",
+        "medic"
+      ],
+      "verifiedSources": []
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "ask-registrar",
+        "revision": 7,
+        "args": {}
+      },
+      "ok": true,
+      "reason": null,
+      "position": "Z04",
+      "revision": 8,
+      "elapsed": 8,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt",
+        "gate-log",
+        "signature",
+        "medic",
+        "registrar"
+      ],
+      "verifiedSources": []
+    },
+    {
+      "command": {
+        "type": "travel",
+        "actionId": "post-warehouse",
+        "revision": 8,
+        "args": {
+          "edgeId": "post-warehouse"
+        }
+      },
+      "ok": true,
+      "reason": null,
+      "position": "Z05",
+      "revision": 9,
+      "elapsed": 9,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt",
+        "gate-log",
+        "signature",
+        "medic",
+        "registrar"
+      ],
+      "verifiedSources": []
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "match-wrist",
+        "revision": 9,
+        "args": {}
+      },
+      "ok": true,
+      "reason": null,
+      "position": "Z05",
+      "revision": 10,
+      "elapsed": 10,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt",
+        "gate-log",
+        "signature",
+        "medic",
+        "registrar",
+        "wrist-match"
+      ],
+      "verifiedSources": [
+        "M"
+      ]
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "match-notch",
+        "revision": 10,
+        "args": {}
+      },
+      "ok": true,
+      "reason": null,
+      "position": "Z05",
+      "revision": 11,
+      "elapsed": 11,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt",
+        "gate-log",
+        "signature",
+        "medic",
+        "registrar",
+        "wrist-match",
+        "notch-match"
+      ],
+      "verifiedSources": [
+        "M",
+        "R"
+      ]
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "identify",
+        "revision": 11,
+        "args": {
+          "suspectId": "warehouse-guest",
+          "evidenceIds": [
+            "wrist-match",
+            "notch-match"
+          ]
+        }
+      },
+      "ok": true,
+      "reason": null,
+      "position": "Z05",
+      "revision": 12,
+      "elapsed": 12,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt",
+        "gate-log",
+        "signature",
+        "medic",
+        "registrar",
+        "wrist-match",
+        "notch-match"
+      ],
+      "verifiedSources": [
+        "M",
+        "R"
+      ]
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "show-receipt-photo",
+        "revision": 12,
+        "args": {}
+      },
+      "ok": true,
+      "reason": null,
+      "position": "Z05",
+      "revision": 13,
+      "elapsed": 13,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt",
+        "gate-log",
+        "signature",
+        "medic",
+        "registrar",
+        "wrist-match",
+        "notch-match",
+        "photo-shown"
+      ],
+      "verifiedSources": [
+        "M",
+        "R"
+      ]
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "inspect-seal",
+        "revision": 13,
+        "args": {}
+      },
+      "ok": false,
+      "reason": "evidenceRequired",
+      "position": "Z05",
+      "revision": 13,
+      "elapsed": 13,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt",
+        "gate-log",
+        "signature",
+        "medic",
+        "registrar",
+        "wrist-match",
+        "notch-match",
+        "photo-shown"
+      ],
+      "verifiedSources": [
+        "M",
+        "R"
+      ]
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "wary-private",
+        "revision": 13,
+        "args": {}
+      },
+      "ok": false,
+      "reason": "evidenceRequired",
+      "position": "Z05",
+      "revision": 13,
+      "elapsed": 13,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt",
+        "gate-log",
+        "signature",
+        "medic",
+        "registrar",
+        "wrist-match",
+        "notch-match",
+        "photo-shown"
+      ],
+      "verifiedSources": [
+        "M",
+        "R"
+      ]
+    },
+    {
+      "command": {
+        "type": "travel",
+        "actionId": "warehouse-station",
+        "revision": 13,
+        "args": {
+          "edgeId": "warehouse-station"
+        }
+      },
+      "ok": true,
+      "reason": null,
+      "position": "Z01",
+      "revision": 14,
+      "elapsed": 15,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt",
+        "gate-log",
+        "signature",
+        "medic",
+        "registrar",
+        "wrist-match",
+        "notch-match",
+        "photo-shown"
+      ],
+      "verifiedSources": [
+        "M",
+        "R"
+      ]
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "ask-courier",
+        "revision": 14,
+        "args": {}
+      },
+      "ok": true,
+      "reason": null,
+      "position": "Z01",
+      "revision": 15,
+      "elapsed": 17,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt",
+        "gate-log",
+        "signature",
+        "medic",
+        "registrar",
+        "wrist-match",
+        "notch-match",
+        "photo-shown",
+        "seal"
+      ],
+      "verifiedSources": [
+        "M",
+        "R"
+      ]
+    },
+    {
+      "command": {
+        "type": "travel",
+        "actionId": "station-warehouse",
+        "revision": 15,
+        "args": {
+          "edgeId": "station-warehouse"
+        }
+      },
+      "ok": true,
+      "reason": null,
+      "position": "Z05",
+      "revision": 16,
+      "elapsed": 19,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt",
+        "gate-log",
+        "signature",
+        "medic",
+        "registrar",
+        "wrist-match",
+        "notch-match",
+        "photo-shown",
+        "seal"
+      ],
+      "verifiedSources": [
+        "M",
+        "R"
+      ]
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "compare-chains",
+        "revision": 16,
+        "args": {}
+      },
+      "ok": true,
+      "reason": null,
+      "position": "Z05",
+      "revision": 17,
+      "elapsed": 20,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt",
+        "gate-log",
+        "signature",
+        "medic",
+        "registrar",
+        "wrist-match",
+        "notch-match",
+        "photo-shown",
+        "seal",
+        "chains"
+      ],
+      "verifiedSources": [
+        "M",
+        "R"
+      ]
+    },
+    {
+      "command": {
+        "type": "interact",
+        "actionId": "wary-private",
+        "revision": 17,
+        "args": {}
+      },
+      "ok": true,
+      "reason": null,
+      "position": "Z07",
+      "revision": 18,
+      "elapsed": 21,
+      "usesLeft": 4,
+      "evidence": [
+        "receipt",
+        "photo-receipt",
+        "gate-log",
+        "signature",
+        "medic",
+        "registrar",
+        "wrist-match",
+        "notch-match",
+        "photo-shown",
+        "seal",
+        "chains"
+      ],
+      "verifiedSources": [
+        "M",
+        "R"
+      ]
+    }
+  ],
+  "photo": {
+    "id": "photo-receipt",
+    "label": "回执照片",
+    "kind": "fact",
+    "source": "dispatch-batch",
+    "sourceLabel": "驿站回执",
+    "derivedFrom": "receipt",
+    "capabilities": [
+      "paper.number",
+      "paper.date"
+    ],
+    "text": "回执纸面可辨编号和日期。",
+    "role": "photo"
+  },
+  "report": {
+    "caseId": "campaign",
+    "profile": "wary",
+    "endingId": "wary-private",
+    "breakdown": {
+      "policy": "v03-base-time",
+      "configId": "expedition-wary-stage2-1",
+      "solution": "由勇者选定私密地点送返",
+      "baseTier": "optimal",
+      "baseScore": 90,
+      "elapsed": 21,
+      "parTime": 13,
+      "timeAdjustment": -16,
+      "total": 74,
+      "cleverBonus": null
+    }
+  }
+}

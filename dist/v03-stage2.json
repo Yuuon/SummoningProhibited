@@ -1,0 +1,330 @@
+{
+  "camera": {
+    "itemId": "I06",
+    "instanceId": "camera-1",
+    "label": "即时相机",
+    "origin": "bureau",
+    "width": 1,
+    "height": 1,
+    "x": 0,
+    "y": 0,
+    "rotatable": false,
+    "rotation": 0,
+    "maxUses": 5
+  },
+  "original": {
+    "item": {
+      "itemId": "I01",
+      "instanceId": "receipt-1",
+      "label": "送件回执原件",
+      "origin": "world",
+      "width": 1,
+      "height": 1,
+      "x": 2,
+      "y": 2,
+      "rotatable": false,
+      "rotation": 0,
+      "maxUses": null,
+      "usesLeft": null
+    },
+    "heldEvidence": "receipt-original"
+  },
+  "photoCost": 1,
+  "photoTargets": [
+    {
+      "at": "Z01",
+      "hotspot": "Z01-1",
+      "evidenceId": "receipt",
+      "targetLabel": "回执",
+      "text": "回执纸面可辨编号和日期。",
+      "visibleCapabilities": ["paper.number", "paper.date"]
+    },
+    {
+      "at": "Z01",
+      "hotspot": "Z01-0",
+      "evidenceId": "rumor",
+      "targetLabel": "告示",
+      "text": "照片保存了告示上转述的说法。",
+      "visibleCapabilities": ["paper.wording"]
+    },
+    {
+      "at": "Z01B",
+      "hotspot": "Z01B-0",
+      "evidenceId": "barracks-log",
+      "targetLabel": "值勤簿",
+      "text": "纸面显示收到的是转发命令。",
+      "visibleCapabilities": ["paper.wording"]
+    },
+    {
+      "at": "Z02A",
+      "hotspot": "Z02A-0",
+      "evidenceId": "signature",
+      "targetLabel": "签收页",
+      "text": "照片可辨纸面的签收栏。",
+      "visibleCapabilities": ["paper.signature"],
+      "visibleIf": ["signature"]
+    },
+    {
+      "at": "Z03",
+      "hotspot": "Z03-0",
+      "evidenceId": "waybill",
+      "targetLabel": "运粮联据",
+      "text": "照片可见两行相同编号。",
+      "visibleCapabilities": ["paper.number"]
+    },
+    {
+      "at": "Z05",
+      "hotspot": "Z05-0",
+      "evidenceId": "wrist",
+      "targetLabel": "左腕包扎处",
+      "text": "照片只保留了眼前的包扎特征。",
+      "visibleCapabilities": ["appearance.wrist"]
+    }
+  ],
+  "common": {
+    "evidence": [
+      {
+        "id": "receipt-original",
+        "label": "持有送件回执原件",
+        "kind": "fact",
+        "source": "dispatch-batch",
+        "sourceLabel": "驿站回执",
+        "text": "原件在手，可以当面核验封印。",
+        "capabilities": ["paper.number", "paper.date", "seal.inspect"]
+      }
+    ],
+    "actions": [
+      {
+        "hotspot": "Z01-1",
+        "at": "Z01",
+        "id": "take-original",
+        "label": "携带回执原件",
+        "cost": 1,
+        "requires": ["receipt"],
+        "grant": "receipt-original"
+      }
+    ]
+  },
+  "profiles": {
+    "wary": {
+      "configId": "expedition-wary-stage2-1",
+      "evidence": [
+        {
+          "id": "original-seal",
+          "label": "原件封印和交接已核实",
+          "kind": "fact",
+          "source": "dispatch-batch",
+          "sourceLabel": "驿站回执原件",
+          "text": "双方当面核对原件火漆和签收记载。"
+        },
+        {
+          "id": "photo-shown",
+          "label": "已出示回执照片",
+          "kind": "fact",
+          "source": "dispatch-batch",
+          "sourceLabel": "驿站回执",
+          "text": "对方认出了纸面编号和日期，仍需核实封印和交接。",
+          "capabilities": ["paper.number", "paper.date"]
+        }
+      ],
+      "evidenceChanges": {
+        "chains": {
+          "sourceLabel": "封件交接与医官引介的核对记录"
+        }
+      },
+      "actionChanges": {
+        "compare-chains": {
+          "requires": ["medic"],
+          "requiresAny": ["seal", "original-seal"]
+        }
+      },
+      "actions": [
+        {
+          "hotspot": "Z05-1",
+          "at": "Z05",
+          "id": "inspect-seal",
+          "label": "核实回执原件的火漆与交接",
+          "cost": 1,
+          "target": "Z06A",
+          "afterIdentity": true,
+          "requires": ["receipt-original"],
+          "grant": "original-seal",
+          "publicHints": {
+            "evidenceRequired": "请带来原件，或回驿站请信使核实封印。"
+          }
+        },
+        {
+          "hotspot": "Z05-0",
+          "at": "Z05",
+          "id": "show-receipt-photo",
+          "label": "出示照片上的编号和日期",
+          "cost": 1,
+          "visibleIf": ["photo-receipt"],
+          "grant": "photo-shown"
+        }
+      ],
+      "confrontation": {
+        "at": "Z05",
+        "description": "勇者问：“是谁告诉你我在这？”他等你说明消息的来路。"
+      }
+    },
+    "indecisive": {
+      "title": "征战 · 没主见",
+      "configId": "expedition-indecisive-stage2-1",
+      "omitActions": ["compare-chains", "wary-neutral", "wary-private"],
+      "actionChanges": {
+        "check-barracks": {
+          "alsoGrant": ["guard-cue"]
+        },
+        "ask-medic": {
+          "alsoGrant": ["medic-cue"]
+        }
+      },
+      "evidenceChanges": {
+        "barracks-log": {
+          "text": "守卫说这次榜文来自转发命令，当班记录没有勇者去向。"
+        }
+      },
+      "evidence": [
+        {
+          "id": "guard-cue",
+          "label": "守卫记得他等教官开口",
+          "kind": "fact",
+          "source": "training-guard",
+          "sourceLabel": "外城兵营守卫",
+          "text": "守卫回忆先前受训时，勇者总先看教官，等别人说完才附和。",
+          "role": "traitCue"
+        },
+        {
+          "id": "medic-cue",
+          "label": "诊治时他也让别人先答",
+          "kind": "fact",
+          "source": "M",
+          "sourceLabel": "旧关卡医官",
+          "text": "医官问他是否还要受训，他等旁人答完才跟着点头。",
+          "role": "traitCue"
+        },
+        {
+          "id": "coach-concern",
+          "label": "教官担心他独自离队遇险",
+          "kind": "claim",
+          "source": "royal-coach",
+          "sourceLabel": "王室教官本人",
+          "text": "教官说，勇者离队后无人照应，所以坚持要带他归队。"
+        },
+        {
+          "id": "receiver-concern",
+          "label": "接应人担心他受迫上阵",
+          "kind": "claim",
+          "source": "escort",
+          "sourceLabel": "接应人本人",
+          "text": "接应人担心他继续随队会被送上战场，想让他趁早离开。"
+        },
+        {
+          "id": "return-explained",
+          "label": "中立医官已说明送返安排",
+          "kind": "fact",
+          "source": "M",
+          "sourceLabel": "旧关卡医官",
+          "text": "医官说明可以送返，留下时间让勇者本人答复。"
+        },
+        {
+          "id": "both-stepped-out",
+          "label": "双方已退出谈话现场",
+          "kind": "fact",
+          "source": "warehouse",
+          "sourceLabel": "粮仓现场",
+          "text": "教官和接应人一同退到门外，勇者可以自己回答。"
+        }
+      ],
+      "actions": [
+        {
+          "hotspot": "Z01B-0",
+          "at": "Z01B",
+          "id": "ask-coach",
+          "label": "问教官为何希望他归队",
+          "cost": 1,
+          "visibleIf": ["guard-cue"],
+          "grant": "coach-concern"
+        },
+        {
+          "hotspot": "Z03-0",
+          "at": "Z03",
+          "id": "ask-escort",
+          "label": "问接应人为何希望他离开",
+          "cost": 1,
+          "visibleIf": ["waybill"],
+          "grant": "receiver-concern"
+        },
+        {
+          "hotspot": "Z05-1",
+          "at": "Z05",
+          "id": "explain-return",
+          "label": "请中立医官说明送返安排",
+          "cost": 1,
+          "target": "Z06B",
+          "afterIdentity": true,
+          "grant": "return-explained"
+        },
+        {
+          "hotspot": "Z05-1",
+          "at": "Z05",
+          "id": "personal-confirm",
+          "label": "听本人确认后送返",
+          "cost": 2,
+          "target": "Z06B",
+          "afterIdentity": true,
+          "visibleIf": ["return-explained"],
+          "requires": ["return-explained"],
+          "ending": "other",
+          "outcome": {
+            "speaker": "勇者",
+            "quote": "我听明白了，我愿意回家。",
+            "result": "勇者亲口确认后，调查员将他送回原来的世界。"
+          }
+        },
+        {
+          "hotspot": "Z05-1",
+          "at": "Z05",
+          "id": "ask-both-to-leave",
+          "label": "请双方退出，让勇者自己回答",
+          "cost": 1,
+          "target": "Z06B",
+          "afterIdentity": true,
+          "requires": ["coach-concern", "receiver-concern"],
+          "grant": "both-stepped-out",
+          "publicHints": {
+            "evidenceRequired": "先分别听两人说说，他们各自在担心什么。"
+          }
+        },
+        {
+          "hotspot": "Z05-1",
+          "at": "Z05",
+          "id": "choose-return",
+          "label": "听勇者说出选择与理由，依其选择送返",
+          "cost": 1,
+          "target": "Z06B",
+          "afterIdentity": true,
+          "visibleIf": ["both-stepped-out"],
+          "requires": ["both-stepped-out"],
+          "ending": "optimal",
+          "outcome": {
+            "speaker": "勇者",
+            "quote": "我想回家。我不愿替王国出征，也不想再让别人替我答应。",
+            "result": "两人留在门外。调查员依照勇者本人的选择，将他送回原来的世界。"
+          }
+        }
+      ],
+      "confrontation": {
+        "at": "Z05",
+        "description": "教官让他归队，接应人劝他离开。勇者看向两人：“那谁说了算？”",
+        "descriptionVariants": [
+          {
+            "requires": ["both-stepped-out"],
+            "description": "教官和接应人已经退到门外。勇者独自站在粮仓里，准备说出自己的选择。"
+          }
+        ]
+      }
+    }
+  }
+}
