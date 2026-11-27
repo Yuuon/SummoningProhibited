@@ -140,7 +140,7 @@ function clockPanel(r,v,ui,hit,theme) {
   r.rect(b.x+140,b.y+13,113,67,'#2a2020',.92);
   f(r,String(n).padStart(2,'0'),b.x+151,b.y+17,{size:34,color:pulse?P.pale:tone,weight:800});
   if(v.isV03) {
-    f(r,v.parTime!=null?'基准 '+v.parTime:'v0.3',b.x+244,b.y+28,{size:14,color:P.brass,align:'right'});
+    f(r,v.clockBadge||(v.parTime!=null?'基准 '+v.parTime:'v0.3'),b.x+244,b.y+28,{size:14,color:P.brass,align:'right'});
     f(r,'已耗 '+(v.elapsed??0)+' 时',b.x+151,b.y+55,{size:14,color:P.note});
   } else {
     f(r,v.moment||'日间',b.x+244,b.y+30,{size:15,color:P.note,align:'right'});
@@ -436,7 +436,7 @@ export function drawHud(r,v,ui={},hit,now=0) {
   r.rect(16,17,296,32,'#181821',.85);
   f(r,v.headerLabel||('外勤 '+String((v.caseIndex??0)+1).padStart(2,'0')+' / 02  ·  '+name),25,22,
     {size:18,color:P.pale,weight:660,maxWidth:281});
-  f(r,v.isV03?(v.parTime!=null?'基准 '+v.parTime+' 时 · 独立档':'v0.3 独立档'):('局外货币 '+(v.wallet??0)),157,67,{size:15,color:P.brass,weight:650});
+  f(r,v.isV03?(v.walletBadge||(v.parTime!=null?'基准 '+v.parTime+' 时 · 独立档':'v0.3 独立档')):('局外货币 '+(v.wallet??0)),157,67,{size:15,color:P.brass,weight:650});
   leftPortrait(r,v,ui,hit,theme);
   hangingRack(r,theme);
   clockPanel(r,v,{...ui,now},hit,theme);

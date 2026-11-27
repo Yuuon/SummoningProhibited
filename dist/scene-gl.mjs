@@ -1,5 +1,6 @@
 /** Intrinsic world-scene hit geometry; positions are normalized within the rendered scene. */
 import { drawV03Backdrop } from './v03-ui.mjs';
+import { drawV04Sprite } from './v04-ui.mjs';
 const sceneFiles = {
   square: 'plaza', office: 'records', tower: 'belfry', pier: 'ferry', store: 'warehouse',
 };
@@ -164,6 +165,8 @@ function sprite(r, kind, x, y, scale) {
     rect(-17,-18,4,20,'#776552'); rect(13,-18,4,20,'#776552');
     rect(-17,-18,31,2,'#7d6a56'); rect(-16,-9,31,2,'#7d6a56');
     rect(22,-6,8,8,'#556272');
+  } else {
+    drawV04Sprite(r, kind, x, y, scale);
   }
 }
 
