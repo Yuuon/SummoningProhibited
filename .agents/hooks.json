@@ -1,0 +1,25 @@
+{
+  "agent-console-observer": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "cd .. && '/opt/homebrew/Cellar/node/23.11.0/bin/node' '/Volumes/Expand/Project/AgentConsole/scripts/antigravity-observer.mjs' start",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "cd .. && '/opt/homebrew/Cellar/node/23.11.0/bin/node' '/Volumes/Expand/Project/AgentConsole/scripts/antigravity-observer.mjs' run",
+        "timeout": 10
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "cd .. && '/opt/homebrew/Cellar/node/23.11.0/bin/node' '/Volumes/Expand/Project/AgentConsole/scripts/antigravity-observer.mjs' stop",
+        "timeout": 10
+      }
+    ]
+  }
+}
