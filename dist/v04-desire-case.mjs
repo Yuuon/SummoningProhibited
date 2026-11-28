@@ -126,3 +126,102 @@ export const hotspots = {
     point('contract','勇者手中的原契','folder',.79,.73)],
   clinic:[point('road','医棚出口','door',.18,.56), point('medic','当班施救人与簿册','clerk',.63,.71)],
 };
+
+// Investigation presentation v1. Action ids refer to the existing command rules above.
+export const investigationBeats = {
+  'ask-witch': [
+    ['witch','账上三两都结清了。'],
+    ['witch','你去中介所翻那天的付款账页。'],
+    ['witch','他肯还我那页签名，价钱还能谈。'],
+  ],
+  'ask-clerk': [
+    ['clerk','那人捏着一张票，问今天能换多少现银。'],
+    ['clerk','他说住在后巷。'],
+  ],
+  'read-ledger': [
+    ['investigator','总栏写着三两。'],
+    ['investigator','现银栏写一两，旁边有枚手印。'],
+    ['investigator','另有二两列在兑票栏，票号辛七。'],
+  ],
+  'trace-ticket': [
+    ['clerk','辛七？拿这张票的人问过现银价。'],
+    ['clerk','你去后巷找他。'],
+  ],
+  'check-seal': [
+    ['investigator','辛七这枚印，在本地承兑簿里找不到。'],
+    ['investigator','这张二两票在这里兑不到现银。'],
+  ],
+  'show-contract': [
+    ['hero','我展开给你看，契得跟着我。'],
+    ['investigator','签名上面写着报酬三两。'],
+  ],
+};
+
+export const investigationLanes = [{id:'identity', label:'身份核实'}, {id:'account', label:'旧账与交割'}];
+
+function card(lane, title, summary, ...keywords) {
+  return {lane, title, summary, keywords};
+}
+
+export const investigationCards = {
+  'witch-claim': card('account','魔女的说法','她说账上三两已经结清，让我查付款账页。','付款账页','结清'),
+  'clerk-lead': card('identity','询价人的去向','柜员说持票人住在后巷。','后巷','询价'),
+  'ledger-read': card('account','柜上的付款账页','总栏三两。现银栏一两旁有手印，兑票栏二两，票号辛七。','付款账页','手印','辛七'),
+  'seal-checked': card('account','辛七的本地承兑记录','本地簿中没有对应印鉴，这张二两票在此兑不到现银。','辛七','本地承兑'),
+  'contract-terms': card('account','手中的签名原契','本人展开原契，签名上方约定报酬三两。','原契','约款'),
+  'archive-match': card('identity','当面辨貌','面貌和左耳旧缺口与失踪档案照相符。','辨貌','身份'),
+  'wrist-tag': card('identity','腕上的诊签','本人腕签记着初六、乙九、左臂灼伤。','乙九','腕签'),
+  'clinic-match': card('identity','医棚核合记录','当值者亲见到场并施救，两联的日期、编号与伤处相符。','乙九','身份'),
+  'receipt-verified': card('account','本人核过收讫栏','本人认出手印和辛七票号，确认原先到手一两现银。','手印','实收'),
+  'price-agreed': card('account','本人同意的赎价','他要求在公秤称足二两，亲自收银。','赎价','公秤'),
+  'witness-scope': card('account','公秤员的见证范围','值秤员只见证秤前的契文、银重和当场收付。','当场','公秤'),
+  'photo-ledger': card('account','付款账页影像','镜头留住手印与票号，原页留柜。','手印','辛七'),
+  'photo-contract': card('account','手持原契影像','拍到条款和签名，原件仍由本人持有。','原契','约款'),
+  'scale-exchange': card('account','公秤交割记录','当场称足，持契人亲收银子后交契并自愿送返。','当场','公秤'),
+};
+
+function endpoint(ref) {
+  const [cardId, keyword] = ref.split('/');
+  return {cardId, keyword};
+}
+
+function link(id, from, to, label, ...requires) {
+  return {id, from:endpoint(from), to:endpoint(to), label, requires};
+}
+
+export const investigationLinks = [
+  link('claim-page','witch-claim/付款账页','ledger-read/付款账页','她指的是这一页'),
+  link('inquiry','ledger-read/辛七','clerk-lead/询价','循票号问到去向','@trace-ticket'),
+  link('redemption','ledger-read/辛七','seal-checked/辛七','同号查本地承兑'),
+  link('terms-page','contract-terms/约款','ledger-read/付款账页','同笔约款与列账'),
+  link('receipt','ledger-read/手印','receipt-verified/手印','本人指认收讫栏'),
+  link('balance','contract-terms/约款','receipt-verified/实收','旧账短付二两','seal-checked'),
+  link('disputed','witch-claim/结清','receipt-verified/实收','“已结清”与核实的旧账冲突','contract-terms','seal-checked'),
+  link('two-proofs','archive-match/身份','clinic-match/身份','两处独立核验'),
+  link('wrist-match','wrist-tag/乙九','clinic-match/乙九','腕签与施救记录合核'),
+  link('ledger-copy','ledger-read/手印','photo-ledger/手印','同一账页留影'),
+  link('contract-copy','contract-terms/原契','photo-contract/原契','同一原契留影'),
+  link('price-basis','receipt-verified/实收','price-agreed/赎价','按已核旧账议价','contract-terms','seal-checked'),
+  link('witness','witness-scope/当场','scale-exchange/当场','本次在场见证'),
+];
+
+function lead(id, anchor, priority, showWhen, hideWhen, text) {
+  const end = endpoint(anchor);
+  return {id, lane:investigationCards[end.cardId].lane, anchor:end, priority, showWhen, hideWhen, text};
+}
+
+export const investigationLeads = [
+  lead('visit-counter','witch-claim/付款账页',10,['witch-claim'],['ledger-read'],'去中介所翻她说的那天的账页。'),
+  lead('ask-number','ledger-read/辛七',40,['ledger-read'],['clerk-lead'],'把辛七报给柜员，问问谁来询过价。'),
+  lead('inspect-seal','ledger-read/辛七',30,['ledger-read'],['seal-checked'],'依辛七票号查本地承兑印鉴簿。'),
+  lead('open-page','contract-terms/约款',25,['contract-terms'],['ledger-read'],'到中介所查看付款账页。'),
+  lead('inspect-terms','seal-checked/本地承兑',20,['clerk-lead'],['contract-terms'],'去后巷请本人展开原契，看看约定。'),
+  lead('check-payment','ledger-read/手印',50,['contract-terms','ledger-read'],['receipt-verified','photo-ledger'],'请本人同去柜前，认一认收讫手印与同笔票号。'),
+  lead('show-copy','photo-ledger/手印',55,['contract-terms'],['receipt-verified'],'把账页相片带到落脚处，请本人核对。'),
+  lead('negotiate','contract-terms/约款',60,['receipt-verified','seal-checked'],['price-agreed'],'把核清的旧账摊开，请本人定赎价。'),
+  lead('meet-holder','clerk-lead/后巷',10,['clerk-lead'],['archive-match'],'对照失踪档案，核一核后巷询价人的面貌。'),
+  lead('find-rescue','archive-match/辨貌',20,['archive-match'],['wrist-tag','clinic-match'],'再问问他到集市那天是谁照料的。'),
+  lead('find-register','wrist-tag/乙九',40,['wrist-tag'],['clinic-match'],'去医棚找当值人，核对当日的另一联。'),
+  lead('compare-face','clinic-match/身份',45,['clinic-match'],['archive-match'],'到本人面前比对失踪档案照。'),
+  lead('submit-identity','archive-match/身份',50,['clinic-match'],['#confirmed'],'在落脚处选中本人，提交两处核验。'),
+];

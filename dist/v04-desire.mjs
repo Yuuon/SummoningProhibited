@@ -3,6 +3,7 @@ import {
   oldAccount, interactions, hotspots, inventory,
 } from './v04-desire-case.mjs';
 import {createInventory} from './v03-inventory.mjs';
+import {projectInvestigation, investigationScene} from './v04-investigation.mjs';
 
 export const V04_DESIRE_PROFILES = Object.freeze([profile]);
 export function v04DesireSaveKeyForProfile(requested) {
@@ -169,6 +170,7 @@ export function v04DesireView(s) {
       sourceLabel:'付款账页，由勇者在落脚处对照影像复核',
       text:'勇者逐项指认影像上的收讫手印和辛七票号：“进袋的是一两银子。这一栏给我的是票。”'} : {})}));
   if (s.report) entries.push({id:'scale-exchange', kind:'fact', source:'public-scale', sourceLabel:'公秤员当场见证',
+    sections:[{label:'本次称付',text:s.report.witness.amount === 1 ? '现银一两。' : '现银二两。'}],
     label:'当场称付与交契', text:s.report.handoverSteps.join(' → '), capabilities:[]});
   return {contractVersion:'0.4', revision:s.revision, caseId, configId:s.configId, profile, title, phase:s.phase,
     position:s.position, description, firstEntrance:s.firstEntrance, elapsed:s.elapsed, parTime:scoring.parTime, timeLimit,
@@ -178,7 +180,7 @@ export function v04DesireView(s) {
     hotspots:points, actions, evidence:entries, box:{width:3,height:3,items:structuredClone(s.items ?? [])},
     identity:{confirmed:s.confirmed, suspectId:s.confirmed ? 'hero' : null,
       verifiedSources:identityProofs.filter(id => has(s,id)).map(id => evidence[id].source)},
-    report:structuredClone(s.report)};
+    investigation:projectInvestigation(s,entries), report:structuredClone(s.report)};
 }
 
 function sameJSON(a,b) {
@@ -208,13 +210,15 @@ export function v04DesireDispatch(s, command) {
   const state = advance(s,a,args,shown);
   if (!state) return reject(reason('invalidArgs','请核对箱中物件和落位。'));
   const result = {ok:true, state, view:v04DesireView(state), reason:null};
+  const scene = investigationScene(s,state,a.id);
+  if (scene) result.scene = scene;
   if (state.phase !== 'failed' && a.repeat && a.grant && has(s,a.grant)) {
     result.message = evidence[a.grant].text;
   }
   return result;
 }
 
-export function loadV04DesireSave(raw, expectedProfile = profile) {
+function verifiedReplay(raw, expectedProfile, reviewRevision) {
   try {
     const candidate = typeof raw === 'string' ? JSON.parse(raw) : raw;
     if (!object(candidate) || expectedProfile !== profile || candidate.profile !== profile ||
@@ -225,19 +229,33 @@ export function loadV04DesireSave(raw, expectedProfile = profile) {
     if ((!legacy && candidate.version !== version) ||
         candidate.configId !== (candidate.version === s1Version ? s1Config : configId)) return null;
     let state = legacy ? initialRun(candidate.seed,candidate.version,candidate.configId) : createV04DesireRun(candidate.seed);
+    let scene = null;
     for (const entry of candidate.history) {
       const a = byId.get(object(entry) ? entry.id : entry);
       const shown = a && actionView(state,a);
       if (!shown?.enabled) return null;
       const args = object(entry) ? entry.args : shown.args;
       if (!validArgs(a,args,shown)) return null;
-      state = advance(state,a,args,shown);
+      const before = state;
+      state = advance(before,a,args,shown);
       if (!state) return null;
+      if (state.revision === reviewRevision) scene = investigationScene(before,state,a.id);
     }
     if (!sameJSON(state,candidate)) return null;
     // Historical reports are already filed. Upgrade an active run only after exact replay.
-    return legacy && state.phase === 'explore' ? {...bag.fields(),...state,version,configId} : state;
+    if (legacy && state.phase === 'explore') state = {...bag.fields(),...state,version,configId};
+    return {state, scene};
   } catch {
     return null;
   }
+}
+
+export function loadV04DesireSave(raw, expectedProfile = profile) {
+  return verifiedReplay(raw,expectedProfile)?.state ?? null;
+}
+
+export function v04DesireReview(verifiedState, revision) {
+  if (!object(verifiedState) || !Number.isInteger(revision) || revision < 1 || revision > verifiedState.revision) return null;
+  if (verifiedState.version !== version && verifiedState.phase !== 'explore') return null;
+  return verifiedReplay(verifiedState,profile,revision)?.scene ?? null;
 }

@@ -115,7 +115,7 @@ function leftPortrait(r,v,ui,hit,theme) {
   const state=grave?P.red:wounded?P.brass:P.jade;
   r.circle(29,68,4,state);
   f(r,v.healthLabel||'无碍',40,57,{size:16,color:state,weight:720});
-  button(r,LAYOUT.journal,ui,hit,'journal','调查案卷',{accent:true,compact:true,kind:'journal'});
+  button(r,LAYOUT.journal,ui,hit,'journal',v.investigation?.version===1?'线索板':'调查案卷',{accent:true,compact:true,kind:'journal'});
 }
 function clockPanel(r,v,ui,hit,theme) {
   const b=LAYOUT.clock, x=b.x+67, y=b.y+66;

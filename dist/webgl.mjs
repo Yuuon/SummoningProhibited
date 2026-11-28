@@ -47,8 +47,9 @@ export function createRenderer(canvas, {width=1440,height=810,onInvalidate=()=>{
     canvas.getContext('experimental-webgl',{alpha:false,antialias:true,depth:false,stencil:false});
   if(!gl) throw new Error('当前浏览器未能开启 WebGL。');
   const maxAtlas=Math.min(2048,gl.getParameter(gl.MAX_TEXTURE_SIZE));
-  let lost=false, program, buffer, white, vertex=new Float32Array(8192), count=0, active=null;
-  let view={x:0,y:0,w:0,h:0}, cache=new Map(), pages=[], images=new Map();
+  let lost=false, program, buffer, white, uSizeLoc=null, vertex=new Float32Array(8192), count=0, active=null;
+  let view={x:0,y:0,w:0,h:0}, cssSize={width,height}, currentDpr=1, projectionMode='logical', projSize={width,height}, clipStack=[];
+  let cache=new Map(), pages=[], images=new Map();
   const density=2;
   const ink=bitmap(1,1);
   const ctx=ink.getContext('2d',{alpha:true});
@@ -77,7 +78,8 @@ export function createRenderer(canvas, {width=1440,height=810,onInvalidate=()=>{
       const a=gl.getAttribLocation(program,name);
       gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a,n,gl.FLOAT,false,32,offset);
     }
-    gl.uniform2f(gl.getUniformLocation(program,'u_size'),width,height);
+    uSizeLoc=gl.getUniformLocation(program,'u_size');
+    gl.uniform2f(uSizeLoc,width,height);
     gl.uniform1i(gl.getUniformLocation(program,'u_texture'),0);
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
@@ -86,9 +88,9 @@ export function createRenderer(canvas, {width=1440,height=810,onInvalidate=()=>{
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([255,255,255,255]));
   }
   init();
-  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault(); lost=true; count=0; active=null;});
+  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault(); lost=true; count=0; active=null; clipStack=[];});
   canvas.addEventListener('webglcontextrestored',()=>{
-    lost=false; cache=new Map(); pages=[]; init();
+    lost=false; cache=new Map(); pages=[]; clipStack=[]; projectionMode='logical'; projSize={width,height}; init();
     for(const record of images.values()) { record.texture=null; if(record.image.complete&&record.image.naturalWidth) uploadImage(record); }
     onInvalidate();
   });
@@ -97,11 +99,79 @@ export function createRenderer(canvas, {width=1440,height=810,onInvalidate=()=>{
     const vw=Math.round(scale*width), vh=Math.round(scale*height);
     return {x:Math.floor((w-vw)/2),y:Math.floor((h-vh)/2),w:vw,h:vh};
   }
+  function clearClip() {
+    if(clipStack.length) { flush(); clipStack=[]; }
+    if(!lost) gl.disable(gl.SCISSOR_TEST);
+  }
+  function applyScissor(box) {
+    if(lost) return;
+    if(!box) { gl.disable(gl.SCISSOR_TEST); return; }
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(box.x,box.y,box.w,box.h);
+  }
+  function pushClip(x,y,w,h) {
+    if(lost) return;
+    flush();
+    const cw=canvas.width, ch=canvas.height;
+    let fx, fyTop, fw, fh;
+    if(projectionMode==='viewport') {
+      const sx=cw/Math.max(1,projSize.width), sy=ch/Math.max(1,projSize.height);
+      fx=Math.floor(x*sx);
+      fyTop=Math.floor(y*sy);
+      fw=Math.max(0,Math.ceil((x+w)*sx)-fx);
+      fh=Math.max(0,Math.ceil((y+h)*sy)-fyTop);
+    } else {
+      const sx=view.w/width, sy=view.h/height;
+      fx=Math.floor(view.x+x*sx);
+      fyTop=Math.floor(view.y+y*sy);
+      fw=Math.max(0,Math.ceil(view.x+(x+w)*sx)-fx);
+      fh=Math.max(0,Math.ceil(view.y+(y+h)*sy)-fyTop);
+    }
+    let rx=Math.max(0,Math.min(cw,fx));
+    let ry=Math.max(0,Math.min(ch,ch-fyTop-fh));
+    let rRight=Math.max(rx,Math.min(cw,fx+fw));
+    let rTop=Math.max(ry,Math.min(ch,ch-fyTop));
+    let next={x:rx,y:ry,w:Math.max(0,rRight-rx),h:Math.max(0,rTop-ry)};
+    const prev=clipStack.at(-1);
+    if(prev) {
+      const ix=Math.max(prev.x,next.x), iy=Math.max(prev.y,next.y);
+      const ir=Math.min(prev.x+prev.w,next.x+next.w), it=Math.min(prev.y+prev.h,next.y+next.h);
+      next={x:ix,y:iy,w:Math.max(0,ir-ix),h:Math.max(0,it-iy)};
+    }
+    clipStack.push(next);
+    applyScissor(next);
+  }
+  function popClip() {
+    if(lost||!clipStack.length) return;
+    flush();
+    clipStack.pop();
+    applyScissor(clipStack.at(-1)??null);
+  }
+  function setProjection(mode='logical') {
+    if(lost) return false;
+    flush();
+    clearClip();
+    const w=canvas.width, h=canvas.height;
+    if(mode==='viewport') {
+      projectionMode='viewport';
+      projSize={width:cssSize.width,height:cssSize.height};
+      gl.viewport(0,0,w,h);
+      if(uSizeLoc) gl.uniform2f(uSizeLoc,projSize.width,projSize.height);
+    } else {
+      projectionMode='logical';
+      projSize={width,height};
+      gl.viewport(view.x,h-view.y-view.h,view.w,view.h);
+      if(uSizeLoc) gl.uniform2f(uSizeLoc,width,height);
+    }
+    return true;
+  }
   function begin(bg='#151721') {
     if(lost) return false;
-    count=0; active=null;
+    count=0; active=null; clipStack=[];
     const dpr=Math.min(3,Math.max(1,globalThis.devicePixelRatio||1));
     const bounds=canvas.getBoundingClientRect();
+    cssSize={width:Math.max(1,Math.round(bounds.width)),height:Math.max(1,Math.round(bounds.height))};
+    currentDpr=dpr;
     const w=Math.max(1,Math.round(bounds.width*dpr)),h=Math.max(1,Math.round(bounds.height*dpr));
     if(canvas.width!==w||canvas.height!==h) {canvas.width=w;canvas.height=h;}
     view=fit(w,h);
@@ -109,9 +179,12 @@ export function createRenderer(canvas, {width=1440,height=810,onInvalidate=()=>{
       for(const p of pages) gl.deleteTexture(p.texture);
       pages=[];cache.clear();
     }
+    projectionMode='logical';
+    projSize={width,height};
     gl.disable(gl.SCISSOR_TEST);
     gl.viewport(0,0,w,h); gl.clearColor(.035,.035,.056,1); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.viewport(view.x,h-view.y-view.h,view.w,view.h);
+    if(uSizeLoc) gl.uniform2f(uSizeLoc,width,height);
     rect(0,0,width,height,bg);
     return true;
   }
@@ -278,5 +351,49 @@ export function createRenderer(canvas, {width=1440,height=810,onInvalidate=()=>{
     if(fx<r.x||fy<r.y||fx>=r.x+r.w||fy>=r.y+r.h) return null;
     return {x:(fx-r.x)*width/r.w,y:(fy-r.y)*height/r.h};
   }
-  return {gl,width,height,begin,end:flush,rect,outline,line,circle,ring,text,measure,image,toLogical,get lost(){return lost;}};
+  function toViewport(eventOrX,y) {
+    const bounds=canvas.getBoundingClientRect();
+    const fx=(typeof eventOrX==='number'?eventOrX:eventOrX.clientX)-bounds.left;
+    const fy=(typeof eventOrX==='number'?y:eventOrX.clientY)-bounds.top;
+    if(!bounds.width||!bounds.height)return null;
+    if(fx<0||fy<0||fx>=bounds.width||fy>=bounds.height) return null;
+    return {x:fx,y:fy};
+  }
+  function logicalToViewportCss(lx,ly) {
+    const bounds=canvas.getBoundingClientRect();
+    if(!bounds.width||!bounds.height) return {x:lx,y:ly};
+    const r=view.w
+      ? {x:view.x*bounds.width/canvas.width,y:view.y*bounds.height/canvas.height,w:view.w*bounds.width/canvas.width,h:view.h*bounds.height/canvas.height}
+      : fit(bounds.width,bounds.height);
+    return {x:r.x+(lx/width)*r.w,y:r.y+(ly/height)*r.h};
+  }
+  function getViewport() {
+    return {width:cssSize.width,height:cssSize.height,dpr:currentDpr};
+  }
+  function getProjection() {
+    const bounds=canvas.getBoundingClientRect();
+    const bw=bounds.width||cssSize.width||width;
+    const bh=bounds.height||cssSize.height||height;
+    const viewCss=view.w
+      ? {x:view.x*bw/Math.max(1,canvas.width),y:view.y*bh/Math.max(1,canvas.height),w:view.w*bw/Math.max(1,canvas.width),h:view.h*bh/Math.max(1,canvas.height)}
+      : fit(bw,bh);
+    return {
+      mode:projectionMode,
+      width:projSize.width,
+      height:projSize.height,
+      cssWidth:cssSize.width,
+      cssHeight:cssSize.height,
+      dpr:currentDpr,
+      scaleX:projectionMode==='viewport'?1:viewCss.w/width,
+      scaleY:projectionMode==='viewport'?1:viewCss.h/height,
+      offsetX:projectionMode==='viewport'?0:viewCss.x,
+      offsetY:projectionMode==='viewport'?0:viewCss.y,
+    };
+  }
+  function end() { flush(); clearClip(); }
+  return {
+    gl,width,height,begin,end,rect,outline,line,circle,ring,text,measure,image,
+    toLogical,toViewport,logicalToViewportCss,setProjection,pushClip,popClip,getViewport,getProjection,
+    get lost(){return lost;},
+  };
 }

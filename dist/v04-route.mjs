@@ -13,6 +13,9 @@
  */
 
 import { adaptV03View, reasonText } from './v03-adapter.mjs';
+import { normalizeInvestigationV1, normalizeSceneV1 } from './v04-investigation-ui.mjs';
+
+export { normalizeInvestigationV1, normalizeSceneV1 };
 
 export const V04_DESIRE_URL_PARAM = 'desire';
 export const V04_DESIRE_SELF_INTERESTED_PROFILE = 'self-interested';
@@ -250,6 +253,15 @@ function normalizeEngineExports(mod, modulePath) {
       ? mod.v03SaveKeyForProfile
       : null;
 
+  const reviewFn =
+    typeof mod?.v04DesireReview === 'function'
+      ? mod.v04DesireReview
+      : typeof mod?.desireReview === 'function'
+      ? mod.desireReview
+      : typeof mod?.v04Review === 'function'
+      ? mod.v04Review
+      : null;
+
   const profiles = Array.isArray(mod?.V04_DESIRE_PROFILES)
     ? [...mod.V04_DESIRE_PROFILES]
     : Array.isArray(mod?.V04_PROFILES)
@@ -266,6 +278,7 @@ function normalizeEngineExports(mod, modulePath) {
       v03Dispatch: dispatchFn,
       loadV03Save: loadSaveFn,
       v03SaveKeyForProfile: saveKeyFn,
+      v04Review: reviewFn,
       profiles,
       modulePath,
     },
@@ -496,6 +509,8 @@ export function adaptV04DesireView(
     };
   }
 
+  const investigation = normalizeInvestigationV1(rawView?.investigation);
+
   return {
     ...base,
     isV04: true,
@@ -503,6 +518,7 @@ export function adaptV04DesireView(
     contractVersion: rawView?.contractVersion ?? '0.4',
     configId: rawView?.configId ?? null,
     firstEntrance: rawView?.firstEntrance ?? null,
+    investigation,
     headerLabel: `v0.4 试玩  ·  ${base.title}`,
     clockBadge: base.parTime != null ? `基准 ${base.parTime}` : 'v0.4',
     walletBadge: base.parTime != null ? `基准 ${base.parTime} 时 · 独立档` : 'v0.4 独立档',

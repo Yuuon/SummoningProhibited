@@ -100,6 +100,7 @@ async function findChrome() {
 
 function startStaticServer(rootDir) {
   return new Promise((resolve, reject) => {
+    const sockets = new Set();
     const server = http.createServer(async (req, res) => {
       try {
         const u = new URL(req.url, 'http://127.0.0.1');
@@ -122,9 +123,19 @@ function startStaticServer(rootDir) {
         res.writeHead(404).end('Not Found');
       }
     });
+    server.on('connection', socket => {
+      sockets.add(socket);
+      socket.once('close', () => sockets.delete(socket));
+    });
+    const closeServer = async () => {
+      server.closeIdleConnections?.();
+      server.closeAllConnections?.();
+      for (const s of sockets) s.destroy();
+      await new Promise(done => server.close(() => done()));
+    };
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
-      resolve({ server, port: server.address().port });
+      resolve({ server, port: server.address().port, closeServer });
     });
   });
 }
@@ -145,7 +156,7 @@ function launchChrome(chromeBin, userDataDir) {
       '--window-size=1440,810',
       'about:blank',
     ];
-    const proc = spawn(chromeBin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const proc = spawn(chromeBin, args, { stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
     let settled = false;
     const timer = setTimeout(() => {
@@ -174,12 +185,66 @@ function launchChrome(chromeBin, userDataDir) {
   });
 }
 
+async function shutdownChrome(proc, browserCdp) {
+  if (browserCdp) {
+    await Promise.race([
+      browserCdp.send('Browser.close').catch(() => {}),
+      new Promise(resolve => {
+        const t = setTimeout(resolve, 1500);
+        t.unref?.();
+      }),
+    ]);
+    await browserCdp.close();
+  }
+  if (proc) {
+    const waitForExit = timeoutMs =>
+      new Promise(resolve => {
+        if (proc.exitCode !== null || proc.signalCode !== null) {
+          resolve(true);
+          return;
+        }
+        let done = false;
+        const onExit = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          resolve(true);
+        };
+        const timer = setTimeout(() => {
+          if (done) return;
+          done = true;
+          proc.off('exit', onExit);
+          resolve(false);
+        }, timeoutMs);
+        timer.unref?.();
+        proc.once('exit', onExit);
+      });
+
+    if (!(await waitForExit(2000))) {
+      try { proc.kill('SIGTERM'); } catch {}
+      if (!(await waitForExit(2000))) {
+        try { proc.kill('SIGKILL'); } catch {}
+        await waitForExit(1000);
+      }
+    }
+    proc.stderr?.removeAllListeners();
+    proc.stderr?.destroy();
+    proc.unref?.();
+  }
+}
+
 class CDPClient {
   constructor(ws) {
     this.ws = ws;
     this.nextId = 1;
     this.pending = new Map();
     this.listeners = new Map();
+    const failPending = reason => {
+      for (const entry of this.pending.values()) {
+        entry.reject(new Error(`CDP ${entry.method}: ${reason}`));
+      }
+      this.pending.clear();
+    };
     ws.addEventListener('message', ev => {
       const msg = JSON.parse(String(ev.data));
       if (msg.id) {
@@ -193,6 +258,8 @@ class CDPClient {
         for (const fn of this.listeners.get(msg.method) || []) fn(msg.params);
       }
     });
+    ws.addEventListener('close', () => failPending('socket closed'));
+    ws.addEventListener('error', () => failPending('socket error'));
   }
   static async connect(url) {
     const ws = new WebSocket(url);
@@ -203,6 +270,9 @@ class CDPClient {
     return new CDPClient(ws);
   }
   send(method, params = {}) {
+    if (this.ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error(`CDP ${method}: socket not open (${this.ws.readyState})`));
+    }
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject, method });
@@ -213,8 +283,33 @@ class CDPClient {
     if (!this.listeners.has(method)) this.listeners.set(method, []);
     this.listeners.get(method).push(fn);
   }
-  close() {
-    try { this.ws.close(); } catch {}
+  async close(timeoutMs = 1500) {
+    for (const entry of this.pending.values()) {
+      entry.reject(new Error(`CDP ${entry.method}: client closed`));
+    }
+    this.pending.clear();
+    this.listeners.clear();
+    if (this.ws.readyState === WebSocket.CLOSED) return;
+    await new Promise(resolve => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      timer.unref?.();
+      this.ws.addEventListener('close', finish, { once: true });
+      this.ws.addEventListener('error', finish, { once: true });
+      try {
+        if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) {
+          this.ws.close();
+        }
+      } catch {
+        finish();
+      }
+    });
   }
 }
 
@@ -346,6 +441,12 @@ async function createPageDriver(cdp, errors, { captureText = false } = {}) {
   };
   const clickHit = async (id, useTouch = false) => {
     const h = await hitById(id);
+    if (h.cssRect) {
+      const [vx, vy] = [Math.round(h.cssRect.x + h.cssRect.w / 2), Math.round(h.cssRect.y + h.cssRect.h / 2)];
+      if (useTouch) await tap(vx, vy);
+      else await click(vx, vy);
+      return h;
+    }
     await clickLogical(...center(h), useTouch);
     return h;
   };
@@ -357,8 +458,18 @@ async function createPageDriver(cdp, errors, { captureText = false } = {}) {
     await waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm ' + actionId);
     await clickHit('confirm-ok', useTouch);
     if (expectResultDialog) {
-      await waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 4000, 'result ' + actionId);
-      await clickHit('result-back', useTouch);
+      await waitUntil(
+        `window.__uiHitDebug?.().dialogKind === 'result' || window.__uiHitDebug?.().dialogKind === 'v04-scene'`,
+        4000,
+        'result/scene ' + actionId
+      );
+      const outcome = await dbg();
+      if (outcome.dialogKind === 'v04-scene') {
+        await sleep(120);
+        await clickHit('scene-play:skip', useTouch);
+      } else {
+        await clickHit('result-back', useTouch);
+      }
       await waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'explore after ' + actionId);
     }
   };
@@ -434,7 +545,9 @@ async function openIsolatedContext(browserCdp, debugOrigin, browserWsUrl, errors
     url: 'about:blank',
     browserContextId,
   });
-  const allTargets = await (await fetch(`${debugOrigin}/json/list`)).json();
+  const allTargets = await (
+    await fetch(`${debugOrigin}/json/list`, { headers: { Connection: 'close' } })
+  ).json();
   const target = allTargets.find(t => t.id === targetId);
   const wsUrl =
     target?.webSocketDebuggerUrl ||
@@ -447,9 +560,9 @@ async function openIsolatedContext(browserCdp, debugOrigin, browserWsUrl, errors
     cdp: pageCdp,
     driver,
     async dispose() {
-      pageCdp.close();
       await browserCdp.send('Target.closeTarget', { targetId }).catch(() => {});
       await browserCdp.send('Target.disposeBrowserContext', { browserContextId }).catch(() => {});
+      await pageCdp.close();
     },
   };
 }
@@ -462,7 +575,7 @@ async function run() {
 
   const chromeBin = await findChrome();
   const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'v04-desire-s3-qa-'));
-  const { server, port } = await startStaticServer(DIST_DIR);
+  const { closeServer, port } = await startStaticServer(DIST_DIR);
   const origin = `http://127.0.0.1:${port}`;
 
   const seededSnapshot = {};
@@ -676,31 +789,54 @@ async function run() {
     assert.equal((await b.dbg()).firstEntrance, 'B');
     assert.equal((await b.dbg()).elapsed, 1);
 
-    // Ask witch -> result modal & Journal mark `witch-claim` as 说法 (NOT 事实), 0 identity sources
+    // Ask witch -> v04-scene portrait dialogue (or fallback result) & Clue Board mark `witch-claim` as 说法 (NOT 事实), 0 identity sources
     await b.clickHit('scene:witch');
     await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'witch'`, 4000, 'witch radial');
     await b.clickHit('radial:ask-witch');
     await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm ask-witch');
     await b.clearTextLog();
     await b.clickHit('confirm-ok');
-    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 4000, 'result ask-witch');
-    const witchResText = await b.readTextLog();
-    assert.ok(witchResText.allFill.includes('[说法]'), 'witch testimony result tagged as [说法]');
-    assert.ok(!witchResText.allFill.includes('[事实]'), 'witch testimony result never tagged as [事实]');
-    await b.clickHit('result-back');
+    await b.waitUntil(
+      `window.__uiHitDebug?.().dialogKind === 'v04-scene' || window.__uiHitDebug?.().dialogKind === 'result'`,
+      4000,
+      'scene/result ask-witch'
+    );
+    const witchOut = await b.dbg();
+    if (witchOut.dialogKind === 'v04-scene') {
+      assert.equal(witchOut.scenePlayer.presentationStyle, 'portrait-dialogue', 'ask-witch plays witch portrait dialogue');
+      assert.equal(witchOut.scenePlayer.speakerId, 'witch');
+      assert.equal(witchOut.scenePlayer.speakerLabel, '魔女');
+      await sleep(120);
+      await b.clickHit('scene-play:skip');
+    } else {
+      const witchResText = await b.readTextLog();
+      assert.ok(witchResText.allFill.includes('[说法]'), 'witch testimony result tagged as [说法]');
+      assert.ok(!witchResText.allFill.includes('[事实]'), 'witch testimony result never tagged as [事实]');
+      await b.clickHit('result-back');
+    }
     await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'after ask-witch');
 
+    await b.clearTextLog();
     await b.clickHit('journal');
-    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'journal after ask-witch');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'journal/board after ask-witch');
     const jWitch = await b.dbg();
-    assert.equal(jWitch.journalEntry.id, 'witch-claim');
-    assert.equal(jWitch.journalEntry.kind, 'claim');
-    assert.equal(jWitch.journalEntry.isClaim, true);
-    assert.equal(jWitch.journalEntry.isFact, false);
-    assert.equal(jWitch.journalEntry.mediaBadge, '人物说法');
-    assert.deepEqual(jWitch.verifiedSources, []);
+    if (jWitch.boardState) {
+      const witchCard = jWitch.boardState.cards.find(c => c.id === 'witch-claim');
+      assert.ok(witchCard, 'Clue Board contains witch-claim');
+      assert.equal(witchCard.kind, 'claim', 'witch-claim marked as claim (说法), never fact');
+      assert.equal(jWitch.boardState.claimCount, 1);
+      assert.equal(jWitch.boardState.factCount, 0);
+      assert.deepEqual(jWitch.verifiedSources, []);
+    } else {
+      assert.equal(jWitch.journalEntry.id, 'witch-claim');
+      assert.equal(jWitch.journalEntry.kind, 'claim');
+      assert.equal(jWitch.journalEntry.isClaim, true);
+      assert.equal(jWitch.journalEntry.isFact, false);
+      assert.equal(jWitch.journalEntry.mediaBadge, '人物说法');
+      assert.deepEqual(jWitch.verifiedSources, []);
+    }
     await b.clickHit('modal-close');
-    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'close witch journal');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'close witch journal/board');
 
     // Travel witch -> broker via scene hotspot (`scene:road` -> `radial:witch-broker`)
     await b.travelScene('road', 'witch-broker', 'broker');
@@ -712,60 +848,102 @@ async function run() {
     assert.equal((await b.dbg()).hits.find(h => h.id === 'radial:trace-ticket'), undefined, 'trace-ticket hidden before read-ledger');
     await b.clickHit('radial:dismiss');
 
-    // Read ledger -> 3 read-only columns (总栏, 现银栏, 兑票栏) rendered on WebGL canvas, zero section hits, no fabricated sources
+    // Read ledger -> v04-scene thought beats & Clue Board 3 read-only columns (总栏, 现银栏, 兑票栏) rendered on WebGL canvas, zero section hits, no fabricated sources
     await b.clickHit('scene:ledger');
     await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'ledger'`, 4000, 'ledger radial');
     await b.clickHit('radial:read-ledger');
     await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm read-ledger');
     await b.clearTextLog();
     await b.clickHit('confirm-ok');
-    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 4000, 'result read-ledger');
-    const ledgerResDbg = await b.dbg();
-    const ledgerResText = await b.readTextLog();
-    assert.deepEqual(
-      ledgerResDbg.resultSections.map(s => s.label),
-      ['总栏', '现银栏', '兑票栏'],
-      'result modal exposes 3 read-only ledger sections'
+    await b.waitUntil(
+      `window.__uiHitDebug?.().dialogKind === 'v04-scene' || window.__uiHitDebug?.().dialogKind === 'result'`,
+      4000,
+      'scene/result read-ledger'
     );
-    assert.ok(
-      ledgerResText.allFill.includes('总栏') &&
-        ledgerResText.allFill.includes('现银栏') &&
-        ledgerResText.allFill.includes('兑票栏'),
-      'all 3 ledger columns drawn on WebGL result canvas'
-    );
-    assert.ok(
-      !ledgerResDbg.hits.some(h => /section|总栏|现银|兑票/.test(h.id) || /总栏|现银|兑票/.test(h.label || '')),
-      'ledger columns register zero clickable hit boxes (strictly read-only)'
-    );
-    await b.clickHit('result-back');
+    const ledgerOut = await b.dbg();
+    if (ledgerOut.dialogKind === 'v04-scene') {
+      assert.equal(ledgerOut.scenePlayer.presentationStyle, 'thought', 'read-ledger plays investigator thought');
+      assert.equal(ledgerOut.scenePlayer.speakerId, 'investigator');
+      await sleep(120);
+      await b.clickHit('scene-play:skip');
+    } else {
+      const ledgerResText = await b.readTextLog();
+      assert.deepEqual(
+        ledgerOut.resultSections.map(s => s.label),
+        ['总栏', '现银栏', '兑票栏'],
+        'result modal exposes 3 read-only ledger sections'
+      );
+      assert.ok(
+        ledgerResText.allFill.includes('总栏') &&
+          ledgerResText.allFill.includes('现银栏') &&
+          ledgerResText.allFill.includes('兑票栏'),
+        'all 3 ledger columns drawn on WebGL result canvas'
+      );
+      assert.ok(
+        !ledgerOut.hits.some(h => /section|总栏|现银|兑票/.test(h.id) || /总栏|现银|兑票/.test(h.label || '')),
+        'ledger columns register zero clickable hit boxes (strictly read-only)'
+      );
+      await b.clickHit('result-back');
+    }
     await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'after read-ledger');
 
-    // Verify Journal renders 3 read-only ledger columns & exact source counts (2 entries, 2 unique sources)
+    // Verify Clue Board (or fallback Journal) renders 3 read-only ledger columns & exact source counts (2 entries, 2 unique sources)
     await b.clearTextLog();
     await b.clickHit('journal');
-    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'journal on ledger');
-    const jLedger = await b.dbg();
-    const jLedgerText = await b.readTextLog();
-    assert.equal(jLedger.journalEntry.id, 'ledger-read');
-    assert.equal(jLedger.journalEntry.isFact, true);
-    assert.deepEqual(jLedger.journalEntry.sections.map(s => s.label), ['总栏', '现银栏', '兑票栏']);
-    assert.ok(
-      jLedgerText.allMeasure.includes('总栏') &&
-        jLedgerText.allMeasure.includes('现银栏') &&
-        jLedgerText.allMeasure.includes('兑票栏') &&
-        jLedgerText.allMeasure.includes('同页只读分栏'),
-      `journal draws all 3 read-only ledger columns on WebGL canvas, got: ${jLedgerText.allMeasure.slice(0, 300)}`
-    );
-    assert.ok(
-      !jLedger.hits.some(h => /section|总栏|现银|兑票/.test(h.id) || /总栏|现银|兑票/.test(h.label || '')),
-      'journal ledger columns register zero clickable hit boxes (strictly read-only)'
-    );
-    assert.equal(jLedger.evidenceSummary.totalCount, 2, '3 columns do not add extra evidence entries');
-    assert.equal(jLedger.evidenceSummary.uniqueSourceCount, 2, '3 columns do not fabricate extra sources');
-    assert.equal(jLedger.evidenceSummary.factCount, 1);
-    assert.equal(jLedger.evidenceSummary.claimCount, 1);
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'journal/board on ledger');
+    let jLedger = await b.dbg();
+    if (jLedger.boardState) {
+      if (jLedger.boardState.selectedCardId !== 'ledger-read') {
+        await b.clickHit('board:card:ledger-read');
+        await b.waitUntil(`window.__uiHitDebug?.().boardState?.selectedCardId === 'ledger-read'`, 4000, 'select ledger-read card');
+        jLedger = await b.dbg();
+      }
+      const jLedgerText = await b.readTextLog();
+      const ledgerCard = jLedger.boardState.cards.find(c => c.id === 'ledger-read');
+      assert.ok(ledgerCard && ledgerCard.kind === 'fact', 'ledger-read is a fact card on Clue Board');
+      assert.deepEqual(
+        jLedger.boardState.selectedCardSections.map(s => s.label),
+        ['总栏', '现银栏', '兑票栏'],
+        'Clue Board exposes 3 read-only ledger sections'
+      );
+      assert.ok(
+        jLedgerText.allMeasure.includes('总栏') &&
+          jLedgerText.allMeasure.includes('现银栏') &&
+          jLedgerText.allMeasure.includes('兑票栏') &&
+          jLedgerText.allMeasure.includes('同页只读分栏'),
+        `Clue Board draws all 3 read-only ledger columns on WebGL canvas, got: ${jLedgerText.allMeasure.slice(0, 300)}`
+      );
+      assert.ok(
+        !jLedger.hits.some(h => /section|总栏|现银|兑票/.test(h.id) || /总栏|现银|兑票/.test(h.label || '')),
+        'Clue Board ledger columns register zero clickable hit boxes (strictly read-only)'
+      );
+      assert.equal(jLedger.boardState.cards.length, 2, '3 columns do not add extra evidence cards');
+      assert.equal(jLedger.boardState.uniqueSourceCount, 2, '3 columns do not fabricate extra sources');
+      assert.equal(jLedger.boardState.factCount, 1);
+      assert.equal(jLedger.boardState.claimCount, 1);
+    } else {
+      const jLedgerText = await b.readTextLog();
+      assert.equal(jLedger.journalEntry.id, 'ledger-read');
+      assert.equal(jLedger.journalEntry.isFact, true);
+      assert.deepEqual(jLedger.journalEntry.sections.map(s => s.label), ['总栏', '现银栏', '兑票栏']);
+      assert.ok(
+        jLedgerText.allMeasure.includes('总栏') &&
+          jLedgerText.allMeasure.includes('现银栏') &&
+          jLedgerText.allMeasure.includes('兑票栏') &&
+          jLedgerText.allMeasure.includes('同页只读分栏'),
+        `journal draws all 3 read-only ledger columns on WebGL canvas, got: ${jLedgerText.allMeasure.slice(0, 300)}`
+      );
+      assert.ok(
+        !jLedger.hits.some(h => /section|总栏|现银|兑票/.test(h.id) || /总栏|现银|兑票/.test(h.label || '')),
+        'journal ledger columns register zero clickable hit boxes (strictly read-only)'
+      );
+      assert.equal(jLedger.evidenceSummary.totalCount, 2, '3 columns do not add extra evidence entries');
+      assert.equal(jLedger.evidenceSummary.uniqueSourceCount, 2, '3 columns do not fabricate extra sources');
+      assert.equal(jLedger.evidenceSummary.factCount, 1);
+      assert.equal(jLedger.evidenceSummary.claimCount, 1);
+    }
     await b.clickHit('modal-close');
-    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'close ledger journal');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'close ledger journal/board');
 
     // Follow 辛七 ticket number to clerk (`trace-ticket`) -> unlocks lodging
     await b.doSceneAction('clerk', 'trace-ticket');
@@ -843,14 +1021,20 @@ async function run() {
     assert.equal(escortDbg.minimapNodes.find(n => n.id === 'witch').blockedTravel, true, 'escort blocks witch on minimap');
     assert.equal(escortDbg.minimapNodes.find(n => n.id === 'lodging').canTravel, true, 'escort allows return to lodging');
 
-    // Verify receipt-verified & ledger-read share same source in Journal (`sameSourceCount: 2`)
+    // Verify receipt-verified & ledger-read share same source on Clue Board (stacked under `payment-ledger`)
     await b.clickHit('journal', true);
-    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'journal on receipt-verified');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'journal/board on receipt-verified');
     const jRec = await b.dbg();
-    assert.equal(jRec.journalEntry.id, 'receipt-verified');
-    assert.equal(jRec.journalEntry.sameSourceCount, 2, 'receipt-verified and ledger-read share payment-ledger source');
+    if (jRec.boardState) {
+      const payCards = jRec.boardState.cards.filter(c => c.source === 'payment-ledger' && c.stackId === 'payment-ledger');
+      assert.ok(payCards.some(c => c.id === 'receipt-verified') && payCards.some(c => c.id === 'ledger-read'), 'receipt-verified and ledger-read share payment-ledger source stack');
+      assert.equal(payCards.length, 2, 'receipt-verified and ledger-read form a 2-card same-source stack');
+    } else {
+      assert.equal(jRec.journalEntry.id, 'receipt-verified');
+      assert.equal(jRec.journalEntry.sameSourceCount, 2, 'receipt-verified and ledger-read share payment-ledger source');
+    }
     await b.clickHit('modal-close', true);
-    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'close receipt journal');
+    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'close receipt journal/board');
 
     await b.travelMap('lodging', true);
     await b.doSceneAction('contract', 'agree-price', { useTouch: true });
@@ -1049,18 +1233,29 @@ async function run() {
     assert.equal(s1ActiveDbg.firstEntrance, 'A');
     assert.ok(s1ActiveDbg.minimapNodes.some(n => n.id === 'witch'), 'upgraded S1 active save exposes witch on minimap');
 
-    // Open Journal on upgraded S1 active save -> ledger-read has 3 read-only columns!
+    // Open Clue Board (or Journal) on upgraded S1 active save -> ledger-read has 3 read-only columns!
     await s1.clickHit('journal');
-    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'ctxS1 journal');
-    // ledger-read is index 0 (evidence: ['ledger-read', 'clerk-lead', 'contract-terms'])
-    await s1.clickHit('proof-prev');
-    await s1.clickHit('proof-prev');
-    await sleep(100);
-    const s1J = await s1.dbg();
-    assert.equal(s1J.journalEntry.id, 'ledger-read');
-    assert.deepEqual(s1J.journalEntry.sections.map(s => s.label), ['总栏', '现银栏', '兑票栏']);
+    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'ctxS1 journal/board');
+    let s1J = await s1.dbg();
+    if (s1J.boardState) {
+      if (s1J.boardState.selectedCardId !== 'ledger-read') {
+        await s1.clickHit('board:card:ledger-read');
+        await s1.waitUntil(`window.__uiHitDebug?.().boardState?.selectedCardId === 'ledger-read'`, 4000, 'ctxS1 select ledger-read');
+        s1J = await s1.dbg();
+      }
+      assert.equal(s1J.boardState.selectedCardId, 'ledger-read');
+      assert.deepEqual(s1J.boardState.selectedCardSections.map(s => s.label), ['总栏', '现银栏', '兑票栏']);
+    } else {
+      // ledger-read is index 0 (evidence: ['ledger-read', 'clerk-lead', 'contract-terms'])
+      await s1.clickHit('proof-prev');
+      await s1.clickHit('proof-prev');
+      await sleep(100);
+      s1J = await s1.dbg();
+      assert.equal(s1J.journalEntry.id, 'ledger-read');
+      assert.deepEqual(s1J.journalEntry.sections.map(s => s.label), ['总栏', '现银栏', '兑票栏']);
+    }
     await s1.clickHit('modal-close');
-    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'ctxS1 close journal');
+    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'ctxS1 close journal/board');
 
     // Also verify repeat show-contract from S1 active save draws contract terms (not "已完成")
     await s1.clickHit('scene:contract', true);
@@ -1069,11 +1264,37 @@ async function run() {
     await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'ctxS1 confirm repeat contract');
     await s1.clearTextLog();
     await s1.clickHit('confirm-ok', true);
-    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 4000, 'ctxS1 result repeat contract');
-    const repText = await s1.readTextLog();
-    assert.ok(repText.fillBody.includes('魔女签名') && repText.fillBody.includes('报酬三两'), 'repeat show-contract renders contract terms');
-    assert.ok(!repText.fillBody.includes('已完成'), 'repeat show-contract never falls back to 已完成');
-    await s1.clickHit('result-back', true);
+    await s1.waitUntil(
+      `window.__uiHitDebug?.().dialogKind === 'v04-scene' || window.__uiHitDebug?.().dialogKind === 'result'`,
+      4000,
+      'ctxS1 scene/result repeat contract'
+    );
+    const repDbg = await s1.dbg();
+    if (repDbg.dialogKind === 'v04-scene') {
+      assert.equal(repDbg.scenePlayer.actionId, 'show-contract');
+      const beatTexts = [repDbg.scenePlayer.fullText];
+      if (repDbg.scenePlayer.beatCount > 1) {
+        await sleep(160);
+        await s1.clickHit('scene-play:advance', true);
+        let cur = await s1.dbg();
+        if (cur.scenePlayer?.beatIndex === 0) {
+          await sleep(160);
+          await s1.clickHit('scene-play:advance', true);
+          cur = await s1.dbg();
+        }
+        if (cur.scenePlayer?.fullText) beatTexts.push(cur.scenePlayer.fullText);
+      }
+      const joined = beatTexts.join(' ');
+      assert.ok(joined.includes('签') && joined.includes('三两'), `repeat show-contract scene speaks contract terms, got: ${joined}`);
+      assert.ok(!joined.includes('已完成'), 'repeat show-contract never falls back to 已完成');
+      await sleep(140);
+      await s1.clickHit('scene-play:skip', true);
+    } else {
+      const repText = await s1.readTextLog();
+      assert.ok(repText.fillBody.includes('魔女签名') && repText.fillBody.includes('报酬三两'), 'repeat show-contract renders contract terms');
+      assert.ok(!repText.fillBody.includes('已完成'), 'repeat show-contract never falls back to 已完成');
+      await s1.clickHit('result-back', true);
+    }
     await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'ctxS1 after repeat contract');
 
     // Finish S1 active run to settlement
@@ -1536,39 +1757,78 @@ async function run() {
     assert.equal(afterBothShots.elapsed, 11);
     assert.deepEqual(afterBothShots.verifiedSources, [], 'both photos add 0 identity sources');
 
-    // Verify BOTH photos are displayed in Journal with original sources, derivedFrom, paper-only limitations & film count
+    // Verify BOTH photos are displayed on Clue Board (or Journal) with original sources, derivedFrom, same-source stacking & paper-only limitations
     await s3.clearTextLog();
     await s3.clickHit('journal', true);
-    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'journal both photos');
-    let jPhotoContract = null;
-    let jPhotoLedger = null;
-    let journalAllText = '';
-    for (let i = 0; i < 12; i++) {
-      const jd = await s3.dbg();
-      const jt = await s3.readTextLog();
-      journalAllText += ' ' + jt.allFill + ' ' + jt.allMeasure;
-      if (jd.journalEntry?.id === 'photo-contract') jPhotoContract = jd.journalEntry;
-      if (jd.journalEntry?.id === 'photo-ledger') jPhotoLedger = jd.journalEntry;
-      if (jPhotoContract && jPhotoLedger) break;
-      const prevBtn = jd.hits.find(h => h.id === 'proof-prev');
-      if (!prevBtn) break;
-      await s3.clickLogical(...center(prevBtn), true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'journal/board both photos');
+    const jdInit = await s3.dbg();
+    if (jdInit.boardState) {
+      const pContract = jdInit.boardState.cards.find(c => c.id === 'photo-contract');
+      const pLedger = jdInit.boardState.cards.find(c => c.id === 'photo-ledger');
+      assert.ok(pContract, 'photo-contract present on Clue Board');
+      assert.ok(pLedger, 'photo-ledger present on Clue Board');
+      assert.equal(pContract.source, 'original-contract');
+      assert.equal(pContract.sourceLabel, '勇者持有的签名原契');
+      assert.equal(pContract.derivedFrom, 'contract-terms');
+      assert.equal(pContract.stackId, 'original-contract');
+      assert.equal(pLedger.source, 'payment-ledger');
+      assert.equal(pLedger.sourceLabel, '中介所付款账页');
+      assert.equal(pLedger.derivedFrom, 'ledger-read');
+      assert.equal(pLedger.stackId, 'payment-ledger');
+      assert.equal(jdInit.evidenceSummary.photoCount, 2, 'both photos counted in evidence summary');
+      assert.equal(jdInit.cameraUsesLeft, 3, '3/5 film preserved');
+      // Expand both same-source stacks and select photo cards to verify drawn WebGL labels & paper-only limitation
+      if (jdInit.hits.some(h => h.id === 'board:stack:account:original-contract')) {
+        await s3.clickHit('board:stack:account:original-contract', true);
+        await s3.waitUntil(`window.__uiHitDebug?.().boardState?.expandedStacks?.includes('account:original-contract')`, 4000, 'expand contract stack');
+      }
+      if ((await s3.dbg()).hits.some(h => h.id === 'board:card:photo-contract')) {
+        await s3.clickHit('board:card:photo-contract', true);
+      } else if ((await s3.dbg()).hits.some(h => h.id === 'board:page:account:next')) {
+        await s3.clickHit('board:page:account:next', true);
+        await s3.clickHit('board:card:photo-contract', true);
+      }
+      await s3.waitUntil(`window.__uiHitDebug?.().boardState?.selectedCardId === 'photo-contract'`, 4000, 'selected photo-contract');
+      const boardText = await s3.readTextLog();
+      assert.ok(
+        (boardText.allFill + ' ' + boardText.allMeasure).includes('手持原契影像'),
+        'photo-contract title drawn on WebGL Clue Board'
+      );
+      assert.ok(
+        (boardText.allFill + ' ' + boardText.allMeasure).includes('原件'),
+        'Clue Board displays derivedFrom original jump / paper-only note'
+      );
+    } else {
+      let jPhotoContract = null;
+      let jPhotoLedger = null;
+      let journalAllText = '';
+      for (let i = 0; i < 12; i++) {
+        const jd = await s3.dbg();
+        const jt = await s3.readTextLog();
+        journalAllText += ' ' + jt.allFill + ' ' + jt.allMeasure;
+        if (jd.journalEntry?.id === 'photo-contract') jPhotoContract = jd.journalEntry;
+        if (jd.journalEntry?.id === 'photo-ledger') jPhotoLedger = jd.journalEntry;
+        if (jPhotoContract && jPhotoLedger) break;
+        const prevBtn = jd.hits.find(h => h.id === 'proof-prev');
+        if (!prevBtn) break;
+        await s3.clickLogical(...center(prevBtn), true);
+      }
+      assert.ok(jPhotoContract, 'photo-contract displayed in Journal');
+      assert.ok(jPhotoLedger, 'photo-ledger displayed in Journal');
+      assert.equal(jPhotoContract.mediaBadge, '现场照片');
+      assert.equal(jPhotoContract.sourceLabel, '勇者持有的签名原契');
+      assert.equal(jPhotoContract.derivedFromLabel, '原契约定三两');
+      assert.equal(jPhotoContract.sameSourceCount, 2);
+      assert.equal(jPhotoLedger.mediaBadge, '现场照片');
+      assert.equal(jPhotoLedger.sourceLabel, '中介所付款账页');
+      assert.equal(jPhotoLedger.derivedFromLabel, '同一张付款账页');
+      assert.equal(jPhotoLedger.sameSourceCount, 2);
+      assert.equal((await s3.dbg()).evidenceSummary.photoCount, 2, 'both photos counted in evidence summary');
+      assert.ok(journalAllText.includes('勇者手中的原契影像') && journalAllText.includes('账页的收讫栏和票号影像'), 'both photo titles drawn on WebGL Journal');
+      assert.ok(journalAllText.includes('原持有人') && journalAllText.includes('3/5'), 'Journal renders paper-only limitation and 3/5 film');
     }
-    assert.ok(jPhotoContract, 'photo-contract displayed in Journal');
-    assert.ok(jPhotoLedger, 'photo-ledger displayed in Journal');
-    assert.equal(jPhotoContract.mediaBadge, '现场照片');
-    assert.equal(jPhotoContract.sourceLabel, '勇者持有的签名原契');
-    assert.equal(jPhotoContract.derivedFromLabel, '原契约定三两');
-    assert.equal(jPhotoContract.sameSourceCount, 2);
-    assert.equal(jPhotoLedger.mediaBadge, '现场照片');
-    assert.equal(jPhotoLedger.sourceLabel, '中介所付款账页');
-    assert.equal(jPhotoLedger.derivedFromLabel, '同一张付款账页');
-    assert.equal(jPhotoLedger.sameSourceCount, 2);
-    assert.equal((await s3.dbg()).evidenceSummary.photoCount, 2, 'both photos counted in evidence summary');
-    assert.ok(journalAllText.includes('勇者手中的原契影像') && journalAllText.includes('账页的收讫栏和票号影像'), 'both photo titles drawn on WebGL Journal');
-    assert.ok(journalAllText.includes('原持有人') && journalAllText.includes('3/5'), 'Journal renders paper-only limitation and 3/5 film');
     await s3.clickHit('modal-close', true);
-    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'close both-photos journal');
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'close both-photos journal/board');
 
     // Mid-run save-home -> real page reload -> continue preserves camera 3/5 & both photos
     await s3.clickHit('menu', true);
@@ -1706,12 +1966,8 @@ async function run() {
     for (const ctx of openContexts) {
       await ctx.dispose().catch(() => {});
     }
-    browserCdp?.close();
-    if (proc) {
-      proc.kill('SIGTERM');
-      await new Promise(r => proc.once('exit', r)).catch(() => {});
-    }
-    server.close();
+    await shutdownChrome(proc, browserCdp);
+    await closeServer();
     await fs.rm(userDataDir, { recursive: true, force: true }).catch(() => {});
   }
 }
