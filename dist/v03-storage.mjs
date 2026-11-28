@@ -262,19 +262,26 @@ function buildConflictMessage(actionLabel, prevRev, nextRev, diskHome) {
 }
 
 /**
- * Create a per-tab, per-slot atomic coordinator bound to a single v0.3 `saveKey`.
+ * Create a per-tab, per-slot atomic coordinator bound to a single contract `saveKey` + `homeKey`
+ * (shared by v0.3 Expedition and v0.4 Desire slots, strictly isolated per `saveKey`).
  */
 export function createV03SlotCoordinator({
   saveKey,
   homeKey,
   profile,
   engine,
+  createRun,
   storage,
   locks,
 }) {
   if (!saveKey || !engine) {
     throw new TypeError('createV03SlotCoordinator requires saveKey and engine');
   }
+
+  const createSlotRun =
+    typeof createRun === 'function'
+      ? (seed, prof) => createRun(engine, seed, prof)
+      : (seed, prof) => createV03RunForProfile(engine, seed, prof);
 
   let expectedRawSave = null;
   let expectedHomeMode = null;
@@ -394,11 +401,11 @@ export function createV03SlotCoordinator({
 
           let fresh;
           try {
-            fresh = createV03RunForProfile(engine, 0, profile);
+            fresh = createSlotRun(0, profile);
           } catch (err) {
             return {
               status: 'engine-error',
-              error: err?.message || 'v0.3 后端引擎暂未支持当前性格配置。',
+              error: err?.message || '后端引擎暂未支持当前性格配置。',
             };
           }
           if (!diskHome) {
@@ -719,11 +726,11 @@ export function createV03SlotCoordinator({
         }
         let fresh;
         try {
-          fresh = createV03RunForProfile(engine, seed, profile);
+          fresh = createSlotRun(seed, profile);
         } catch (err) {
           return {
             status: 'engine-error',
-            error: err?.message || 'v0.3 后端引擎暂未支持当前性格配置。',
+            error: err?.message || '后端引擎暂未支持当前性格配置。',
           };
         }
         const freshRaw = JSON.stringify(fresh);
@@ -772,7 +779,7 @@ export function createV03SlotCoordinator({
         }
         let cleared;
         try {
-          cleared = createV03RunForProfile(engine, 0, profile);
+          cleared = createSlotRun(0, profile);
         } catch (err) {
           return {
             status: 'engine-error',

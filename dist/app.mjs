@@ -1,7 +1,7 @@
 import { STORAGE_KEY, saveKeyForProfile, knownProfile, createRun, loadSave, view, dispatch } from './game.mjs';
 import { createRenderer } from './webgl.mjs';
 import { SCENE, SAFE_SCENE, LAYOUT, drawHud, drawDialoguePortrait, drawMainMenu } from './hud-gl.mjs';
-import { drawScene } from './scene-gl.mjs';
+import { drawScene, pointInHotspot } from './scene-gl.mjs';
 import { overlayBounds, mainMenuButton, radialMenuLayout, confirmLayout } from './ui-logic.mjs';
 import {
   isKnownExpedition,
@@ -39,28 +39,81 @@ import {
   drawV03RearrangeModal,
   describeV03NodeStatus,
 } from './v03-ui.mjs';
+import {
+  V04_DESIRE_URL_PARAM,
+  V04_DESIRE_SELF_INTERESTED_PROFILE,
+  resolveCaseRoute,
+  loadV04DesireEngine,
+  createV04DesireRunForProfile,
+  adaptV04DesireView,
+  synthesizeV04Notice,
+} from './v04-route.mjs';
+import {
+  drawV04SettlementModal,
+  drawV04Journal,
+  v04SettlementLayout,
+  v04ResultSectionsLayout,
+  drawV04ReadOnlySections,
+} from './v04-ui.mjs';
+import {
+  isNarrowViewport,
+  createNarrowBoardPointerState,
+  invalidateNarrowBoardPointer,
+  handleNarrowBoardPointerDown,
+  handleNarrowBoardPointerMove,
+  handleNarrowBoardPointerUp,
+  handleNarrowBoardPointerCancel,
+  computeScrollYToRevealCard,
+  normalizeSceneV1,
+  extractSceneFromCommitResult,
+  createScenePlayer,
+  capturePlaybackBackdropSnapshot,
+  buildPlaybackBackdropView,
+  getSceneBeatSnapshot,
+  advanceScenePlayer,
+  skipScenePlayer,
+  replayScenePlayer,
+  findSpeakerAnchor,
+  projectSpeakerAnchorToViewport,
+  sceneOverlayLayout,
+  drawV04SceneOverlay,
+  defaultSelectedCardId,
+  buildInvestigationBoardModel,
+  v04BoardLayout,
+  drawV04InvestigationBoard,
+  v04NarrowSettingsLayout,
+  drawV04NarrowSettingsModal,
+} from './v04-investigation-ui.mjs';
 
 const canvas = document.getElementById('game');
 const COLORS = { cream:'#f9e7cb', brass:'#edbf82', line:'#9c7350', cut:'#5b4442', muted:'#cbb8a8', paper:'#272331', ink:'#181721', shadow:'#100f15' };
 const W=1440, H=810;
 
 const urlParams=new URL(location.href).searchParams;
-const expeditionParam=urlParams.get('expedition');
-const profileParam=urlParams.get('reform');
-const isV03Route=isKnownExpedition(expeditionParam);
-const unknownRouteParam=(expeditionParam!==null&&!isV03Route)||(!isV03Route&&profileParam!==null&&!knownProfile(profileParam));
-const routeProfile=!isV03Route&&knownProfile(profileParam)?profileParam:undefined;
-const SAVE_KEY=isV03Route
-  ? saveKeyForExpedition(expeditionParam)
-  : unknownRouteParam
-  ? null
-  : saveKeyForProfile(routeProfile);
-const HOME_KEY=SAVE_KEY?SAVE_KEY+':home':null;
+const route=resolveCaseRoute(urlParams,{isKnownExpedition,saveKeyForExpedition,knownProfile,saveKeyForProfile});
+const desireParam=route.desireParam;
+const expeditionParam=route.expeditionParam;
+const isV04DesireRoute=route.isV04Desire;
+const isV03Route=route.isContractRoute;
+const unknownRouteParam=route.unknownRouteParam;
+const routeProfile=route.routeProfile;
+const SAVE_KEY=route.saveKey;
+const HOME_KEY=route.homeKey;
 const SETTINGS_KEY=STORAGE_KEY+':settings';
+const contractProfile=()=>isV04DesireRoute?desireParam:expeditionParam;
+const adaptContractView=(raw,opts={})=>isV04DesireRoute
+  ? adaptV04DesireView(raw,{saveNamespace:SAVE_KEY,...opts})
+  : adaptV03View(raw,{saveNamespace:SAVE_KEY,...opts});
+const createContractRun=(seed=0)=>isV04DesireRoute
+  ? createV04DesireRunForProfile(v03Engine,seed,desireParam)
+  : createV03RunForProfile(v03Engine,seed,expeditionParam);
 
-let initial=null, homeMode=null, settings={reducedMotion:false}, saveAvailable=true;
+let initial=null, homeMode=null, settings={reducedMotion:false,typewriter:true}, saveAvailable=true;
 let v03Engine=null, v03Slot=null, v03Status=isV03Route?'loading':'legacy', v03Error=null, v03HasVerifiedSave=false, v03Busy=false;
-let state=null, last=null;
+const sessionScenes=new Map();
+let state=null, last=null, lastWorldHotspots=[];
+let hitCoordSpace='logical', lastNarrowBoardLayout=null;
+const narrowPointerState=createNarrowBoardPointerState();
 let item=null, hits=[], hover=null, keyboard=null,
   dialog=null, radial=null, radialReasonText=null,
   mapFeedbackNodeId=null, mapFeedbackText=null,
@@ -69,6 +122,7 @@ let item=null, hits=[], hover=null, keyboard=null,
 try {
   const savedSettings=JSON.parse(localStorage.getItem(SETTINGS_KEY));
   if(savedSettings?.reducedMotion===true) settings.reducedMotion=true;
+  if(savedSettings?.typewriter===false) settings.typewriter=false;
 } catch { saveAvailable=false; }
 
 if(!isV03Route) {
@@ -82,7 +136,7 @@ if(!isV03Route) {
   state=initial??createRun(0,0,routeProfile);
   last=view(state);
   dialog=unknownRouteParam
-    ? {kind:'home',error:'未识别的试玩参数；为保护既有存档，未写入默认存档键。'}
+    ? {kind:'home',error:route.routeError||'未识别的试玩参数；为保护既有存档，未写入默认存档键。'}
     : homeMode||(!initial&&!routeProfile)
     ? {kind:'home'}
     : phaseDialog();
@@ -93,7 +147,7 @@ if(!isV03Route) {
 
 const ui={selectedItem:null,hover:null,focus:null,notice:null,inDialogue:false,mapFeedbackNodeId:null,mapFeedbackText:null};
 const RECT=(x,y,w,h)=>({x,y,w,h});
-const pick=(p,list=hits)=>p&&list.findLast(h=>p.x>=h.x&&p.y>=h.y&&p.x<h.x+h.w&&p.y<h.y+h.h);
+const pick=(p,list=hits)=>p&&list.findLast(h=>pointInHotspot(h,p));
 const hit=(h)=>hits.push(h);
 const currentAction=(id)=>last?.actions?.find(a=>a.id===id&&!a.disabled)??null;
 const clearFocus=()=>{ keyboard=null; hover=null; };
@@ -113,8 +167,79 @@ const P = {
 };
 const aLabels={help:'外勤手册',journal:'调查案卷',combat:'现场交手',resupply:'关间交接与补给',complete:'本轮外勤已结',failed:'本轮外勤中止'};
 
+function activeViewportBounds() {
+  const bounds=canvas?.getBoundingClientRect?.();
+  if(bounds&&bounds.width>0&&bounds.height>0) {
+    return {x:0,y:0,w:Math.round(bounds.width),h:Math.round(bounds.height)};
+  }
+  const vp=r?.getViewport?.();
+  return vp?{x:0,y:0,w:vp.width,h:vp.height}:SCENE;
+}
+function useViewportOverlayFor(current) {
+  if(!current) return false;
+  const vp=activeViewportBounds();
+  if(!isNarrowViewport(vp)) return false;
+  if(current.kind==='v04-scene') return true;
+  if(current.kind==='settings') return true;
+  if(current.kind==='journal'&&last?.isV04&&last?.investigation?.version===1) return true;
+  return false;
+}
+function isNarrowClueBoardActive() {
+  return (
+    hitCoordSpace==='viewport'&&
+    dialog?.kind==='journal'&&
+    last?.isV04&&
+    last?.investigation?.version===1&&
+    !!lastNarrowBoardLayout&&
+    lastNarrowBoardLayout.mode==='narrow'&&
+    isNarrowViewport(activeViewportBounds())
+  );
+}
+function needsNarrowBoardTouchTakeover() {
+  if(!r||r.lost||r.gl?.isContextLost()) return false;
+  if(dialog?.kind!=='journal'||!last?.isV04||last?.investigation?.version!==1) return false;
+  if(!isNarrowViewport(activeViewportBounds())) return false;
+  if(!lastNarrowBoardLayout||lastNarrowBoardLayout.mode!=='narrow') return false;
+  return (lastNarrowBoardLayout.cardMaxScroll??0)>0||(lastNarrowBoardLayout.detailMaxScroll??0)>0;
+}
+function syncCanvasTouchAction() {
+  if(!canvas) return;
+  const want=needsNarrowBoardTouchTakeover()?'none':'';
+  if(canvas.style.touchAction!==want) canvas.style.touchAction=want;
+}
+function toActivePoint(e) {
+  return hitCoordSpace==='viewport'?r.toViewport(e):r.toLogical(e);
+}
+function pointInBox(pt, box) {
+  return !!pt&&!!box&&pt.x>=box.x&&pt.x<=box.x+box.w&&pt.y>=box.y&&pt.y<=box.y+box.h;
+}
+function scrollNarrowBoard(zone, deltaY) {
+  if(!dialog||dialog.kind!=='journal'||!lastNarrowBoardLayout) return false;
+  if(zone==='cards') {
+    const max=lastNarrowBoardLayout.cardMaxScroll??0;
+    const prev=dialog.cardScrollY??0;
+    const next=Math.max(0,Math.min(max,prev+deltaY));
+    if(next===prev) return false;
+    dialog={...dialog,cardScrollY:next};
+    queue();
+    return true;
+  }
+  if(zone==='detail') {
+    const max=lastNarrowBoardLayout.detailMaxScroll??0;
+    const prev=dialog.detailScrollY??0;
+    const next=Math.max(0,Math.min(max,prev+deltaY));
+    if(next===prev) return false;
+    dialog={...dialog,detailScrollY:next};
+    queue();
+    return true;
+  }
+  return false;
+}
 function change(next) {
   dialog=next;
+  invalidateNarrowBoardPointer(narrowPointerState);
+  if(!next||next.kind!=='journal') lastNarrowBoardLayout=null;
+  syncCanvasTouchAction();
   if(next){radial=null;radialReasonText=null;}
   inputReady=false; lastPaint=0;
   hits=[]; clearFocus(); canvas.style.cursor='default'; queue();
@@ -131,8 +256,8 @@ function visitProfile(profile) {
     return;
   }
   const next=new URL(location.href);
-  next.searchParams.delete('expedition');
-  if(profile) next.searchParams.set('reform',profile); else next.searchParams.delete('reform');
+  next.search='';
+  if(profile) next.searchParams.set('reform',profile);
   location.assign(next.href);
 }
 function v03SourceMeta() {
@@ -166,14 +291,24 @@ function runV03SlotOp(fn, onError=null) {
     });
   return true;
 }
+function resolveReviewableScene(targetRev=last?.revision) {
+  if(!isV04DesireRoute||!state||!last||last.phase==='failed'||!Number.isSafeInteger(targetRev)) return null;
+  if(typeof v03Engine?.v04Review==='function') {
+    try {
+      return normalizeSceneV1(v03Engine.v04Review(state,targetRev),{expectedRevision:targetRev});
+    } catch { return null; }
+  }
+  return sessionScenes.get(targetRev)??null;
+}
 function applyV03ConflictOutcome(res) {
+  sessionScenes.clear();
   if(res.status==='conflict-recovered') {
     state=res.state;
     homeMode=res.homeMode??null;
     v03HasVerifiedSave=true;
     v03Status='ready';
     saveAvailable=true;
-    last=adaptV03View(res.rawView,{saveNamespace:SAVE_KEY,noticeOverride:res.message});
+    last=adaptContractView(res.rawView,{noticeOverride:res.message});
     item=null; hudHidden=false; radial=null; radialReasonText=null;
     mapFeedbackNodeId=null; mapFeedbackText=null;
     change({
@@ -207,7 +342,7 @@ function applyV03ConflictOutcome(res) {
   }
 }
 function visitExpedition(profile='wary') {
-  if(isV03Route&&expeditionParam===profile) {
+  if(isV03Route&&!isV04DesireRoute&&expeditionParam===profile) {
     if(!v03Engine||!v03Slot) {
       change({kind:'v03-unavailable',error:v03Error||'v0.3 后端引擎尚未就绪。'});
       return;
@@ -217,8 +352,23 @@ function visitExpedition(profile='wary') {
     return;
   }
   const next=new URL(location.href);
-  next.searchParams.delete('reform');
+  next.search='';
   next.searchParams.set('expedition',profile);
+  location.assign(next.href);
+}
+function visitDesire(profile=V04_DESIRE_SELF_INTERESTED_PROFILE) {
+  if(isV04DesireRoute&&desireParam===profile) {
+    if(!v03Engine||!v03Slot) {
+      change({kind:'v03-unavailable',error:v03Error||'v0.4《欲望》后端引擎尚未就绪。'});
+      return;
+    }
+    if(canResumeV03FromHome(homeMode,last,v03HasVerifiedSave)) continueRun(dialog);
+    else reset(0,dialog);
+    return;
+  }
+  const next=new URL(location.href);
+  next.search='';
+  next.searchParams.set(V04_DESIRE_URL_PARAM,profile);
   location.assign(next.href);
 }
 function reset(seed, returnDialog=null, {allowOverwriteCorrupt=false}={}) {
@@ -231,12 +381,13 @@ function reset(seed, returnDialog=null, {allowOverwriteCorrupt=false}={}) {
         prevRevision:last?.revision??null,
       });
       if(res.status==='ok') {
+        sessionScenes.clear();
         state=res.state;
         homeMode=null;
         v03HasVerifiedSave=true;
         v03Status='ready';
         saveAvailable=true;
-        last=adaptV03View(res.rawView,{saveNamespace:SAVE_KEY});
+        last=adaptContractView(res.rawView);
         item=null; hudHidden=false; radial=null; radialReasonText=null;
         mapFeedbackNodeId=null; mapFeedbackText=null;
         change(null);
@@ -331,11 +482,12 @@ function continueRun(home) {
     runV03SlotOp(async ()=>{
       const res=await v03Slot.continueFromHome({prevRevision:last?.revision??null});
       if(res.status==='ok') {
+        sessionScenes.clear();
         state=res.state;
         homeMode=null;
         v03HasVerifiedSave=true;
         saveAvailable=true;
-        last=adaptV03View(res.rawView,{saveNamespace:SAVE_KEY});
+        last=adaptContractView(res.rawView);
         change(phaseDialog());
         return;
       }
@@ -355,11 +507,12 @@ function abandonRun(back) {
     runV03SlotOp(async ()=>{
       const res=await v03Slot.abandonRun({prevRevision:last?.revision??null});
       if(res.status==='ok') {
+        sessionScenes.clear();
         state=res.state;
         homeMode='idle';
         v03HasVerifiedSave=true;
         saveAvailable=true;
-        last=adaptV03View(res.rawView,{saveNamespace:SAVE_KEY});
+        last=adaptContractView(res.rawView);
         item=null; hudHidden=false; radial=null; radialReasonText=null;
         mapFeedbackNodeId=null; mapFeedbackText=null;
         change({kind:'home'});
@@ -384,7 +537,15 @@ function abandonRun(back) {
   change({kind:'home'});
 }
 function toggleMotion(screen) {
-  const next={reducedMotion:!settings.reducedMotion};
+  const next={...settings,reducedMotion:!settings.reducedMotion};
+  settings=next;
+  try {
+    localStorage.setItem(SETTINGS_KEY,JSON.stringify(next));
+    change({...screen,error:null});
+  } catch { change({...screen,error:'设置仅在当前页面生效。'}); }
+}
+function toggleTypewriter(screen) {
+  const next={...settings,typewriter:!settings.typewriter};
   settings=next;
   try {
     localStorage.setItem(SETTINGS_KEY,JSON.stringify(next));
@@ -414,13 +575,13 @@ function openRadial(target) {
 function actionUsable(a) {
   if(!a) return false;
   const live=currentAction(a.id);
-  return !!live&&(live.group!=='item'||item===live.itemId);
+  return !!live&&(live.group!=='item'||(live.itemId!=null&&item===live.itemId));
 }
 function openConfirm(target, action, returnRadial=null, returnDialog=null, extraArgs=null) {
   if(!actionUsable(action)) return;
   const live=currentAction(action.id);
   if(last?.isV03 && live.v03Type==='use' && Array.isArray(live.useTargets) && live.useTargets.length>0 && !extraArgs) {
-    change({kind:'use-target-picker',itemId:live.itemId});
+    change({kind:'use-target-picker',itemId:live.itemId,prevItem:item});
     return;
   }
   if(last?.isV03 && live.v03Type==='pairMatch' && !extraArgs) {
@@ -478,7 +639,7 @@ function cancelConfirm(current) {
 function confirmExecute(current) {
   if(!inputAllowed()||current.committed) return;
   const live=currentAction(current.actionId);
-  if(!live||(live.group==='item'&&item!==live.itemId)) { cancelConfirm(current); return; }
+  if(!live||(live.group==='item'&&(live.itemId==null||item!==live.itemId))) { cancelConfirm(current); return; }
   let finalArgs=current.extraArgs??null;
   if(last?.isV03 && current.confirmMode==='pickup' && live.pickupPreview) {
     const pv=live.pickupPreview;
@@ -509,10 +670,12 @@ function confirmTransitionExecute(current) {
 function dismiss() {
   if(dialog?.kind==='menu') closeMenu(dialog);
   else if(dialog?.kind==='settings'||dialog?.kind==='abandon')change(dialog.returnTo);
+  else if(dialog?.kind==='v04-scene')change(dialog.afterSceneDialog??dialog.returnDialog??null);
   else if(dialog?.kind==='handoff')change({kind:'resupply'});
   else if(dialog?.kind==='v03-transition-preview')change({kind:'complete'});
   else if(dialog?.kind==='v03-reports-ledger')change(dialog.returnDialog??phaseDialog());
   else if(dialog?.kind==='confirm'||dialog?.kind==='pair-match-picker')cancelConfirm(dialog);
+  else if(dialog?.kind==='use-target-picker'){item=dialog.prevItem??null;change(null);}
   else if(dialog&&!['home','resupply','complete','failed','combat','v03-loading','v03-unavailable','v03-corrupt-save'].includes(dialog.kind))change(null);
   else if(radial)closeRadial();
   else if(item){item=null;clearFocus();queue();}
@@ -603,20 +766,47 @@ function commitV03(action, obj=null, extraArgs=null, sourceDialog=null) {
       v03HasVerifiedSave=true;
       v03Status='ready';
       const nextRaw=res.rawView;
-      const noticeOverride=synthesizeV03Notice(prior,nextRaw,action,res.dispatchResult);
-      last=adaptV03View(nextRaw,{saveNamespace:SAVE_KEY,noticeOverride});
+      const committedScene=isV04DesireRoute?extractSceneFromCommitResult(res,action?.id):null;
+      let noticeOverride=isV04DesireRoute
+        ? synthesizeV04Notice(prior,nextRaw,action,res.dispatchResult)
+        : synthesizeV03Notice(prior,nextRaw,action,res.dispatchResult);
+      if(committedScene?.feedback?.length) {
+        const extraFb=committedScene.feedback.filter(line=>!noticeOverride||!noticeOverride.includes(line));
+        if(extraFb.length) noticeOverride=[noticeOverride,extraFb.join('；')].filter(Boolean).join('\n');
+      }
+      last=adaptContractView(nextRaw,{noticeOverride});
       item=null;
       mapFeedbackNodeId=null;
       mapFeedbackText=null;
-      if(last.phase==='complete'||last.phase==='failed'||last.settlement) {
-        change({kind:last.phase==='failed'?'failed':'complete'});
+      if(last.phase==='failed') {
+        sessionScenes.clear();
+        change({kind:'failed'});
+      } else if(committedScene) {
+        sessionScenes.set(committedScene.revision,committedScene);
+        const afterSceneDialog=(last.phase==='complete'||last.settlement)?{kind:'complete'}:null;
+        const backdropSnapshot=capturePlaybackBackdropSnapshot(prior);
+        change(createScenePlayer(committedScene,{
+          nowMs:performance.now(),
+          typewriter:settings.typewriter,
+          isReplay:false,
+          afterSceneDialog,
+          backdropSnapshot,
+        }));
+      } else if(last.phase==='complete'||last.settlement) {
+        change({kind:'complete'});
       } else if(action?.v03Type==='transition'||last.caseIndex!==prior.caseIndex||last.position!==prior.position) {
         change(null);
       } else {
+        const priorEvIds=new Set((prior?.evidence??[]).map(e=>e.id));
+        const addedSectionEv=isV04DesireRoute
+          ? (last.evidence??[]).find(e=>!priorEvIds.has(e.id)&&Array.isArray(e.sections)&&e.sections.length>0)??null
+          : null;
         change({
           kind:'result',
           title:obj?.label??action.label??'现场记录',
           text:last.notice,
+          sections:addedSectionEv?.sections??null,
+          sectionSourceLabel:addedSectionEv?.sourceLabel??null,
           eye:obj?.dialogue&&obj.label,
           portrait:obj?.portrait,
           portraitKind:obj?.portraitKind,
@@ -647,7 +837,7 @@ function commitV03(action, obj=null, extraArgs=null, sourceDialog=null) {
     }
     if(sourceDialog) sourceDialog.committed=false;
     const errText=reasonText(res.reason)||'该行动未能执行。';
-    last=adaptV03View(res.rawView??v03Engine.v03View(state),{saveNamespace:SAVE_KEY,noticeOverride:errText});
+    last=adaptContractView(res.rawView??v03Engine.v03View(state),{noticeOverride:errText});
     change({kind:'result',title:action?.v03Type==='transition'?'转场未执行':'行动未执行',text:errText,returnDialog:phaseDialog()});
   }, err=>{
     if(sourceDialog&&['v03-transition-preview','confirm','rearrange-box'].includes(sourceDialog.kind)) {
@@ -733,7 +923,26 @@ function actionButtons(actions,a,y,idPrefix,run) {
   actions.forEach((s,i)=>button(RECT(a.x+26+(ww+12)*(i%cols),y+47*Math.floor(i/cols),ww,40),
     s.label+(s.cost?' · '+s.cost+' 时':''),idPrefix+s.id,()=>run(s),{disabled:s.disabled}));
 }
-function showJournal() { change({kind:'journal',index:Math.max(0,(last?.evidence?.length??0)-1),suspect:null}); }
+function showJournal() {
+  if(last?.isV04&&last?.investigation?.version===1) {
+    change({
+      kind:'journal',
+      boardMode:true,
+      laneFilter:'all',
+      narrowLaneId:null,
+      narrowSubView:'board',
+      cardScrollY:0,
+      detailScrollY:0,
+      selectedCardId:defaultSelectedCardId(last.investigation.board),
+      selectedLinkId:null,
+      expandedStacks:[],
+      pageByLane:{},
+      selectedIdentifyId:null,
+    });
+    return;
+  }
+  change({kind:'journal',index:Math.max(0,(last?.evidence?.length??0)-1),suspect:null});
+}
 function doHud(h) {
   if(h.id==='modal-close') { dismiss(); return; }
   if(h.id==='journal') { if(last?.phase==='explore') showJournal(); return; }
@@ -744,7 +953,7 @@ function doHud(h) {
   if(h.id==='v03:use-picker') {
     if(last?.isV03&&last.phase==='explore') {
       const targetItemId=h.itemId??item;
-      if(targetItemId) { item=targetItemId; change({kind:'use-target-picker',itemId:targetItemId}); }
+      if(targetItemId) { const prevItem=item; item=targetItemId; change({kind:'use-target-picker',itemId:targetItemId,prevItem}); }
     }
     return;
   }
@@ -807,7 +1016,7 @@ function doHud(h) {
         {label:chosen.targetLabel||chosen.label,description:chosen.description||`${chosen.label}。取消不消耗次数与时间。`},
         chosen.action,
         null,
-        {kind:'use-target-picker',itemId:dialog.itemId},
+        {kind:'use-target-picker',itemId:dialog.itemId,prevItem:dialog.prevItem??null},
         chosen.extraArgs
       );
     }
@@ -815,6 +1024,21 @@ function doHud(h) {
   }
   if(h.id.startsWith('map:node:')&&h.nodeId) { handleV03MapNodeClick(h.nodeId,false); return; }
   if(h.id.startsWith('expanded:node:')&&h.nodeId) { handleV03MapNodeClick(h.nodeId,true); return; }
+  if(h.id==='v04:settlement-replay') {
+    if(last?.isV04&&last.phase==='complete') {
+      const revScene=resolveReviewableScene(last.revision);
+      if(revScene) {
+        change(createScenePlayer(revScene,{
+          nowMs:performance.now(),
+          typewriter:settings.typewriter,
+          isReplay:true,
+          returnDialog:{kind:'complete'},
+          afterSceneDialog:{kind:'complete'},
+        }));
+      }
+    }
+    return;
+  }
   if(h.id==='v03:restart') { reset(0,dialog); return; }
   if(h.id==='v03:finish-home') {
     if(last?.settlement?.isAwaitingTransition) {
@@ -942,6 +1166,10 @@ function drawRadial(target) {
 }
 function reportText(reports){return reports.map(o=>o.title+'：'+o.grade).join('　');}
 function drawJournal(a,d){
+  if(last.isV04) {
+    drawV04Journal(r,a,d,last,{button,para,sRect,oRect,tOptions,COLORS,change});
+    return;
+  }
   const x=a.x+26,w=a.w-52;
   const proof=last.evidence[d.index];
   if(last.isV03) {
@@ -1021,9 +1249,171 @@ function drawJournal(a,d){
   button(RECT(x+w-221,a.y+447,221,44),'提交身份与当前证据','identify-confirm',
     ()=>commit({type:'identify',suspectId:d.suspect,evidenceId:proof.id}),{disabled:!(proof&&d.suspect)});
 }
-function popup(current) {
+function buildLiveBoardModel() {
+  if(!last?.isV04||last?.investigation?.version!==1) return null;
+  const revScene=resolveReviewableScene(last.revision);
+  return buildInvestigationBoardModel(last.investigation,{
+    position:last.position,
+    areaName:last.area?.name??last.position,
+    elapsed:last.elapsed,
+    parTime:last.parTime,
+    timeLimit:last.timeLimit,
+    actions:last.actions,
+    hotspots:last.authoredHotspots,
+    v03Identity:last.v03Identity,
+    canReplay:!!revScene,
+    replayRevision:revScene?revScene.revision:null,
+  });
+}
+function handleSceneAdvance(current) {
+  if(!current||current.kind!=='v04-scene') return;
+  const res=advanceScenePlayer(current,performance.now(),{typewriter:settings.typewriter});
+  if(res.status==='ignored-guard') return;
+  if(res.status==='finished') { change(res.nextDialog??null); return; }
+  dialog=res.player;
+  clearFocus();
+  queue();
+}
+function handleSceneSkip(current) {
+  if(!current||current.kind!=='v04-scene') return;
+  const res=skipScenePlayer(current,performance.now());
+  if(res.status==='ignored-guard') return;
+  change(res.nextDialog??null);
+}
+function handleSceneReplay(current) {
+  if(!current||current.kind!=='v04-scene') return;
+  const next=replayScenePlayer(current,performance.now(),{typewriter:settings.typewriter});
+  if(next) { dialog=next; clearFocus(); queue(); }
+}
+function popup(current, world=[], overlayBoundsRect=SCENE) {
   if(!current)return;
   const k=current.kind;
+  if(k==='v04-scene') {
+    hits=[];
+    drawV04SceneOverlay(r,current,overlayBoundsRect,{...ui,hover:hover??keyboard,focus:keyboard},bind,performance.now(),{
+      worldHotspots:world,
+      typewriter:settings.typewriter,
+      callbacks:{
+        onAdvance:()=>handleSceneAdvance(current),
+        onSkip:()=>handleSceneSkip(current),
+        onReplay:()=>handleSceneReplay(current),
+      },
+    });
+    return;
+  }
+  if(k==='settings'&&isNarrowViewport(overlayBoundsRect)) {
+    hits=[];
+    drawV04NarrowSettingsModal(r,overlayBoundsRect,settings,{...ui,hover:hover??keyboard,focus:keyboard},bind,{
+      error:current.error,
+      onToggleMotion:()=>toggleMotion(current),
+      onToggleTypewriter:()=>toggleTypewriter(current),
+      onClose:dismiss,
+    });
+    return;
+  }
+  if(k==='journal'&&last?.isV04&&last?.investigation?.version===1) {
+    hits=[];
+    const boardModel=buildLiveBoardModel();
+    const drawnLayout=drawV04InvestigationBoard(r,boardModel,overlayBoundsRect,{...ui,hover:hover??keyboard,focus:keyboard},bind,current,{
+      onClose:()=>dismiss(),
+      onLaneFilter:laneId=>{
+        const nextCardId=(()=>{
+          if(!isNarrowViewport(overlayBoundsRect)||!boardModel||laneId==='all') return current.selectedCardId;
+          const curCard=current.selectedCardId?boardModel.cardsById.get(current.selectedCardId):null;
+          if(curCard&&curCard.lane===laneId) return curCard.id;
+          const laneLead=boardModel.leadByLane.get(laneId);
+          if(laneLead?.anchor?.cardId&&boardModel.cardsById.has(laneLead.anchor.cardId)) return laneLead.anchor.cardId;
+          return boardModel.cards.find(c=>c.lane===laneId)?.id??current.selectedCardId;
+        })();
+        change({
+          ...current,
+          laneFilter:laneId,
+          narrowLaneId:laneId==='all'?current.narrowLaneId:laneId,
+          narrowSubView:'board',
+          selectedCardId:nextCardId,
+          selectedLinkId:null,
+          cardScrollY:0,
+          detailScrollY:0,
+        });
+      },
+      onSelectCard:cardId=>{
+        const targetCard=boardModel?.cardsById?.get(cardId)??null;
+        const narrow=isNarrowViewport(overlayBoundsRect);
+        const switchedLane=narrow&&targetCard&&targetCard.lane!==(current.narrowLaneId||current.laneFilter);
+        const nextDialog={
+          ...current,
+          selectedCardId:cardId,
+          selectedLinkId:null,
+          narrowSubView:'board',
+          detailScrollY:0,
+          ...(switchedLane?{cardScrollY:0}:{}),
+          ...(narrow&&targetCard?{narrowLaneId:targetCard.lane,laneFilter:targetCard.lane}:{}),
+        };
+        if(narrow&&boardModel&&targetCard) {
+          const preview=v04BoardLayout(overlayBoundsRect,boardModel,nextDialog);
+          nextDialog.cardScrollY=computeScrollYToRevealCard(preview,cardId);
+        }
+        change(nextDialog);
+      },
+      onSelectLink:(link,otherCardId,otherLane)=>{
+        if(isNarrowViewport(overlayBoundsRect)&&otherCardId) {
+          const nextDialog={
+            ...current,
+            selectedCardId:otherCardId,
+            selectedLinkId:link.id,
+            narrowSubView:'board',
+            cardScrollY:0,
+            detailScrollY:0,
+            ...(otherLane?{narrowLaneId:otherLane,laneFilter:otherLane}:{}),
+          };
+          if(boardModel) {
+            const preview=v04BoardLayout(overlayBoundsRect,boardModel,nextDialog);
+            nextDialog.cardScrollY=computeScrollYToRevealCard(preview,otherCardId);
+          }
+          change(nextDialog);
+          return;
+        }
+        change({...current,selectedLinkId:current.selectedLinkId===link.id?null:link.id,selectedCardId:link.from.cardId});
+      },
+      onToggleStack:stackKey=>{
+        const prev=Array.isArray(current.expandedStacks)?current.expandedStacks:[];
+        const next=prev.includes(stackKey)?prev.filter(x=>x!==stackKey):[...prev,stackKey];
+        change({...current,expandedStacks:next});
+      },
+      onPageLane:(laneId,page)=>change({...current,pageByLane:{...(current.pageByLane??{}),[laneId]:Math.max(0,page)}}),
+      onNarrowSubView:subView=>change({...current,narrowSubView:subView}),
+      onScrollCards:delta=>scrollNarrowBoard('cards',delta),
+      onScrollDetail:delta=>scrollNarrowBoard('detail',delta),
+      onSelectIdentify:actionId=>change({...current,selectedIdentifyId:current.selectedIdentifyId===actionId?null:actionId}),
+      onIdentifySubmit:action=>{
+        if(!action||action.disabled) return;
+        const evIds=Array.isArray(action.v03Args?.evidenceIds)?action.v03Args.evidenceIds:[];
+        const evNames=evIds.map(eid=>boardModel?.cardsById?.get(eid)?.title??eid);
+        const detail=action.detail||(evNames.length
+          ? `向「${action.targetHotspotLabel||action.label}」提交两处独立核验（${evNames.join('、')}）；取消不消耗行动时间。`
+          : '确认后提交当前公开的身份核验动作；取消不消耗行动时间。');
+        openConfirm(
+          {label:action.targetHotspotLabel||action.label||'提交身份核验',description:detail},
+          action,
+          null,
+          {...current}
+        );
+      },
+      onReplayScene:()=>{
+        const revScene=resolveReviewableScene(last.revision);
+        if(!revScene) return;
+        change(createScenePlayer(revScene,{
+          nowMs:performance.now(),
+          typewriter:settings.typewriter,
+          isReplay:true,
+          returnDialog:{...current},
+          afterSceneDialog:{...current},
+        }));
+      },
+    });
+    lastNarrowBoardLayout=drawnLayout?.mode==='narrow'?drawnLayout:null;
+    return;
+  }
   if(k==='expanded-map'&&last?.isV03) {
     hits=[];
     drawV03ExpandedMapModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind);
@@ -1159,7 +1549,9 @@ function popup(current) {
   }
   if((k==='complete'||k==='failed')&&last?.isV03&&last.settlement) {
     hits=[];
-    drawV03SettlementModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind);
+    const canReplayScene=k==='complete'&&last.phase==='complete'&&!!resolveReviewableScene(last.revision);
+    if(last.isV04) drawV04SettlementModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind,{canReplayScene});
+    else drawV03SettlementModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind);
     return;
   }
   const phase=['resupply','complete','failed','combat'].includes(k);
@@ -1180,9 +1572,11 @@ function popup(current) {
     : k==='handoff'
     ? '确认关间安排'
     : k==='v03-loading'
-    ? '正在载入《征战》试玩…'
+    ? (isV04DesireRoute?'正在载入《欲望》试玩…':'正在载入《征战》试玩…')
     : k==='v03-unavailable'
-    ? (current.readOnly?'《征战》只读保护（无法写入存档）':'《征战》试玩暂未就绪')
+    ? (current.readOnly
+        ? (isV04DesireRoute?'《欲望》只读保护（无法写入存档）':'《征战》只读保护（无法写入存档）')
+        : (isV04DesireRoute?'《欲望》试玩暂未就绪':'《征战》试玩暂未就绪'))
     : k==='v03-corrupt-save'
     ? '无法恢复本地存档'
     : ({home:'异世界召唤？禁止！',menu:'主菜单',settings:'设置',abandon:'放弃本轮？',weapon:'万用雨伞'})[k]??aLabels[k]??'外勤记录';
@@ -1190,15 +1584,15 @@ function popup(current) {
   panel(a,title,k==='confirm'?'行动确认':context?'现场交互':undefined,canClose);
   const x=a.x+26,w=a.w-52,y=a.y+96;
   if(k==='v03-loading') {
-    para('正在通过本地模块加载 dist/v03-engine.mjs，未改动既有旧档。',x,y+24,w,20,COLORS.muted);
+    para(isV04DesireRoute?'正在通过本地模块加载 dist/v04-desire.mjs，未改动既有旧档与 v0.3 存档。':'正在通过本地模块加载 dist/v03-engine.mjs，未改动既有旧档。',x,y+24,w,20,COLORS.muted);
     return;
   }
   if(k==='v03-unavailable') {
-    para(current.error||'未能加载 v0.3 后端引擎（dist/v03-engine.mjs）。',x,y+18,w,20,'#efb6a8');
+    para(current.error||(isV04DesireRoute?'未能加载 v0.4《欲望》后端引擎（dist/v04-desire.mjs）。':'未能加载 v0.3 后端引擎（dist/v03-engine.mjs）。'),x,y+18,w,20,'#efb6a8');
     para(
       current.readOnly
-        ? '说明：因跨标签页存档锁（Web Locks）不可用，已阻止写入本地存档，也未改动既有 v0.1/v0.2 存档键。'
-        : '说明：生产页面不回退到 mock 数据，也不读写既有 v0.1/v0.2 存档键。',
+        ? '说明：因跨标签页存档锁（Web Locks）不可用，已阻止写入本地存档，也未改动既有 v0.1/v0.2/v0.3/v0.4 其他存档键。'
+        : '说明：生产页面不回退到 mock 数据，也不读写既有 v0.1/v0.2/v0.3 存档键。',
       x,y+110,w,17,COLORS.muted
     );
     button(RECT(x,y+230,240,48),'返回原型 0.1 主菜单','v03-back-legacy',()=>visitProfile(),{quiet:true});
@@ -1212,8 +1606,10 @@ function popup(current) {
     return;
   }
   if(k==='home') {
-    const activeExpTitle=last?.title||(expeditionParam==='indecisive'?'征战 · 没主见':'征战 · 多疑');
-    const homeLead=isV03Route
+    const activeExpTitle=last?.title||(isV04DesireRoute?'欲望 · 利己':expeditionParam==='indecisive'?'征战 · 没主见':'征战 · 多疑');
+    const homeLead=isV04DesireRoute
+      ? `《${activeExpTitle}》试玩（v0.4）：独立存档空间，不改动 v0.3《征战》或既有旧档。`
+      : isV03Route
       ? `《${activeExpTitle}》试玩（v0.3）：独立存档空间，不改动其他性格或既有旧档。`
       : routeProfile
       ? '《改革》试玩：每个版本各自保存，不会替换原型 0.1 的调查。'
@@ -1224,25 +1620,35 @@ function popup(current) {
       const own=!isV03Route&&routeProfile===p, label=own?(homeMode==='saved'?'继续试玩 · ':'重新试玩 · '):'试办改革 · ';
       button(mainMenuButton(k,'reform-'+p),label+name,'home-reform-'+p,()=>visitProfile(p),{chosen:own});
     }
-    if(isV03Route||routeProfile) button(mainMenuButton(k,'new'),'返回原型 0.1','home-legacy',()=>visitProfile(),{quiet:true});
+    if(isV03Route||routeProfile||unknownRouteParam) button(mainMenuButton(k,'new'),'返回原型 0.1','home-legacy',()=>visitProfile(),{quiet:true});
     else if(homeMode==='saved')button(mainMenuButton(k,'continue'),'继续调查','home-continue',()=>continueRun(current));
     else {
       button(mainMenuButton(k,'new'),'原型 0.1 · 开始调查','home-new',()=>reset(0));
       button(mainMenuButton(k,'alternate'),'证物换位版','home-alternate',()=>reset(1),{quiet:true});
     }
     for(const [expProfile,expName] of [['wary','多疑'],['indecisive','没主见']]) {
-      const own=isV03Route&&expeditionParam===expProfile;
+      const own=isV03Route&&!isV04DesireRoute&&expeditionParam===expProfile;
       const resumable=own&&canResumeV03FromHome(homeMode,last,v03HasVerifiedSave);
       const expLabel=own
         ? (resumable?`继续征战 · ${expName} (v0.3)`:`重新征战 · ${expName} (v0.3)`)
         : `征战试玩 · ${expName} (v0.3)`;
       button(mainMenuButton(k,'expedition-'+expProfile),expLabel,'home-expedition-'+expProfile,()=>visitExpedition(expProfile),{chosen:own});
     }
+    {
+      const own=isV04DesireRoute&&desireParam===V04_DESIRE_SELF_INTERESTED_PROFILE;
+      const resumable=own&&canResumeV03FromHome(homeMode,last,v03HasVerifiedSave);
+      const desireLabel=own
+        ? (resumable?'继续欲望 · 利己 (v0.4)':'重新欲望 · 利己 (v0.4)')
+        : '欲望试玩 · 利己 (v0.4)';
+      button(mainMenuButton(k,'desire-self-interested'),desireLabel,'home-desire-self-interested',()=>visitDesire(V04_DESIRE_SELF_INTERESTED_PROFILE),{chosen:own});
+    }
     button(mainMenuButton(k,'settings'),'设置','home-settings',()=>change({kind:'settings',returnTo:current}),{quiet:true});
-    const isoNote=isV03Route
+    const isoNote=isV04DesireRoute
+      ? `当前独立存档：${SAVE_KEY}（与 v0.3 及旧档隔离）`
+      : isV03Route
       ? `当前独立存档：${SAVE_KEY}（与旧档及其他性格隔离）`
-      : 'v0.3 独立存档：expedition:wary 与 expedition:indecisive 各自隔离，不改旧档';
-    r.text(isoNote,x+186,a.y+418,tOptions(13,COLORS.muted,500,{maxWidth:w-186,lineHeight:18,maxLines:2}));
+      : 'v0.3 / v0.4 独立存档：各试玩模式均单独隔离，不混写旧档';
+    r.text(isoNote,x+186,a.y+484,tOptions(13,COLORS.muted,500,{maxWidth:w-186,lineHeight:18,maxLines:2}));
   } else if(k==='menu') {
     para(current.error??'现场已暂停。返回调查不会消耗行动时间。',x,y+14,w,21,current.error?'#efb6a8':COLORS.muted);
     button(mainMenuButton(k,'resume'),'返回调查','menu-resume',()=>closeMenu(current),{quiet:true});
@@ -1267,11 +1673,12 @@ function popup(current) {
       visitProfile();
     },{quiet:true});
   } else if(k==='settings') {
-    para(current.error??'关闭脉动后，互动目标仍保留光环与标签。',x,y+16,w,20,COLORS.muted);
+    para(current.error??'关闭脉动后互动目标仍保留光环与标签；关闭打字机后现场对白与思考整句立即显示。',x,y+16,w,19,COLORS.muted);
     button(mainMenuButton(k,'reduced-motion'),'减少光效动画：'+(settings.reducedMotion?'开':'关'),'settings-reduced-motion',()=>toggleMotion(current),{chosen:settings.reducedMotion});
+    button(mainMenuButton(k,'typewriter'),'打字机效果：'+(settings.typewriter?'开':'关'),'settings-typewriter',()=>toggleTypewriter(current),{chosen:settings.typewriter});
     button(mainMenuButton(k,'back'),'返回','settings-back',dismiss,{quiet:true});
   } else if(k==='abandon') {
-    para(isV03Route?'本轮《征战》试玩进度将重置，其他性格与既有旧版三份存档不受影响。':'本轮的行动和案卷将结束，已经取得的局外货币会保留。',x,y+16,w,22);
+    para(isV04DesireRoute?'本轮《欲望》试玩进度将重置，v0.3《征战》与既有旧版三份存档不受影响。':isV03Route?'本轮《征战》试玩进度将重置，其他性格与既有旧版三份存档不受影响。':'本轮的行动和案卷将结束，已经取得的局外货币会保留。',x,y+16,w,22);
     button(mainMenuButton(k,'confirm'),'确认放弃本轮','abandon-confirm',()=>abandonRun(current.returnTo.back));
     button(mainMenuButton(k,'cancel'),'取消','abandon-cancel',dismiss,{quiet:true});
   } else if(k==='weapon') {
@@ -1308,11 +1715,13 @@ function popup(current) {
       : live?.v03Type==='discard'
       ? '确认后将移除该物件；取消保留原物，不消耗时间。'
       : '确认后执行该行动；取消不消耗时间。';
+    const confirmText=current.error||live?.detail||obj?.description||defaultConfirmHint;
+    const confirmSize=current.error||confirmText.length>62?15:17;
     r.text(
-      current.error||live?.detail||obj?.description||defaultConfirmHint,
+      confirmText,
       x,
-      y+102,
-      tOptions(current.error?15:17,current.error?'#efb6a8':COLORS.cream,500,{maxWidth:w,lineHeight:current.error?22:25,maxLines:3})
+      y+100,
+      tOptions(confirmSize,current.error?'#efb6a8':COLORS.cream,500,{maxWidth:w,lineHeight:confirmSize===15?22:25,maxLines:4})
     );
     button(layout.confirm,'确定','confirm-ok',()=>confirmExecute(current),{disabled:unavailable});
     button(layout.cancel,'取消','confirm-cancel',()=>cancelConfirm(current),{quiet:true});
@@ -1322,8 +1731,16 @@ function popup(current) {
     actionButtons(filtered,a,y+136,'confirm:',s=>last?.isV03?commitV03(s,obj):commit({type:'act',id:s.id},obj));
   } else if(k==='result') {
     const resText=String(current.text??'');
-    const resSize=resText.length>88?17:20;
-    r.text(resText,x,y+6,tOptions(resSize,COLORS.cream,500,{maxWidth:w,lineHeight:Math.round(resSize*1.45),maxLines:6}));
+    const secLayout=last?.isV04&&Array.isArray(current.sections)&&current.sections.length>0
+      ? v04ResultSectionsLayout(a,current.sections)
+      : null;
+    if(secLayout) {
+      r.text(resText,x,y,tOptions(15,COLORS.cream,500,{maxWidth:w,lineHeight:21,maxLines:2}));
+      drawV04ReadOnlySections(r,secLayout,{sRect,oRect,tOptions,COLORS,sourceLabel:current.sectionSourceLabel});
+    } else {
+      const resSize=resText.length>88?17:20;
+      r.text(resText,x,y+6,tOptions(resSize,COLORS.cream,500,{maxWidth:w,lineHeight:Math.round(resSize*1.45),maxLines:6}));
+    }
     button(RECT(x,a.y+a.h-64,180,42),current.returnDialog?'返回':'返回现场','result-back',()=>change(current.returnDialog??null));
   } else if(k==='journal') drawJournal(a,current);
   else if(k==='help') {
@@ -1356,8 +1773,8 @@ function popup(current) {
   }
 }
 function paint(now) {
-  if(!r||r.lost||r.gl?.isContextLost()) { hits=[]; radialReasonText=null; inputReady=false; return; }
-  inputReady=false; hits=[];
+  if(!r||r.lost||r.gl?.isContextLost()) { hits=[]; radialReasonText=null; inputReady=false; hitCoordSpace='logical'; lastNarrowBoardLayout=null; syncCanvasTouchAction(); return; }
+  inputReady=false; hits=[]; hitCoordSpace='logical'; lastNarrowBoardLayout=null;
   if(!r.begin('#15131a'))return;
   const viewHover=dialog?null:(hover??keyboard);
   const worldHover=viewHover?.startsWith('scene:')?viewHover.slice(6):viewHover;
@@ -1372,16 +1789,22 @@ function paint(now) {
     mapFeedbackText,
   });
 
+  let world=[];
+  let renderView=last;
   if(last) {
-    const world=drawScene(r,SCENE,last,item,now,worldHover,SAFE_SCENE,settings)??[];
+    renderView=dialog?.kind==='v04-scene'
+      ? buildPlaybackBackdropView(last,dialog,{priorBackdrop:dialog.backdropSnapshot??null})
+      : last;
+    world=drawScene(r,SCENE,renderView,item,now,worldHover,SAFE_SCENE,settings)??[];
+    lastWorldHotspots=world;
     const activeRadialTarget=!dialog&&last.phase==='explore'&&radial
       ?world.find(h=>h.id===radial.targetId)??null
       :null;
     if(radial&&!dialog&&!activeRadialTarget) { radial=null; radialReasonText=null; }
-    if(last.phase==='explore'&&!activeRadialTarget) {
+    if(last.phase==='explore'&&!dialog&&!activeRadialTarget) {
       for(const obj of world) bind({...obj,id:'scene:'+obj.id,label:obj.label,kind:'scene',hidden:obj.mode==='hidden',run:()=>openRadial(obj)});
     }
-    if(!hudHidden&&dialog?.kind!=='home') drawHud(r,last,ui,activeRadialTarget?null:bind,now);
+    if(!hudHidden&&dialog?.kind!=='home') drawHud(r,renderView,{...ui,notice:renderView?.notice??null},activeRadialTarget?null:bind,now);
     if(activeRadialTarget) {
       bind({x:0,y:0,w:W,h:H,id:'radial:dismiss',label:'关闭菜单',kind:'radial-dismiss',hidden:true,tabSkip:true,run:closeRadial});
       for(const obj of world) {
@@ -1396,13 +1819,27 @@ function paint(now) {
     if(!dialog&&last.phase!=='explore') dialog=phaseDialog();
   }
   if(dialog) {
-    popup(dialog);
-    if(!hudHidden&&!['home','settings','abandon','v03-loading','v03-unavailable','v03-corrupt-save','expanded-map','use-target-picker','pair-match-picker','rearrange-box','v03-transition-preview','v03-reports-ledger'].includes(dialog.kind)&&!(last?.isV03&&dialog.confirmMode==='pickup')&&!(last?.isV03&&['complete','failed'].includes(dialog.kind)))
+    const vpOverlay=useViewportOverlayFor(dialog);
+    if(vpOverlay) {
+      r.setProjection('viewport');
+      hitCoordSpace='viewport';
+    }
+    popup(dialog,world,vpOverlay?activeViewportBounds():SCENE);
+    const suppressMainMenu=
+      ['home','settings','abandon','v03-loading','v03-unavailable','v03-corrupt-save','expanded-map','use-target-picker','pair-match-picker','rearrange-box','v03-transition-preview','v03-reports-ledger','v04-scene'].includes(dialog.kind) ||
+      (dialog.kind==='journal'&&last?.isV04&&last?.investigation?.version===1) ||
+      (last?.isV03&&dialog.confirmMode==='pickup') ||
+      (last?.isV03&&['complete','failed'].includes(dialog.kind));
+    if(!hudHidden&&!suppressMainMenu) {
+      if(vpOverlay) { r.setProjection('logical'); hitCoordSpace='logical'; }
       drawMainMenu(r,{...ui,hover:hover??keyboard},bind);
+    }
   }
+  if(keyboard&&!hits.some(h=>h.id===keyboard)) keyboard=null;
   const focus=keyboard&&hits.find(h=>h.id===keyboard);
   if(focus&&!focus.hidden) oRect(focus,COLORS.cream,2);
   r.end();
+  syncCanvasTouchAction();
   inputReady=!r.lost&&!r.gl?.isContextLost();
   if(last?.isV03) {
     const ariaParts=[last.title||'异世界召唤？禁止！',last.area?.name||last.position||''];
@@ -1414,7 +1851,8 @@ function paint(now) {
     else if(dialog?.kind==='rearrange-box') ariaParts.push('手提箱排格整理窗口');
     else if(dialog?.kind==='use-target-picker') ariaParts.push('道具对象选择窗口');
     else if(dialog?.kind==='confirm') ariaParts.push('行动确认窗口');
-    else if(dialog?.kind==='journal') ariaParts.push('调查案卷');
+    else if(dialog?.kind==='v04-scene') ariaParts.push('调查现场短拍播放');
+    else if(dialog?.kind==='journal') ariaParts.push(last?.investigation?.version===1?'调查线索板':'调查案卷');
     const nextAria=ariaParts.filter(Boolean).join(' · ')+'。使用鼠标、触控或 Tab/Enter/Esc 操作。';
     if(canvas.getAttribute('aria-label')!==nextAria) canvas.setAttribute('aria-label',nextAria);
   }
@@ -1459,7 +1897,9 @@ if(typeof globalThis!=='undefined') {
       ? activeLedgerReport.evidence?.[Math.max(0,Math.min((activeLedgerReport.evidence?.length??1)-1,dialog.evidenceIdx??0))]??null
       : null;
     const v03Debug=last?.isV03?{
-      mode:'v03',
+      mode:last.isV04?'v04-desire':'v03',
+      isV04:!!last.isV04,
+      saveKey:SAVE_KEY,
       v03Status,
       caseId:last.caseId??null,
       caseIndex:last.caseIndex??0,
@@ -1469,6 +1909,8 @@ if(typeof globalThis!=='undefined') {
       reportsCount:last.reports?.length??0,
       lastTransition:last.lastTransition??null,
       profile:last.profile??null,
+      configId:last.configId??null,
+      firstEntrance:last.firstEntrance??null,
       revision:last.revision??0,
       position:last.position,
       areaDescription:last.area?.description??null,
@@ -1550,8 +1992,13 @@ if(typeof globalThis!=='undefined') {
       }:null,
       usePickerItemId:dialog?.kind==='use-target-picker'?dialog.itemId:null,
       evidenceSummary:last.v03EvidenceSummary??null,
+      resultSections:dialog?.kind==='result'?(dialog.sections??null):null,
       journalEntry:journalEv?{
         id:journalEv.id,
+        kind:journalEv.kind,
+        kindLabel:journalEv.kindLabel??null,
+        isClaim:!!journalEv.isClaim,
+        isFact:journalEv.isFact!==false,
         mediaKind:journalEv.mediaKind,
         mediaBadge:journalEv.mediaBadge,
         isPhoto:journalEv.isPhoto,
@@ -1561,6 +2008,7 @@ if(typeof globalThis!=='undefined') {
         sameSourceCount:journalEv.sameSourceCount,
         derivedFromLabel:journalEv.derivedFromLabel,
         capabilityNote:journalEv.capabilityNote,
+        sections:journalEv.sections??[],
       }:null,
       mapFeedbackText,
       minimapBounds:LAYOUT.map,
@@ -1586,15 +2034,181 @@ if(typeof globalThis!=='undefined') {
         : null,
       settlementColumns:last.settlement?.scoreColumns?.map(c=>({id:c.id,title:c.title,valueText:c.valueText,numericValue:c.numericValue??null}))??null,
       settlementOutcomeLines:last.settlement?.caseHeader?.outcomeLines??null,
+      settlementNotes:last.settlement?.notes??[],
+      handoverSteps:last.settlement?.handoverSteps??null,
       settlementTime:last.settlement?.timeComparison??null,
-      settlementLayout:last.settlement?settlementLayout(SCENE,last.settlement.transitionActions,{reportsCount:last.reports?.length??0}):null,
+      canReplaySettlement:last.phase==='complete'&&!!resolveReviewableScene(last.revision),
+      settlementLayout:last.settlement
+        ? (last.isV04
+          ? v04SettlementLayout(SCENE,{transitionActions:last.settlement.transitionActions,handoverSteps:last.settlement.handoverSteps,notes:last.settlement.notes,canReplayScene:last.phase==='complete'&&!!resolveReviewableScene(last.revision)})
+          : settlementLayout(SCENE,last.settlement.transitionActions,{reportsCount:last.reports?.length??0}))
+        : null,
     }:{
-      mode:isV03Route?'v03':routeProfile?'reform':'legacy',
+      mode:isV04DesireRoute?'v04-desire':isV03Route?'v03':routeProfile?'reform':'legacy',
+      isV04:isV04DesireRoute,
+      saveKey:SAVE_KEY,
       v03Status,
+    };
+    const proj=r?.getProjection?.()??{mode:'logical',width:W,height:H,cssWidth:W,cssHeight:H,dpr:1,scaleX:1,scaleY:1,offsetX:0,offsetY:0};
+    const overlayBoundsRect=useViewportOverlayFor(dialog)?activeViewportBounds():SCENE;
+    const activeBoardModel=last?.isV04&&dialog?.kind==='journal'&&last?.investigation?.version===1
+      ? buildLiveBoardModel()
+      : null;
+    const activeBoardLayout=activeBoardModel?v04BoardLayout(overlayBoundsRect,activeBoardModel,dialog):null;
+    const activePlaybackBackdrop=dialog?.kind==='v04-scene'&&last
+      ? buildPlaybackBackdropView(last,dialog,{priorBackdrop:dialog.backdropSnapshot??null})
+      : null;
+    const activeSceneSnap=dialog?.kind==='v04-scene'
+      ? getSceneBeatSnapshot(dialog,performance.now(),{typewriter:settings.typewriter})
+      : null;
+    const activeSceneAnchor=activeSceneSnap&&activeSceneSnap.presentationStyle==='overhead-speech'
+      ? (()=>{
+          const raw=findSpeakerAnchor(lastWorldHotspots,activeSceneSnap.beat,dialog.actionId);
+          if(!raw) return null;
+          if(isNarrowViewport(overlayBoundsRect)&&typeof r?.logicalToViewportCss==='function') {
+            return projectSpeakerAnchorToViewport(raw,r);
+          }
+          return raw;
+        })()
+      : null;
+    const activeSceneLayout=activeSceneSnap
+      ? sceneOverlayLayout(overlayBoundsRect,activeSceneSnap,{anchor:activeSceneAnchor})
+      : null;
+    const activeSettingsLayout=dialog?.kind==='settings'
+      ? (isNarrowViewport(overlayBoundsRect)
+          ? v04NarrowSettingsLayout(overlayBoundsRect)
+          : {mode:'desktop',panel:overlayBounds('settings'),reducedMotionBtn:mainMenuButton('settings','reduced-motion'),typewriterBtn:mainMenuButton('settings','typewriter'),backBtn:mainMenuButton('settings','back')})
+      : null;
+    const toCssRect=({x,y,w,h})=>({
+      x:Math.round((proj.offsetX+x*proj.scaleX)*100)/100,
+      y:Math.round((proj.offsetY+y*proj.scaleY)*100)/100,
+      w:Math.round((w*proj.scaleX)*100)/100,
+      h:Math.round((h*proj.scaleY)*100)/100,
+    });
+    const toCssPt=(x,y)=>({
+      x:Math.round((proj.offsetX+x*proj.scaleX)*100)/100,
+      y:Math.round((proj.offsetY+y*proj.scaleY)*100)/100,
+    });
+    const logicalRectToCss=rc=>{
+      if(!rc) return null;
+      if(typeof r?.logicalToViewportCss==='function') {
+        const p1=r.logicalToViewportCss(rc.x,rc.y);
+        const p2=r.logicalToViewportCss(rc.x+rc.w,rc.y+rc.h);
+        const x=Math.round(Math.min(p1.x,p2.x)*100)/100;
+        const y=Math.round(Math.min(p1.y,p2.y)*100)/100;
+        const w=Math.round(Math.abs(p2.x-p1.x)*100)/100;
+        const h=Math.round(Math.abs(p2.y-p1.y)*100)/100;
+        return {x,y,w,h};
+      }
+      return toCssRect(rc);
+    };
+    const visualUnionRect=h=>{
+      if(!h) return null;
+      let x1=h.x, y1=h.y, x2=h.x+h.w, y2=h.y+h.h;
+      if(h.chip) {
+        x1=Math.min(x1,h.chip.x); y1=Math.min(y1,h.chip.y);
+        x2=Math.max(x2,h.chip.x+h.chip.w); y2=Math.max(y2,h.chip.y+h.chip.h);
+      }
+      return {x:x1,y:y1,w:x2-x1,h:y2-y1};
     };
     return {
       inputReady:inputAllowed(),
       hudHidden,
+      hitCoordSpace,
+      canvasTouchAction:typeof getComputedStyle==='function'&&canvas?getComputedStyle(canvas).touchAction:null,
+      renderProjection:proj,
+      settings:{reducedMotion:!!settings.reducedMotion,typewriter:settings.typewriter!==false},
+      settingsLayout:activeSettingsLayout,
+      hasInvestigationBoard:last?.investigation?.version===1,
+      boardState:activeBoardModel&&activeBoardLayout?{
+        layoutMode:activeBoardLayout.mode??'desktop',
+        orientation:activeBoardLayout.orientation??'landscape',
+        activeLaneId:activeBoardLayout.activeLaneId??null,
+        narrowSubView:activeBoardLayout.activeSubView??null,
+        cardScrollY:activeBoardLayout.cardScrollY??0,
+        cardMaxScroll:activeBoardLayout.cardMaxScroll??0,
+        cardViewport:activeBoardLayout.cardViewport??null,
+        detailScrollY:activeBoardLayout.detailScrollY??0,
+        detailMaxScroll:activeBoardLayout.detailMaxScroll??0,
+        detailViewport:activeBoardLayout.detailViewport??null,
+        metrics:activeBoardLayout.metrics??null,
+        laneFilter:dialog.laneFilter||'all',
+        selectedCardId:activeBoardLayout.selectedCard?.id??null,
+        selectedCardSections:(activeBoardLayout.selectedCard?.sections??[]).map(s=>({label:s.label,text:s.text})),
+        selectedLinkId:dialog.selectedLinkId??null,
+        expandedStacks:Array.isArray(dialog.expandedStacks)?[...dialog.expandedStacks]:[],
+        uniqueSourceCount:activeBoardModel.uniqueSourceCount,
+        factCount:activeBoardModel.factCount,
+        claimCount:activeBoardModel.claimCount,
+        lanes:activeBoardModel.lanes.map(l=>({id:l.id,label:l.label})),
+        cards:activeBoardModel.cards.map(c=>({id:c.id,lane:c.lane,kind:c.kind,title:c.title,source:c.source,sourceLabel:c.sourceLabel,stackId:c.stackId,derivedFrom:c.derivedFrom,keywords:[...c.keywords],sections:c.sections.map(s=>({label:s.label,text:s.text}))})),
+        links:activeBoardModel.links.map(lk=>({id:lk.id,from:lk.from,to:lk.to,label:lk.label})),
+        leads:activeBoardModel.leads.map(ld=>({id:ld.id,lane:ld.lane,anchor:ld.anchor,text:ld.text})),
+        identityConfirmed:activeBoardModel.identityConfirmed,
+        verifiedSources:[...activeBoardModel.verifiedSources],
+        selectedIdentifyId:activeBoardLayout.selectedIdentify?.id??null,
+        identifyTargetIds:activeBoardLayout.identifyTargetButtons.map(b=>b.action.id),
+        canSubmitIdentify:!!activeBoardLayout.canSubmitIdentify,
+        identifyActionId:activeBoardLayout.activeIdentify?.id??null,
+        identifyActionEnabled:activeBoardLayout.activeIdentify?!activeBoardLayout.activeIdentify.disabled:false,
+        identifyDisabledReason:activeBoardLayout.activeIdentify?.disabledReason??null,
+        canReplay:activeBoardModel.canReplay,
+      }:null,
+      scenePlayer:activeSceneSnap&&activeSceneLayout?{
+        layoutMode:activeSceneLayout.mode??'desktop',
+        metrics:activeSceneLayout.metrics??null,
+        revision:dialog.revision,
+        actionId:dialog.actionId,
+        isReplay:!!dialog.isReplay,
+        beatIndex:activeSceneSnap.beatIndex,
+        beatCount:activeSceneSnap.beatCount,
+        mode:activeSceneSnap.beat.mode,
+        speakerId:activeSceneSnap.beat.speakerId,
+        speakerLabel:activeSceneSnap.beat.speakerLabel,
+        counterpartId:activeSceneSnap.counterpartId??null,
+        counterpartLabel:activeSceneSnap.counterpartLabel??null,
+        fullText:activeSceneSnap.fullText,
+        visibleText:activeSceneSnap.visibleText,
+        revealed:activeSceneSnap.fullyRevealed,
+        presentationStyle:activeSceneSnap.presentationStyle,
+        leftDimmed:activeSceneSnap.speakerDimming.left,
+        rightDimmed:activeSceneSnap.speakerDimming.right,
+        feedback:[...activeSceneSnap.feedback],
+        anchor:activeSceneAnchor,
+        tail:activeSceneLayout.tail,
+        tailCss:activeSceneLayout.tail?{
+          dir:activeSceneLayout.tail.dir,
+          ...(({x:baseX,y:baseY})=>({baseX,baseY}))(toCssPt(activeSceneLayout.tail.baseX,activeSceneLayout.tail.baseY)),
+          ...(({x:tipX,y:tipY})=>({tipX,tipY}))(toCssPt(activeSceneLayout.tail.tipX,activeSceneLayout.tail.tipY)),
+        }:null,
+        bubbleRect:activeSceneLayout.bubbleRect,
+        bubbleCssRect:toCssRect(activeSceneLayout.bubbleRect),
+        feedbackRect:activeSceneLayout.feedbackRect??null,
+        feedbackCssRect:activeSceneLayout.feedbackRect?toCssRect(activeSceneLayout.feedbackRect):null,
+        leftPortraitRect:activeSceneLayout.leftPortraitRect??null,
+        leftPortraitCssRect:activeSceneLayout.leftPortraitRect?toCssRect(activeSceneLayout.leftPortraitRect):null,
+        rightPortraitRect:activeSceneLayout.rightPortraitRect??null,
+        rightPortraitCssRect:activeSceneLayout.rightPortraitRect?toCssRect(activeSceneLayout.rightPortraitRect):null,
+        controls:activeSceneLayout.controls,
+        clampedInsideCanvas:activeSceneLayout.clampedInsideCanvas,
+      }:null,
+      playbackBackdrop:activePlaybackBackdrop?{
+        phase:activePlaybackBackdrop.phase,
+        areaName:activePlaybackBackdrop.area?.name??null,
+        areaDescription:activePlaybackBackdrop.area?.description??null,
+        notice:activePlaybackBackdrop.notice??null,
+        hasSettlement:!!activePlaybackBackdrop.settlement,
+        hasReport:!!activePlaybackBackdrop.currentReport,
+        worldHotspots:lastWorldHotspots.map(h=>({
+          id:h.id,
+          label:h.label,
+          x:h.x,y:h.y,w:h.w,h:h.h,
+          chip:h.chip?{x:h.chip.x,y:h.chip.y,w:h.chip.w,h:h.chip.h,label:h.chip.label}:null,
+          cssBodyRect:logicalRectToCss(h),
+          cssChipRect:h.chip?logicalRectToCss(h.chip):null,
+          cssVisualRect:logicalRectToCss(visualUnionRect(h)),
+        })),
+      }:null,
       dialogKind:dialog?.kind??null,
       dialogTitle:dialog?.title??null,
       dialogText:dialog?.text??null,
@@ -1608,26 +2222,122 @@ if(typeof globalThis!=='undefined') {
       hover,
       keyboard,
       ...v03Debug,
-      hits:hits.map(({x,y,w,h,id,label,kind,hidden,disabled,disabledReason,actionId,nodeId})=>({
+      hits:hits.map(({x,y,w,h,id,label,kind,hidden,disabled,disabledReason,actionId,nodeId,chip,hitRects})=>({
         x,y,w,h,id,label,
+        cssRect:toCssRect({x,y,w,h}),
         ...(kind?{kind}:{}),
         ...(hidden?{hidden:true}:{}),
         ...(disabled?{disabled:true}:{}),
         ...(disabledReason?{disabledReason}:{}),
         ...(actionId?{actionId}:{}),
         ...(nodeId?{nodeId}:{}),
+        ...(chip?{chip}:{}),
+        ...(hitRects?{hitRects}:{}),
       })),
     };
   };
 }
+function handleViewportChange() {
+  invalidateNarrowBoardPointer(narrowPointerState);
+  hover=null;
+  canvas.style.cursor='default';
+  if(!isNarrowViewport(activeViewportBounds())) {
+    lastNarrowBoardLayout=null;
+  }
+  syncCanvasTouchAction();
+  queue();
+}
+window.addEventListener('resize',handleViewportChange);
+window.addEventListener('orientationchange',handleViewportChange);
+window.addEventListener('blur',()=>{
+  invalidateNarrowBoardPointer(narrowPointerState);
+  narrowPointerState.activePointers.clear();
+  narrowPointerState.suppressedUntilAllUp=false;
+  hover=null;
+  canvas.style.cursor='default';
+});
+canvas.addEventListener('pointerdown',e=>{
+  if(!inputAllowed())return;
+  if(!(e.button===0||e.pointerType==='touch')) return;
+  if(isNarrowClueBoardActive()) {
+    const pt=toActivePoint(e);
+    if(!pt) return;
+    let zone=null;
+    if(pointInBox(pt,lastNarrowBoardLayout.cardViewport)&&(lastNarrowBoardLayout.cardMaxScroll??0)>0) zone='cards';
+    else if(pointInBox(pt,lastNarrowBoardLayout.detailViewport)&&(lastNarrowBoardLayout.detailMaxScroll??0)>0) zone='detail';
+    const h=pick(pt);
+    const hitId=!h||h.hidden?null:h.id;
+    const res=handleNarrowBoardPointerDown(narrowPointerState,{
+      pointerId:e.pointerId,
+      pt,
+      hitId,
+      zone,
+      isPrimary:e.isPrimary!==false,
+    });
+    if(res.multiTouch) hover=null;
+  }
+});
 canvas.addEventListener('pointermove',e=>{
   if(!inputAllowed())return;
-  const h=pick(r.toLogical(e));
+  if(e.pointerType==='mouse'&&(e.buttons&1)===0&&narrowPointerState.gesture?.pointerId===e.pointerId) {
+    handleNarrowBoardPointerCancel(narrowPointerState,{pointerId:e.pointerId});
+  }
+  const pt=toActivePoint(e);
+  if(isNarrowClueBoardActive()&&pt) {
+    const res=handleNarrowBoardPointerMove(narrowPointerState,{pointerId:e.pointerId,pt});
+    if(res.handled) {
+      if(res.scrolled&&res.scrollZone) scrollNarrowBoard(res.scrollZone,res.scrollDeltaY);
+      hover=null;
+      canvas.style.cursor='default';
+      return;
+    }
+  }
+  const h=pick(pt);
   hover=h?.hidden?null:h?.id??null;
   canvas.style.cursor=!hover?'default':h?.disabled?'not-allowed':'pointer';
 });
-canvas.addEventListener('pointerleave',()=>{hover=null;canvas.style.cursor='default';});
-canvas.addEventListener('pointerup',e=>{if(inputAllowed()&&(e.button===0||e.pointerType==='touch')){canvas.focus({preventScroll:true});fire(pick(r.toLogical(e)));}});
+canvas.addEventListener('pointerleave',e=>{
+  hover=null;
+  canvas.style.cursor='default';
+  handleNarrowBoardPointerCancel(narrowPointerState,{pointerId:e.pointerId});
+});
+canvas.addEventListener('pointercancel',e=>{
+  hover=null;
+  canvas.style.cursor='default';
+  handleNarrowBoardPointerCancel(narrowPointerState,{pointerId:e.pointerId});
+});
+canvas.addEventListener('pointerup',e=>{
+  if(!(e.button===0||e.pointerType==='touch')) return;
+  if(!inputAllowed()) {
+    handleNarrowBoardPointerCancel(narrowPointerState,{pointerId:e.pointerId});
+    return;
+  }
+  const inNarrow=isNarrowClueBoardActive();
+  const pt=toActivePoint(e);
+  const endHit=pick(pt);
+  const endHitId=!endHit||endHit.hidden?null:endHit.id;
+  const res=handleNarrowBoardPointerUp(narrowPointerState,{
+    pointerId:e.pointerId,
+    pt,
+    endHitId,
+    inNarrowBoard:inNarrow,
+  });
+  if(!res.allowClick) return;
+  canvas.focus({preventScroll:true});
+  fire(endHit);
+});
+canvas.addEventListener('wheel',e=>{
+  if(!inputAllowed()||hitCoordSpace!=='viewport'||dialog?.kind!=='journal'||!lastNarrowBoardLayout) return;
+  const pt=r.toViewport(e);
+  if(!pt) return;
+  let zone=null;
+  if(pointInBox(pt,lastNarrowBoardLayout.cardViewport)) zone='cards';
+  else if(pointInBox(pt,lastNarrowBoardLayout.detailViewport)) zone='detail';
+  if(zone) {
+    e.preventDefault();
+    scrollNarrowBoard(zone,e.deltaY);
+  }
+},{passive:false});
 window.addEventListener('keydown',e=>{
   if(!inputAllowed())return;
   const k=e.key.toLowerCase();
@@ -1638,14 +2348,24 @@ window.addEventListener('keydown',e=>{
     if(dialog?.kind==='expanded-map') change(null);
     else if(!dialog) change({kind:'expanded-map'});
   }
+  else if(dialog?.kind==='journal'&&lastNarrowBoardLayout&&(e.key==='ArrowDown'||e.key==='ArrowUp'||e.key==='PageDown'||e.key==='PageUp')) {
+    e.preventDefault();
+    const step=e.key.startsWith('Page')?180:72;
+    const dir=e.key.endsWith('Down')?step:-step;
+    if(!scrollNarrowBoard('detail',dir)) scrollNarrowBoard('cards',dir);
+  }
   else if(e.key==='Tab'){e.preventDefault();keyStep(e.shiftKey?-1:1);}
-  else if(e.key==='Enter'||e.key===' '){const h=hits.find(k=>k.id===keyboard); if(h){e.preventDefault();fire(h);}}
+  else if(e.key==='Enter'||e.key===' '){
+    const h=hits.find(k=>k.id===keyboard);
+    if(h){e.preventDefault();fire(h);}
+    else if(dialog?.kind==='v04-scene'){e.preventDefault();handleSceneAdvance(dialog);}
+  }
   else if(e.key==='Escape')dismiss();
 });
-canvas.addEventListener('webglcontextlost',()=>{inputReady=false;hits=[];radialReasonText=null;clearFocus();canvas.style.cursor='default';});
+canvas.addEventListener('webglcontextlost',()=>{invalidateNarrowBoardPointer(narrowPointerState);lastNarrowBoardLayout=null;syncCanvasTouchAction();inputReady=false;hits=[];radialReasonText=null;clearFocus();canvas.style.cursor='default';});
 
 if(isV03Route) {
-  loadV03Engine('./v03-engine.mjs').then(res=>{
+  (isV04DesireRoute?loadV04DesireEngine():loadV03Engine('./v03-engine.mjs')).then(res=>{
     if(!res.ok) {
       v03Status='unavailable';
       v03Error=res.error;
@@ -1656,8 +2376,9 @@ if(isV03Route) {
     v03Slot=createV03SlotCoordinator({
       saveKey:SAVE_KEY,
       homeKey:HOME_KEY,
-      profile:expeditionParam,
+      profile:contractProfile(),
       engine:v03Engine,
+      createRun:(_eng,seed)=>createContractRun(seed),
     });
     runV03SlotOp(async ()=>{
       const boot=await v03Slot.boot();
@@ -1684,7 +2405,7 @@ if(isV03Route) {
         saveAvailable=false;
         v03Status='read-only';
         v03Error=boot.error;
-        last=adaptV03View(boot.rawView,{saveNamespace:SAVE_KEY,noticeOverride:boot.error});
+        last=adaptContractView(boot.rawView,{noticeOverride:boot.error});
         change(
           homeMode
             ? {kind:'home',error:boot.error}
@@ -1710,7 +2431,7 @@ if(isV03Route) {
       v03HasVerifiedSave=!!boot.hasVerifiedSave;
       saveAvailable=true;
       v03Status='ready';
-      last=adaptV03View(boot.rawView,{saveNamespace:SAVE_KEY});
+      last=adaptContractView(boot.rawView);
       change(homeMode?{kind:'home'}:phaseDialog());
     });
   });

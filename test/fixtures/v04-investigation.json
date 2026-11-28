@@ -1,0 +1,418 @@
+{
+  "version": 1,
+  "samples": [
+    {
+      "id": "claim-only",
+      "view": {
+        "caseId": "desire",
+        "revision": 2,
+        "elapsed": 2,
+        "position": "witch",
+        "investigation": {
+          "version": 1,
+          "board": {
+            "lanes": [
+              {
+                "id": "identity",
+                "label": "身份核实"
+              },
+              {
+                "id": "account",
+                "label": "旧账与交割"
+              }
+            ],
+            "cards": [
+              {
+                "id": "witch-claim",
+                "lane": "account",
+                "kind": "claim",
+                "title": "魔女的说法",
+                "summary": "她说账上三两已经结清，让我查付款账页。",
+                "source": "witch",
+                "sourceLabel": "魔女当面陈述",
+                "keywords": [
+                  "付款账页",
+                  "结清"
+                ],
+                "stackId": "witch",
+                "derivedFrom": null,
+                "sections": []
+              }
+            ],
+            "links": [],
+            "leads": [
+              {
+                "id": "visit-counter",
+                "lane": "account",
+                "anchor": {
+                  "cardId": "witch-claim",
+                  "keyword": "付款账页"
+                },
+                "text": "去中介所翻她说的那天的账页。"
+              }
+            ]
+          }
+        }
+      },
+      "scene": {
+        "version": 1,
+        "revision": 2,
+        "actionId": "ask-witch",
+        "beats": [
+          {
+            "mode": "speech",
+            "speakerId": "witch",
+            "speakerLabel": "魔女",
+            "text": "账上三两都结清了。"
+          },
+          {
+            "mode": "speech",
+            "speakerId": "witch",
+            "speakerLabel": "魔女",
+            "text": "你去中介所翻那天的付款账页。"
+          },
+          {
+            "mode": "speech",
+            "speakerId": "witch",
+            "speakerLabel": "魔女",
+            "text": "他肯还我那页签名，价钱还能谈。"
+          }
+        ],
+        "feedback": []
+      }
+    },
+    {
+      "id": "ledger-open",
+      "view": {
+        "caseId": "desire",
+        "revision": 4,
+        "elapsed": 4,
+        "position": "broker",
+        "investigation": {
+          "version": 1,
+          "board": {
+            "lanes": [
+              {
+                "id": "identity",
+                "label": "身份核实"
+              },
+              {
+                "id": "account",
+                "label": "旧账与交割"
+              }
+            ],
+            "cards": [
+              {
+                "id": "witch-claim",
+                "lane": "account",
+                "kind": "claim",
+                "title": "魔女的说法",
+                "summary": "她说账上三两已经结清，让我查付款账页。",
+                "source": "witch",
+                "sourceLabel": "魔女当面陈述",
+                "keywords": [
+                  "付款账页",
+                  "结清"
+                ],
+                "stackId": "witch",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "ledger-read",
+                "lane": "account",
+                "kind": "fact",
+                "title": "柜上的付款账页",
+                "summary": "总栏三两。现银栏一两旁有手印，兑票栏二两，票号辛七。",
+                "source": "payment-ledger",
+                "sourceLabel": "中介所付款账页",
+                "keywords": [
+                  "付款账页",
+                  "手印",
+                  "辛七"
+                ],
+                "stackId": "payment-ledger",
+                "derivedFrom": null,
+                "sections": [
+                  {
+                    "label": "总栏",
+                    "text": "列账三两。"
+                  },
+                  {
+                    "label": "现银栏",
+                    "text": "一两，旁有收讫手印。"
+                  },
+                  {
+                    "label": "兑票栏",
+                    "text": "二两，票号辛七。"
+                  }
+                ]
+              }
+            ],
+            "links": [
+              {
+                "id": "claim-page",
+                "from": {
+                  "cardId": "witch-claim",
+                  "keyword": "付款账页"
+                },
+                "to": {
+                  "cardId": "ledger-read",
+                  "keyword": "付款账页"
+                },
+                "label": "她指的是这一页"
+              }
+            ],
+            "leads": [
+              {
+                "id": "ask-number",
+                "lane": "account",
+                "anchor": {
+                  "cardId": "ledger-read",
+                  "keyword": "辛七"
+                },
+                "text": "把辛七报给柜员，问问谁来询过价。"
+              }
+            ]
+          }
+        }
+      },
+      "scene": {
+        "version": 1,
+        "revision": 4,
+        "actionId": "read-ledger",
+        "beats": [
+          {
+            "mode": "thought",
+            "speakerId": "investigator",
+            "speakerLabel": "调查员",
+            "text": "总栏写着三两。"
+          },
+          {
+            "mode": "thought",
+            "speakerId": "investigator",
+            "speakerLabel": "调查员",
+            "text": "现银栏写一两，旁边有枚手印。"
+          },
+          {
+            "mode": "thought",
+            "speakerId": "investigator",
+            "speakerLabel": "调查员",
+            "text": "另有二两列在兑票栏，票号辛七。"
+          }
+        ],
+        "feedback": []
+      }
+    },
+    {
+      "id": "seal-and-contract",
+      "view": {
+        "caseId": "desire",
+        "revision": 8,
+        "elapsed": 9,
+        "position": "lodging",
+        "investigation": {
+          "version": 1,
+          "board": {
+            "lanes": [
+              {
+                "id": "identity",
+                "label": "身份核实"
+              },
+              {
+                "id": "account",
+                "label": "旧账与交割"
+              }
+            ],
+            "cards": [
+              {
+                "id": "witch-claim",
+                "lane": "account",
+                "kind": "claim",
+                "title": "魔女的说法",
+                "summary": "她说账上三两已经结清，让我查付款账页。",
+                "source": "witch",
+                "sourceLabel": "魔女当面陈述",
+                "keywords": [
+                  "付款账页",
+                  "结清"
+                ],
+                "stackId": "witch",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "ledger-read",
+                "lane": "account",
+                "kind": "fact",
+                "title": "柜上的付款账页",
+                "summary": "总栏三两。现银栏一两旁有手印，兑票栏二两，票号辛七。",
+                "source": "payment-ledger",
+                "sourceLabel": "中介所付款账页",
+                "keywords": [
+                  "付款账页",
+                  "手印",
+                  "辛七"
+                ],
+                "stackId": "payment-ledger",
+                "derivedFrom": null,
+                "sections": [
+                  {
+                    "label": "总栏",
+                    "text": "列账三两。"
+                  },
+                  {
+                    "label": "现银栏",
+                    "text": "一两，旁有收讫手印。"
+                  },
+                  {
+                    "label": "兑票栏",
+                    "text": "二两，票号辛七。"
+                  }
+                ]
+              },
+              {
+                "id": "clerk-lead",
+                "lane": "identity",
+                "kind": "claim",
+                "title": "询价人的去向",
+                "summary": "柜员说持票人住在后巷。",
+                "source": "broker-clerk",
+                "sourceLabel": "中介所柜员",
+                "keywords": [
+                  "后巷",
+                  "询价"
+                ],
+                "stackId": "broker-clerk",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "seal-checked",
+                "lane": "account",
+                "kind": "fact",
+                "title": "辛七的本地承兑记录",
+                "summary": "本地簿中没有对应印鉴，这张二两票在此兑不到现银。",
+                "source": "seal-register",
+                "sourceLabel": "本地承兑印鉴簿",
+                "keywords": [
+                  "辛七",
+                  "本地承兑"
+                ],
+                "stackId": "seal-register",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "contract-terms",
+                "lane": "account",
+                "kind": "fact",
+                "title": "手中的签名原契",
+                "summary": "本人展开原契，签名上方约定报酬三两。",
+                "source": "original-contract",
+                "sourceLabel": "勇者持有的签名原契",
+                "keywords": [
+                  "原契",
+                  "约款"
+                ],
+                "stackId": "original-contract",
+                "derivedFrom": null,
+                "sections": []
+              }
+            ],
+            "links": [
+              {
+                "id": "claim-page",
+                "from": {
+                  "cardId": "witch-claim",
+                  "keyword": "付款账页"
+                },
+                "to": {
+                  "cardId": "ledger-read",
+                  "keyword": "付款账页"
+                },
+                "label": "她指的是这一页"
+              },
+              {
+                "id": "inquiry",
+                "from": {
+                  "cardId": "ledger-read",
+                  "keyword": "辛七"
+                },
+                "to": {
+                  "cardId": "clerk-lead",
+                  "keyword": "询价"
+                },
+                "label": "循票号问到去向"
+              },
+              {
+                "id": "redemption",
+                "from": {
+                  "cardId": "ledger-read",
+                  "keyword": "辛七"
+                },
+                "to": {
+                  "cardId": "seal-checked",
+                  "keyword": "辛七"
+                },
+                "label": "同号查本地承兑"
+              },
+              {
+                "id": "terms-page",
+                "from": {
+                  "cardId": "contract-terms",
+                  "keyword": "约款"
+                },
+                "to": {
+                  "cardId": "ledger-read",
+                  "keyword": "付款账页"
+                },
+                "label": "同笔约款与列账"
+              }
+            ],
+            "leads": [
+              {
+                "id": "meet-holder",
+                "lane": "identity",
+                "anchor": {
+                  "cardId": "clerk-lead",
+                  "keyword": "后巷"
+                },
+                "text": "对照失踪档案，核一核后巷询价人的面貌。"
+              },
+              {
+                "id": "check-payment",
+                "lane": "account",
+                "anchor": {
+                  "cardId": "ledger-read",
+                  "keyword": "手印"
+                },
+                "text": "请本人同去柜前，认一认收讫手印与同笔票号。"
+              }
+            ]
+          }
+        }
+      },
+      "scene": {
+        "version": 1,
+        "revision": 8,
+        "actionId": "show-contract",
+        "beats": [
+          {
+            "mode": "speech",
+            "speakerId": "hero",
+            "speakerLabel": "外来者",
+            "text": "我展开给你看，契得跟着我。"
+          },
+          {
+            "mode": "thought",
+            "speakerId": "investigator",
+            "speakerLabel": "调查员",
+            "text": "签名上面写着报酬三两。"
+          }
+        ],
+        "feedback": []
+      }
+    }
+  ]
+}

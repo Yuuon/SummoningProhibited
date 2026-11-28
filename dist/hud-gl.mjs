@@ -115,7 +115,7 @@ function leftPortrait(r,v,ui,hit,theme) {
   const state=grave?P.red:wounded?P.brass:P.jade;
   r.circle(29,68,4,state);
   f(r,v.healthLabel||'无碍',40,57,{size:16,color:state,weight:720});
-  button(r,LAYOUT.journal,ui,hit,'journal','调查案卷',{accent:true,compact:true,kind:'journal'});
+  button(r,LAYOUT.journal,ui,hit,'journal',v.investigation?.version===1?'线索板':'调查案卷',{accent:true,compact:true,kind:'journal'});
 }
 function clockPanel(r,v,ui,hit,theme) {
   const b=LAYOUT.clock, x=b.x+67, y=b.y+66;
@@ -140,7 +140,7 @@ function clockPanel(r,v,ui,hit,theme) {
   r.rect(b.x+140,b.y+13,113,67,'#2a2020',.92);
   f(r,String(n).padStart(2,'0'),b.x+151,b.y+17,{size:34,color:pulse?P.pale:tone,weight:800});
   if(v.isV03) {
-    f(r,v.parTime!=null?'基准 '+v.parTime:'v0.3',b.x+244,b.y+28,{size:14,color:P.brass,align:'right'});
+    f(r,v.clockBadge||(v.parTime!=null?'基准 '+v.parTime:'v0.3'),b.x+244,b.y+28,{size:14,color:P.brass,align:'right'});
     f(r,'已耗 '+(v.elapsed??0)+' 时',b.x+151,b.y+55,{size:14,color:P.note});
   } else {
     f(r,v.moment||'日间',b.x+244,b.y+30,{size:15,color:P.note,align:'right'});
@@ -352,7 +352,8 @@ function suitcasePanel(r,v,ui,hit,theme) {
     const boxItems=v.v03Box.items??[];
     const sel=boxItems.find(it=>it.id===ui.selectedItem)??null;
     if(!boxItems.length) {
-      bagHint='空手调查中 · 无需专用道具';
+      const canEquip=(v.actions??[]).some(a=>a.v03Type==='pickup'&&!a.disabled);
+      bagHint=v.isV04&&canEquip?'空手出勤中 · 可于出勤装备箱领用':'空手调查中 · 无需专用道具';
     } else if(sel) {
       const localUse=getUseActionsForItem(v,sel.id).length>0;
       const localPair=getPairMatchActionsForItem(v,sel.id).length>0;
@@ -372,15 +373,24 @@ function suitcasePanel(r,v,ui,hit,theme) {
     } else {
       const anyUse=boxItems.find(it=>getUseActionsForItem(v,it.id).length>0)??null;
       const anyPair=boxItems.find(it=>getPairMatchActionsForItem(v,it.id).length>0)??null;
+      const anyConsumable=boxItems.find(it=>it.usesLeft!=null)??null;
+      const anyDiscard=(v.actions??[]).some(a=>a.v03Type==='discard'&&!a.disabled);
       if(anyUse && anyUse.usesLeft!=null) {
-        bagHint=`${anyUse.name}剩 ${anyUse.usesLeft}/${anyUse.maxUses??anyUse.usesLeft} · 选中或点「选对象」`;
+        bagHint=anyUse.usesLeft<=0
+          ? `${anyUse.name}已用完（0/${anyUse.maxUses??0}）· 点「选对象」查看原因`
+          : `${anyUse.name}剩 ${anyUse.usesLeft}/${anyUse.maxUses??anyUse.usesLeft} · 选中或点「选对象」`;
       } else if(anyUse) {
         bagHint=`${anyUse.name}可用 · 选中或点「选对象」`;
       } else if(anyPair) {
         const rem=anyPair.usesLeft!=null?`剩 ${anyPair.usesLeft}/${anyPair.maxUses??anyPair.usesLeft}`:'可配对';
         bagHint=`${anyPair.name}${rem} · 选中或点「配对」`;
+      } else if(anyConsumable) {
+        const rem=`${anyConsumable.usesLeft}/${anyConsumable.maxUses??anyConsumable.usesLeft}`;
+        bagHint=anyConsumable.usesLeft<=0
+          ? `${anyConsumable.name}已用完（${rem}）`
+          : `${anyConsumable.name}剩 ${rem} · 占 ${v.v03Box.usedCells??0}/9 格`;
       } else {
-        bagHint=`已占 ${v.v03Box.usedCells??0}/9 格 · 点物件选用或舍弃`;
+        bagHint=`已占 ${v.v03Box.usedCells??0}/9 格 · ${anyDiscard?'点物件选用或舍弃':'点物件选用'}`;
       }
     }
   } else if(ui.selectedItem) {
@@ -441,7 +451,7 @@ export function drawHud(r,v,ui={},hit,now=0) {
   const v03SubHeader = v.isV03
     ? v.supplyPoints != null
       ? (v.parTime != null ? `补给点 ${v.supplyPoints} · 基准 ${v.parTime} 时` : `补给点 ${v.supplyPoints} · 独立档`)
-      : (v.parTime != null ? `基准 ${v.parTime} 时 · 独立档` : 'v0.3 独立档')
+      : (v.walletBadge || (v.parTime != null ? `基准 ${v.parTime} 时 · 独立档` : 'v0.3 独立档'))
     : '局外货币 ' + (v.wallet ?? 0);
   f(r,v03SubHeader,157,67,{size:15,color:P.brass,weight:650});
   leftPortrait(r,v,ui,hit,theme);
