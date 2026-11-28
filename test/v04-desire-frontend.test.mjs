@@ -14,7 +14,12 @@ import {
   adaptV04DesireView,
   synthesizeV04Notice,
 } from '../dist/v04-route.mjs';
-import { v04SettlementLayout, v04JournalSectionsLayout, v04ResultSectionsLayout } from '../dist/v04-ui.mjs';
+import {
+  v04SettlementLayout,
+  drawV04SettlementModal,
+  v04JournalSectionsLayout,
+  v04ResultSectionsLayout,
+} from '../dist/v04-ui.mjs';
 import legacySaves from './fixtures/desire-s1-saves.json' with { type: 'json' };
 import s2Saves from './fixtures/desire-s2-saves.json' with { type: 'json' };
 import {
@@ -304,6 +309,30 @@ test('v04SettlementLayout fits handover ribbon, optional notes, 4 score columns,
   // Failed run -> handoverSteps is null
   const failedSteps = extractHandoverSteps({ ...baseView, phase: 'failed', report: null });
   assert.equal(failedSteps, null);
+
+  // Empty array or missing handoverSteps -> strictly null (NEVER fabricates default 5 steps!)
+  const emptyStepsView = { ...baseView, report: { ...baseView.report, handoverSteps: [] } };
+  assert.equal(extractHandoverSteps(emptyStepsView), null);
+  const vmEmptySteps = adaptV04DesireView(emptyStepsView);
+  assert.equal(vmEmptySteps.settlement.handoverSteps, null);
+  const lEmptySteps = v04SettlementLayout(SCENE, {
+    handoverSteps: vmEmptySteps.settlement.handoverSteps,
+    notes: vmEmptySteps.settlement.notes,
+  });
+  assert.equal(lEmptySteps.handoverBox, null);
+  assert.deepEqual(lEmptySteps.handoverStepRects, []);
+
+  const missingReport = { ...baseView.report };
+  delete missingReport.handoverSteps;
+  const missingStepsView = { ...baseView, report: missingReport };
+  assert.equal(extractHandoverSteps(missingStepsView), null);
+  const vmMissingSteps = adaptV04DesireView(missingStepsView);
+  assert.equal(vmMissingSteps.settlement.handoverSteps, null);
+  const lMissingSteps = v04SettlementLayout(SCENE, {
+    handoverSteps: vmMissingSteps.settlement.handoverSteps,
+    notes: [],
+  });
+  assert.equal(lMissingSteps.handoverBox, null);
 });
 
 test('real dist/v04-desire.mjs dual entrance map, empty suitcase, non-leaking Entry A gates and save/replay', async () => {
@@ -1101,4 +1130,88 @@ test('drawHud synthesizes both v0.3 Stage 4 supplyPoints/non-consumable hints an
   });
   assert.ok(texts.some(t => t === '基准 15 时 · 独立档'), 'v0.4 Desire walletBadge preserved');
   assert.ok(texts.some(t => t.includes('即时相机已用完（0/5）')), 'v0.4 Desire zero-uses hint preserved');
+});
+
+test('drawV04SettlementModal uses generic "现场步骤" header for custom/saved steps and omits section when empty or missing', () => {
+  const renderSettlementTexts = (rawReport, { canReplayScene = true } = {}) => {
+    const texts = [];
+    const mockR = {
+      rect() {},
+      outline() {},
+      circle() {},
+      ring() {},
+      line() {},
+      image() {},
+      measure: s => String(s ?? '').length * 10,
+      text(v) { texts.push(String(v ?? '')); },
+    };
+    const mockHit = () => {};
+    const vm = adaptV04DesireView({
+      contractVersion: '0.4',
+      revision: 3,
+      caseId: 'synthetic-scale',
+      profile: 'self-interested',
+      title: '复秤校验',
+      phase: 'complete',
+      position: 'scale-room',
+      region: { id: 'r', nodes: [{ id: 'scale-room', label: '复秤室', x: 0.3, y: 0.4, visited: true }], edges: [] },
+      hotspots: [],
+      elapsed: 2,
+      parTime: 10,
+      timeLimit: 30,
+      box: { width: 3, height: 3, items: [] },
+      evidence: [],
+      identity: { confirmed: true, verifiedSources: [] },
+      actions: [],
+      report: rawReport,
+    });
+    drawV04SettlementModal(mockR, vm, SCENE, {}, mockHit, { canReplayScene });
+    return { texts, joined: texts.join('\n') };
+  };
+
+  const baseReport = {
+    caseId: 'synthetic-scale',
+    profile: 'self-interested',
+    endingId: 'clear-table',
+    outcome: { speaker: '当班复秤员', quote: '清点已毕。', result: '案台清点完成。' },
+    breakdown: {
+      policy: 'v04-base-time',
+      configId: 's4-synth',
+      solution: '清点案台',
+      baseTier: 'other',
+      baseScore: 70,
+      elapsed: 2,
+      parTime: 10,
+      timeAdjustment: 16,
+      total: 86,
+    },
+  };
+
+  // 1. Custom steps -> generic "现场步骤" header, ZERO Desire-specific copy!
+  const custom = renderSettlementTexts({ ...baseReport, handoverSteps: ['校准零点', '记录偏差'] });
+  assert.ok(custom.texts.includes('现场步骤'), 'uses generic 现场步骤 header');
+  assert.ok(custom.texts.includes('1. 校准零点'));
+  assert.ok(custom.texts.includes('2. 记录偏差'));
+  assert.ok(custom.texts.includes('重看现场'), 'uses generic 重看现场 replay button label');
+  for (const forbidden of ['公秤当场见证交割顺序', '原契由本人持至', '收足现银', '不做小游戏', '重看交割现场']) {
+    assert.equal(custom.joined.includes(forbidden), false, `custom report MUST NOT draw "${forbidden}"`);
+  }
+
+  // 2. Saved Desire 5-step report retains its own 5 steps verbatim under generic "现场步骤"
+  const desireSteps = ['勇者展开原契', '公秤员读约款', '现银一两上秤', '勇者先收银再交契', '自愿送返'];
+  const savedDesire = renderSettlementTexts({ ...baseReport, handoverSteps: desireSteps });
+  assert.ok(savedDesire.texts.includes('现场步骤'));
+  desireSteps.forEach((step, idx) => {
+    assert.ok(savedDesire.texts.includes(`${idx + 1}. ${step}`), `preserves saved step ${step}`);
+  });
+  assert.equal(savedDesire.joined.includes('公秤当场见证交割顺序'), false);
+
+  // 3. Empty [] and omitted handoverSteps draw NO step ribbon or header at all
+  const emptySteps = renderSettlementTexts({ ...baseReport, handoverSteps: [] });
+  assert.equal(emptySteps.texts.includes('现场步骤'), false);
+  assert.equal(emptySteps.joined.includes('公秤当场见证交割顺序'), false);
+
+  const missingSteps = renderSettlementTexts({ ...baseReport });
+  assert.equal(missingSteps.texts.includes('现场步骤'), false);
+  assert.equal(missingSteps.joined.includes('公秤当场见证交割顺序'), false);
 });

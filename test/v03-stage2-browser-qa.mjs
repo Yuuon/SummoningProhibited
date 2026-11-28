@@ -353,24 +353,30 @@ async function run() {
 
     const doRadialAction = async (hotspotId, actionId) => {
       await clickHit('scene:' + hotspotId);
+      await waitUntil(`window.__uiHitDebug?.().radialTarget === ${JSON.stringify(hotspotId)}`, 4000, `radial opened on ${hotspotId}`);
       let d = await dbg();
       assert.equal(d.radialTarget, hotspotId, `radial opened on ${hotspotId}`);
       await clickHit('radial:' + actionId);
+      await waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, `confirm opened for ${actionId}`);
       d = await dbg();
       assert.equal(d.dialogKind, 'confirm', `confirm opened for ${actionId}`);
       await clickHit('confirm-ok');
+      await waitUntil(`window.__uiHitDebug?.().v03Busy === false && window.__uiHitDebug?.().inputReady === true && window.__uiHitDebug?.().dialogKind !== 'confirm'`, 6000, `commit finished for ${actionId}`);
       d = await dbg();
       if (d.dialogKind === 'result') {
         await clickHit('result-back');
+        await waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true`, 4000, `result closed for ${actionId}`);
       }
       return dbg();
     };
 
     const travelViaMinimap = async destNodeId => {
       await clickHit('map:node:' + destNodeId);
+      await waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, `minimap confirm for ${destNodeId}`);
       let d = await dbg();
       assert.equal(d.dialogKind, 'confirm', `minimap click on ${destNodeId} opens confirm`);
       await clickHit('confirm-ok');
+      await waitUntil(`window.__uiHitDebug?.().v03Busy === false && window.__uiHitDebug?.().inputReady === true && window.__uiHitDebug?.().position === ${JSON.stringify(destNodeId)}`, 6000, `arrived at ${destNodeId}`);
       d = await dbg();
       assert.equal(d.position, destNodeId, `arrived at ${destNodeId}`);
       return d;
@@ -534,6 +540,7 @@ async function run() {
 
     // 5. ROUTE B: Indecisive × Freight Road empty-handed (Optimal ending + 2 trait cues + Z06B退场 + 勇者自述)
     await clickHit('v03:restart');
+    await waitUntil('window.__uiHitDebug?.().v03Busy === false && window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().position === "Z01" && window.__uiHitDebug?.().elapsed === 0 && window.__uiHitDebug?.().inputReady === true', 6000, 'restarted indecisive freight');
     d = await dbg();
     assert.equal(d.position, 'Z01');
     assert.equal(d.elapsed, 0);
@@ -853,6 +860,7 @@ async function run() {
 
     // 7. ROUTE C & D: Wary × Main Gate empty-handed & Wary × Freight Road empty-handed (camera 5/5 untouched)
     await clickHit('v03:restart');
+    await waitUntil('window.__uiHitDebug?.().v03Busy === false && window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().position === "Z01" && window.__uiHitDebug?.().elapsed === 0 && window.__uiHitDebug?.().inputReady === true', 6000, 'restarted wary gate');
     await doRadialAction('Z01-1', 'read-receipt');
     await travelViaMinimap('Z02A');
     await doRadialAction('Z02A-0', 'sign-gate');
@@ -871,6 +879,7 @@ async function run() {
     assert.equal(waryGateSave.elapsed, 13);
 
     await clickHit('v03:restart');
+    await waitUntil('window.__uiHitDebug?.().v03Busy === false && window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().position === "Z01" && window.__uiHitDebug?.().elapsed === 0 && window.__uiHitDebug?.().inputReady === true', 6000, 'restarted wary gate');
     await doRadialAction('Z01-1', 'read-receipt');
     await travelViaMinimap('Z02B');
     await travelViaMinimap('Z03');

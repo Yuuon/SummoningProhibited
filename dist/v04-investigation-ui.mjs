@@ -259,13 +259,6 @@ export const SPEAKER_PROFILES = Object.freeze({
     portraitStyle: null,
     accent: P.jade,
   }),
-  weigher: Object.freeze({
-    side: 'npc',
-    hasPortrait: false,
-    portraitImage: null,
-    portraitStyle: null,
-    accent: P.blue,
-  }),
 });
 
 const rr = (x, y, w, h) => ({ x, y, w, h });
@@ -483,6 +476,42 @@ export function normalizeInvestigationV1(rawInvestigation) {
   });
 }
 
+function normalizeSceneBackdrop(rawBackdrop) {
+  if (!rawBackdrop || typeof rawBackdrop !== 'object' || Array.isArray(rawBackdrop)) return null;
+  const description =
+    typeof rawBackdrop.description === 'string' && rawBackdrop.description.trim()
+      ? rawBackdrop.description.trim()
+      : null;
+  const hasHotspots = Array.isArray(rawBackdrop.hotspots);
+  const hotspots = [];
+  if (hasHotspots) {
+    for (const h of rawBackdrop.hotspots) {
+      if (!h || typeof h !== 'object') continue;
+      const id = typeof h.id === 'string' && h.id.trim() ? h.id.trim() : null;
+      const u = Number(h.u);
+      const v = Number(h.v);
+      if (!id || !Number.isFinite(u) || !Number.isFinite(v)) continue;
+      hotspots.push(
+        Object.freeze({
+          ...h,
+          id,
+          label: typeof h.label === 'string' ? h.label.trim() : '',
+          kind: typeof h.kind === 'string' && h.kind.trim() ? h.kind.trim() : null,
+          u: clamp(u, 0, 1),
+          v: clamp(v, 0, 1),
+          mode: typeof h.mode === 'string' && h.mode.trim() ? h.mode.trim() : 'visible',
+          actions: Array.isArray(h.actions) ? [...h.actions] : [],
+        })
+      );
+    }
+  }
+  if (description === null && !hasHotspots) return null;
+  return Object.freeze({
+    ...(description !== null ? { description } : {}),
+    ...(hasHotspots ? { hotspots: Object.freeze(hotspots) } : {}),
+  });
+}
+
 export function normalizeSceneV1(rawScene, { expectedRevision = null, expectedActionId = null } = {}) {
   if (!rawScene || typeof rawScene !== 'object') return null;
   if (rawScene.version !== 1) return null;
@@ -514,6 +543,7 @@ export function normalizeSceneV1(rawScene, { expectedRevision = null, expectedAc
   const feedback = Array.isArray(rawScene.feedback)
     ? rawScene.feedback.filter(s => typeof s === 'string' && s.trim()).map(s => s.trim())
     : [];
+  const backdrop = normalizeSceneBackdrop(rawScene.backdrop);
 
   return Object.freeze({
     version: 1,
@@ -521,6 +551,7 @@ export function normalizeSceneV1(rawScene, { expectedRevision = null, expectedAc
     actionId: rawScene.actionId.trim(),
     beats: Object.freeze(beats),
     feedback: Object.freeze(feedback),
+    ...(backdrop ? { backdrop } : {}),
   });
 }
 
@@ -667,19 +698,28 @@ const GENERIC_DOOR_SLOTS = Object.freeze([
  *
  * Invariants:
  * - NEVER mutates engine state, saves, or `liveView`.
+ * - NEVER fabricates story descriptions, characters, or stage props from speakerId or beat text.
  * - Suppresses `notice`, `report`, `currentReport`, and `settlement` while beats are playing
  *   so post-action fact summaries and settlement outcomes never leak before playback finishes/skips.
- * - For terminal views (`phase === 'complete'` or report/settlement present), replaces the
- *   post-settlement `area.description` with either the captured neutral pre-settlement backdrop
- *   or a generic read-only neutral scene description, and restores neutral scene props/anchors
- *   (including the public scale and weigher figure when `weigher` speaks in the scene).
+ * - Consumes optional case-declared `scene.backdrop = { description, hotspots }` identically on
+ *   initial playback and cold-start rewatch.
+ * - For non-terminal explore scenes, preserves all live investigation hotspots & actions while
+ *   merging case-declared backdrop anchors by ID (without overwriting existing live actions).
+ * - For terminal views when `scene.backdrop` is omitted, uses only neutral text and public
+ *   topology exits (or pre-settlement explore snapshot when available).
  */
 export function buildPlaybackBackdropView(liveView, player, { priorBackdrop = null } = {}) {
   if (!liveView || typeof liveView !== 'object') return liveView;
   if (!player || player.kind !== 'v04-scene' || !player.scene) return liveView;
 
-  const beats = Array.isArray(player.scene.beats) ? player.scene.beats : [];
-  const hasWeigher = beats.some(b => b.speakerId === 'weigher');
+  const sceneBackdrop = player.scene.backdrop ?? null;
+  const declaredDescription =
+    typeof sceneBackdrop?.description === 'string' && sceneBackdrop.description.trim()
+      ? sceneBackdrop.description.trim()
+      : null;
+  const hasDeclaredHotspots = Array.isArray(sceneBackdrop?.hotspots);
+  const declaredHotspots = hasDeclaredHotspots ? sceneBackdrop.hotspots : [];
+
   const isTerminalView =
     liveView.phase === 'complete' ||
     liveView.phase === 'failed' ||
@@ -687,61 +727,69 @@ export function buildPlaybackBackdropView(liveView, player, { priorBackdrop = nu
     liveView.currentReport != null ||
     player.afterSceneDialog?.kind === 'complete';
 
-  const snap =
-    priorBackdrop &&
-    priorBackdrop.position === liveView.position &&
-    priorBackdrop.area
-      ? priorBackdrop
-      : null;
-
   if (!isTerminalView) {
-    // Active explore scene: keep real location description & hotspots, suppress bottom post-action notice,
-    // and ensure a pixel weigher actor stands beside the scale when weigher speaks.
+    // Active explore scene: keep live hotspots & investigation actions intact; merge case-declared
+    // backdrop hotspots by ID (updating visual label/coords/props while preserving live actions).
     const baseHotspots = Array.isArray(liveView.authoredHotspots)
       ? liveView.authoredHotspots.map(h => ({ ...h, actions: Array.isArray(h.actions) ? [...h.actions] : [] }))
       : [];
-    let actions = liveView.actions;
-    if (hasWeigher && !baseHotspots.some(h => h.id === 'weigher')) {
-      const scaleSpot = baseHotspots.find(h => h.id === 'scale' || h.kind === 'scale');
-      baseHotspots.push({
-        id: 'weigher',
-        label: '公秤员',
-        description: '',
-        kind: 'clerk',
-        u: Math.min(0.86, (scaleSpot?.u ?? 0.53) + 0.12),
-        v: Math.max(0.42, (scaleSpot?.v ?? 0.76) - 0.01),
-        mode: 'visible',
-        actions: [NEUTRAL_PLAYBACK_ANCHOR_ACTION.id],
-        dialogue: true,
-        portraitKind: 'clerk',
-      });
-      actions = [...(Array.isArray(liveView.actions) ? liveView.actions : []), NEUTRAL_PLAYBACK_ANCHOR_ACTION];
+    let needsNeutralAnchorAction = false;
+    for (const bh of declaredHotspots) {
+      const existingIdx = baseHotspots.findIndex(h => h.id === bh.id);
+      if (existingIdx >= 0) {
+        const cur = baseHotspots[existingIdx];
+        baseHotspots[existingIdx] = {
+          ...bh,
+          ...cur,
+          label: bh.label || cur.label,
+          kind: bh.kind ?? cur.kind,
+          u: Number.isFinite(bh.u) ? bh.u : cur.u,
+          v: Number.isFinite(bh.v) ? bh.v : cur.v,
+          mode: cur.mode || bh.mode || 'visible',
+          actions: cur.actions,
+        };
+      } else {
+        baseHotspots.push({
+          ...bh,
+          description: bh.description ?? '',
+          mode: bh.mode || 'visible',
+          actions: [NEUTRAL_PLAYBACK_ANCHOR_ACTION.id],
+        });
+        needsNeutralAnchorAction = true;
+      }
     }
+    const actions = needsNeutralAnchorAction
+      ? [...(Array.isArray(liveView.actions) ? liveView.actions : []), NEUTRAL_PLAYBACK_ANCHOR_ACTION]
+      : liveView.actions;
+    const area =
+      declaredDescription && liveView.area
+        ? { ...liveView.area, description: declaredDescription }
+        : liveView.area;
     return {
       ...liveView,
       notice: null,
+      area,
       authoredHotspots: baseHotspots,
       actions,
     };
   }
 
-  // Terminal playback (initial settlement beats OR active terminal rewatch after reload/reopen):
+  // Terminal playback (initial settlement beats OR cold-start active terminal rewatch):
   // Mask all completed outcome descriptions, fact notices, and reports until playback finishes/skips.
-  const neutralDescription = snap?.area?.description
-    ? snap.area.description
-    : hasWeigher
-    ? '值秤员守在公秤旁，双方已在秤前就位。'
-    : '现场回放中，按拍次重看当场经过。';
+  // Both initial playback and cold-start rewatch use the exact same story-free neutral fallback when
+  // scene.backdrop or its fields are omitted; an explicit `hotspots: []` is honored verbatim (empty stage).
+  const neutralDescription = declaredDescription ?? '现场回放中，按拍次重看当场经过。';
 
   let neutralHotspots = [];
-  if (snap && Array.isArray(snap.authoredHotspots) && snap.authoredHotspots.length > 0) {
-    neutralHotspots = snap.authoredHotspots.map(h => ({
+  if (hasDeclaredHotspots) {
+    neutralHotspots = declaredHotspots.map(h => ({
       ...h,
-      mode: 'visible',
+      description: h.description ?? '',
+      mode: h.mode || 'visible',
       actions: [NEUTRAL_PLAYBACK_ANCHOR_ACTION.id],
     }));
   } else {
-    // Generic read-only neutral stage props derived strictly from public region topology + scene speakers
+    // Omitted backdrop.hotspots fallback: derive ONLY generic public exits from region topology (never invent props or NPCs).
     const nodesById = new Map((liveView.regionGraph?.nodes ?? []).map(n => [n.id, n]));
     const pos = liveView.position;
     const adjIds = [];
@@ -762,34 +810,6 @@ export function buildPlaybackBackdropView(liveView, player, { priorBackdrop = nu
         mode: 'visible',
         actions: [NEUTRAL_PLAYBACK_ANCHOR_ACTION.id],
       });
-    });
-    if (hasWeigher) {
-      neutralHotspots.push({
-        id: 'scale',
-        label: '公秤与值秤员',
-        description: '',
-        kind: 'scale',
-        u: 0.53,
-        v: 0.76,
-        mode: 'visible',
-        actions: [NEUTRAL_PLAYBACK_ANCHOR_ACTION.id],
-      });
-    }
-  }
-
-  if (hasWeigher && !neutralHotspots.some(h => h.id === 'weigher')) {
-    const scaleSpot = neutralHotspots.find(h => h.id === 'scale' || h.kind === 'scale');
-    neutralHotspots.push({
-      id: 'weigher',
-      label: '公秤员',
-      description: '',
-      kind: 'clerk',
-      u: Math.min(0.86, (scaleSpot?.u ?? 0.53) + 0.12),
-      v: Math.max(0.42, (scaleSpot?.v ?? 0.76) - 0.01),
-      mode: 'visible',
-      actions: [NEUTRAL_PLAYBACK_ANCHOR_ACTION.id],
-      dialogue: true,
-      portraitKind: 'clerk',
     });
   }
 
@@ -1047,7 +1067,7 @@ export function projectSpeakerAnchorToViewport(rawAnchor, r) {
  * Locate the pixel NPC hotspot in the current scene ONLY for anchoring an already-explicit
  * non-portrait `speech` beat (`beat.speakerId` / `beat.speakerLabel`), and collect the
  * joint protected stage rectangle covering speaker body, overhead nameplate, and adjacent
- * associated stage props (such as the public scale beside the weigher).
+ * or stage-grouped foreground props.
  * Never used to infer whether someone speaks or who speaks.
  */
 export function findSpeakerAnchor(worldHotspots = [], beat = null, actionId = null) {
@@ -1104,11 +1124,15 @@ export function findSpeakerAnchor(worldHotspots = [], beat = null, actionId = nu
       !!actionId &&
       Array.isArray(h.actions) &&
       h.actions.some(a => (typeof a === 'string' ? a === actionId : a?.id === actionId));
+    const sharedStageGroup =
+      Boolean(h.protected === true || h.protectWithSpeaker === true) ||
+      Boolean(match.stageGroup && h.stageGroup && h.stageGroup === match.stageGroup) ||
+      Boolean(match.protectGroup && h.protectGroup && h.protectGroup === match.protectGroup);
     const hGap = Math.max(0, Math.max(matchVis.x - (hv.x + hv.w), hv.x - (matchVis.x + matchVis.w)));
     const vGap = Math.max(0, Math.max(matchVis.y - (hv.y + hv.h), hv.y - (matchVis.y + matchVis.h)));
     const adjacentStageProp =
       hGap <= Math.max(matchVis.w, hv.w) * 1.4 && vGap <= Math.min(matchVis.h, hv.h) * 0.45;
-    if (sameAction || adjacentStageProp) {
+    if (sameAction || sharedStageGroup || adjacentStageProp) {
       protectedRects.push({
         id: h.id,
         label: h.label ?? '',
@@ -1353,7 +1377,9 @@ export function sceneOverlayLayout(sceneBounds, snap, { anchor = null } = {}) {
     const portrait = sceneBounds.w < sceneBounds.h;
     const style = snap?.presentationStyle ?? 'overhead-speech';
     const hasFeedback = !!snap?.hasFeedback;
-    const feedbackH = hasFeedback ? 42 : 0;
+    const fbText = hasFeedback ? (snap?.feedback ?? []).join(' ｜ ') : '';
+    const fbEstW = Math.max(180, (portrait ? safe.w : Math.min(620, safe.w)) - 106);
+    const feedbackH = hasFeedback ? (estimateWrappedLines(fbText, 14, fbEstW) > 1 ? 58 : 42) : 0;
     const feedbackGap = hasFeedback ? 8 : 0;
 
     let leftPortraitRect = null;
@@ -1729,7 +1755,9 @@ function drawPortraitFrame(r, box, { speakerId, label, dimmed, activeTag, accent
   stroke(r, box, frameBorder, dimmed ? 1.5 : 2.5);
   if (!dimmed) trimCorners(r, box, accent, 2.5, 14);
 
-  const artBox = rr(box.x + 8, box.y + 8, box.w - 16, box.h - 52);
+  const compactHeader = box.w < 200;
+  const artTopPad = compactHeader ? 36 : 8;
+  const artBox = rr(box.x + 8, box.y + artTopPad, box.w - 16, Math.max(48, box.h - artTopPad - 44));
   fill(r, artBox, dimmed ? '#161620' : '#1d1c2b');
   if (prof.portraitImage) {
     const drawn = r.image(prof.portraitImage, artBox.x, artBox.y, artBox.w, artBox.h, {
@@ -1767,10 +1795,11 @@ function drawPortraitFrame(r, box, { speakerId, label, dimmed, activeTag, accent
   });
 
   if (!dimmed && activeTag) {
-    const tagFont = box.w < 200 ? 14 : 11;
-    const tagH = box.w < 200 ? 26 : 22;
+    const tagFont = compactHeader ? 14 : 11;
+    const tagH = compactHeader ? 26 : 22;
     const tagW = chipWidth(activeTag, tagFont, 16, 56, box.w - 16);
-    const tagRect = rr(box.x + box.w - tagW - 8, box.y + 8, tagW, tagH);
+    const tagY = compactHeader ? box.y + 6 : box.y + 8;
+    const tagRect = rr(box.x + box.w - tagW - 8, tagY, tagW, tagH);
     fill(r, tagRect, '#1e2733', 0.94);
     stroke(r, tagRect, accent, 1.2);
     f(r, activeTag, tagRect.x + tagRect.w / 2, tagRect.y + Math.floor((tagH - tagFont * 1.35) / 2), {
@@ -2046,11 +2075,13 @@ export function drawV04SceneOverlay(
       align: 'center',
     });
     const fbBodyFont = isNarrow ? 14 : 13;
-    f(r, snap.feedback.join(' ｜ '), fbTag.x + fbTag.w + 10, fb.y + Math.floor((fb.h - fbBodyFont * 1.35) / 2), {
+    const fbTwoLines = isNarrow && fb.h >= 54;
+    f(r, snap.feedback.join(' ｜ '), fbTag.x + fbTag.w + 10, fbTwoLines ? fb.y + 8 : fb.y + Math.floor((fb.h - fbBodyFont * 1.35) / 2), {
       size: fbBodyFont,
       color: P.pale,
       maxWidth: fb.w - fbTag.w - 30,
-      maxLines: 1,
+      lineHeight: 20,
+      maxLines: fbTwoLines ? 2 : 1,
     });
   }
 
@@ -3022,7 +3053,7 @@ export function drawV04InvestigationBoard(
   });
 
   if (boardModel.identityConfirmed) {
-    f(r, '已完成两处独立核验并当面确认身份，可继续后续调查或交割。', ib.x + 14, ib.y + 66, {
+    f(r, '已完成两处独立核验并当面确认身份，可继续后续调查。', ib.x + 14, ib.y + 66, {
       size: 13,
       color: P.note,
       maxWidth: ib.w - 28,
@@ -4106,7 +4137,7 @@ export function drawV04NarrowInvestigationBoard(
     });
 
     if (boardModel.identityConfirmed) {
-      f(r, '已完成两处独立核验并当面确认身份，可继续后续调查或交割。', ib.x + 14, ib.y + 92, {
+      f(r, '已完成两处独立核验并当面确认身份，可继续后续调查。', ib.x + 14, ib.y + 92, {
         size: 15,
         color: P.note,
         maxWidth: ib.w - 28,

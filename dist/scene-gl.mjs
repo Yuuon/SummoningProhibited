@@ -128,7 +128,14 @@ export function hotspots(bounds, view, selectedItem) {
     const hitRects = chip && chip.w > body.w ? [body, {x:chip.x, y:chip.y, w:chip.w, h:chip.h}] : [body];
     found.push({id:obj.id, ...body, chip, hitRects,
       label:obj.label,description:obj.description,actions,mode:markerMode(obj,actions),
-      dialogue:character && obj.kind!=='guard',portraitKind:character?obj.kind:null});
+      spriteKind:obj.kind??null,
+      ...(obj.speakerId?{speakerId:obj.speakerId}:{}),
+      ...(obj.stageGroup?{stageGroup:obj.stageGroup}:{}),
+      ...(obj.protectGroup?{protectGroup:obj.protectGroup}:{}),
+      ...(obj.protected===true?{protected:true}:{}),
+      ...(obj.protectWithSpeaker===true?{protectWithSpeaker:true}:{}),
+      dialogue:typeof obj.dialogue==='boolean'?obj.dialogue:(character && obj.kind!=='guard'),
+      portraitKind:obj.portraitKind??(character?obj.kind:null)});
   }
   return found;
 }

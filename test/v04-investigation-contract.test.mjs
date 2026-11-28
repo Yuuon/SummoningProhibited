@@ -106,7 +106,8 @@ test('D 稿覆盖所有现行公开调查动作、双向道路、已发事实与
   for (const [, id,, cost, script, output] of actions) {
     const action = interactions.find(a => a.id === id);
     assert.equal(Number(cost), action.cost ?? 1, id);
-    assert.ok(beatsFor(script).length > 0, id);
+    if (id === 'equip-camera') assert.equal(script, '—');
+    else assert.ok(beatsFor(script).length > 0, id);
     const grants = action.grant ? [[action.grant, evidence[action.grant].source]] : [];
     if (id === 'read-wrist') grants.push(['clinic-match', 'clinic-rescue']); // Already saw the register.
     if (action.tier) grants.push(['scale-exchange', 'public-scale']); // Report projected into the view.
@@ -167,6 +168,10 @@ test('A 无魔女陈述；同源照片只载纸面，按实际核账和询问路
   assert.ok(leadIds(photo).includes('show-copy'));
   assert.deepEqual(v04DesireView(photo).identity.verifiedSources, []);
   const verified = play(['show-ledger-photo'], photo);
+  for (const id of ['shoot-ledger','shoot-contract','show-ledger-photo']) {
+    const scene = v04DesireReview(verified, verified.history.indexOf(id) + 1);
+    assert.deepEqual(scene.beats, beatsFor(actions.find(row => row[1] === id)[4]));
+  }
   assert.equal(hasLink(boardFor(verified), 'balance'), false);
   assert.ok(leadIds(verified).includes('inspect-seal'));
   const checked = play(['lodging-broker','check-seal'], verified);

@@ -28,14 +28,6 @@ export const V04_DESIRE_ENGINE_MODULES = Object.freeze([
   './v04-desire-engine.mjs',
 ]);
 
-export const DEFAULT_HANDOVER_STEPS = Object.freeze([
-  Object.freeze({ id: 'unfold-contract', index: 1, label: '展开原契' }),
-  Object.freeze({ id: 'read-terms', index: 2, label: '读条款' }),
-  Object.freeze({ id: 'weigh-silver', index: 3, label: '银子上秤' }),
-  Object.freeze({ id: 'receive-then-handover', index: 4, label: '先收银后交契' }),
-  Object.freeze({ id: 'voluntary-return', index: 5, label: '自愿送返' }),
-]);
-
 export function isKnownDesire(profile) {
   return typeof profile === 'string' && V04_KNOWN_DESIRE_PROFILES.includes(profile);
 }
@@ -332,41 +324,46 @@ export function createV04DesireRunForProfile(
 }
 
 /**
- * Extract ordered handover sequence steps for settled v0.4 cases (single-canvas visual ribbon, no minigame).
- * Returns null when the run did not complete with a settlement report (e.g. timeout/failed).
+ * Extract ordered handover sequence steps strictly from the settled report data.
+ * Returns null when the run failed, when `handoverSteps` is missing, or when it is an empty array.
+ * Never fabricates default steps.
  */
 export function extractHandoverSteps(rawView) {
   const report = rawView?.report ?? null;
   if (!report || rawView?.phase === 'failed') return null;
 
-  const rawSteps =
-    (Array.isArray(report.handoverSteps) && report.handoverSteps.length ? report.handoverSteps : null) ??
-    (Array.isArray(report.witnessSteps) && report.witnessSteps.length ? report.witnessSteps : null) ??
-    (Array.isArray(report.sequence) && report.sequence.length ? report.sequence : null) ??
-    (Array.isArray(report.outcome?.steps) && report.outcome.steps.length ? report.outcome.steps : null);
-
-  if (rawSteps) {
-    return rawSteps
-      .map((step, i) => {
-        if (typeof step === 'string' && step.trim()) {
-          return { id: `step-${i + 1}`, index: i + 1, label: step.trim() };
-        }
-        if (step && typeof step === 'object') {
-          const label = String(step.label ?? step.title ?? step.text ?? '').trim();
-          if (!label) return null;
-          return {
-            id: String(step.id ?? `step-${i + 1}`),
-            index: i + 1,
-            label,
-            detail: typeof step.detail === 'string' ? step.detail : null,
-          };
-        }
-        return null;
-      })
-      .filter(Boolean);
+  let rawSteps = null;
+  if (Array.isArray(report.handoverSteps)) {
+    rawSteps = report.handoverSteps;
+  } else if (Array.isArray(report.witnessSteps)) {
+    rawSteps = report.witnessSteps;
+  } else if (Array.isArray(report.sequence)) {
+    rawSteps = report.sequence;
+  } else if (Array.isArray(report.outcome?.steps)) {
+    rawSteps = report.outcome.steps;
   }
+  if (!rawSteps || rawSteps.length === 0) return null;
 
-  return DEFAULT_HANDOVER_STEPS.map(s => ({ ...s }));
+  const steps = rawSteps
+    .map((step, i) => {
+      if (typeof step === 'string' && step.trim()) {
+        return { id: `step-${i + 1}`, index: i + 1, label: step.trim() };
+      }
+      if (step && typeof step === 'object') {
+        const label = String(step.label ?? step.title ?? step.text ?? '').trim();
+        if (!label) return null;
+        return {
+          id: String(step.id ?? `step-${i + 1}`),
+          index: i + 1,
+          label,
+          detail: typeof step.detail === 'string' ? step.detail : null,
+        };
+      }
+      return null;
+    })
+    .filter(Boolean);
+
+  return steps.length > 0 ? steps : null;
 }
 
 function normalizeReportNotes(rawView) {

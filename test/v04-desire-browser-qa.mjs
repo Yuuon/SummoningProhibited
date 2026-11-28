@@ -1620,12 +1620,19 @@ async function run() {
     assert.equal(d5.cameraUsesLeft, 5, 'cancelling shoot-ledger spends 0 film');
     assert.equal(d5.selectedItem, 'camera-1', 'cancelling shoot-ledger keeps camera selected');
 
-    // Now confirm shoot-ledger
+    // Now confirm shoot-ledger -> plays 1-beat investigator thought + independent film feedback
     await l.clickHit('radial:shoot-ledger', false);
     await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 're-confirm shoot-ledger');
     await l.clickHit('confirm-ok', false);
-    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 4000, 'result shoot-ledger');
-    await l.clickHit('result-back', false);
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 4000, 'scene shoot-ledger');
+    const ledgerShotScene = await l.dbg();
+    assert.equal(ledgerShotScene.scenePlayer.actionId, 'shoot-ledger');
+    assert.equal(ledgerShotScene.scenePlayer.presentationStyle, 'thought');
+    assert.equal(ledgerShotScene.scenePlayer.beatCount, 1);
+    assert.ok(ledgerShotScene.scenePlayer.fullText.includes('手印和辛七票号'));
+    assert.deepEqual(ledgerShotScene.scenePlayer.feedback, ['耗时 1 · 用纸 1 张 · 余 4 张']);
+    await sleep(140);
+    await l.clickHit('scene-play:skip', false);
     await l.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'after shoot-ledger');
     d5 = await l.dbg();
     assert.equal(d5.cameraUsesLeft, 4, 'shoot-ledger decrements film 5 -> 4');
@@ -1673,7 +1680,22 @@ async function run() {
     await l.doSceneAction('medic', 'check-clinic');
     await l.travelMap('lodging');
     await l.doSceneAction('hero', 'confirm-identity');
-    await l.doSceneAction('hero', 'show-ledger-photo');
+    await l.clickHit('scene:hero');
+    await l.waitUntil(`window.__uiHitDebug?.().radialTarget === 'hero'`, 4000, 'hero radial show-ledger-photo');
+    await l.clickHit('radial:show-ledger-photo');
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm show-ledger-photo');
+    await l.clickHit('confirm-ok');
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 4000, 'scene show-ledger-photo');
+    const showPhotoScene = await l.dbg();
+    assert.equal(showPhotoScene.scenePlayer.actionId, 'show-ledger-photo');
+    assert.equal(showPhotoScene.scenePlayer.presentationStyle, 'portrait-dialogue');
+    assert.equal(showPhotoScene.scenePlayer.speakerId, 'hero');
+    assert.equal(showPhotoScene.scenePlayer.speakerLabel, '勇者');
+    assert.equal(showPhotoScene.scenePlayer.beatCount, 3);
+    assert.deepEqual(showPhotoScene.scenePlayer.feedback, []);
+    await sleep(140);
+    await l.clickHit('scene-play:skip');
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'after show-ledger-photo');
     await l.doSceneAction('contract', 'agree-price');
     await l.travelMap('clinic');
     await l.travelMap('market');
@@ -1737,8 +1759,13 @@ async function run() {
     await s3.clickHit('use-pick:shoot-ledger', true);
     await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'touch confirm shoot-ledger');
     await s3.clickHit('confirm-ok', true);
-    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 4000, 'touch result shoot-ledger');
-    await s3.clickHit('result-back', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 4000, 'touch scene shoot-ledger');
+    const s3LedgerShot = await s3.dbg();
+    assert.equal(s3LedgerShot.scenePlayer.actionId, 'shoot-ledger');
+    assert.equal(s3LedgerShot.scenePlayer.presentationStyle, 'thought');
+    assert.deepEqual(s3LedgerShot.scenePlayer.feedback, ['耗时 1 · 用纸 1 张 · 余 4 张']);
+    await sleep(140);
+    await s3.clickHit('scene-play:skip', true);
     await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'after touch shoot-ledger');
     assert.equal((await s3.dbg()).cameraUsesLeft, 4);
 
@@ -1761,10 +1788,24 @@ async function run() {
     await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'touch picker closed');
     assert.equal((await s3.dbg()).selectedItem, null);
 
-    // Touch select item:camera-1 -> scene:contract -> radial:shoot-contract -> confirm -> 3/5 film
+    // Touch select item:camera-1 -> scene:contract -> radial:shoot-contract -> confirm -> 1-beat scene (3/5 film)
     await s3.clickHit('item:camera-1', true);
     assert.equal((await s3.dbg()).selectedItem, 'camera-1');
-    await s3.doSceneAction('contract', 'shoot-contract', { useTouch: true });
+    await s3.clickHit('scene:contract', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().radialTarget === 'contract'`, 4000, 'touch contract radial');
+    await s3.clickHit('radial:shoot-contract', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'touch confirm shoot-contract');
+    await s3.clickHit('confirm-ok', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 4000, 'touch scene shoot-contract');
+    const s3ContractShot = await s3.dbg();
+    assert.equal(s3ContractShot.scenePlayer.actionId, 'shoot-contract');
+    assert.equal(s3ContractShot.scenePlayer.presentationStyle, 'thought');
+    assert.equal(s3ContractShot.scenePlayer.beatCount, 1);
+    assert.ok(s3ContractShot.scenePlayer.fullText.includes('三两的约款和签名'));
+    assert.deepEqual(s3ContractShot.scenePlayer.feedback, ['耗时 1 · 用纸 1 张 · 余 3 张']);
+    await sleep(140);
+    await s3.clickHit('scene-play:skip', true);
+    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'after touch shoot-contract');
     const afterBothShots = await s3.dbg();
     assert.equal(afterBothShots.cameraUsesLeft, 3, 'both photos reduce film 5 -> 4 -> 3');
     assert.equal(afterBothShots.elapsed, 11);

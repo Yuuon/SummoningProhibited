@@ -1,8 +1,7 @@
 import {
-  investigationBeats, investigationBeatVariants, investigationCards, investigationLanes, investigationLeads, investigationLinks,
+  investigationBackdrops, investigationBeats, investigationBeatVariants, investigationCards, investigationFeedback,
+  investigationLanes, investigationLeads, investigationLinks, investigationSpeakerLabel,
 } from './v04-desire-case.mjs';
-
-const speakers = {investigator:'调查员', witch:'魔女', clerk:'柜员', hero:'外来者', medic:'值班人', weigher:'公秤员'};
 
 export function investigationScene(before, after, actionId) {
   if (after.phase === 'failed') return null;
@@ -11,9 +10,11 @@ export function investigationScene(before, after, actionId) {
   if (!script) return null;
   const beats = script.map(([speakerId,text]) => ({
     mode:speakerId === 'investigator' ? 'thought' : 'speech', speakerId,
-    speakerLabel:speakerId === 'hero' && before.confirmed ? '勇者' : speakers[speakerId], text,
+    speakerLabel:investigationSpeakerLabel(speakerId,before), text,
   }));
-  return {version:1, revision:after.revision, actionId, beats, feedback:[]};
+  const backdrop = investigationBackdrops[actionId];
+  return {version:1, revision:after.revision, actionId, beats, feedback:investigationFeedback(before,after,actionId),
+    ...(backdrop ? {backdrop:structuredClone(backdrop)} : {})};
 }
 
 export function projectInvestigation(state, entries) {

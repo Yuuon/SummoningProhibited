@@ -1510,3 +1510,337 @@ test('settlement scene playback (initial + post-reload active rewatch) masks com
     }
   }
 });
+
+test('S3 I06 camera scenes (shoot-ledger, shoot-contract, show-ledger-photo) and Clue Board historical photo replay render cleanly across desktop, 390x844, and 844x390 with zero clipping/overlap', async () => {
+  const loaded = await loadV04DesireEngine();
+  assert.equal(loaded.ok, true);
+  const { v03View, v03Dispatch, v04Review } = loaded.engine;
+
+  let st = createV04DesireRunForProfile(loaded.engine, 0, 'self-interested');
+  const step = id => {
+    const raw = v03View(st);
+    const vm = adaptV04DesireView(raw);
+    const act = vm.actions.find(a => a.id === id);
+    assert.ok(act && !act.disabled, `expected enabled action ${id}`);
+    const res = v03Dispatch(st, buildV03Command(raw, act));
+    assert.equal(res.ok, true, `dispatch ${id} ok: ${res.reason}`);
+    st = res.state;
+    return res;
+  };
+
+  // 1. equip-camera has no scene (uses legacy result feedback)
+  const equipRes = step('equip-camera');
+  assert.equal(equipRes.scene, undefined, 'equip-camera uses old system feedback without scene');
+
+  // 2. shoot-ledger returns 1-beat investigator thought + independent film feedback (4 left)
+  step('market-broker');
+  step('read-ledger');
+  const ledgerShotRes = step('shoot-ledger');
+  const ledgerShotRev = st.revision;
+  assert.ok(ledgerShotRes.scene && ledgerShotRes.scene.beats.length === 1);
+  assert.equal(ledgerShotRes.scene.beats[0].mode, 'thought');
+  assert.deepEqual(ledgerShotRes.scene.feedback, ['耗时 1 · 用纸 1 张 · 余 4 张']);
+
+  // 3. shoot-contract returns 1-beat investigator thought + independent film feedback (3 left)
+  step('trace-ticket');
+  step('check-seal');
+  step('broker-lodging');
+  step('show-contract');
+  const contractShotRes = step('shoot-contract');
+  const contractShotRev = st.revision;
+  assert.ok(contractShotRes.scene && contractShotRes.scene.beats.length === 1);
+  assert.equal(contractShotRes.scene.beats[0].mode, 'thought');
+  assert.deepEqual(contractShotRes.scene.feedback, ['耗时 1 · 用纸 1 张 · 余 3 张']);
+
+  // 4. Historical v04Review of shoot-ledger STILL preserves 4 left even after shoot-contract reduced box to 3
+  const histLedgerShot = v04Review(st, ledgerShotRev);
+  assert.deepEqual(histLedgerShot.feedback, ['耗时 1 · 用纸 1 张 · 余 4 张']);
+
+  // 5. show-ledger-photo returns 3 hero dialogue beats with empty feedback
+  const showPhotoRes = step('show-ledger-photo');
+  assert.ok(showPhotoRes.scene && showPhotoRes.scene.beats.length === 3);
+  assert.deepEqual(showPhotoRes.scene.feedback, []);
+
+  // 6. Render all 3 new S3 scenes across desktop 1440x810, portrait 390x844, landscape 844x390
+  const sceneCases = [
+    { name: 'shoot-ledger', scene: ledgerShotRes.scene, expectStyle: 'thought', expectFeedback: '耗时 1 · 用纸 1 张 · 余 4 张' },
+    { name: 'shoot-contract', scene: contractShotRes.scene, expectStyle: 'thought', expectFeedback: '耗时 1 · 用纸 1 张 · 余 3 张' },
+    { name: 'show-ledger-photo', scene: showPhotoRes.scene, expectStyle: 'portrait-dialogue', expectFeedback: null },
+  ];
+  const viewports = [
+    { name: '1440x810', bounds: SCENE, narrow: false },
+    { name: '390x844', bounds: { x: 0, y: 0, w: 390, h: 844 }, narrow: true },
+    { name: '844x390', bounds: { x: 0, y: 0, w: 844, h: 390 }, narrow: true },
+  ];
+  for (const sc of sceneCases) {
+    for (const vp of viewports) {
+      for (let bi = 0; bi < sc.scene.beats.length; bi++) {
+        const player = { ...createScenePlayer(sc.scene, { nowMs: 0, typewriter: false }), beatIndex: bi };
+        const rec = makeRecorder();
+        const drawn = drawV04SceneOverlay(rec.r, player, vp.bounds, {}, rec.hit, 0, { typewriter: false });
+        const l = drawn.layout;
+        assert.equal(drawn.snap.presentationStyle, sc.expectStyle);
+        assert.equal(l.clampedInsideCanvas, true, `${sc.name} beat ${bi} on ${vp.name} clamped inside viewport`);
+        if (l.leftPortraitRect) {
+          assert.equal(overlaps(l.leftPortraitRect, l.bubbleRect), false, `${sc.name} ${vp.name} left portrait disjoint from bubble`);
+        }
+        if (l.rightPortraitRect) {
+          assert.equal(overlaps(l.rightPortraitRect, l.bubbleRect), false, `${sc.name} ${vp.name} right portrait disjoint from bubble`);
+        }
+        const drawnText = rec.texts.map(t => t.value).join('\n');
+        assert.ok(drawnText.includes(sc.scene.beats[bi].text), `${sc.name} beat ${bi} on ${vp.name} renders full beat text`);
+        if (sc.expectFeedback) {
+          assert.ok(l.feedbackRect && !overlaps(l.bubbleRect, l.feedbackRect), `${sc.name} ${vp.name} feedback disjoint from bubble`);
+          if (l.leftPortraitRect) {
+            assert.equal(overlaps(l.leftPortraitRect, l.feedbackRect), false, `${sc.name} ${vp.name} feedback disjoint from portrait`);
+          }
+          assert.ok(drawnText.includes(sc.expectFeedback), `${sc.name} ${vp.name} renders feedback "${sc.expectFeedback}"`);
+        }
+        if (vp.narrow) {
+          for (const t of rec.texts) {
+            assert.ok((t.opts?.size ?? 14) >= 14, `${sc.name} ${vp.name} text "${t.value}" >= 14px`);
+          }
+          const interactive = rec.hits.filter(h => !h.hidden);
+          assert.equal(interactive.length, 3);
+          for (const h of interactive) {
+            assert.ok(h.w >= 44 && h.h >= 44, `${sc.name} ${vp.name} control ${h.id} >= 44x44`);
+          }
+        }
+      }
+    }
+  }
+
+  // 7. Generic Clue Board latest-revision replay (`board:replay-scene`) + `board:jump:ledger-read` stay non-overlapping across desktop & narrow with zero hardcoded card/action coupling!
+  const vm = adaptV04DesireView(v03View(st));
+  const model = buildInvestigationBoardModel(vm.investigation, {
+    position: vm.position,
+    areaName: vm.area?.name,
+    elapsed: vm.elapsed,
+    actions: vm.actions,
+    hotspots: vm.authoredHotspots,
+    v03Identity: vm.v03Identity,
+    canReplay: !!v04Review(st, st.revision),
+    replayRevision: st.revision,
+  });
+  for (const vp of viewports) {
+    const rec = makeRecorder();
+    rec.r.pushClip = () => {};
+    rec.r.popClip = () => {};
+    drawV04InvestigationBoard(rec.r, model, vp.bounds, {}, rec.hit, {
+      laneFilter: 'account',
+      narrowLaneId: 'account',
+      selectedCardId: 'photo-ledger',
+      expandedStacks: ['account:payment-ledger'],
+      narrowSubView: 'board',
+    });
+    const repHit = rec.hits.find(h => h.id === 'board:replay-scene');
+    const jumpHit = rec.hits.find(h => h.id === 'board:jump:ledger-read');
+    assert.ok(repHit && jumpHit, `${vp.name} exposes generic board:replay-scene and board:jump:ledger-read`);
+    assert.equal(overlaps(repHit, jumpHit), false, `${vp.name} replay-scene and jump-original disjoint`);
+    assert.equal(rec.hits.some(h => h.id.startsWith('board:replay-card:')), false, `${vp.name} no hardcoded per-card replay button`);
+    if (vp.narrow) {
+      assert.ok(repHit.w >= 44 && repHit.h >= 44, `${vp.name} narrow replay-scene >= 44x44`);
+      assert.ok(jumpHit.w >= 44 && jumpHit.h >= 44, `${vp.name} narrow jump-original >= 44x44`);
+    }
+  }
+});
+
+test('S4 data-driven scene.backdrop renders case-declared text & anchors without inventing story/objects when omitted or customized, and preserves live explore actions', () => {
+  const customScene = {
+    version: 1,
+    revision: 7,
+    actionId: 'reweigh-alone',
+    beats: [
+      { mode: 'speech', speakerId: 'reweigher', speakerLabel: '当班复秤员', text: '我独自复核过砝码，零点没有偏移。' },
+    ],
+    feedback: [],
+    backdrop: {
+      description: '当班复秤员独自在案前复秤。',
+      hotspots: [
+        { id: 'reweigher', label: '当班复秤员', kind: 'clerk', u: 0.62, v: 0.74, dialogue: true, portraitKind: 'clerk' },
+      ],
+    },
+  };
+  const settledVm = {
+    isV03: true,
+    isV04: true,
+    phase: 'complete',
+    position: 'scale-room',
+    area: { id: 'scale-room', name: '复秤室', description: '终态结果：不应在播放期出现。' },
+    notice: '终态通知：不应在播放期出现。',
+    settlement: { caseHeader: { caseTitle: '复秤案' }, handoverSteps: null },
+    currentReport: { endingId: 'reweigh-alone' },
+    authoredHotspots: [],
+    actions: [],
+    regionGraph: {
+      nodes: [
+        { id: 'scale-room', label: '复秤室' },
+        { id: 'hall', label: '前厅' },
+      ],
+      edges: [{ from: 'scale-room', to: 'hall', bidirectional: true }],
+    },
+  };
+
+  // 1. Custom scene.backdrop on both initial & cold rewatch renders ONLY declared text/character — zero "双方" / "公秤员" / "公秤"
+  for (const priorArg of [{ position: 'scale-room', area: { id: 'scale-room', name: '复秤室', description: '旧描述' }, authoredHotspots: [] }, null]) {
+    const player = createScenePlayer(customScene, {
+      nowMs: 0,
+      typewriter: false,
+      isReplay: priorArg === null,
+      afterSceneDialog: { kind: 'complete' },
+      backdropSnapshot: priorArg,
+    });
+    const backdrop = buildPlaybackBackdropView(settledVm, player, { priorBackdrop: priorArg });
+    assert.equal(backdrop.area.description, '当班复秤员独自在案前复秤。');
+    assert.deepEqual(backdrop.authoredHotspots.map(h => h.id), ['reweigher']);
+
+    const rec = makeRecorder();
+    const world = drawScene(rec.r, SCENE, backdrop, null, 0, null, SAFE_SCENE, {});
+    drawHud(rec.r, backdrop, { notice: backdrop.notice }, null, 0);
+    const drawn = drawV04SceneOverlay(rec.r, player, SCENE, {}, rec.hit, 0, { worldHotspots: world, typewriter: false });
+    const text = rec.texts.map(t => t.value).join('\n');
+    assert.ok(text.includes('当班复秤员独自在案前复秤。'));
+    assert.ok(text.includes('当班复秤员'));
+    assert.equal(text.includes('双方'), false, 'never fabricates 双方');
+    assert.equal(text.includes('公秤员'), false, 'never fabricates 公秤员');
+    assert.equal(text.includes('公秤与值秤员'), false, 'never fabricates scale prop');
+    assert.equal(text.includes('终态结果'), false, 'masks terminal description');
+    assert.equal(text.includes('终态通知'), false, 'masks terminal notice');
+    assert.equal(drawn.layout.clampedInsideCanvas, true);
+    assert.ok(drawn.layout.tail);
+  }
+
+  // 2. Empty/missing scene.backdrop (even when speakerId === 'weigher') NEVER fabricates scale, weigher, or "双方"!
+  const bareWeigherScene = {
+    version: 1,
+    revision: 8,
+    actionId: 'bare-settle',
+    beats: [{ mode: 'speech', speakerId: 'weigher', speakerLabel: '见证人', text: '仅按中性背景回放。' }],
+    feedback: [],
+  };
+  const barePlayer = createScenePlayer(bareWeigherScene, { nowMs: 0, typewriter: false, isReplay: true, afterSceneDialog: { kind: 'complete' } });
+  const bareBackdrop = buildPlaybackBackdropView(settledVm, barePlayer, { priorBackdrop: null });
+  assert.equal(bareBackdrop.area.description, '现场回放中，按拍次重看当场经过。');
+  assert.equal(bareBackdrop.area.description.includes('双方'), false);
+  assert.equal(bareBackdrop.area.description.includes('值秤员'), false);
+  assert.deepEqual(bareBackdrop.authoredHotspots.map(h => h.id), ['playback-exit-hall']);
+
+  // 3. Non-terminal explore scene merges scene.backdrop anchors by ID WITHOUT overwriting existing investigation actions!
+  const exploreVm = {
+    isV03: true,
+    isV04: true,
+    phase: 'explore',
+    position: 'market',
+    area: { id: 'market', name: '集市', description: '原探索描述' },
+    notice: '行动后事实提示（播放期应屏蔽）',
+    authoredHotspots: [
+      { id: 'scale', label: '旧秤名', kind: 'scale', u: 0.5, v: 0.7, mode: 'visible', actions: ['ask-weigher', 'invite-parties'] },
+      { id: 'kit', label: '装备箱', kind: 'crate', u: 0.16, v: 0.79, mode: 'visible', actions: ['equip-camera'] },
+    ],
+    actions: [
+      { id: 'ask-weigher', label: '问公秤员', v03Type: 'interact', cost: 1, disabled: false },
+      { id: 'equip-camera', label: '领相机', v03Type: 'pickup', cost: 0, disabled: false },
+    ],
+  };
+  const exploreScene = {
+    version: 1,
+    revision: 2,
+    actionId: 'ask-weigher',
+    beats: [{ mode: 'speech', speakerId: 'reweigher', speakerLabel: '当班复秤员', text: '独自复秤中。' }],
+    feedback: [],
+    backdrop: {
+      description: '当班复秤员守在秤旁。',
+      hotspots: [
+        { id: 'scale', label: '复秤台', kind: 'scale', u: 0.53, v: 0.76, stageGroup: 'bench' },
+        { id: 'reweigher', label: '当班复秤员', kind: 'clerk', u: 0.65, v: 0.75, stageGroup: 'bench', dialogue: true, portraitKind: 'clerk' },
+      ],
+    },
+  };
+  const merged = buildPlaybackBackdropView(exploreVm, createScenePlayer(exploreScene, { nowMs: 0, typewriter: false }));
+  assert.equal(merged.notice, null);
+  assert.equal(merged.area.description, '当班复秤员守在秤旁。');
+  const mergedScale = merged.authoredHotspots.find(h => h.id === 'scale');
+  assert.deepEqual(mergedScale.actions, ['ask-weigher', 'invite-parties'], 'live actions strictly preserved when merging by ID');
+  assert.equal(mergedScale.label, '复秤台');
+  assert.ok(merged.authoredHotspots.some(h => h.id === 'kit'), 'other live explore hotspots preserved');
+  assert.ok(merged.authoredHotspots.some(h => h.id === 'reweigher'), 'case-declared backdrop anchor merged');
+
+  // 4. Explicit `backdrop: { description: '清点已毕，案台空置。', hotspots: [] }` MUST render a completely empty stage
+  //    (zero props, zero scale, zero NPCs, zero exits) on BOTH initial playback WITH non-empty pre-action priorBackdrop
+  //    AND cold-start rewatch (`priorBackdrop: null`)!
+  const preActionPriorBackdrop = {
+    position: 'scale-room',
+    area: { id: 'scale-room', name: '复秤室', description: '行动前案台摆着校准秤，当班复秤员守在一旁。' },
+    authoredHotspots: [
+      { id: 'calibration-scale', label: '校准秤', kind: 'scale', u: 0.42, v: 0.74, mode: 'visible', actions: ['clear-table'] },
+      { id: 'reweigher', label: '当班复秤员', kind: 'clerk', u: 0.62, v: 0.74, mode: 'visible', actions: ['reweigh-alone'] },
+    ],
+  };
+  const emptyTableScene = normalizeSceneV1({
+    version: 1,
+    revision: 9,
+    actionId: 'clear-table',
+    beats: [{ mode: 'thought', speakerId: 'protagonist', speakerLabel: '主角', text: '秤具与人员都已撤离，案台彻底空出。' }],
+    feedback: [],
+    backdrop: {
+      description: '清点已毕，案台空置。',
+      hotspots: [],
+    },
+  });
+  assert.ok(emptyTableScene && emptyTableScene.backdrop);
+  assert.deepEqual(emptyTableScene.backdrop.hotspots, [], 'normalizeSceneV1 preserves explicit empty hotspots array');
+
+  // Also check explicit { hotspots: [] } with omitted description is not dropped to null
+  const emptyHotspotsOnly = normalizeSceneV1({
+    version: 1,
+    revision: 9,
+    actionId: 'clear-table-only',
+    beats: [{ mode: 'thought', speakerId: 'protagonist', speakerLabel: '主角', text: '空台。' }],
+    feedback: [],
+    backdrop: { hotspots: [] },
+  });
+  assert.ok(emptyHotspotsOnly?.backdrop && Array.isArray(emptyHotspotsOnly.backdrop.hotspots));
+  assert.equal(emptyHotspotsOnly.backdrop.hotspots.length, 0);
+
+  for (const [label, prior] of [
+    ['initial-with-preaction-priorBackdrop', preActionPriorBackdrop],
+    ['cold-rewatch-no-priorBackdrop', null],
+  ]) {
+    const emptyPlayer = createScenePlayer(emptyTableScene, {
+      nowMs: 0,
+      typewriter: false,
+      isReplay: prior == null,
+      afterSceneDialog: { kind: 'complete' },
+      backdropSnapshot: prior,
+    });
+    const emptyBackdrop = buildPlaybackBackdropView(settledVm, emptyPlayer, { priorBackdrop: prior });
+    assert.equal(emptyBackdrop.area.description, '清点已毕，案台空置。', `${label}: uses declared empty-table description`);
+    assert.deepEqual(emptyBackdrop.authoredHotspots, [], `${label}: explicit hotspots: [] leaves ZERO props/NPCs/exits`);
+
+    const rec = makeRecorder();
+    const world = drawScene(rec.r, SCENE, emptyBackdrop, null, 0, null, SAFE_SCENE, {});
+    drawHud(rec.r, emptyBackdrop, { notice: emptyBackdrop.notice }, null, 0);
+    drawV04SceneOverlay(rec.r, emptyPlayer, SCENE, {}, rec.hit, 0, { worldHotspots: world, typewriter: false });
+    assert.deepEqual(world, [], `${label}: drawScene yields 0 world hotspots`);
+    const text = rec.texts.map(t => t.value).join('\n');
+    assert.ok(text.includes('清点已毕，案台空置。'), `${label}: canvas draws declared description`);
+    for (const forbidden of ['校准秤', '当班复秤员', '走廊方向', '出口', '公秤', '双方', '终态结果', '终态通知', '行动前案台']) {
+      assert.equal(text.includes(forbidden), false, `${label}: canvas MUST NOT draw "${forbidden}"`);
+    }
+  }
+
+  // 5. Omitted terminal backdrop produces IDENTICAL story-free neutral fallback on BOTH initial playback (with priorBackdrop)
+  //    AND cold-start rewatch (priorBackdrop: null) — never sneaks in pre-action props or description!
+  const bareInitial = buildPlaybackBackdropView(
+    settledVm,
+    createScenePlayer(bareWeigherScene, { nowMs: 0, typewriter: false, isReplay: false, afterSceneDialog: { kind: 'complete' }, backdropSnapshot: preActionPriorBackdrop }),
+    { priorBackdrop: preActionPriorBackdrop }
+  );
+  assert.equal(bareInitial.area.description, bareBackdrop.area.description, 'omitted terminal backdrop description matches on initial & cold rewatch');
+  assert.deepEqual(
+    bareInitial.authoredHotspots.map(h => h.id),
+    bareBackdrop.authoredHotspots.map(h => h.id),
+    'omitted terminal backdrop hotspots match on initial & cold rewatch (no pre-action leakage)'
+  );
+  assert.equal(bareInitial.authoredHotspots.some(h => h.id === 'calibration-scale' || h.id === 'reweigher'), false);
+});

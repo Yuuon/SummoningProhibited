@@ -120,9 +120,11 @@ export const interactions = [
 function point(id, label, kind, u, v) {
   return {id, label, kind, u, v, mode:'visible'};
 }
+const marketExits = [point('road','中介所方向','door',.22,.56), point('witch-road','魔女住处方向','door',.78,.56),
+  point('clinic-road','医棚方向','door',.37,.49)];
+const scale = point('scale','公秤与值秤员','scale',.53,.76);
 export const hotspots = {
-  market:[point('kit','出勤装备箱','crate',.16,.79),point('road','中介所方向','door',.22,.56), point('witch-road','魔女住处方向','door',.78,.56),
-    point('clinic-road','医棚方向','door',.37,.49), point('scale','公秤与值秤员','scale',.53,.76)],
+  market:[point('kit','出勤装备箱','crate',.16,.79), ...marketExits, scale],
   broker:[point('road','中介所门口','door',.12,.54), point('clerk','柜员','clerk',.40,.62),
     point('ledger','柜上付款账页','ledger',.62,.77), point('register','本地印鉴簿','book',.83,.64),
     point('accompanying-hero','同来的勇者','worker',.28,.78)],
@@ -133,6 +135,19 @@ export const hotspots = {
 };
 
 // Investigation presentation v1. Action ids refer to the existing command rules above.
+const speakerLabels = {investigator:'调查员', witch:'魔女', clerk:'柜员', hero:'外来者', medic:'值班人', weigher:'公秤员'};
+export function investigationSpeakerLabel(speakerId, before) {
+  return speakerId === 'hero' && before.confirmed ? '勇者' : speakerLabels[speakerId];
+}
+const weigher = {...point('weigher',speakerLabels.weigher,'clerk',.65,.75), dialogue:true, portraitKind:'clerk'};
+const partiesAtScale = {description:'公秤员守在秤旁，勇者持着原契，魔女带着银袋。', hotspots:[...marketExits,scale,weigher]};
+export const investigationBackdrops = {
+  'ask-weigher': {description:'公秤员守在集市的公秤旁。', hotspots:[scale,weigher]},
+  'invite-parties': partiesAtScale,
+  'settle-one': partiesAtScale,
+  'settle-two': partiesAtScale,
+};
+
 export const investigationBeats = {
   'ask-witch': [
     ['witch','账上三两都结清了。'],
@@ -159,6 +174,17 @@ export const investigationBeats = {
   'show-contract': [
     ['hero','我展开给你看，契得跟着我。'],
     ['investigator','签名上面写着报酬三两。'],
+  ],
+  'shoot-ledger': [
+    ['investigator','手印和辛七票号在同一张相片上。'],
+  ],
+  'shoot-contract': [
+    ['investigator','他手指旁边，三两的约款和签名都看得清。'],
+  ],
+  'show-ledger-photo': [
+    ['hero','相片里这个收讫手印是我的。'],
+    ['hero','我拿到一两银子。'],
+    ['hero','辛七那一栏给的是票。'],
   ],
   'ask-weigher': [
     ['weigher','我领的是集市的定俸。'],
@@ -222,6 +248,14 @@ export const investigationBeats = {
     ['hero','这回账清了。你说的回家，怎么走？'],
   ],
 };
+
+// A review uses the balances of this exposure, even after another sheet is used.
+export function investigationFeedback(before, after, actionId) {
+  if (!subjects.some(subject => subject.shot === actionId)) return [];
+  const paper = state => state.items.find(item => item.instanceId === camera.instanceId).usesLeft;
+  const left = paper(after);
+  return [`耗时 ${after.elapsed - before.elapsed} · 用纸 ${paper(before) - left} 张 · 余 ${left} 张`];
+}
 
 // Match against the states of this confirmation, including during historical review.
 export const investigationBeatVariants = {

@@ -236,13 +236,13 @@ export function drawV04SettlementModal(
     maxLines: 1,
   });
 
-  // 2. Witness handover sequence ribbon (reuses settlement flow, zero minigame)
+  // 2. Declared step sequence ribbon (case-provided steps only; never invents case copy)
   if (layout.handoverBox && layout.handoverStepRects.length) {
     const hb = layout.handoverBox;
     fill(r, hb, '#211f2d');
     stroke(r, hb, '#7c624e', 1.2);
     r.rect(hb.x + 1, hb.y + 1, 4, hb.h - 2, P.brass);
-    f(r, '公秤当场见证交割顺序（原契由本人持至收足现银后交出，不做小游戏）', hb.x + 14, hb.y + 4, {
+    f(r, '现场步骤', hb.x + 14, hb.y + 4, {
       size: 11,
       weight: 700,
       color: P.brass,
@@ -445,7 +445,7 @@ export function drawV04SettlementModal(
     });
   }
   if (layout.replaySceneBtn) {
-    modalButton(r, layout.replaySceneBtn, ui, hit, 'v04:settlement-replay', '重看交割现场', { quiet: true });
+    modalButton(r, layout.replaySceneBtn, ui, hit, 'v04:settlement-replay', '重看现场', { quiet: true });
   }
   modalButton(r, layout.restartBtn, ui, hit, 'v03:restart', '再次试玩', { quiet: false });
   modalButton(r, layout.returnHomeBtn, ui, hit, 'v03:finish-home', '返回主菜单', { quiet: true });

@@ -90,7 +90,7 @@ test('A 直接问路与账页留影不补票号追问或魔女口供；核实与
   assert.deepEqual(ids(board(checked).links),['redemption','terms-page','receipt','balance','ledger-copy','contract-copy']);
   assert.doesNotMatch(JSON.stringify(board(checked)),/witch-claim|魔女|循票号问到去向/);
   assert.equal(checked.contractHolder,'hero');
-  assert.deepEqual(review(checked,photo.revision),null); // Camera presentation belongs to S3.
+  assert.equal(review(checked,photo.revision).actionId,'shoot-contract');
 });
 
 test('回看保留当时称谓与知识；可重复展契，只读结果不共享可变内容', () => {

@@ -1,14 +1,17 @@
-# 调查呈现契约 v1 · 调查 S2 后端
+# 调查呈现契约 v1 · 调查 S4 后端
 
 S0 作者基线为 a6410d1，调查 S2 后端以 fd444eb 及调查 S1 投影为基础。S0 范围记录在 `artifacts/user-approved-plan.md`。《欲望》利己线的原案见原表“剧情节点／欲望”第 5 行、群聊《一页结案稿》和第一批 D 稿。案件作者在 [D 节点稿](v04-desire-investigation-nodes.md) 声明台词与行动时机，本页声明证据卡、关系与提示。前端只消费本次投影。fixture 是开发用的三个实走截面，线上由案件数据和运行时生成各自的截面。
 
 ## 接口与提交时序
 
-S0 将以下接口列为 S1 计划。现行 S2 由 `dist/v04-desire.mjs` 提供 view、dispatch 与只读 review。欲望 raw view 的 contractVersion 为 "0.4"，investigation.version 和已产生的 scene.version 均为 1。其他案件可缺省调查呈现字段。
+S0 将以下接口列为 S1 计划。现行接口由 `dist/v04-desire.mjs` 提供 view、dispatch 与只读 review。欲望 raw view 的 contractVersion 为 "0.4"，investigation.version 和已产生的 scene.version 均为 1。其他案件可缺省调查呈现字段。
 
 ```ts
 type Beat = {mode: 'speech' | 'thought', speakerId: string, speakerLabel: string, text: string}
-type Scene = {version: 1, revision: number, actionId: string, beats: Beat[], feedback: string[]}
+type BackdropHotspot = {id: string, label: string, kind: string, u: number, v: number,
+  mode?: 'visible', dialogue?: boolean, portraitKind?: string}
+type Backdrop = {description: string, hotspots: BackdropHotspot[]}
+type Scene = {version: 1, revision: number, actionId: string, beats: Beat[], feedback: string[], backdrop?: Backdrop}
 type Card = {
   id: string, lane: string, kind: 'fact' | 'claim', title: string, summary: string,
   source: string, sourceLabel: string, keywords: string[], stackId: string,
@@ -31,6 +34,22 @@ D 稿台词前缀与 speakerId 对照为 我→investigator、魔女→witch、�
 - **播放**。beats 顺序固定，一拍一句。speech 用 speakerId 选择本场人物，无立绘则在像素小人上方发言，有立绘用左右对谈并暗化非发言者；thought 使用调查员思考气泡。绑定不到资源时仍显示 speakerLabel 和文本。点击先补全、再下一拍，允许跳过、重看、在画面设置里关打字机。feedback 是成功后独立的系统文本，例如拍照后的实际余纸。结案现场播完或跳过才展现既有报告，结算在提交时已完成。播放、关窗、重看均不发命令。
 - **查阅**。重看用该局的已验证 revision 取 scene；回放历史时使用当时的前后状态及当时已取得的证据，不能用现在的旧账或照片替早先的角色补台词。普通移动、无作者短拍、失败步、未提交或越界的 revision 返回 null。新的、经确认的重复展契可有相同台词及新 revision；只重看旧 revision 用时 0。读档通过现有 loadV04DesireSave，开板投影已取得的事实，不自动重演最后一次现场，也不储存打字游标或另存一套案情。
 - **兼容**。单独检测 investigation.version 和 scene.version。没有可识别的 board 则走原案卷、原证据与身份入口；无可播放 beats 则沿用原行动结果／结案／失败画面。旧案两者皆缺时完全走旧流程。v0.1、改革、征战使用原入口和档槽。新局使用 `version: "v04-desire-s3"`、`configId: "desire-s2"` 和整数 `investigationDataVersion: 2`，沿用原档槽。缺调查数据版本的欲望 S1/S2/S3 档按各自版本和配置逐步重放，须先读腕签才能去医棚，只能正序核簿。历史与整档字段一致后才升级活动档，已到落脚处的玩家可在升级后另行确认看簿。旧终局或耗尽档保留原版本、报告和封闭动作，review 返回 null。反序历史删去数据版本、未知版本或事实与历史不符均拒绝加载。
+
+### 固定现场与报告步骤
+
+`scene.backdrop` 是案件为该次短拍提供的只读呈现快照。description 只写该场开拍时可见的情形。hotspots 中的 id 在场内唯一，label 是现场名牌，kind 选择人物、道具或出口的画法，u、v 沿用现场归一化坐标（0 到 1）。可选属性仅用于呈现。出口只画位置；所有操作继续取当前公开 view 的 actions。快照不触发动作、不推进时间、不入存档，也不提供后续报价、收付结果或评分。
+
+首次播放取已写档的 dispatchResult.scene；冷读档后主动重看取 engine.v04Review(已验证状态, revision)。两个入口按同一次确认重建相同数据。正在调查时以真实现场为底，按热点 ID 合并快照的名牌与坐标，保留现场其余热点和动作绑定；终态播放用快照还原当时现场。无 backdrop 也可播放 beats，缺现场资料时使用中性背景。发言人和台词取 beat，角色、名牌、文字或发言顺序可由案件更换；无需从 speakerId 或台词推断秤、人员到场或交易进度。
+
+报告按 `report.handoverSteps?: string[]` 的顺序显示步骤。缺省或空数组时前端省略步骤区。《欲望》沿用原有报告字段，有效旧结案档也已包含该数组。
+
+### I06 的确认与回看
+
+街口确认 `equip-camera` 后从同次 view.box 显示入箱、落位和余纸，scene 缺省。柜台查阅与拍摄各自确认，账页始终留柜。在落脚处须先由本人展契，才能拍他手里的原契。两种拍摄各返回一拍调查员观察，系统收支单列在 scene.feedback，格式如“耗时 1 · 用纸 1 张 · 余 4 张”。数字取该次成功确认的前后状态。回看第一张始终显示当时的余纸，当前余纸读最新 view.box。
+
+在案卷展开照片或重播拍摄都只读。落脚处的 `show-ledger-photo` 是另一次已确认的当面核账，用时 1，勇者亲口辨认手印、说明拿到的银子和票。三句共用一个 revision，feedback 为空，`receipt-verified` 只入卷一次。同次 view 给出来源说明，过场播完、跳过、读档和重看均沿用该结果。拍过原契的交割报告从 report.notes 显示“已留存契文影像，可供复查”，两档仍由公秤员验本人带来的原契。
+
+剩 1 时时，拍照按原动作规则拒绝，保留余纸和行动时间。若此时确认当面核账或交割，截止步记为 failed，既无成功场景，也无新增事实或报告。旧活动档从已验证的历史回看；无调查数据版本的旧终档保留原报告、附注或失败结果。
 
 ### 一份文件，三个截面
 
@@ -128,6 +147,6 @@ D 稿台词前缀与 speakerId 对照为 我→investigator、魔女→witch、�
 
 ## 接续与验证
 
-S0 在 a6410d1 固定三份共享截面和 D 稿，当时医棚须腕签开路，簿先只作纸面校验。调查 S1 接入问魔女、查账、报号及核印的真实投影。调查 S2 接入两种医棚顺序、本人确认和两档交割短拍。I06 的领用、拍摄及展示影像已有动作，专属短拍留待调查 S3。浏览器桌面、触屏、播放设置与初见玩家验收另行进行。
+S0 在 a6410d1 固定三份共享截面和 D 稿，当时医棚须腕签开路，簿先只作纸面校验。调查 S1 接入问魔女、查账、报号及核印的真实投影。调查 S2 接入两种医棚顺序、本人确认和两档交割短拍。调查 S3 将拍摄及当面出示账页照片接入同一场景接口。浏览器桌面、触屏、播放设置与初见玩家验收另行进行。
 
-运行 `node --test test/v04-investigation-contract.test.mjs` 校验作者表、三个原截面、新版公开命令及旧版腕先重放。运行 `node --test test/*.test.mjs` 同时核对两档交割、写档失败重试和只读回看。
+运行 `node --test test/v04-investigation-contract.test.mjs` 校验作者表、三个原截面、新版公开命令及旧版腕先重放。运行 `node --test test/v04-investigation-s3-backend.test.mjs` 核对相机现场、旧档和截止步，`node test/v04-desire-routes.mjs` 输出逐步路线与报告，`node --test test/*.test.mjs` 运行全部 Node 回归。

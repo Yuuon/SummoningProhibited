@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import legacy from './fixtures/desire-investigation-legacy-s3.json' with {type:'json'};
+import {investigationBackdrops} from '../dist/v04-desire-case.mjs';
 import {createV04DesireRun as start, v04DesireView as view, v04DesireDispatch as dispatch,
   loadV04DesireSave as load, v04DesireReview as review} from '../dist/v04-desire.mjs';
 import {adaptV04DesireView, loadV04DesireEngine} from '../dist/v04-route.mjs';
@@ -95,7 +96,8 @@ function expectedScene(id,before,after) {
     return {mode:actor === '我' ? 'thought' : 'speech',speakerId:actors[actor],
       speakerLabel:actor === '我' ? '调查员' : actor === '外来者' && before.confirmed ? '勇者' : actor,text};
   });
-  return {version:1,revision:after.revision,actionId:id,beats,feedback:[]};
+  return {version:1,revision:after.revision,actionId:id,beats,feedback:[],
+    ...(investigationBackdrops[id] ? {backdrop:investigationBackdrops[id]} : {})};
 }
 
 test('两档报价及反序公开重放；每拍对照 D 稿，逐步读档，已确认的历史只读', () => {

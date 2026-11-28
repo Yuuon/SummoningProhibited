@@ -286,7 +286,152 @@ export function v04DesireDispatch(state, command) {
 `;
 }
 
-function startStaticServer(rootDir, fixtureEngineSource) {
+function buildS4SyntheticEngineSource() {
+  return `
+export const V04_DESIRE_PROFILES = Object.freeze(['self-interested']);
+export function v04DesireSaveKeyForProfile(p) { return 'summoning-prototype-v04:desire:' + p; }
+
+const REWEIGH_SCENE = Object.freeze({
+  version: 1,
+  revision: 1,
+  actionId: 'reweigh-alone',
+  beats: [
+    { mode: 'speech', speakerId: 'reweigher', speakerLabel: '当班复秤员', text: '我独自复核过砝码，零点没有偏移。' },
+  ],
+  feedback: [],
+  backdrop: {
+    description: '当班复秤员独自在案前复秤。',
+    hotspots: [
+      { id: 'reweigher', label: '当班复秤员', kind: 'clerk', u: 0.62, v: 0.74, mode: 'visible', dialogue: true, portraitKind: 'clerk' },
+    ],
+  },
+});
+
+const EMPTY_TABLE_SCENE = Object.freeze({
+  version: 1,
+  revision: 1,
+  actionId: 'clear-table',
+  beats: [
+    { mode: 'thought', speakerId: 'protagonist', speakerLabel: '主角', text: '秤具与人员都已撤离，案台彻底空出。' },
+  ],
+  feedback: [],
+  backdrop: {
+    description: '清点已毕，案台空置。',
+    hotspots: [],
+  },
+});
+
+export function createV04DesireRun(seed = 0, profile = 'self-interested') {
+  return { version: 's4-synth-v1', profile, seed, revision: 0, elapsed: 0, phase: 'explore', mode: 'empty-steps', ending: 'reweigh-alone' };
+}
+
+export function loadV04DesireSave(raw, profile = 'self-interested') {
+  try {
+    const p = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!p || p.version !== 's4-synth-v1' || p.profile !== profile) return null;
+    return p;
+  } catch { return null; }
+}
+
+export function v04DesireReview(state, revision) {
+  if (!state || state.phase !== 'complete' || revision !== 1) return null;
+  if (state.ending === 'clear-table') return structuredClone(EMPTY_TABLE_SCENE);
+  return structuredClone(REWEIGH_SCENE);
+}
+
+export function v04DesireView(state) {
+  const complete = state.phase === 'complete';
+  const isClearTable = state.ending === 'clear-table';
+  const report = complete ? {
+    caseId: 'desire',
+    profile: state.profile,
+    endingId: isClearTable ? 'clear-table' : 'reweigh-alone',
+    endingLabel: isClearTable ? '清点空台记录' : '独自复秤记录',
+    ...(isClearTable
+      ? { handoverSteps: ['校准零点', '记录偏差'] }
+      : state.mode === 'empty-steps'
+      ? { handoverSteps: [] }
+      : {}),
+    outcome: isClearTable
+      ? {
+          speaker: '主角',
+          quote: '案台已经清点完并撤空。',
+          result: '已完成校准与偏差登记，案台清点完毕。',
+        }
+      : {
+          speaker: '当班复秤员',
+          quote: '复秤记录已入册。',
+          result: '已完成独立复秤检验，无额外交易步骤。',
+        },
+    breakdown: {
+      policy: 'v04-base-time',
+      configId: 's4-synth',
+      solution: isClearTable ? '清点案台' : '独自复秤',
+      baseTier: 'other',
+      baseScore: 70,
+      elapsed: 1,
+      parTime: 15,
+      timeAdjustment: 28,
+      total: 98,
+    },
+  } : null;
+
+  return {
+    contractVersion: '0.4',
+    revision: state.revision,
+    caseId: 'desire',
+    profile: state.profile,
+    title: '复秤校验',
+    phase: state.phase,
+    position: 'scale-room',
+    description: complete
+      ? (isClearTable ? '已完成校准与偏差登记，案台清点完毕。' : '已完成独立复秤检验，无额外交易步骤。')
+      : '行动前案台摆着校准秤，当班复秤员守在一旁。',
+    region: {
+      id: 's4-synth-region',
+      nodes: [
+        { id: 'scale-room', label: '复秤室', shortLabel: '复秤室', x: 0.3, y: 0.4, visited: true },
+        { id: 'side-hall', label: '侧廊', shortLabel: '侧廊', x: 0.7, y: 0.4, visited: false },
+      ],
+      edges: [
+        { id: 'go-hall', from: 'scale-room', to: 'side-hall', cost: 1, bidirectional: true },
+      ],
+    },
+    hotspots: complete ? [] : [
+      { id: 'calibration-scale', label: '校准秤', kind: 'scale', u: 0.42, v: 0.74, mode: 'visible', actions: ['clear-table'] },
+      { id: 'reweigher', label: '当班复秤员', kind: 'clerk', u: 0.62, v: 0.74, mode: 'visible', actions: ['reweigh-alone'] },
+    ],
+    elapsed: state.elapsed,
+    parTime: 15,
+    timeLimit: 40,
+    box: { width: 3, height: 3, items: [] },
+    evidence: [],
+    identity: { confirmed: false, verifiedSources: [] },
+    actions: complete ? [] : [
+      { id: 'clear-table', type: 'interact', target: 'calibration-scale', label: '清点并清空案台', cost: 1, enabled: true, disabledReason: null, args: {} },
+      { id: 'reweigh-alone', type: 'interact', target: 'reweigher', label: '记录独自复秤', cost: 1, enabled: true, disabledReason: null, args: {} },
+    ],
+    investigation: { version: 1, board: { lanes: [{ id: 'account', label: '复秤核对' }], cards: [], links: [], leads: [] } },
+    report,
+  };
+}
+
+export function v04DesireDispatch(state, command) {
+  const actId = command?.actionId ?? command?.id;
+  if (actId === 'reweigh-alone' && state.phase === 'explore') {
+    const next = { ...state, revision: 1, elapsed: 1, phase: 'complete', ending: 'reweigh-alone' };
+    return { ok: true, state: next, view: v04DesireView(next), scene: structuredClone(REWEIGH_SCENE) };
+  }
+  if (actId === 'clear-table' && state.phase === 'explore') {
+    const next = { ...state, revision: 1, elapsed: 1, phase: 'complete', ending: 'clear-table', mode: 'custom-steps' };
+    return { ok: true, state: next, view: v04DesireView(next), scene: structuredClone(EMPTY_TABLE_SCENE) };
+  }
+  return { ok: false, reason: '无效动作', view: v04DesireView(state) };
+}
+`;
+}
+
+function startStaticServer(rootDir, fixtureEngineSource, s4SynthEngineSource) {
   return new Promise((resolve, reject) => {
     const sockets = new Set();
     const server = http.createServer(async (req, res) => {
@@ -298,8 +443,15 @@ function startStaticServer(rootDir, fixtureEngineSource) {
           res.end(fixtureEngineSource);
           return;
         }
+        if (pathname === '/s4-synth/v04-desire.mjs') {
+          res.writeHead(200, { 'Content-Type': MIME['.mjs'], 'Cache-Control': 'no-store' });
+          res.end(s4SynthEngineSource);
+          return;
+        }
         if (pathname.startsWith('/fixture-sim/')) {
           pathname = pathname.slice('/fixture-sim'.length);
+        } else if (pathname.startsWith('/s4-synth/')) {
+          pathname = pathname.slice('/s4-synth'.length);
         }
         const rel = pathname.replace(/^\/+/, '');
         const target = path.resolve(rootDir, rel);
@@ -531,6 +683,15 @@ const PAGE_QA_HOOKS = `(() => {
   let virtualNow = 0;
   let offset = 0;
   performance.now = () => (paused ? virtualNow : origNow() + offset);
+  globalThis.__qaSaveWrites = {};
+  if (globalThis.Storage?.prototype?.setItem) {
+    const origSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, val) {
+      const k = String(key);
+      globalThis.__qaSaveWrites[k] = (globalThis.__qaSaveWrites[k] || 0) + 1;
+      return origSetItem.call(this, key, val);
+    };
+  }
   globalThis.__qaClock = {
     pause() {
       if (!paused) {
@@ -764,7 +925,8 @@ async function main() {
   const chromeBin = await findChrome();
   const fixtureJsonText = await fs.readFile(FIXTURE_PATH, 'utf8');
   const fixtureEngineSource = buildFixtureEngineModuleSource(fixtureJsonText);
-  const { closeServer, port } = await startStaticServer(DIST_DIR, fixtureEngineSource);
+  const s4SynthEngineSource = buildS4SyntheticEngineSource();
+  const { closeServer, port } = await startStaticServer(DIST_DIR, fixtureEngineSource, s4SynthEngineSource);
   const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sp-v04-inv-qa-'));
   const { proc, browserWsUrl } = await launchChrome(chromeBin, userDataDir);
   const browserPort = Number(new URL(browserWsUrl).port);
@@ -980,23 +1142,39 @@ async function main() {
         assert.equal(st.boardState.identifyActionId, 'confirm-identity');
         assert.equal(st.boardState.identifyActionEnabled, true);
 
-        // Ensure account lane is active, scroll if needed to reach payment-ledger stack, expand & jump derivedFrom photo -> original
+        // Ensure account lane is active, scroll with state-driven wait until payment-ledger stack / photo-ledger are clickable, expand & jump derivedFrom photo -> original
+        const scrollBoardToHit = async targetId => {
+          for (const dir of ['board:scroll:cards:down', 'board:scroll:cards:up']) {
+            for (let i = 0; i < 10; i++) {
+              const cur = await d.dbg();
+              if (cur.hits.some(h => h.id === targetId)) return cur;
+              const prevY = cur.boardState?.cardScrollY ?? 0;
+              const maxY = cur.boardState?.cardMaxScroll ?? 0;
+              if (dir === 'board:scroll:cards:down' && prevY >= maxY) break;
+              if (dir === 'board:scroll:cards:up' && prevY <= 0) break;
+              if (!cur.hits.some(h => h.id === dir)) break;
+              await d.clickHit(dir, { touch: true });
+              await d.waitUntil(
+                `(() => { const s = window.__uiHitDebug?.(); return s?.hits?.some(h => h.id === ${JSON.stringify(targetId)}) || (s?.boardState?.cardScrollY ?? -1) !== ${prevY}; })()`,
+                3000,
+                `scroll ${targetId} ${dir} #${i}`
+              );
+            }
+          }
+          return d.waitUntil(
+            `window.__uiHitDebug?.().hits?.some(h => h.id === ${JSON.stringify(targetId)})`,
+            3000,
+            `visible ${targetId}`
+          );
+        };
         if (st.boardState.activeLaneId !== 'account') {
           await d.clickHit('board:lane:account', { touch: true });
           await d.waitUntil(`window.__uiHitDebug?.().boardState?.activeLaneId === 'account'`, 4000, 'switch to account lane');
         }
-        for (let i = 0; i < 6; i++) {
-          const cur = await d.dbg();
-          if (cur.hits.some(h => h.id === 'board:stack:account:payment-ledger')) break;
-          await d.clickHit('board:scroll:cards:down', { touch: true });
-        }
+        await scrollBoardToHit('board:stack:account:payment-ledger');
         await d.clickHit('board:stack:account:payment-ledger', { touch: true });
         st = await d.waitUntil(`window.__uiHitDebug?.().boardState?.expandedStacks?.includes('account:payment-ledger')`, 4000, 'stack expanded');
-        for (let i = 0; i < 6; i++) {
-          const cur = await d.dbg();
-          if (cur.hits.some(h => h.id === 'board:card:photo-ledger')) break;
-          await d.clickHit('board:scroll:cards:down', { touch: true });
-        }
+        await scrollBoardToHit('board:card:photo-ledger');
         await d.clickHit('board:card:photo-ledger', { touch: true });
         await d.waitUntil(`window.__uiHitDebug?.().boardState?.selectedCardId === 'photo-ledger'`, 4000, 'selected photo-ledger');
         await d.clickHit('board:jump:ledger-read', { touch: true });
@@ -1661,6 +1839,11 @@ async function main() {
       }
       assert.ok(textLog.allRendered.includes('集市街口'), `${label}: neutral market location drawn on canvas`);
       assert.ok(textLog.allRendered.includes('公秤员'), `${label}: weigher label drawn on canvas`);
+      assert.equal(
+        cur.playbackBackdrop?.areaDescription,
+        '公秤员守在秤旁，勇者持着原契，魔女带着银袋。',
+        `${label}: initial and cold rewatch share exact case-declared scene.backdrop.description`
+      );
       return { cur, textLog };
     };
 
@@ -2459,6 +2642,637 @@ async function main() {
         }
         assert.deepEqual(errors, [], 'zero console/page errors on D4');
         report.s2LegacyS3Archives = { ok: true, ...archivedResults };
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // =========================================================================
+    // PATH E: S3 I06 Camera Scenes + Single Write + Historical Replay + Narrow
+    //         390x844 / 844x390 Geometry + Fixed-B Comparison (25 / 22 / 23) +
+    //         Final-Hour Rejection/Exhaustion + Legacy S3 Active Upgrade
+    // =========================================================================
+    const readSaveWrites = d => d.evalJs(`window.__qaSaveWrites?.[${JSON.stringify(V04_SAVE_KEY)}] || 0`);
+    const resetSaveWrites = d => d.evalJs(`(() => { if (window.__qaSaveWrites) window.__qaSaveWrites[${JSON.stringify(V04_SAVE_KEY)}] = 0; })()`);
+
+    const assertNarrowPortraitOrThoughtScene = async (d, label, { expectStyle, expectSpeakerId, expectBeatText, expectFeedback = null }) => {
+      await d.clearTextLog();
+      const textLog = await d.readTextLog();
+      const st = await d.dbg();
+      assert.equal(st.dialogKind, 'v04-scene', `${label}: v04-scene active`);
+      assert.equal(st.renderProjection.mode, 'viewport', `${label}: viewport projection`);
+      assert.equal(st.scenePlayer.layoutMode, 'narrow', `${label}: narrow layout`);
+      assert.equal(st.scenePlayer.presentationStyle, expectStyle, `${label}: style ${expectStyle}`);
+      assert.equal(st.scenePlayer.speakerId, expectSpeakerId, `${label}: speaker ${expectSpeakerId}`);
+      assert.equal(st.scenePlayer.clampedInsideCanvas, true, `${label}: clampedInsideCanvas`);
+      assert.ok(st.scenePlayer.metrics?.textSize >= 16, `${label}: textSize >= 16`);
+      assert.ok(st.scenePlayer.metrics?.minFontSize >= 14, `${label}: minFontSize >= 14`);
+
+      const b = st.scenePlayer.bubbleCssRect;
+      const fb = st.scenePlayer.feedbackCssRect;
+      const lp = st.scenePlayer.leftPortraitCssRect;
+      const rp = st.scenePlayer.rightPortraitCssRect;
+      if (lp) assert.equal(overlaps(lp, b), false, `${label}: leftPortrait disjoint from bubble`);
+      if (rp) assert.equal(overlaps(rp, b), false, `${label}: rightPortrait disjoint from bubble`);
+      if (expectFeedback) {
+        assert.ok(fb, `${label}: independent feedback strip rendered`);
+        assert.equal(overlaps(b, fb), false, `${label}: feedback disjoint from bubble`);
+        if (lp) assert.equal(overlaps(lp, fb), false, `${label}: feedback disjoint from leftPortrait`);
+        if (rp) assert.equal(overlaps(rp, fb), false, `${label}: feedback disjoint from rightPortrait`);
+        assert.deepEqual(st.scenePlayer.feedback, [expectFeedback], `${label}: feedback matches contract`);
+        assert.ok(textLog.allRendered.includes(expectFeedback), `${label}: canvas renders "${expectFeedback}"`);
+      } else {
+        assert.deepEqual(st.scenePlayer.feedback, [], `${label}: empty feedback`);
+      }
+      assert.ok(st.scenePlayer.fullText.includes(expectBeatText), `${label}: fullText includes "${expectBeatText}"`);
+      const interactive = st.hits.filter(h => !h.hidden);
+      assert.equal(interactive.length, 3, `${label}: 3 touch scene controls`);
+      for (const h of interactive) {
+        assert.ok(h.cssRect.w >= 44 && h.cssRect.h >= 44, `${label}: control ${h.id} >= 44x44`);
+      }
+      for (let i = 0; i < interactive.length; i++) {
+        for (let j = i + 1; j < interactive.length; j++) {
+          assert.equal(overlaps(interactive[i].cssRect, interactive[j].cssRect), false, `${label}: controls disjoint`);
+        }
+      }
+      return {
+        viewport: `${st.renderProjection.cssWidth}x${st.renderProjection.cssHeight}`,
+        style: st.scenePlayer.presentationStyle,
+        bubbleCssRect: b,
+        feedbackCssRect: fb,
+        leftPortraitCssRect: lp,
+        rightPortraitCssRect: rp,
+      };
+    };
+
+    // --- E1: Fixed-B Both-Photos (23h / 74pts, WITH note) on 390x844 & 844x390 + Exact Single Write + Historical Replay ---
+    {
+      const ctx = await openContext(browserCdp, baseUrl, browserPort, '/index.html?desire=self-interested');
+      const { driver: d, errors } = ctx;
+      try {
+        await d.setViewport({ width: 390, height: 844, mobile: true, hasTouch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true`, 8000, 'E1 ready');
+
+        // 1. equip-camera uses legacy result modal (NOT v04-scene), 0h, 5/5 film
+        await d.clickHit('scene:kit', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'kit'`, 4000, 'E1 kit radial');
+        await d.clickHit('radial:equip-camera', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm' && window.__uiHitDebug?.().confirmMode === 'pickup'`, 4000, 'E1 equip confirm');
+        await d.clickHit('confirm-ok', { touch: true });
+        let st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 4000, 'E1 equip legacy result');
+        assert.equal(st.dialogKind, 'result', 'equip-camera uses old system feedback modal, not v04-scene');
+        assert.equal(st.cameraUsesLeft, 5);
+        assert.equal(st.elapsed, 0);
+        await d.clickHit('result-back', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'E1 back after equip');
+
+        // 2. Fixed B -> witch -> ask-witch -> broker -> read-ledger (original ledger stays at counter, no pickup!)
+        await travelRealMap(d, 'witch', { touch: true });
+        await doRealAction(d, 'witch', 'ask-witch', { touch: true });
+        await travelRealMap(d, 'broker', { touch: true });
+        await doRealAction(d, 'ledger', 'read-ledger', { touch: true });
+
+        // 3. 390x844 Portrait: preview shoot-ledger (shows film 5/5 & target, no pickup) -> cancel (0 writes, 0h, 5/5) -> confirm (EXACTLY 1 write!)
+        await d.clickHit('item:camera-1', { touch: true });
+        await d.clickHit('scene:ledger', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'ledger'`, 4000, 'E1 ledger radial');
+        assert.equal((await d.dbg()).hits.some(h => h.id.includes('pickup')), false, 'ledger original cannot be picked up');
+        await resetSaveWrites(d);
+        await d.clearTextLog();
+        await d.clickHit('radial:shoot-ledger', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'E1 confirm shoot-ledger');
+        const ledgerConfirmLog = await d.readTextLog();
+        assert.ok(ledgerConfirmLog.allRendered.includes('相纸') && ledgerConfirmLog.allRendered.includes('5/5'), 'E1 confirm shows film 5/5 before action');
+        assert.ok(ledgerConfirmLog.allRendered.includes('账页的收讫栏和票号'), 'E1 confirm shows target before action');
+        await d.clickHit('confirm-cancel', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'E1 cancelled shoot-ledger');
+        assert.equal(await readSaveWrites(d), 0, 'cancelling shoot-ledger writes 0 times');
+        assert.equal((await d.dbg()).cameraUsesLeft, 5);
+
+        await d.clickHit('radial:shoot-ledger', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'E1 confirm shoot-ledger 2');
+        await d.clickHit('confirm-ok', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'E1 shoot-ledger scene');
+        assert.equal(await readSaveWrites(d), 1, 'shoot-ledger writes localStorage exactly ONCE');
+        const ledgerShotGeom390 = await assertNarrowPortraitOrThoughtScene(d, 'E1-shoot-ledger-390x844', {
+          expectStyle: 'thought',
+          expectSpeakerId: 'investigator',
+          expectBeatText: '手印和辛七票号在同一张相片上。',
+          expectFeedback: '耗时 1 · 用纸 1 张 · 余 4 张',
+        });
+        await sleep(320);
+        await d.clickHit('scene-play:advance', { touch: true });
+        if ((await d.dbg()).dialogKind === 'v04-scene') {
+          await sleep(165);
+          await d.clickHit('scene-play:advance', { touch: true });
+        }
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'E1 finished shoot-ledger');
+        assert.equal(await readSaveWrites(d), 1, 'advancing shoot-ledger causes 0 extra writes');
+        assert.equal(st.cameraUsesLeft, 4);
+        assert.equal(st.elapsed, 5);
+        assert.deepEqual(st.verifiedSources, [], 'photo-ledger grants 0 identity sources');
+        assert.equal(st.evidenceSummary.photoCount, 1);
+
+        // Immediately replay latest shoot-ledger via generic Clue Board `board:replay-scene` (before next action!): 0 writes, 0 film, preserves 余 4 张!
+        await resetSaveWrites(d);
+        await d.clickHit('journal', { touch: true });
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal' && window.__uiHitDebug?.().boardState != null`, 4000, 'E1 post-shoot-ledger board');
+        assert.equal(st.boardState.canReplay, true, 'latest revision shoot-ledger is replayable via generic board:replay-scene');
+        assert.equal(st.hits.some(h => h.id.startsWith('board:replay-card:')), false, 'no hardcoded per-card replay button');
+        await d.clickHit('board:replay-scene', { touch: true });
+        const ledgerRew = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene' && window.__uiHitDebug?.().scenePlayer?.isReplay === true`, 4000, 'E1 immediate shoot-ledger replay');
+        assert.equal(ledgerRew.scenePlayer.actionId, 'shoot-ledger');
+        assert.deepEqual(ledgerRew.scenePlayer.feedback, ['耗时 1 · 用纸 1 张 · 余 4 张']);
+        await sleep(140);
+        await d.clickHit('scene-play:skip', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'E1 back to board after shoot-ledger replay');
+        assert.equal(await readSaveWrites(d), 0, 'replaying shoot-ledger writes 0 times');
+        assert.equal((await d.dbg()).cameraUsesLeft, 4, 'replaying shoot-ledger spends 0 film');
+        await d.clickHit('modal-close', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'E1 closed post-shoot-ledger board');
+
+        // 4. Continue broker -> lodging -> show-contract -> switch to 844x390 landscape -> shoot-contract (EXACTLY 1 write!)
+        await doRealAction(d, 'clerk', 'trace-ticket', { touch: true });
+        await doRealAction(d, 'register', 'check-seal', { touch: true });
+        await travelRealMap(d, 'lodging', { touch: true });
+        // Before show-contract, shoot-contract is locked
+        await d.clickHit('scene:contract', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'contract'`, 4000, 'E1 pre-show contract radial');
+        assert.equal((await d.dbg()).hits.find(h => h.id === 'radial:shoot-contract')?.disabled, true, 'cannot shoot contract before hero unfolds it');
+        await d.clickHit('radial:dismiss', { touch: true });
+
+        await doRealAction(d, 'contract', 'show-contract', { touch: true });
+        await d.setViewport({ width: 844, height: 390, mobile: true, hasTouch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().renderProjection?.cssWidth === 844`, 4000, 'E1 switched 844x390');
+        await d.clickHit('item:camera-1', { touch: true });
+        await d.clickHit('scene:contract', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'contract'`, 4000, 'E1 contract radial 844');
+        await resetSaveWrites(d);
+        await d.clearTextLog();
+        await d.clickHit('radial:shoot-contract', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'E1 confirm shoot-contract');
+        const contractConfirmLog = await d.readTextLog();
+        assert.ok(contractConfirmLog.allRendered.includes('4/5') && contractConfirmLog.allRendered.includes('勇者手中的原契'), 'E1 confirm shows 4/5 & contract target');
+        await d.clickHit('confirm-ok', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'E1 shoot-contract scene');
+        assert.equal(await readSaveWrites(d), 1, 'shoot-contract writes localStorage exactly ONCE');
+        const contractShotGeom844 = await assertNarrowPortraitOrThoughtScene(d, 'E1-shoot-contract-844x390', {
+          expectStyle: 'thought',
+          expectSpeakerId: 'investigator',
+          expectBeatText: '他手指旁边，三两的约款和签名都看得清。',
+          expectFeedback: '耗时 1 · 用纸 1 张 · 余 3 张',
+        });
+        await sleep(140);
+        await d.clickHit('scene-play:skip', { touch: true });
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'E1 after shoot-contract');
+        assert.equal(await readSaveWrites(d), 1, 'skipping shoot-contract causes 0 extra writes');
+        assert.equal(st.cameraUsesLeft, 3);
+        assert.deepEqual(st.verifiedSources, [], 'both photos still grant 0 identity sources');
+
+        // 5. Reload right after shoot-contract: 0 writes, no auto-replay, film 3/5 preserved -> then open Narrow 844x390 Clue Board:
+        //    verify same-source stacking + generic `board:replay-scene` replays latest shoot-contract (`余 3 张`) at 0 writes / 0 film!
+        const savedMid = await d.evalJs(`localStorage.getItem(${JSON.stringify(V04_SAVE_KEY)})`);
+        await ctx.pageCdp.send('Page.reload', { ignoreCache: true });
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true`, 6000, 'E1 reloaded after shoot-contract');
+        assert.equal(st.cameraUsesLeft, 3);
+        assert.equal(await d.evalJs(`localStorage.getItem(${JSON.stringify(V04_SAVE_KEY)})`), savedMid, 'reload does not rewrite save');
+
+        await resetSaveWrites(d);
+        await d.clickHit('journal', { touch: true });
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal' && window.__uiHitDebug?.().boardState != null`, 4000, 'E1 post-reload narrow 844 board');
+        if (st.boardState.activeLaneId !== 'account') {
+          await d.clickHit('board:lane:account', { touch: true });
+          st = await d.waitUntil(`window.__uiHitDebug?.().boardState?.activeLaneId === 'account'`, 4000, 'E1 account lane');
+        }
+        assert.equal(st.boardState.cards.some(c => c.id === 'receipt-verified'), false, 'photo-ledger alone does not prove payment');
+        const payCardsPre = st.boardState.cards.filter(c => c.stackId === 'payment-ledger');
+        assert.deepEqual(payCardsPre.map(c => [c.id, c.derivedFrom]), [['ledger-read', null], ['photo-ledger', 'ledger-read']]);
+        const ctrCardsPre = st.boardState.cards.filter(c => c.stackId === 'original-contract');
+        assert.deepEqual(ctrCardsPre.map(c => [c.id, c.derivedFrom]), [['contract-terms', null], ['photo-contract', 'contract-terms']]);
+        assert.equal(st.boardState.canReplay, true, 'post-reload latest shoot-contract is replayable via generic board:replay-scene');
+        await d.clickHit('board:replay-scene', { touch: true });
+        const postReloadShotRew = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene' && window.__uiHitDebug?.().scenePlayer?.isReplay === true`, 4000, 'E1 post-reload shoot-contract replay');
+        assert.equal(postReloadShotRew.scenePlayer.actionId, 'shoot-contract');
+        assert.deepEqual(postReloadShotRew.scenePlayer.feedback, ['耗时 1 · 用纸 1 张 · 余 3 张']);
+        assert.equal(postReloadShotRew.cameraUsesLeft, 3, 'live view.box still shows 3/5');
+        await sleep(140);
+        await d.clickHit('scene-play:skip', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'E1 back to board after post-reload replay');
+        assert.equal(await readSaveWrites(d), 0, 'opening board & post-reload replay writes 0 times');
+        await d.clickHit('modal-close', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'E1 closed board');
+
+        // 6. Complete identity -> show-ledger-photo (EXACTLY 1 write, 3 hero dialogue beats on 844x390, 0 film cost, never duplicates or adds film!)
+        await doRealAction(d, 'hero', 'compare-archive', { touch: true });
+        await doRealAction(d, 'hero', 'read-wrist', { touch: true });
+        await travelRealMap(d, 'clinic', { touch: true });
+        await doRealAction(d, 'medic', 'check-clinic', { touch: true });
+        await travelRealMap(d, 'lodging', { touch: true });
+        await doRealAction(d, 'hero', 'confirm-identity', { touch: true });
+
+        await resetSaveWrites(d);
+        await d.clickHit('scene:hero', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'hero'`, 4000, 'E1 hero show-ledger-photo radial');
+        await d.clickHit('radial:show-ledger-photo', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'E1 confirm show-ledger-photo');
+        await d.clickHit('confirm-ok', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'E1 show-ledger-photo scene');
+        assert.equal(await readSaveWrites(d), 1, 'show-ledger-photo writes localStorage exactly ONCE');
+        const showPhotoGeom844 = await assertNarrowPortraitOrThoughtScene(d, 'E1-show-ledger-photo-844x390-beat0', {
+          expectStyle: 'portrait-dialogue',
+          expectSpeakerId: 'hero',
+          expectBeatText: '相片里这个收讫手印是我的。',
+          expectFeedback: null,
+        });
+        assert.equal((await d.dbg()).scenePlayer.speakerLabel, '勇者');
+        const showBeats = await advanceAllBeats(d, { touch: true });
+        assert.deepEqual(showBeats.map(b => b.text), [
+          '相片里这个收讫手印是我的。',
+          '我拿到一两银子。',
+          '辛七那一栏给的是票。',
+        ]);
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'E1 after show-ledger-photo');
+        assert.equal(await readSaveWrites(d), 1, 'advancing show-ledger-photo causes 0 extra writes');
+        assert.equal(st.cameraUsesLeft, 3, 'show-ledger-photo spends 0 film');
+
+        // 8. Finish B both-photos -> 23h, parTime 15, score 74, WITH contract photo note, handover uses paper original!
+        await doRealAction(d, 'contract', 'agree-price', { touch: true });
+        await travelRealMap(d, 'clinic', { touch: true });
+        await travelRealMap(d, 'market', { touch: true });
+        await doRealAction(d, 'scale', 'invite-parties', { touch: true });
+        await d.clickHit('scene:scale', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'E1 scale radial');
+        await d.clickHit('radial:settle-two', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'E1 settle-two confirm');
+        await d.clickHit('confirm-ok', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'E1 settle-two scene');
+        await sleep(140);
+        await d.clickHit('scene-play:skip', { touch: true });
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'E1 settle-two complete');
+        assert.equal(st.elapsed, 23);
+        assert.equal(st.parTime, 15);
+        assert.equal(st.cameraUsesLeft, 3);
+        assert.equal(st.settlementColumns.find(c => c.id === 'totalScore').valueText, '74');
+        assert.deepEqual(st.settlementNotes, ['已留存契文影像，可供复查']);
+        assert.deepEqual(st.handoverSteps.slice(0, 2).map(s => s.label), ['勇者展开原契', '公秤员读约款']);
+        assert.deepEqual(errors, [], 'zero console/page errors on E1');
+
+        report.s3CameraBothPhotosNarrowAndReplay = {
+          ok: true,
+          elapsed: st.elapsed,
+          parTime: st.parTime,
+          score: st.settlementColumns.find(c => c.id === 'totalScore').valueText,
+          cameraUsesLeft: st.cameraUsesLeft,
+          notes: st.settlementNotes,
+          immediateLedgerReplayAndPostReloadContractReplayZeroWrite: true,
+          narrowGeoms: {
+            shootLedger390x844: ledgerShotGeom390,
+            shootContract844x390: contractShotGeom844,
+            showLedgerPhoto844x390: showPhotoGeom844,
+          },
+        };
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // --- E2: Fixed-B Ledger-Photo-Only (22h / 76pts, NO notes, saves 4h travel - 1h photo = net 3h vs 25h empty-handed) ---
+    {
+      const ctx = await openContext(browserCdp, baseUrl, browserPort, '/index.html?desire=self-interested');
+      const { driver: d, errors } = ctx;
+      try {
+        await d.setViewport({ width: 1440, height: 810, mobile: false, hasTouch: false });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true`, 8000, 'E2 ready');
+
+        await doRealAction(d, 'kit', 'equip-camera');
+        await travelRealMap(d, 'witch');
+        await doRealAction(d, 'witch', 'ask-witch');
+        await travelRealMap(d, 'broker');
+        await doRealAction(d, 'ledger', 'read-ledger');
+        await d.clickHit('item:camera-1');
+        await doRealAction(d, 'ledger', 'shoot-ledger');
+        await doRealAction(d, 'clerk', 'trace-ticket');
+        await doRealAction(d, 'register', 'check-seal');
+        await travelRealMap(d, 'lodging');
+        await doRealAction(d, 'contract', 'show-contract');
+        await doRealAction(d, 'hero', 'compare-archive');
+        await doRealAction(d, 'hero', 'read-wrist');
+        await travelRealMap(d, 'clinic');
+        await doRealAction(d, 'medic', 'check-clinic');
+        await travelRealMap(d, 'lodging');
+        await doRealAction(d, 'hero', 'confirm-identity');
+        await doRealAction(d, 'hero', 'show-ledger-photo');
+        await doRealAction(d, 'contract', 'agree-price');
+        await travelRealMap(d, 'clinic');
+        await travelRealMap(d, 'market');
+        await doRealAction(d, 'scale', 'invite-parties');
+        await d.clickHit('scene:scale');
+        await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'E2 scale radial');
+        await d.clickHit('radial:settle-two');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'E2 settle-two confirm');
+        await d.clickHit('confirm-ok');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'E2 settle-two scene');
+        await sleep(140);
+        await d.clickHit('scene-play:skip');
+        const st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'E2 settle-two complete');
+        assert.equal(st.elapsed, 22);
+        assert.equal(st.parTime, 15);
+        assert.equal(st.cameraUsesLeft, 4);
+        assert.equal(st.settlementColumns.find(c => c.id === 'totalScore').valueText, '76');
+        assert.deepEqual(st.settlementNotes, [], 'ledger-photo-only omits contract photo note');
+        assert.deepEqual(errors, [], 'zero console/page errors on E2');
+
+        report.s3CameraLedgerOnlyDesktop = {
+          ok: true,
+          elapsed: st.elapsed,
+          parTime: st.parTime,
+          score: st.settlementColumns.find(c => c.id === 'totalScore').valueText,
+          cameraUsesLeft: st.cameraUsesLeft,
+          notes: st.settlementNotes,
+        };
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // --- E3: S3 Final-Hour (elapsed=39): shoot-contract rejected (insufficientTime, 0 film/time/scene) & show-ledger-photo -> direct failed report ---
+    {
+      const legacyS3 = JSON.parse(await fs.readFile(LEGACY_S3_FIXTURE_PATH, 'utf8'));
+      const buildLateCameraSave = () => {
+        let s = loadV04DesireSave(JSON.stringify(legacyS3.active), 'self-interested');
+        assert.ok(s);
+        const step = id => {
+          const raw = v04DesireView(s);
+          const act = raw.actions.find(a => a.id === id);
+          assert.ok(act && act.enabled, `late camera step ${id}`);
+          const res = v04DesireDispatch(s, buildV03Command(raw, act));
+          assert.equal(res.ok, true);
+          s = res.state;
+        };
+        step('show-contract');
+        while (s.elapsed < 39) step('show-contract');
+        assert.equal(s.elapsed, 39);
+        assert.equal(s.position, 'lodging');
+        return s;
+      };
+      const lateCamSave = buildLateCameraSave();
+      const ctx = await openContext(browserCdp, baseUrl, browserPort, '/index.html');
+      const { driver: d, errors } = ctx;
+      try {
+        await d.setViewport({ width: 1440, height: 810, mobile: false, hasTouch: false });
+        await d.waitUntil(`window.__uiHitDebug?.().inputReady === true`, 6000, 'E3 bootstrap');
+        await d.evalJs(`(() => {
+          localStorage.setItem(${JSON.stringify(V04_SAVE_KEY)}, ${JSON.stringify(JSON.stringify(lateCamSave))});
+          localStorage.removeItem(${JSON.stringify(V04_HOME_KEY)});
+        })()`);
+        await ctx.pageCdp.send('Page.navigate', { url: baseUrl + '/index.html?desire=self-interested' });
+        let st = await d.waitUntil(
+          `window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().elapsed === 39 && window.__uiHitDebug?.().inputReady === true`,
+          8000,
+          'E3 loaded late camera save'
+        );
+        const filmBefore = st.cameraUsesLeft;
+        assert.equal(filmBefore, 4);
+
+        // 1. shoot-contract at elapsed=39 is disabled (insufficientTime), preserves film & elapsed, opens no scene
+        await resetSaveWrites(d);
+        await d.clickHit('item:camera-1');
+        await d.clickHit('scene:contract');
+        await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'contract'`, 4000, 'E3 contract radial at 39');
+        const deniedShot = (await d.dbg()).hits.find(h => h.id === 'radial:shoot-contract');
+        assert.equal(deniedShot?.disabled, true, 'shoot-contract disabled at elapsed=39');
+        assert.ok(deniedShot?.disabledReason?.includes('剩余时间不足'), 'shows insufficientTime reason');
+        await d.clickHit('radial:dismiss');
+        assert.equal(await readSaveWrites(d), 0);
+        assert.equal((await d.dbg()).cameraUsesLeft, 4);
+        assert.equal((await d.dbg()).elapsed, 39);
+
+        // 2. show-ledger-photo at elapsed=39 -> commits 39->40 -> direct failed report (NO scene, NO receipt-verified, film preserved!)
+        await d.clickHit('scene:hero');
+        await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'hero'`, 4000, 'E3 hero radial at 39');
+        await d.clickHit('radial:show-ledger-photo');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'E3 confirm show-ledger-photo at 39');
+        await d.clickHit('confirm-ok');
+        st = await d.waitUntil(
+          `window.__uiHitDebug?.().dialogKind === 'failed' || window.__uiHitDebug?.().dialogKind === 'v04-scene'`,
+          5000,
+          'E3 expired outcome'
+        );
+        assert.equal(st.dialogKind, 'failed', 'show-ledger-photo exhaustion jumps directly to failed report, never v04-scene');
+        assert.equal(st.elapsed, 40);
+        assert.equal(st.cameraUsesLeft, 4, 'exhaustion preserves film');
+        assert.equal(st.canReplaySettlement, false);
+        const savedExp = JSON.parse(await d.evalJs(`localStorage.getItem(${JSON.stringify(V04_SAVE_KEY)})`));
+        assert.equal(savedExp.phase, 'failed');
+        assert.equal(savedExp.evidence.includes('receipt-verified'), false, 'exhaustion adds no receipt-verified');
+        assert.equal(savedExp.report, null);
+
+        // 3. Also verify legacy S3 active save upgrades cleanly, preserves 4/5 film & payment-ledger stack,
+        //    and after taking a new shot on the upgraded save, generic `board:replay-scene` replays latest shot at 0 writes!
+        await d.evalJs(`(() => {
+          localStorage.setItem(${JSON.stringify(V04_SAVE_KEY)}, ${JSON.stringify(JSON.stringify(legacyS3.active))});
+          localStorage.removeItem(${JSON.stringify(V04_HOME_KEY)});
+        })()`);
+        await ctx.pageCdp.send('Page.navigate', { url: baseUrl + '/index.html?desire=self-interested' });
+        st = await d.waitUntil(
+          `window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().position === 'lodging' && window.__uiHitDebug?.().inputReady === true`,
+          8000,
+          'E3 legacyS3.active loaded'
+        );
+        assert.equal(st.cameraUsesLeft, 4);
+        await doRealAction(d, 'contract', 'show-contract');
+        await d.clickHit('item:camera-1');
+        await doRealAction(d, 'contract', 'shoot-contract');
+        assert.equal((await d.dbg()).cameraUsesLeft, 3);
+        await resetSaveWrites(d);
+        await d.clickHit('journal');
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal' && window.__uiHitDebug?.().boardState != null`, 4000, 'E3 legacyS3.active board');
+        assert.equal(st.boardState.canReplay, true, 'upgraded legacy active save replays latest scene via generic board:replay-scene');
+        await d.clickHit('board:replay-scene');
+        const legRep = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene' && window.__uiHitDebug?.().scenePlayer?.isReplay === true`, 4000, 'E3 legacy active latest shoot replay');
+        assert.equal(legRep.scenePlayer.actionId, 'shoot-contract');
+        assert.deepEqual(legRep.scenePlayer.feedback, ['耗时 1 · 用纸 1 张 · 余 3 张']);
+        assert.equal(await readSaveWrites(d), 0);
+        assert.deepEqual(errors, [], 'zero console/page errors on E3');
+
+        report.s3LateExhaustionAndLegacyActive = {
+          ok: true,
+          shootContractAt39Denied: true,
+          showLedgerPhotoAt39FailedDirect: true,
+          legacyActiveUpgradedAndReplayedLatestZeroWrite: true,
+        };
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // =========================================================================
+    // PATH F: S4 Data-Driven Backdrop & Non-Fabricated Handover Steps in Real Chrome
+    //         - Synthetic "当班复秤员"独自复秤: canvas shows ONLY declared text/person, ZERO "双方"/"公秤员"/scale
+    //         - Empty (`[]`) & omitted `handoverSteps`: settlement renders ZERO default 5 steps on canvas
+    // =========================================================================
+    {
+      const ctx = await openContext(browserCdp, baseUrl, browserPort, '/s4-synth/index.html?desire=self-interested');
+      const { driver: d, errors } = ctx;
+      try {
+        await d.setViewport({ width: 1440, height: 810, mobile: false, hasTouch: false });
+        let st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true`, 8000, 'Path F ready');
+
+        // 1. Trigger reweigh-alone -> initial playback uses declared scene.backdrop ONLY
+        await d.clickHit('scene:reweigher');
+        await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'reweigher'`, 4000, 'F reweigher radial');
+        await d.clickHit('radial:reweigh-alone');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'F confirm reweigh-alone');
+        await d.clickHit('confirm-ok');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'F initial reweigh-alone scene');
+
+        const assertSyntheticCanvas = async (label, { narrow = false } = {}) => {
+          await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene' && window.__uiHitDebug?.().scenePlayer?.revealed === true`, 4000, `${label}: beat revealed`);
+          await d.clearTextLog();
+          const log = await d.readTextLog();
+          const cur = await d.dbg();
+          assert.equal(cur.dialogKind, 'v04-scene', `${label}: v04-scene active`);
+          assert.equal(cur.playbackBackdrop?.areaDescription, '当班复秤员独自在案前复秤。', `${label}: declared backdrop description`);
+          assert.deepEqual(
+            (cur.playbackBackdrop?.worldHotspots ?? []).map(h => h.id),
+            ['reweigher'],
+            `${label}: ONLY declared hotspot rendered (no invented scale/exits)`
+          );
+          assert.ok(log.allRendered.includes('当班复秤员独自在案前复秤。'), `${label}: canvas draws declared stage description`);
+          assert.ok(log.allRendered.includes('当班复秤员'), `${label}: canvas draws declared speaker nameplate`);
+          assert.ok(log.allRendered.includes('我独自复核过砝码'), `${label}: canvas draws beat text`);
+          for (const forbidden of ['双方', '公秤员', '公秤与值秤员', '值秤员', '勇者', '魔女', '已完成独立复秤检验']) {
+            assert.equal(log.allRendered.includes(forbidden), false, `${label}: canvas MUST NOT invent or leak "${forbidden}"`);
+          }
+          assertOverheadStageClearance(cur, label, { expectedSpeaker: 'reweigher', requireScale: false, narrow });
+        };
+
+        await assertSyntheticCanvas('F-initial-1440x810', { narrow: false });
+        // Also verify 844x390 landscape on synthetic custom speaker!
+        await d.setViewport({ width: 844, height: 390, mobile: true, hasTouch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().renderProjection?.cssWidth === 844`, 4000, 'F 844x390 landscape');
+        await assertSyntheticCanvas('F-initial-844x390', { narrow: true });
+        await d.setViewport({ width: 1440, height: 810, mobile: false, hasTouch: false });
+        await d.waitUntil(`window.__uiHitDebug?.().renderProjection?.mode === 'logical'`, 4000, 'F restore 1440x810');
+
+        // 2. Skip to report (`handoverSteps: []`): MUST NOT render default 5 handover steps!
+        await sleep(140);
+        await d.clickHit('scene-play:skip');
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'F complete empty-steps');
+        const assertNoDefaultHandoverStepsOnCanvas = async label => {
+          await d.clearTextLog();
+          const log = await d.readTextLog();
+          const cur = await d.dbg();
+          assert.equal(cur.handoverSteps, null, `${label}: handoverSteps is null`);
+          assert.equal(cur.settlementLayout?.handoverBox, null, `${label}: handoverBox is null`);
+          for (const forbidden of ['展开原契', '读条款', '银子上秤', '先收银后交契', '自愿送返', '公秤当场见证交割顺序']) {
+            assert.equal(log.allRendered.includes(forbidden), false, `${label}: canvas MUST NOT fabricate "${forbidden}"`);
+          }
+        };
+        await assertNoDefaultHandoverStepsOnCanvas('F-empty-handoverSteps-array');
+
+        // 3. Reload -> cold-start rewatch still shows ONLY declared "当班复秤员" & "独自在案前复秤" (no 双方/公秤员/scale)
+        await ctx.pageCdp.send('Page.reload', { ignoreCache: true });
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete' && window.__uiHitDebug?.().inputReady === true`, 6000, 'F reloaded complete');
+        await assertNoDefaultHandoverStepsOnCanvas('F-reloaded-empty-handoverSteps');
+        await d.clickHit('v04:settlement-replay');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene' && window.__uiHitDebug?.().scenePlayer?.isReplay === true`, 4000, 'F cold rewatch');
+        await assertSyntheticCanvas('F-cold-rewatch-1440x810', { narrow: false });
+        await sleep(140);
+        await d.clickHit('scene-play:skip');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 4000, 'F back to complete');
+
+        // 4. Omitted (missing) `handoverSteps` property in report -> ALSO renders ZERO default 5 steps on canvas!
+        await d.evalJs(`(() => {
+          const k = ${JSON.stringify(V04_SAVE_KEY)};
+          const cur = JSON.parse(localStorage.getItem(k));
+          cur.mode = 'missing-steps';
+          localStorage.setItem(k, JSON.stringify(cur));
+        })()`);
+        await ctx.pageCdp.send('Page.reload', { ignoreCache: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete' && window.__uiHitDebug?.().inputReady === true`, 6000, 'F reloaded missing-steps');
+        await assertNoDefaultHandoverStepsOnCanvas('F-omitted-handoverSteps');
+
+        // 5. Explicit empty `backdrop.hotspots: []` from a pre-action explore scene WITH non-empty 校准秤 + 当班复秤员
+        //    AND custom `handoverSteps: ['校准零点', '记录偏差']`:
+        //    - Initial playback (with populated pre-action priorBackdrop) & post-reload cold rewatch MUST render ONLY empty table (`worldHotspots: []`)!
+        //    - Settled report MUST render generic "现场步骤" + custom steps and NEVER old Desire header copy!
+        await d.evalJs(`(() => {
+          localStorage.removeItem(${JSON.stringify(V04_SAVE_KEY)});
+          localStorage.removeItem(${JSON.stringify(V04_HOME_KEY)});
+        })()`);
+        await ctx.pageCdp.send('Page.reload', { ignoreCache: true });
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true`, 8000, 'F2 explore ready');
+        // Verify pre-action explore scene really renders both 校准秤 and 当班复秤员 so priorBackdrop is non-empty!
+        await d.clearTextLog();
+        const preExploreLog = await d.readTextLog();
+        assert.ok(preExploreLog.allRendered.includes('校准秤'), 'F2 pre-action explore draws 校准秤');
+        assert.ok(preExploreLog.allRendered.includes('当班复秤员'), 'F2 pre-action explore draws 当班复秤员');
+
+        await d.clickHit('scene:calibration-scale');
+        await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'calibration-scale'`, 4000, 'F2 calibration-scale radial');
+        await d.clickHit('radial:clear-table');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'F2 confirm clear-table');
+        await d.clickHit('confirm-ok');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'F2 initial clear-table scene');
+
+        const assertEmptyTableCanvas = async label => {
+          await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene' && window.__uiHitDebug?.().scenePlayer?.revealed === true`, 4000, `${label}: beat revealed`);
+          await d.clearTextLog();
+          const log = await d.readTextLog();
+          const cur = await d.dbg();
+          assert.equal(cur.dialogKind, 'v04-scene', `${label}: v04-scene active`);
+          assert.equal(cur.playbackBackdrop?.areaDescription, '清点已毕，案台空置。', `${label}: declared empty-table description`);
+          assert.deepEqual(cur.playbackBackdrop?.worldHotspots ?? [], [], `${label}: explicit hotspots: [] draws ZERO props/scale/NPC/exits`);
+          assert.ok(log.allRendered.includes('清点已毕，案台空置。'), `${label}: canvas draws empty-table description`);
+          assert.ok(log.allRendered.includes('秤具与人员都已撤离，案台彻底空出。'), `${label}: canvas draws beat text`);
+          for (const forbidden of ['校准秤', '当班复秤员', '侧廊方向', '出口', '公秤', '双方', '勇者', '魔女', '行动前案台', '已完成校准与偏差登记']) {
+            assert.equal(log.allRendered.includes(forbidden), false, `${label}: empty-table canvas MUST NOT draw "${forbidden}"`);
+          }
+        };
+
+        await assertEmptyTableCanvas('F2-initial-with-priorBackdrop');
+
+        await sleep(140);
+        await d.clickHit('scene-play:skip');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'F2 complete custom-steps');
+
+        const assertCustomStepsReportCanvas = async label => {
+          await d.clearTextLog();
+          const log = await d.readTextLog();
+          const cur = await d.dbg();
+          assert.deepEqual((cur.handoverSteps ?? []).map(s => s.label), ['校准零点', '记录偏差'], `${label}: custom handoverSteps preserved`);
+          assert.ok(cur.settlementLayout?.handoverBox != null, `${label}: handoverBox rendered`);
+          assert.ok(log.allRendered.includes('现场步骤'), `${label}: canvas draws generic 现场步骤 header`);
+          assert.ok(log.allRendered.includes('1. 校准零点'), `${label}: canvas draws custom step 1`);
+          assert.ok(log.allRendered.includes('2. 记录偏差'), `${label}: canvas draws custom step 2`);
+          for (const forbidden of ['公秤当场见证交割顺序', '原契由本人持至', '收足现银', '不做小游戏', '重看交割现场', '自愿送返']) {
+            assert.equal(log.allRendered.includes(forbidden), false, `${label}: custom report MUST NOT draw "${forbidden}"`);
+          }
+        };
+
+        await assertCustomStepsReportCanvas('F2-initial-custom-steps-report');
+
+        // Reload -> cold-start rewatch from report still draws empty table ONLY & report still uses generic "现场步骤"
+        await ctx.pageCdp.send('Page.reload', { ignoreCache: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete' && window.__uiHitDebug?.().inputReady === true`, 6000, 'F2 reloaded complete');
+        await assertCustomStepsReportCanvas('F2-reloaded-custom-steps-report');
+        await d.clickHit('v04:settlement-replay');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene' && window.__uiHitDebug?.().scenePlayer?.isReplay === true`, 4000, 'F2 cold rewatch');
+        await assertEmptyTableCanvas('F2-cold-rewatch-empty-table');
+        await sleep(140);
+        await d.clickHit('scene-play:skip');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 4000, 'F2 back to complete');
+        assert.deepEqual(errors, [], 'zero console/page errors on Path F');
+
+        report.s4DataDrivenBackdropAndNoDefaultSteps = {
+          ok: true,
+          syntheticCustomSpeakerVerifiedOn1440And844: true,
+          coldRewatchMatchesInitialDeclaredBackdrop: true,
+          emptyAndOmittedHandoverStepsOmitRibbon: true,
+          explicitEmptyHotspotsVerifiedInitialAndColdRewatch: true,
+          customHandoverStepsUseGenericHeader: true,
+        };
       } finally {
         await ctx.close();
       }
