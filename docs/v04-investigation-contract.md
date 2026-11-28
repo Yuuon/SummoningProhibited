@@ -1,10 +1,10 @@
-# 调查呈现契约 v1 · S0
+# 调查呈现契约 v1 · 调查 S2 后端
 
-基线 a6410d1。《欲望》利己线的原案见原表“剧情节点／欲望”第 5 行、群聊《一页结案稿》和第一批 D 稿。本轮范围以 `artifacts/user-approved-plan.md` 为准。案件作者在 [D 节点稿](v04-desire-investigation-nodes.md) 声明台词与行动时机，本页声明证据卡、关系与提示。前端只消费本次投影。fixture 是开发用的三个实走截面，线上由案件数据和运行时生成各自的截面。
+S0 作者基线为 a6410d1，调查 S2 后端以 fd444eb 及调查 S1 投影为基础。S0 范围记录在 `artifacts/user-approved-plan.md`。《欲望》利己线的原案见原表“剧情节点／欲望”第 5 行、群聊《一页结案稿》和第一批 D 稿。案件作者在 [D 节点稿](v04-desire-investigation-nodes.md) 声明台词与行动时机，本页声明证据卡、关系与提示。前端只消费本次投影。fixture 是开发用的三个实走截面，线上由案件数据和运行时生成各自的截面。
 
 ## 接口与提交时序
 
-以下是 **S1 待提供** 的可选扩展。原始 view.contractVersion 仍为 "0.4"，存档版本与呈现版本独立。v1 的最小读取接口如下，方括号表示数组，问号表示可缺省。
+S0 将以下接口列为 S1 计划。现行 S2 由 `dist/v04-desire.mjs` 提供 view、dispatch 与只读 review。欲望 raw view 的 contractVersion 为 "0.4"，investigation.version 和已产生的 scene.version 均为 1。其他案件可缺省调查呈现字段。
 
 ```ts
 type Beat = {mode: 'speech' | 'thought', speakerId: string, speakerLabel: string, text: string}
@@ -24,13 +24,13 @@ type Investigation = {version: 1, board: Board}
 // v04DesireReview(verifiedState, revision): Scene | null   只读，按该次确认时的知识重建
 ```
 
-D 稿台词前缀与 speakerId 对照为 我→investigator、魔女→witch、柜员→clerk、外来者→hero、值班人→medic、公秤员→weigher。speakerLabel 取前缀，“我”显示为“调查员”。hero 在身份核实前显示“外来者”。三份样例的行动均无道具收支，feedback 为空数组。revision 是成功确认后的版本号。
+D 稿台词前缀与 speakerId 对照为 我→investigator、魔女→witch、柜员→clerk、外来者→hero、值班人→medic、公秤员→weigher。speakerLabel 取前缀，“我”显示为“调查员”。hero 取行动前的身份，提交身份当拍仍显示“外来者”，确认后的短拍显示“勇者”。三份样例的行动均无道具收支，feedback 为空数组。revision 是成功确认后的版本号。
 
-- **看板**。从当前 rawView.investigation.board 取数组，按 lane 分栏，按 stackId 叠放，卡片的关键词就是可连的端点。打开案卷、地图返回、切换泳道、展开同源叠卡和选择目标均为本地 UI 操作。板内身份按钮绑定当前公开的 identify 类型动作，目标与证据须匹配其 args，原有地点、禁用原因、二证据和本人确认门槛继续适用。缺可用动作时可阅读，不能跨地点提交。
-- **确认**。沿用当前地图／热点给出的 actions[].id、type、args、enabled。锁内以当前磁盘 view 和所选动作调用 buildV03Command，v03Slot.commitCommand 携来源 revision、原始档及出征上下文。保存成功 status === 'ok' 后取 res.rawView.investigation 和 res.dispatchResult.scene，只自动播放 revision 与动作均匹配的本次 scene。拒绝、取消、读写冲突或保存失败不播、不入新卡。已耗尽转 failed 优先于成功短拍。系统的预览 detail、disabledReason、报价、扣时、余纸和保存通知各在自己的 UI 中展示；它们不能成为人物回忆、板卡或说法。查看报价时读到的交割顺序也不能生成已收银记录。
+- **看板**。从当前 rawView.investigation.board 取数组，按 lane 分栏，按 stackId 叠放，卡片的关键词就是可连的端点。打开案卷、地图返回、切换泳道、展开同源叠卡和选择目标均为本地 UI 操作。两处核验齐后，板内提示回落脚处向本人提交。在落脚处从同一次 view 取 hero 热点的 `confirm-identity`，核对 enabled、type 为 identify 及 args 为 `{suspectId:"hero", evidenceIds:["archive-match","clinic-match"]}`。在其他地点只显示提示。选卡、选本人和开板均不耗时，确认提交耗时 1，成功后 identity.confirmed 为 true。
+- **确认**。沿用当前地图／热点给出的 actions[].id、type、args、enabled。锁内以当前磁盘 view 和所选动作调用 buildV03Command，v03Slot.commitCommand 携来源 revision、原始档及出征上下文。保存成功 status === 'ok' 后取 res.rawView.investigation 和 res.dispatchResult.scene，只自动播放 version 为 1、revision 与 res.rawView.revision 相同、actionId 与所选动作一致的本次 scene。拒绝、取消、读写冲突或保存失败不播、不入新卡。已耗尽转 failed 优先于成功短拍。系统的预览 detail、disabledReason、报价、扣时、余纸和保存通知各在自己的 UI 中展示；它们不能成为人物回忆、板卡或说法。查看报价时读到的交割顺序也不能生成已收银记录。
 - **播放**。beats 顺序固定，一拍一句。speech 用 speakerId 选择本场人物，无立绘则在像素小人上方发言，有立绘用左右对谈并暗化非发言者；thought 使用调查员思考气泡。绑定不到资源时仍显示 speakerLabel 和文本。点击先补全、再下一拍，允许跳过、重看、在画面设置里关打字机。feedback 是成功后独立的系统文本，例如拍照后的实际余纸。结案现场播完或跳过才展现既有报告，结算在提交时已完成。播放、关窗、重看均不发命令。
 - **查阅**。重看用该局的已验证 revision 取 scene；回放历史时使用当时的前后状态及当时已取得的证据，不能用现在的旧账或照片替早先的角色补台词。普通移动、无作者短拍、失败步、未提交或越界的 revision 返回 null。新的、经确认的重复展契可有相同台词及新 revision；只重看旧 revision 用时 0。读档通过现有 loadV04DesireSave，开板投影已取得的事实，不自动重演最后一次现场，也不储存打字游标或另存一套案情。
-- **兼容**。单独检测 investigation.version 和 scene.version。没有可识别的 board 则走原案卷、原证据与身份入口；无可播放 beats 则沿用原行动结果／结案／失败画面。旧案两者皆缺时完全走旧流程。v0.1、改革、征战使用原入口和档槽。欲望 S1/S2 活动档沿用既有严格历史重放后升级；终局或耗尽档保留原报告、原动作封闭状态及旧配置，不补现场或改算成绩。未来 S2 新医棚路线应为新历史设版本边界，旧记录不能凭已到医棚反推出新事件。
+- **兼容**。单独检测 investigation.version 和 scene.version。没有可识别的 board 则走原案卷、原证据与身份入口；无可播放 beats 则沿用原行动结果／结案／失败画面。旧案两者皆缺时完全走旧流程。v0.1、改革、征战使用原入口和档槽。新局使用 `version: "v04-desire-s3"`、`configId: "desire-s2"` 和整数 `investigationDataVersion: 2`，沿用原档槽。缺调查数据版本的欲望 S1/S2/S3 档按各自版本和配置逐步重放，须先读腕签才能去医棚，只能正序核簿。历史与整档字段一致后才升级活动档，已到落脚处的玩家可在升级后另行确认看簿。旧终局或耗尽档保留原版本、报告和封闭动作，review 返回 null。反序历史删去数据版本、未知版本或事实与历史不符均拒绝加载。
 
 ### 一份文件，三个截面
 
@@ -64,7 +64,7 @@ D 稿台词前缀与 speakerId 对照为 我→investigator、魔女→witch、�
 | photo-contract | account | original-contract | fact | 手持原契影像 | 拍到条款和签名，原件仍由本人持有。 | 原契、约款 |
 | scale-exchange | account | public-scale | fact | 公秤交割记录 | 当场称足，持契人亲收银子后交契并自愿送返。 | 当场、公秤 |
 
-clinic-record 是拟增的部分事实。scale-exchange 是既有完成报告在 view.evidence 的投影，金额读 report.witness.amount，不能在预览阶段建卡。photo-ledger 可辨 paper.signature、paper.number，photo-contract 可辨 paper.wording、paper.signature。两者均无 identity 能力。ledger-read 三个 sections 共一页，receipt-verified 允许核实实收但仍沿用 payment-ledger。identity.verifiedSources 只随 archive-match、clinic-match 增加，最多 missing-archive 与 clinic-rescue 两项。照片与原件可以展开为两张，同源连线或证人指路不增加核验数。
+数据版本 2 的 inspect-clinic-record 只授予 clinic-record，提示 find-wrist。回落脚处 read-wrist 同次授予 wrist-tag 和 clinic-match。腕先时由 read-wrist 指向 find-register，去医棚 check-clinic 才得 clinic-match。三张医棚卡的 stackId 都是 clinic-rescue，只有 clinic-match 带 identity 能力。scale-exchange 是既有完成报告在 view.evidence 的投影，金额读 report.witness.amount，不能在预览阶段建卡。photo-ledger 可辨 paper.signature、paper.number，photo-contract 可辨 paper.wording、paper.signature。两者均无 identity 能力。ledger-read 三个 sections 共一页，receipt-verified 允许核实实收但仍沿用 payment-ledger。identity.verifiedSources 只随 archive-match、clinic-match 增加，最多 missing-archive 与 clinic-rescue 两项。照片与原件可以展开为两张，同源连线或证人指路不增加核验数。
 
 ## 两端关键词与生效条件
 
@@ -120,13 +120,14 @@ clinic-record 是拟增的部分事实。scale-exchange 是既有完成报告在
 | 情形 | 可以呈现 | 本次新知识或代价 |
 | --- | --- | --- |
 | 刚到中介所，点印鉴簿 | 现有禁用提示要求先核材料 | 没有辛七、承兑结论或角色分析。查账后报号、核印是两项独立命令；追到柜员不等于查过印鉴 |
-| 到了秤前，预览一两后收起 | 报价窗说明一两和余款了结；双方在场，契仍在本人手里 | 无扣时、无 scale-exchange、无交割对白、无合计。重新打开可再考虑。只有成功确认并写档才演收银 |
+| 公秤邀齐双方，预览或收起报价 | actions 的 detail 给出一两了结余款，议妥另有二两，按一两、二两排序 | 预览耗时 0，silverReceived 为 0，contractHolder 为 hero，returned 为 false，report 为 null。仍可离开调查 |
+| 确认 settle-one 或 settle-two，写档成功 | 同次 res.rawView.report 已含 witness.amount 与评分，板上出现 scale-exchange。短拍播完或跳过后揭示该报告 | 只写一次所选金额（1 或 2），契归 witch，returned 为 true。写档失败可用原档重试，并发确认只成功一次。重开读报告，主动重看调用 v04DesireReview，两者都不另行交割 |
 | 账页影像已入卷，再看照片或重播拍摄 | 原页与影像叠放，可重读手印和票号 | 重看用时 0、耗纸 0；同 revision 双击只接受一次。新 revision 再拍同对象也被拒。读过原契后另行确认“再展契”才用时 1 |
 | desire-s1-saves.json 的 active 只有 ledger-read、clerk-lead、contract-terms | 从已验证历史恢复三张卡，可看账页手印、提示本人核账 | 不补魔女口供、承兑结论或已核实付、不追播展契；不能用后来的账目为先前展契追加“还差二两” |
 | 旧案只有原 evidence、结案报告或原结果文本 | 原案卷可看证据、提交身份；原结果、原结算和旧附注按原样显示 | 缺板不新造一张空板取代案卷；缺拍不把系统提示包装成对白。已结案读档不会再次收银、交契、送还或打分 |
 
 ## 接续与验证
 
-S1 后端（Astra）在案件数据声明拍序、人物、卡、关系与提示，提供上述可选投影、已确认事件和只读回看，先接问魔女 → 查账 → 报号问柜员／核印鉴的纵切。沿用原命令、事实和锁内写档。前端（Gemini 4 Neon High）可直接用 fixture 接原案卷、两泳道、场景气泡、打字机和地图往返，再换同形真实投影。保存成功才播，切换到旧案检查回退。独立 Astra High 审核知识边界、实际命令与三截面一致性。S2 才接医棚反向事件和板内完整身份／交割演出；S3 只接已有 I06 的呈现与回归。原双入口、两档交易、账页影像省往返、评分和存档加载均有实现，本轮 S0 不重写。
+S0 在 a6410d1 固定三份共享截面和 D 稿，当时医棚须腕签开路，簿先只作纸面校验。调查 S1 接入问魔女、查账、报号及核印的真实投影。调查 S2 接入两种医棚顺序、本人确认和两档交割短拍。I06 的领用、拍摄及展示影像已有动作，专属短拍留待调查 S3。浏览器桌面、触屏、播放设置与初见玩家验收另行进行。
 
-运行 `node --test test/v04-investigation-contract.test.mjs` 联合校验两份文档、三个 fixture 截面和公开命令；`node --test test/*.test.mjs` 运行既有回归。S0 验证数据和契约，浏览器桌面／触屏、设置、真实写档后播放与两名初见玩家分走 A/B 的验收属于后续阶段。
+运行 `node --test test/v04-investigation-contract.test.mjs` 校验作者表、三个原截面、新版公开命令及旧版腕先重放。运行 `node --test test/*.test.mjs` 同时核对两档交割、写档失败重试和只读回看。

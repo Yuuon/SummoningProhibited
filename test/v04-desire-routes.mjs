@@ -36,7 +36,7 @@ export function replay(ids, initial = createV04DesireRun()) {
 const ticketTrail = ['ask-witch','read-ledger','trace-ticket'];
 
 function searchKey(s, trailIndex) {
-  return JSON.stringify([s.firstEntrance,trailIndex,s.position,[...s.evidence].sort(),
+  return JSON.stringify([s.firstEntrance,trailIndex,s.position,s.visited.includes('lodging'),[...s.evidence].sort(),
     s.confirmed,s.escort,s.attendance,s.contractHolder]);
 }
 

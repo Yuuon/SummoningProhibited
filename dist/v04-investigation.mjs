@@ -1,12 +1,14 @@
 import {
-  investigationBeats, investigationCards, investigationLanes, investigationLeads, investigationLinks,
+  investigationBeats, investigationBeatVariants, investigationCards, investigationLanes, investigationLeads, investigationLinks,
 } from './v04-desire-case.mjs';
 
-const speakers = {investigator:'调查员', witch:'魔女', clerk:'柜员', hero:'外来者'};
+const speakers = {investigator:'调查员', witch:'魔女', clerk:'柜员', hero:'外来者', medic:'值班人', weigher:'公秤员'};
 
 export function investigationScene(before, after, actionId) {
-  const script = investigationBeats[actionId];
-  if (!script || after.phase === 'failed') return null;
+  if (after.phase === 'failed') return null;
+  const variant = investigationBeatVariants[actionId];
+  const script = variant?.when(before,after) ? variant.beats : investigationBeats[actionId];
+  if (!script) return null;
   const beats = script.map(([speakerId,text]) => ({
     mode:speakerId === 'investigator' ? 'thought' : 'speech', speakerId,
     speakerLabel:speakerId === 'hero' && before.confirmed ? '勇者' : speakers[speakerId], text,

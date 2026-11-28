@@ -67,11 +67,14 @@ import {
   normalizeSceneV1,
   extractSceneFromCommitResult,
   createScenePlayer,
+  capturePlaybackBackdropSnapshot,
+  buildPlaybackBackdropView,
   getSceneBeatSnapshot,
   advanceScenePlayer,
   skipScenePlayer,
   replayScenePlayer,
   findSpeakerAnchor,
+  projectSpeakerAnchorToViewport,
   sceneOverlayLayout,
   drawV04SceneOverlay,
   defaultSelectedCardId,
@@ -289,7 +292,7 @@ function runV03SlotOp(fn, onError=null) {
   return true;
 }
 function resolveReviewableScene(targetRev=last?.revision) {
-  if(!isV04DesireRoute||!state||!last||!Number.isSafeInteger(targetRev)) return null;
+  if(!isV04DesireRoute||!state||!last||last.phase==='failed'||!Number.isSafeInteger(targetRev)) return null;
   if(typeof v03Engine?.v04Review==='function') {
     try {
       return normalizeSceneV1(v03Engine.v04Review(state,targetRev),{expectedRevision:targetRev});
@@ -776,15 +779,18 @@ function commitV03(action, obj=null, extraArgs=null, sourceDialog=null) {
       mapFeedbackNodeId=null;
       mapFeedbackText=null;
       if(last.phase==='failed') {
+        sessionScenes.clear();
         change({kind:'failed'});
       } else if(committedScene) {
         sessionScenes.set(committedScene.revision,committedScene);
         const afterSceneDialog=(last.phase==='complete'||last.settlement)?{kind:'complete'}:null;
+        const backdropSnapshot=capturePlaybackBackdropSnapshot(prior);
         change(createScenePlayer(committedScene,{
           nowMs:performance.now(),
           typewriter:settings.typewriter,
           isReplay:false,
           afterSceneDialog,
+          backdropSnapshot,
         }));
       } else if(last.phase==='complete'||last.settlement) {
         change({kind:'complete'});
@@ -1018,6 +1024,21 @@ function doHud(h) {
   }
   if(h.id.startsWith('map:node:')&&h.nodeId) { handleV03MapNodeClick(h.nodeId,false); return; }
   if(h.id.startsWith('expanded:node:')&&h.nodeId) { handleV03MapNodeClick(h.nodeId,true); return; }
+  if(h.id==='v04:settlement-replay') {
+    if(last?.isV04&&last.phase==='complete') {
+      const revScene=resolveReviewableScene(last.revision);
+      if(revScene) {
+        change(createScenePlayer(revScene,{
+          nowMs:performance.now(),
+          typewriter:settings.typewriter,
+          isReplay:true,
+          returnDialog:{kind:'complete'},
+          afterSceneDialog:{kind:'complete'},
+        }));
+      }
+    }
+    return;
+  }
   if(h.id==='v03:restart') { reset(0,dialog); return; }
   if(h.id==='v03:finish-home') {
     if(last?.settlement?.isAwaitingTransition) {
@@ -1238,6 +1259,7 @@ function buildLiveBoardModel() {
     parTime:last.parTime,
     timeLimit:last.timeLimit,
     actions:last.actions,
+    hotspots:last.authoredHotspots,
     v03Identity:last.v03Identity,
     canReplay:!!revScene,
     replayRevision:revScene?revScene.revision:null,
@@ -1362,11 +1384,16 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
       onNarrowSubView:subView=>change({...current,narrowSubView:subView}),
       onScrollCards:delta=>scrollNarrowBoard('cards',delta),
       onScrollDetail:delta=>scrollNarrowBoard('detail',delta),
-      onSelectIdentify:actionId=>change({...current,selectedIdentifyId:actionId}),
+      onSelectIdentify:actionId=>change({...current,selectedIdentifyId:current.selectedIdentifyId===actionId?null:actionId}),
       onIdentifySubmit:action=>{
         if(!action||action.disabled) return;
+        const evIds=Array.isArray(action.v03Args?.evidenceIds)?action.v03Args.evidenceIds:[];
+        const evNames=evIds.map(eid=>boardModel?.cardsById?.get(eid)?.title??eid);
+        const detail=action.detail||(evNames.length
+          ? `向「${action.targetHotspotLabel||action.label}」提交两处独立核验（${evNames.join('、')}）；取消不消耗行动时间。`
+          : '确认后提交当前公开的身份核验动作；取消不消耗行动时间。');
         openConfirm(
-          {label:action.label||'提交身份核验',description:action.detail||'确认后提交当前公开的身份核验动作；取消不消耗行动时间。'},
+          {label:action.targetHotspotLabel||action.label||'提交身份核验',description:detail},
           action,
           null,
           {...current}
@@ -1522,7 +1549,8 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
   }
   if((k==='complete'||k==='failed')&&last?.isV03&&last.settlement) {
     hits=[];
-    if(last.isV04) drawV04SettlementModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind);
+    const canReplayScene=k==='complete'&&last.phase==='complete'&&!!resolveReviewableScene(last.revision);
+    if(last.isV04) drawV04SettlementModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind,{canReplayScene});
     else drawV03SettlementModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind);
     return;
   }
@@ -1762,17 +1790,21 @@ function paint(now) {
   });
 
   let world=[];
+  let renderView=last;
   if(last) {
-    world=drawScene(r,SCENE,last,item,now,worldHover,SAFE_SCENE,settings)??[];
+    renderView=dialog?.kind==='v04-scene'
+      ? buildPlaybackBackdropView(last,dialog,{priorBackdrop:dialog.backdropSnapshot??null})
+      : last;
+    world=drawScene(r,SCENE,renderView,item,now,worldHover,SAFE_SCENE,settings)??[];
     lastWorldHotspots=world;
     const activeRadialTarget=!dialog&&last.phase==='explore'&&radial
       ?world.find(h=>h.id===radial.targetId)??null
       :null;
     if(radial&&!dialog&&!activeRadialTarget) { radial=null; radialReasonText=null; }
-    if(last.phase==='explore'&&!activeRadialTarget) {
+    if(last.phase==='explore'&&!dialog&&!activeRadialTarget) {
       for(const obj of world) bind({...obj,id:'scene:'+obj.id,label:obj.label,kind:'scene',hidden:obj.mode==='hidden',run:()=>openRadial(obj)});
     }
-    if(!hudHidden&&dialog?.kind!=='home') drawHud(r,last,ui,activeRadialTarget?null:bind,now);
+    if(!hudHidden&&dialog?.kind!=='home') drawHud(r,renderView,{...ui,notice:renderView?.notice??null},activeRadialTarget?null:bind,now);
     if(activeRadialTarget) {
       bind({x:0,y:0,w:W,h:H,id:'radial:dismiss',label:'关闭菜单',kind:'radial-dismiss',hidden:true,tabSkip:true,run:closeRadial});
       for(const obj of world) {
@@ -2005,9 +2037,10 @@ if(typeof globalThis!=='undefined') {
       settlementNotes:last.settlement?.notes??[],
       handoverSteps:last.settlement?.handoverSteps??null,
       settlementTime:last.settlement?.timeComparison??null,
+      canReplaySettlement:last.phase==='complete'&&!!resolveReviewableScene(last.revision),
       settlementLayout:last.settlement
         ? (last.isV04
-          ? v04SettlementLayout(SCENE,{transitionActions:last.settlement.transitionActions,handoverSteps:last.settlement.handoverSteps,notes:last.settlement.notes})
+          ? v04SettlementLayout(SCENE,{transitionActions:last.settlement.transitionActions,handoverSteps:last.settlement.handoverSteps,notes:last.settlement.notes,canReplayScene:last.phase==='complete'&&!!resolveReviewableScene(last.revision)})
           : settlementLayout(SCENE,last.settlement.transitionActions,{reportsCount:last.reports?.length??0}))
         : null,
     }:{
@@ -2022,6 +2055,9 @@ if(typeof globalThis!=='undefined') {
       ? buildLiveBoardModel()
       : null;
     const activeBoardLayout=activeBoardModel?v04BoardLayout(overlayBoundsRect,activeBoardModel,dialog):null;
+    const activePlaybackBackdrop=dialog?.kind==='v04-scene'&&last
+      ? buildPlaybackBackdropView(last,dialog,{priorBackdrop:dialog.backdropSnapshot??null})
+      : null;
     const activeSceneSnap=dialog?.kind==='v04-scene'
       ? getSceneBeatSnapshot(dialog,performance.now(),{typewriter:settings.typewriter})
       : null;
@@ -2030,10 +2066,7 @@ if(typeof globalThis!=='undefined') {
           const raw=findSpeakerAnchor(lastWorldHotspots,activeSceneSnap.beat,dialog.actionId);
           if(!raw) return null;
           if(isNarrowViewport(overlayBoundsRect)&&typeof r?.logicalToViewportCss==='function') {
-            const topPt=r.logicalToViewportCss(raw.anchorX,raw.top);
-            const botPt=r.logicalToViewportCss(raw.anchorX,raw.bottom);
-            const midPt=r.logicalToViewportCss(raw.anchorX,raw.centerY);
-            return {hotspotId:raw.hotspotId,anchorX:Math.round(midPt.x),top:Math.round(topPt.y),bottom:Math.round(botPt.y),centerY:Math.round(midPt.y)};
+            return projectSpeakerAnchorToViewport(raw,r);
           }
           return raw;
         })()
@@ -2052,6 +2085,32 @@ if(typeof globalThis!=='undefined') {
       w:Math.round((w*proj.scaleX)*100)/100,
       h:Math.round((h*proj.scaleY)*100)/100,
     });
+    const toCssPt=(x,y)=>({
+      x:Math.round((proj.offsetX+x*proj.scaleX)*100)/100,
+      y:Math.round((proj.offsetY+y*proj.scaleY)*100)/100,
+    });
+    const logicalRectToCss=rc=>{
+      if(!rc) return null;
+      if(typeof r?.logicalToViewportCss==='function') {
+        const p1=r.logicalToViewportCss(rc.x,rc.y);
+        const p2=r.logicalToViewportCss(rc.x+rc.w,rc.y+rc.h);
+        const x=Math.round(Math.min(p1.x,p2.x)*100)/100;
+        const y=Math.round(Math.min(p1.y,p2.y)*100)/100;
+        const w=Math.round(Math.abs(p2.x-p1.x)*100)/100;
+        const h=Math.round(Math.abs(p2.y-p1.y)*100)/100;
+        return {x,y,w,h};
+      }
+      return toCssRect(rc);
+    };
+    const visualUnionRect=h=>{
+      if(!h) return null;
+      let x1=h.x, y1=h.y, x2=h.x+h.w, y2=h.y+h.h;
+      if(h.chip) {
+        x1=Math.min(x1,h.chip.x); y1=Math.min(y1,h.chip.y);
+        x2=Math.max(x2,h.chip.x+h.chip.w); y2=Math.max(y2,h.chip.y+h.chip.h);
+      }
+      return {x:x1,y:y1,w:x2-x1,h:y2-y1};
+    };
     return {
       inputReady:inputAllowed(),
       hudHidden,
@@ -2087,6 +2146,9 @@ if(typeof globalThis!=='undefined') {
         leads:activeBoardModel.leads.map(ld=>({id:ld.id,lane:ld.lane,anchor:ld.anchor,text:ld.text})),
         identityConfirmed:activeBoardModel.identityConfirmed,
         verifiedSources:[...activeBoardModel.verifiedSources],
+        selectedIdentifyId:activeBoardLayout.selectedIdentify?.id??null,
+        identifyTargetIds:activeBoardLayout.identifyTargetButtons.map(b=>b.action.id),
+        canSubmitIdentify:!!activeBoardLayout.canSubmitIdentify,
         identifyActionId:activeBoardLayout.activeIdentify?.id??null,
         identifyActionEnabled:activeBoardLayout.activeIdentify?!activeBoardLayout.activeIdentify.disabled:false,
         identifyDisabledReason:activeBoardLayout.activeIdentify?.disabledReason??null,
@@ -2103,6 +2165,8 @@ if(typeof globalThis!=='undefined') {
         mode:activeSceneSnap.beat.mode,
         speakerId:activeSceneSnap.beat.speakerId,
         speakerLabel:activeSceneSnap.beat.speakerLabel,
+        counterpartId:activeSceneSnap.counterpartId??null,
+        counterpartLabel:activeSceneSnap.counterpartLabel??null,
         fullText:activeSceneSnap.fullText,
         visibleText:activeSceneSnap.visibleText,
         revealed:activeSceneSnap.fullyRevealed,
@@ -2110,9 +2174,36 @@ if(typeof globalThis!=='undefined') {
         leftDimmed:activeSceneSnap.speakerDimming.left,
         rightDimmed:activeSceneSnap.speakerDimming.right,
         feedback:[...activeSceneSnap.feedback],
+        anchor:activeSceneAnchor,
+        tail:activeSceneLayout.tail,
+        tailCss:activeSceneLayout.tail?{
+          dir:activeSceneLayout.tail.dir,
+          ...(({x:baseX,y:baseY})=>({baseX,baseY}))(toCssPt(activeSceneLayout.tail.baseX,activeSceneLayout.tail.baseY)),
+          ...(({x:tipX,y:tipY})=>({tipX,tipY}))(toCssPt(activeSceneLayout.tail.tipX,activeSceneLayout.tail.tipY)),
+        }:null,
         bubbleRect:activeSceneLayout.bubbleRect,
+        bubbleCssRect:toCssRect(activeSceneLayout.bubbleRect),
+        feedbackRect:activeSceneLayout.feedbackRect??null,
+        feedbackCssRect:activeSceneLayout.feedbackRect?toCssRect(activeSceneLayout.feedbackRect):null,
         controls:activeSceneLayout.controls,
         clampedInsideCanvas:activeSceneLayout.clampedInsideCanvas,
+      }:null,
+      playbackBackdrop:activePlaybackBackdrop?{
+        phase:activePlaybackBackdrop.phase,
+        areaName:activePlaybackBackdrop.area?.name??null,
+        areaDescription:activePlaybackBackdrop.area?.description??null,
+        notice:activePlaybackBackdrop.notice??null,
+        hasSettlement:!!activePlaybackBackdrop.settlement,
+        hasReport:!!activePlaybackBackdrop.currentReport,
+        worldHotspots:lastWorldHotspots.map(h=>({
+          id:h.id,
+          label:h.label,
+          x:h.x,y:h.y,w:h.w,h:h.h,
+          chip:h.chip?{x:h.chip.x,y:h.chip.y,w:h.chip.w,h:h.chip.h,label:h.chip.label}:null,
+          cssBodyRect:logicalRectToCss(h),
+          cssChipRect:h.chip?logicalRectToCss(h.chip):null,
+          cssVisualRect:logicalRectToCss(visualUnionRect(h)),
+        })),
       }:null,
       dialogKind:dialog?.kind??null,
       dialogTitle:dialog?.title??null,

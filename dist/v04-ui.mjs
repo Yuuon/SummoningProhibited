@@ -90,7 +90,7 @@ function modalButton(r, b, ui, hit, id, label, { chosen = false, quiet = false, 
  */
 export function v04SettlementLayout(
   sceneBounds,
-  { transitionActions = [], handoverSteps = null, notes = [] } = {}
+  { transitionActions = [], handoverSteps = null, notes = [], canReplayScene = false } = {}
 ) {
   const hasHandover = Array.isArray(handoverSteps) && handoverSteps.length > 0;
   const hasNotes = Array.isArray(notes) && notes.length > 0;
@@ -163,6 +163,8 @@ export function v04SettlementLayout(
       tx += bw + btnGap;
     }
   }
+  const replaySceneBtn =
+    canReplayScene && tx + 172 <= x + w - 392 ? rr(tx, footerY, 172, 44) : null;
   const restartBtn = rr(x + w - 384, footerY, 184, 44);
   const returnHomeBtn = rr(x + w - 186, footerY, 186, 44);
 
@@ -178,6 +180,7 @@ export function v04SettlementLayout(
     timeBox,
     timeBar,
     transitionButtons,
+    replaySceneBtn,
     restartBtn,
     returnHomeBtn,
   };
@@ -186,7 +189,14 @@ export function v04SettlementLayout(
 /**
  * Draw the v0.4 Desire Settlement Modal on the single WebGL canvas.
  */
-export function drawV04SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) {
+export function drawV04SettlementModal(
+  r,
+  viewModel,
+  sceneBounds,
+  ui = {},
+  hit,
+  { canReplayScene = false } = {}
+) {
   r.rect(0, 0, sceneBounds.w, sceneBounds.h, '#0d0b12', 0.78);
   const s = viewModel.settlement;
   if (!s) return;
@@ -197,6 +207,7 @@ export function drawV04SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) 
     transitionActions: s.transitionActions,
     handoverSteps,
     notes,
+    canReplayScene: !!canReplayScene,
   });
 
   panelFrame(
@@ -432,6 +443,9 @@ export function drawV04SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) 
       disabled: item.action.disabled,
       props: { actionId: item.action.id },
     });
+  }
+  if (layout.replaySceneBtn) {
+    modalButton(r, layout.replaySceneBtn, ui, hit, 'v04:settlement-replay', '重看交割现场', { quiet: true });
   }
   modalButton(r, layout.restartBtn, ui, hit, 'v03:restart', '再次试玩', { quiet: false });
   modalButton(r, layout.returnHomeBtn, ui, hit, 'v03:finish-home', '返回主菜单', { quiet: true });

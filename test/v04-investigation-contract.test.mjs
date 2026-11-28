@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createV04DesireRun, loadV04DesireSave, v04DesireDispatch, v04DesireView} from '../dist/v04-desire.mjs';
+import {createV04DesireRun, loadV04DesireSave, v04DesireDispatch, v04DesireReview, v04DesireView} from '../dist/v04-desire.mjs';
 import {evidence, interactions, edges} from '../dist/v04-desire-case.mjs';
 import {replay, findHero, regular, optimal} from './v04-desire-routes.mjs';
 
@@ -39,7 +39,11 @@ function endpoint(cell) {
 }
 
 function boardFor(state) {
-  return projectBoard(v04DesireView(state), state.history);
+  const raw = v04DesireView(state);
+  const history = raw.phase === 'failed' ? state.history.slice(0, -1) : state.history;
+  const board = projectBoard(raw, history);
+  assert.deepEqual(raw.investigation, {version:1, board});
+  return raw.investigation.board;
 }
 
 function projectBoard(raw, history) {
@@ -92,8 +96,9 @@ function sampleFor([id, path]) {
   const {caseId, revision, elapsed, position} = v04DesireView(state);
   const actionId = steps.at(-1).command.actionId;
   const rule = actions.find(row => row[1] === actionId);
-  return {id, view:{caseId, revision, elapsed, position, investigation:{version:1, board:boardFor(state)}},
-    scene:{version:1, revision, actionId, beats:beatsFor(rule[4]), feedback:[]}};
+  const scene = v04DesireReview(state, revision);
+  assert.deepEqual(scene, {version:1, revision, actionId, beats:beatsFor(rule[4]), feedback:[]});
+  return {id, view:{caseId, revision, elapsed, position, investigation:{version:1, board:boardFor(state)}}, scene};
 }
 
 test('D 稿覆盖所有现行公开调查动作、双向道路、已发事实与时间', () => {
@@ -102,13 +107,17 @@ test('D 稿覆盖所有现行公开调查动作、双向道路、已发事实与
     const action = interactions.find(a => a.id === id);
     assert.equal(Number(cost), action.cost ?? 1, id);
     assert.ok(beatsFor(script).length > 0, id);
-    if (action.grant) assert.ok(output.includes(action.grant), id);
+    const grants = action.grant ? [[action.grant, evidence[action.grant].source]] : [];
+    if (id === 'read-wrist') grants.push(['clinic-match', 'clinic-rescue']); // Already saw the register.
+    if (action.tier) grants.push(['scale-exchange', 'public-scale']); // Report projected into the view.
+    const declared = [...output.matchAll(/([a-z-]+)／([a-z-]+)/g)].map(([,fact,source]) => [fact,source]);
+    assert.deepEqual(declared, grants, id);
     assert.doesNotMatch(script, /扣时|余纸|写档|已解锁/);
   }
   const routes = rows(nodes, 'D | 边 ID');
   assert.deepEqual(routes.map(row => row[1]).sort(), edges.map(e => e.id).sort());
   for (const [, id,, cost] of routes) assert.equal(Number(cost), edges.find(e => e.id === id).cost);
-  assert.deepEqual(cardRules.map(([id]) => id).sort(), [...Object.keys(evidence), 'scale-exchange', 'clinic-record'].sort());
+  assert.deepEqual(cardRules.map(([id]) => id).sort(), [...Object.keys(evidence), 'scale-exchange'].sort());
   const ends = cardRules.flatMap(([id,,,,,, keys]) => keys.split('、').map(key => id + '/' + key));
   const tokens = new Set([...cardRules.map(([id]) => id), '#confirmed', ...interactions.map(a => '@' + a.id)]);
   for (const [, a, b, gate] of linkRules) {
@@ -170,36 +179,87 @@ test('A 无魔女陈述；同源照片只载纸面，按实际核账和询问路
   assert.ok(hasLink(boardFor(heard), 'disputed'));
 });
 
-test('腕先走实机；簿先只验证作者规则，不伪造可加载的存档或现行动作', () => {
-  const hero = play(findHero);
-  const clinic = v04DesireView(hero).region.nodes.find(n => n.id === 'clinic');
-  assert.equal(clinic, undefined);
-  assert.equal(interactions.some(a => a.id === 'inspect-clinic-record'), false);
-  const wrist = play(['read-wrist'], hero);
-  assert.deepEqual(v04DesireView(wrist).identity.verifiedSources, []);
+test('无调查数据版本的原档须腕签开路，正序重放逐字段还原原结案档', () => {
+  const {active, complete} = JSON.parse(read('./fixtures/desire-investigation-legacy-s3.json'));
+  assert.equal(active.position, 'lodging');
+  assert.equal(Object.hasOwn(active, 'investigationDataVersion'), false);
+  const legacyView = v04DesireView(active);
+  assert.ok(!legacyView.region.nodes.some(n => n.id === 'clinic'));
+  assert.ok(!legacyView.actions.some(a => a.id === 'lodging-clinic'));
+  const resumed = loadV04DesireSave(active);
+  assert.deepEqual(resumed, {...active, investigationDataVersion:2});
+  // Same real history and snapshot. This single trip is legal only after migration.
+  const entered = play(['lodging-clinic'], resumed);
+  const {investigationDataVersion, ...unversioned} = entered;
+  assert.equal(investigationDataVersion, 2);
+  assert.equal(loadV04DesireSave(unversioned), null);
+
+  assert.deepEqual(complete.history.slice(0, active.revision), active.history);
+  const wrist = play(['show-contract','shoot-contract','show-ledger-photo','compare-archive','read-wrist'], active);
   assert.ok(leadIds(wrist).includes('find-register'));
-  const joined = play(['lodging-clinic','check-clinic'], wrist);
-  assert.deepEqual(v04DesireView(joined).identity.verifiedSources, ['clinic-rescue']);
-  assert.ok(leadIds(joined).includes('compare-face'));
-  assert.ok(leadIds(play(['clinic-lodging','compare-archive'], joined)).includes('submit-identity'));
-  const reverse = rows(nodes, 'D | 动作');
-  assert.equal(reverse.length, 2);
-  assert.match(reverse[0][5], /clinic-record／clinic-rescue/);
-  assert.match(reverse[1][5], /wrist-tag 和 clinic-match/);
+  assert.deepEqual(v04DesireView(wrist).identity.verifiedSources, ['missing-archive']);
+  const clinic = play(['lodging-clinic'], wrist);
+  assert.deepEqual(v04DesireView(clinic).actions.filter(a => a.target === 'medic').map(a => a.id), ['check-clinic']);
+  const joined = play(['check-clinic'], clinic);
+  assert.deepEqual(joined.evidence, [...wrist.evidence, 'clinic-match']);
+  assert.deepEqual(v04DesireView(joined).identity.verifiedSources, ['missing-archive','clinic-rescue']);
+  assert.ok(hasLink(boardFor(joined), 'wrist-match'));
+  assert.ok(!hasLink(boardFor(joined), 'clinic-first'));
+  assert.deepEqual(play(complete.history.slice(joined.revision), joined), complete);
+  assert.deepEqual(loadV04DesireSave(complete), complete);
+});
+
+test('数据版本 2 实走簿先，从医棚动作、反序两联合核到板内回落脚处提交', () => {
+  const located = play(findHero.slice(0, -1));
+  assert.ok(!v04DesireView(located).region.nodes.some(n => n.id === 'clinic'));
+  const hero = play(['broker-lodging'], located);
+  assert.equal(hero.investigationDataVersion, 2);
+  const clinic = play(['lodging-clinic'], hero);
+  assert.deepEqual(clinic.evidence, hero.evidence);
+  const medic = v04DesireView(clinic).hotspots.find(p => p.id === 'medic');
+  assert.deepEqual(medic.actions, ['inspect-clinic-record']);
+  const variants = rows(nodes, 'D | 动作');
+  assert.deepEqual(variants.map(row => row[1]), ['inspect-clinic-record（新增）','read-wrist（上述记录已取得时的替换拍）']);
+  const inspect = actions.find(row => row[1] === 'inspect-clinic-record');
+  assert.equal(variants[0][4], inspect[4]);
+  assert.match(variants[0][5], /clinic-record／clinic-rescue/);
+  assert.match(variants[1][5], /wrist-tag 和 clinic-match/);
+  const record = play(['inspect-clinic-record'], clinic);
+  assert.equal(record.elapsed, clinic.elapsed + 1);
+  assert.deepEqual(v04DesireReview(record, record.revision).beats, beatsFor(inspect[4]));
+  assert.deepEqual(record.evidence, [...hero.evidence, 'clinic-record']);
+  assert.deepEqual(v04DesireView(record).identity.verifiedSources, []);
+  assert.deepEqual(boardFor(record).links, []);
+  assert.deepEqual(leadIds(record), ['find-wrist']);
   assert.deepEqual(leadRules.find(row => row[0] === 'find-wrist').slice(2, 6),
     ['clinic-record/乙九','40','clinic-record','clinic-match']);
-  // Paper-only example for the future branch. Feed a view fragment, never a fabricated save.
-  const seen = v04DesireView(hero);
-  const record = {id:'clinic-record', kind:'fact', source:'clinic-rescue', sourceLabel:'当班人亲历及施救簿联'};
-  const partialView = {...seen, evidence:[...seen.evidence, record]};
-  const partial = projectBoard(partialView, []);
-  assert.deepEqual(partial.leads.map(l => l.id), ['find-wrist']);
-  assert.deepEqual(partial.links, []);
-  const rescueCards = v04DesireView(joined).evidence.filter(e => e.source === 'clinic-rescue');
-  const full = projectBoard({...partialView, evidence:[...partialView.evidence, ...rescueCards]}, []);
-  assert.deepEqual(full.leads.map(l => l.id), ['compare-face']);
-  assert.equal(new Set(full.cards.filter(c => c.source === 'clinic-rescue').map(c => c.stackId)).size, 1);
-  assert.ok(hasLink(full, 'clinic-first') && hasLink(full, 'wrist-match'));
+
+  const back = play(['clinic-lodging'], record);
+  const joined = play(['read-wrist'], back);
+  assert.equal(joined.elapsed, back.elapsed + 1);
+  assert.deepEqual(v04DesireReview(joined, joined.revision).beats, beatsFor(variants[1][4]));
+  assert.deepEqual(joined.evidence, [...record.evidence, 'wrist-tag', 'clinic-match']);
+  assert.deepEqual(v04DesireView(joined).identity.verifiedSources, ['clinic-rescue']);
+  assert.deepEqual(boardFor(joined).cards.filter(c => c.stackId === 'clinic-rescue').map(c => c.id),
+    ['clinic-record','wrist-tag','clinic-match']);
+  assert.deepEqual(boardFor(joined).links.map(l => l.id), ['wrist-match','clinic-first']);
+  assert.deepEqual(leadIds(joined), ['compare-face']);
+
+  const ready = play(['compare-archive'], joined);
+  const proofs = ['missing-archive','clinic-rescue'];
+  assert.deepEqual(v04DesireView(ready).identity, {confirmed:false, suspectId:null, verifiedSources:proofs});
+  const away = play(['lodging-clinic'], ready);
+  assert.deepEqual(leadIds(away), ['submit-identity']);
+  assert.ok(!v04DesireView(away).actions.some(a => a.type === 'identify'));
+  const home = play(['clinic-lodging'], away);
+  const action = v04DesireView(home).actions.find(a => a.id === 'confirm-identity');
+  assert.deepEqual([action.target, action.type, action.enabled, action.args],
+    ['hero', 'identify', true, {suspectId:'hero', evidenceIds:['archive-match','clinic-match']}]);
+  const confirmed = play([action.id], home);
+  assert.equal(confirmed.elapsed, home.elapsed + 1);
+  assert.deepEqual(v04DesireView(confirmed).identity, {confirmed:true, suspectId:'hero', verifiedSources:proofs});
+  assert.deepEqual(leadIds(confirmed), []);
+  assert.deepEqual(loadV04DesireSave(JSON.stringify(confirmed)), confirmed);
 });
 
 test('预览与被拒命令没有现场证据，收起报价后仍可调查', () => {

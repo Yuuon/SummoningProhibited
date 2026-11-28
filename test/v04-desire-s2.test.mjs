@@ -114,7 +114,7 @@ test('e97d344 active, completed and exhausted saves retain their historical acti
   for (const saved of [legacy.fresh,legacy.active]) {
     const migrated = load(JSON.stringify(saved));
     assert.deepEqual(migrated,{...saved,version:'v04-desire-s3',configId:'desire-s2',
-      inventoryVersion:1,items:[],taken:[]});
+      inventoryVersion:1,items:[],taken:[],investigationDataVersion:2});
     assert.deepEqual(load(migrated),migrated);
   }
   const fromMarket = play(bLead,load(legacy.fresh));

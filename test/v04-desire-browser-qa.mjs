@@ -481,10 +481,15 @@ async function createPageDriver(cdp, errors, { captureText = false } = {}) {
     await waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'travel confirm ' + actionId);
     await clickHit('confirm-ok', useTouch);
     await waitUntil(
-      `window.__uiHitDebug?.().position === ${JSON.stringify(destNodeId)} && window.__uiHitDebug?.().dialogKind === null`,
+      `window.__uiHitDebug?.().position === ${JSON.stringify(destNodeId)} && (window.__uiHitDebug?.().dialogKind === null || window.__uiHitDebug?.().dialogKind === 'v04-scene')`,
       4000,
       'arrived ' + destNodeId
     );
+    if ((await dbg())?.dialogKind === 'v04-scene') {
+      await sleep(120);
+      await clickHit('scene-play:skip', useTouch);
+      await waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'explore after travel scene ' + destNodeId);
+    }
   };
 
   const travelMap = async (nodeId, useTouch = false) => {
@@ -492,10 +497,35 @@ async function createPageDriver(cdp, errors, { captureText = false } = {}) {
     await waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'travel confirm ' + nodeId);
     await clickHit('confirm-ok', useTouch);
     await waitUntil(
-      `window.__uiHitDebug?.().position === ${JSON.stringify(nodeId)} && window.__uiHitDebug?.().dialogKind === null`,
+      `window.__uiHitDebug?.().position === ${JSON.stringify(nodeId)} && (window.__uiHitDebug?.().dialogKind === null || window.__uiHitDebug?.().dialogKind === 'v04-scene')`,
       4000,
       'arrived ' + nodeId
     );
+    if ((await dbg())?.dialogKind === 'v04-scene') {
+      await sleep(120);
+      await clickHit('scene-play:skip', useTouch);
+      await waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'explore after travel scene ' + nodeId);
+    }
+  };
+
+  const confirmSettlement = async (actionId, { useTouch = false, clearLogBeforeComplete = false } = {}) => {
+    await clickHit('radial:' + actionId, useTouch);
+    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm ' + actionId);
+    await clickHit('confirm-ok', useTouch);
+    await waitUntil(
+      `window.__uiHitDebug?.().dialogKind === 'v04-scene' || window.__uiHitDebug?.().dialogKind === 'complete'`,
+      5000,
+      'settlement scene/complete ' + actionId
+    );
+    const cur = await dbg();
+    if (cur.dialogKind === 'v04-scene') {
+      assert.equal(cur.scenePlayer.actionId, actionId, `settlement plays ${actionId} beats before report`);
+      assert.equal(cur.scenePlayer.beatCount, actionId === 'settle-one' ? 8 : 7, `${actionId} beat count matches contract`);
+      await sleep(120);
+      if (clearLogBeforeComplete) await clearTextLog();
+      await clickHit('scene-play:skip', useTouch);
+      await waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'settlement complete after scene ' + actionId);
+    }
   };
 
   const clearTextLog = () => evalJs(`(() => { window.__qaTextLog = { fill: [], measure: [] }; })()`);
@@ -534,6 +564,7 @@ async function createPageDriver(cdp, errors, { captureText = false } = {}) {
     doSceneAction,
     travelScene,
     travelMap,
+    confirmSettlement,
     clearTextLog,
     readTextLog,
   };
@@ -974,10 +1005,7 @@ async function run() {
     await b.clickHit('scene:scale');
     await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'scale radial B regular');
     assert.equal((await b.dbg()).hits.find(h => h.id === 'radial:settle-two'), undefined, 'uninvestigated 2-tael hidden');
-    await b.clickHit('radial:settle-one');
-    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm B settle-one');
-    await b.clickHit('confirm-ok');
-    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'B regular settlement complete');
+    await b.confirmSettlement('settle-one');
 
     const bReg = await b.dbg();
     assert.equal(bReg.firstEntrance, 'B');
@@ -1057,10 +1085,7 @@ async function run() {
 
     // Confirm 2-tael optimal delivery via touch
     await b.clearTextLog();
-    await b.clickHit('radial:settle-two', true);
-    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm B settle-two');
-    await b.clickHit('confirm-ok', true);
-    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'B complete settlement reached');
+    await b.confirmSettlement('settle-two', { useTouch: true, clearLogBeforeComplete: true });
 
     const bFull = await b.dbg();
     const bFullText = await b.readTextLog();
@@ -1150,10 +1175,7 @@ async function run() {
     await a.doSceneAction('scale', 'invite-parties');
     await a.clickHit('scene:scale');
     await a.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'ctxA scale settle-one');
-    await a.clickHit('radial:settle-one');
-    await a.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'ctxA confirm settle-one');
-    await a.clickHit('confirm-ok');
-    await a.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'ctxA regular complete');
+    await a.confirmSettlement('settle-one');
     const aReg = await a.dbg();
     assert.equal(aReg.firstEntrance, 'A');
     assert.equal(aReg.elapsed, 15);
@@ -1188,10 +1210,7 @@ async function run() {
     await a.doSceneAction('scale', 'invite-parties', { useTouch: true });
     await a.clickHit('scene:scale', true);
     await a.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'ctxA scale settle-two');
-    await a.clickHit('radial:settle-two', true);
-    await a.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'ctxA confirm settle-two');
-    await a.clickHit('confirm-ok', true);
-    await a.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'ctxA optimal complete');
+    await a.confirmSettlement('settle-two', { useTouch: true });
     const aOpt = await a.dbg();
     assert.equal(aOpt.firstEntrance, 'A');
     assert.equal(aOpt.elapsed, 23);
@@ -1309,10 +1328,7 @@ async function run() {
     await s1.doSceneAction('scale', 'invite-parties');
     await s1.clickHit('scene:scale');
     await s1.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'ctxS1 scale settle');
-    await s1.clickHit('radial:settle-one');
-    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'ctxS1 confirm settle');
-    await s1.clickHit('confirm-ok');
-    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'ctxS1 active settled');
+    await s1.confirmSettlement('settle-one');
     const s1Settled = await s1.dbg();
     assert.equal(s1Settled.firstEntrance, 'A');
     assert.equal(s1Settled.phase, 'complete');
@@ -1665,10 +1681,7 @@ async function run() {
     await l.clearTextLog();
     await l.clickHit('scene:scale');
     await l.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'scale radial ledger-only');
-    await l.clickHit('radial:settle-two');
-    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm ledger-only settle-two');
-    await l.clickHit('confirm-ok');
-    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'ledger-only settlement complete');
+    await l.confirmSettlement('settle-two', { clearLogBeforeComplete: true });
 
     const s3LedgerDone = await l.dbg();
     const s3LedgerText = await l.readTextLog();
@@ -1859,10 +1872,7 @@ async function run() {
     await s3.clearTextLog();
     await s3.clickHit('scene:scale', true);
     await s3.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'scale radial both photos');
-    await s3.clickHit('radial:settle-two', true);
-    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm both-photos settle-two');
-    await s3.clickHit('confirm-ok', true);
-    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'both-photos settlement complete');
+    await s3.confirmSettlement('settle-two', { useTouch: true, clearLogBeforeComplete: true });
 
     const s3BothDone = await s3.dbg();
     const s3BothText = await s3.readTextLog();
@@ -1903,10 +1913,7 @@ async function run() {
     await s3.doSceneAction('scale', 'invite-parties');
     await s3.clickHit('scene:scale');
     await s3.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 's2 active scale');
-    await s3.clickHit('radial:settle-two');
-    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 's2 active confirm');
-    await s3.clickHit('confirm-ok');
-    await s3.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 's2 active settled');
+    await s3.confirmSettlement('settle-two');
     const s2Settled = await s3.dbg();
     assert.equal(s2Settled.elapsed, 25);
     assert.equal(s2Settled.settlementColumns.find(c => c.id === 'totalScore').valueText, '70');

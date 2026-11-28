@@ -559,9 +559,32 @@ export function getSpeakerProfile(speakerId) {
 /**
  * Determine if the scene itself involves a right-side portrait counterpart,
  * strictly from explicit `beats[]` data (NEVER from scene hotspots).
+ * When an active portrait speaker (e.g. witch vs hero in settlement) is speaking,
+ * their portrait is always shown; during investigator thought beats, pick the
+ * nearest portrait speaker in the scene.
  */
-export function resolveSceneCounterpartId(scene) {
-  if (!scene || !Array.isArray(scene.beats)) return null;
+export function resolveSceneCounterpartId(scene, activeBeatIndex = null) {
+  if (!scene || !Array.isArray(scene.beats) || !scene.beats.length) return null;
+  if (Number.isInteger(activeBeatIndex) && activeBeatIndex >= 0 && activeBeatIndex < scene.beats.length) {
+    const cur = scene.beats[activeBeatIndex];
+    if (cur.mode === 'speech' && cur.speakerId !== 'investigator') {
+      const prof = getSpeakerProfile(cur.speakerId);
+      if (prof.hasPortrait) return cur.speakerId;
+    }
+    for (let i = activeBeatIndex - 1; i >= 0; i--) {
+      const b = scene.beats[i];
+      if (b.mode === 'speech' && b.speakerId !== 'investigator' && getSpeakerProfile(b.speakerId).hasPortrait) {
+        return b.speakerId;
+      }
+    }
+    for (let i = activeBeatIndex + 1; i < scene.beats.length; i++) {
+      const b = scene.beats[i];
+      if (b.mode === 'speech' && b.speakerId !== 'investigator' && getSpeakerProfile(b.speakerId).hasPortrait) {
+        return b.speakerId;
+      }
+    }
+    return null;
+  }
   for (const b of scene.beats) {
     if (b.mode === 'speech' && b.speakerId !== 'investigator') {
       const prof = getSpeakerProfile(b.speakerId);
@@ -579,6 +602,7 @@ export function createScenePlayer(
     isReplay = false,
     returnDialog = null,
     afterSceneDialog = null,
+    backdropSnapshot = null,
   } = {}
 ) {
   const normalized = normalizeSceneV1(scene);
@@ -596,6 +620,192 @@ export function createScenePlayer(
     typewriter: !!typewriter,
     returnDialog,
     afterSceneDialog,
+    backdropSnapshot,
+  };
+}
+
+/**
+ * Capture a strictly read-only neutral backdrop snapshot from an explore-phase view
+ * right before committing an action (never mutates state or saves).
+ */
+export function capturePlaybackBackdropSnapshot(viewModel) {
+  if (!viewModel || typeof viewModel !== 'object') return null;
+  if (viewModel.phase !== 'explore' || viewModel.settlement || viewModel.currentReport) return null;
+  return {
+    position: viewModel.position ?? null,
+    area: viewModel.area ? { ...viewModel.area } : null,
+    authoredHotspots: Array.isArray(viewModel.authoredHotspots)
+      ? viewModel.authoredHotspots.map(h => ({
+          ...h,
+          actions: Array.isArray(h.actions) ? [...h.actions] : [],
+        }))
+      : [],
+  };
+}
+
+const NEUTRAL_PLAYBACK_ANCHOR_ACTION = Object.freeze({
+  id: '__playback-anchor',
+  label: '',
+  v03Type: 'interact',
+  type: 'interact',
+  cost: 0,
+  disabled: false,
+  enabled: true,
+  posture: 'available',
+});
+
+const GENERIC_DOOR_SLOTS = Object.freeze([
+  Object.freeze({ u: 0.22, v: 0.56 }),
+  Object.freeze({ u: 0.78, v: 0.56 }),
+  Object.freeze({ u: 0.37, v: 0.49 }),
+  Object.freeze({ u: 0.65, v: 0.49 }),
+]);
+
+/**
+ * Build a strictly read-only, non-leaking backdrop view for rendering the WebGL scene
+ * and HUD underneath an active `v04-scene` overlay (both initial playback and terminal rewatch).
+ *
+ * Invariants:
+ * - NEVER mutates engine state, saves, or `liveView`.
+ * - Suppresses `notice`, `report`, `currentReport`, and `settlement` while beats are playing
+ *   so post-action fact summaries and settlement outcomes never leak before playback finishes/skips.
+ * - For terminal views (`phase === 'complete'` or report/settlement present), replaces the
+ *   post-settlement `area.description` with either the captured neutral pre-settlement backdrop
+ *   or a generic read-only neutral scene description, and restores neutral scene props/anchors
+ *   (including the public scale and weigher figure when `weigher` speaks in the scene).
+ */
+export function buildPlaybackBackdropView(liveView, player, { priorBackdrop = null } = {}) {
+  if (!liveView || typeof liveView !== 'object') return liveView;
+  if (!player || player.kind !== 'v04-scene' || !player.scene) return liveView;
+
+  const beats = Array.isArray(player.scene.beats) ? player.scene.beats : [];
+  const hasWeigher = beats.some(b => b.speakerId === 'weigher');
+  const isTerminalView =
+    liveView.phase === 'complete' ||
+    liveView.phase === 'failed' ||
+    liveView.settlement != null ||
+    liveView.currentReport != null ||
+    player.afterSceneDialog?.kind === 'complete';
+
+  const snap =
+    priorBackdrop &&
+    priorBackdrop.position === liveView.position &&
+    priorBackdrop.area
+      ? priorBackdrop
+      : null;
+
+  if (!isTerminalView) {
+    // Active explore scene: keep real location description & hotspots, suppress bottom post-action notice,
+    // and ensure a pixel weigher actor stands beside the scale when weigher speaks.
+    const baseHotspots = Array.isArray(liveView.authoredHotspots)
+      ? liveView.authoredHotspots.map(h => ({ ...h, actions: Array.isArray(h.actions) ? [...h.actions] : [] }))
+      : [];
+    let actions = liveView.actions;
+    if (hasWeigher && !baseHotspots.some(h => h.id === 'weigher')) {
+      const scaleSpot = baseHotspots.find(h => h.id === 'scale' || h.kind === 'scale');
+      baseHotspots.push({
+        id: 'weigher',
+        label: '公秤员',
+        description: '',
+        kind: 'clerk',
+        u: Math.min(0.86, (scaleSpot?.u ?? 0.53) + 0.12),
+        v: Math.max(0.42, (scaleSpot?.v ?? 0.76) - 0.01),
+        mode: 'visible',
+        actions: [NEUTRAL_PLAYBACK_ANCHOR_ACTION.id],
+        dialogue: true,
+        portraitKind: 'clerk',
+      });
+      actions = [...(Array.isArray(liveView.actions) ? liveView.actions : []), NEUTRAL_PLAYBACK_ANCHOR_ACTION];
+    }
+    return {
+      ...liveView,
+      notice: null,
+      authoredHotspots: baseHotspots,
+      actions,
+    };
+  }
+
+  // Terminal playback (initial settlement beats OR active terminal rewatch after reload/reopen):
+  // Mask all completed outcome descriptions, fact notices, and reports until playback finishes/skips.
+  const neutralDescription = snap?.area?.description
+    ? snap.area.description
+    : hasWeigher
+    ? '值秤员守在公秤旁，双方已在秤前就位。'
+    : '现场回放中，按拍次重看当场经过。';
+
+  let neutralHotspots = [];
+  if (snap && Array.isArray(snap.authoredHotspots) && snap.authoredHotspots.length > 0) {
+    neutralHotspots = snap.authoredHotspots.map(h => ({
+      ...h,
+      mode: 'visible',
+      actions: [NEUTRAL_PLAYBACK_ANCHOR_ACTION.id],
+    }));
+  } else {
+    // Generic read-only neutral stage props derived strictly from public region topology + scene speakers
+    const nodesById = new Map((liveView.regionGraph?.nodes ?? []).map(n => [n.id, n]));
+    const pos = liveView.position;
+    const adjIds = [];
+    for (const edge of liveView.regionGraph?.edges ?? []) {
+      const other = edge.from === pos ? edge.to : edge.bidirectional && edge.to === pos ? edge.from : null;
+      if (other && other !== pos && !adjIds.includes(other)) adjIds.push(other);
+    }
+    adjIds.slice(0, GENERIC_DOOR_SLOTS.length).forEach((destId, idx) => {
+      const destNode = nodesById.get(destId);
+      const slot = GENERIC_DOOR_SLOTS[idx];
+      neutralHotspots.push({
+        id: `playback-exit-${destId}`,
+        label: destNode?.label ? `${destNode.label}方向` : '出口',
+        description: '',
+        kind: 'door',
+        u: slot.u,
+        v: slot.v,
+        mode: 'visible',
+        actions: [NEUTRAL_PLAYBACK_ANCHOR_ACTION.id],
+      });
+    });
+    if (hasWeigher) {
+      neutralHotspots.push({
+        id: 'scale',
+        label: '公秤与值秤员',
+        description: '',
+        kind: 'scale',
+        u: 0.53,
+        v: 0.76,
+        mode: 'visible',
+        actions: [NEUTRAL_PLAYBACK_ANCHOR_ACTION.id],
+      });
+    }
+  }
+
+  if (hasWeigher && !neutralHotspots.some(h => h.id === 'weigher')) {
+    const scaleSpot = neutralHotspots.find(h => h.id === 'scale' || h.kind === 'scale');
+    neutralHotspots.push({
+      id: 'weigher',
+      label: '公秤员',
+      description: '',
+      kind: 'clerk',
+      u: Math.min(0.86, (scaleSpot?.u ?? 0.53) + 0.12),
+      v: Math.max(0.42, (scaleSpot?.v ?? 0.76) - 0.01),
+      mode: 'visible',
+      actions: [NEUTRAL_PLAYBACK_ANCHOR_ACTION.id],
+      dialogue: true,
+      portraitKind: 'clerk',
+    });
+  }
+
+  return {
+    ...liveView,
+    phase: 'explore',
+    notice: null,
+    report: null,
+    currentReport: null,
+    settlement: null,
+    area: {
+      ...(liveView.area ?? { id: liveView.position ?? 'scene', name: liveView.title ?? '外勤现场' }),
+      description: neutralDescription,
+    },
+    authoredHotspots: neutralHotspots,
+    actions: [NEUTRAL_PLAYBACK_ANCHOR_ACTION],
   };
 }
 
@@ -616,9 +826,11 @@ export function getSceneBeatSnapshot(player, nowMs = 0, { typewriter = player?.t
   const visibleText = fullyRevealed ? beat.text : chars.slice(0, visibleCount).join('');
 
   const speakerProf = getSpeakerProfile(beat.speakerId);
-  const counterpartId = resolveSceneCounterpartId(player.scene);
+  const counterpartId = resolveSceneCounterpartId(player.scene, idx);
   const counterpartBeat = counterpartId
-    ? player.scene.beats.find(b => b.speakerId === counterpartId) ?? null
+    ? (beat.speakerId === counterpartId
+        ? beat
+        : player.scene.beats.find(b => b.speakerId === counterpartId) ?? null)
     : null;
   const counterpartLabel = counterpartBeat?.speakerLabel ?? null;
 
@@ -728,9 +940,114 @@ export function replayScenePlayer(player, nowMs = 0, { typewriter = player?.type
 // 3. Scene Overlay Pure Geometry & WebGL Renderer
 // ============================================================================
 
+function hotspotVisualRect(h) {
+  let x1 = h.x;
+  let y1 = h.y;
+  let x2 = h.x + h.w;
+  let y2 = h.y + h.h;
+  if (h.chip) {
+    x1 = Math.min(x1, h.chip.x);
+    y1 = Math.min(y1, h.chip.y);
+    x2 = Math.max(x2, h.chip.x + h.chip.w);
+    y2 = Math.max(y2, h.chip.y + h.chip.h);
+  }
+  const rx = Math.floor(x1);
+  const ry = Math.floor(y1);
+  return rr(rx, ry, Math.max(1, Math.ceil(x2) - rx), Math.max(1, Math.ceil(y2) - ry));
+}
+
+function isExitHotspot(h) {
+  if (!h) return true;
+  if (h.spriteKind === 'door' || h.kind === 'door') return true;
+  if (Array.isArray(h.actions) && h.actions.length > 0 && h.actions.every(a => a?.v03Type === 'travel')) return true;
+  if (typeof h.id === 'string' && /(^road$|-road$|-door$|^playback-exit-)/.test(h.id)) return true;
+  return false;
+}
+
+function unionRects(rects) {
+  if (!Array.isArray(rects) || !rects.length) return null;
+  let x1 = Infinity;
+  let y1 = Infinity;
+  let x2 = -Infinity;
+  let y2 = -Infinity;
+  for (const rc of rects) {
+    if (!rc) continue;
+    x1 = Math.min(x1, rc.x);
+    y1 = Math.min(y1, rc.y);
+    x2 = Math.max(x2, rc.x + rc.w);
+    y2 = Math.max(y2, rc.y + rc.h);
+  }
+  if (!Number.isFinite(x1)) return null;
+  const rx = Math.floor(x1);
+  const ry = Math.floor(y1);
+  return rr(rx, ry, Math.max(1, Math.ceil(x2) - rx), Math.max(1, Math.ceil(y2) - ry));
+}
+
+function pointInBox(px, py, rc) {
+  return !!rc && px >= rc.x && px <= rc.x + rc.w && py >= rc.y && py <= rc.y + rc.h;
+}
+
+function rectsOverlap(a, b) {
+  return !!a && !!b && a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function rectOverlapArea(a, b) {
+  if (!a || !b) return 0;
+  const ox = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+  const oy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  return ox * oy;
+}
+
+function projectRectWithRenderer(rc, r) {
+  if (!rc || typeof r?.logicalToViewportCss !== 'function') return rc;
+  const p1 = r.logicalToViewportCss(rc.x, rc.y);
+  const p2 = r.logicalToViewportCss(rc.x + rc.w, rc.y + rc.h);
+  const x = Math.floor(Math.min(p1.x, p2.x));
+  const y = Math.floor(Math.min(p1.y, p2.y));
+  const x2 = Math.ceil(Math.max(p1.x, p2.x));
+  const y2 = Math.ceil(Math.max(p1.y, p2.y));
+  return rr(x, y, Math.max(1, x2 - x), Math.max(1, y2 - y));
+}
+
+export function projectSpeakerAnchorToViewport(rawAnchor, r) {
+  if (!rawAnchor || typeof r?.logicalToViewportCss !== 'function') return rawAnchor;
+  const rect = projectRectWithRenderer(
+    rawAnchor.rect ?? rr(rawAnchor.left ?? rawAnchor.anchorX - 1, rawAnchor.top, Math.max(2, (rawAnchor.right ?? rawAnchor.anchorX + 1) - (rawAnchor.left ?? rawAnchor.anchorX - 1)), Math.max(2, rawAnchor.bottom - rawAnchor.top)),
+    r
+  );
+  const bodyRect = projectRectWithRenderer(rawAnchor.bodyRect, r);
+  const chipRect = projectRectWithRenderer(rawAnchor.chipRect, r);
+  const protectedRects = Array.isArray(rawAnchor.protectedRects)
+    ? rawAnchor.protectedRects.map(entry => ({
+        ...entry,
+        rect: projectRectWithRenderer(entry.rect, r),
+        bodyRect: projectRectWithRenderer(entry.bodyRect, r),
+        chipRect: projectRectWithRenderer(entry.chipRect, r),
+      }))
+    : [{ id: rawAnchor.hotspotId, label: '', rect, bodyRect, chipRect, isSpeaker: true }];
+  const protectedBounds = unionRects(protectedRects.map(e => e.rect)) ?? rect;
+  const anchorPt = r.logicalToViewportCss(rawAnchor.anchorX, rawAnchor.centerY);
+  return {
+    hotspotId: rawAnchor.hotspotId,
+    anchorX: Math.round(anchorPt.x),
+    left: rect.x,
+    right: rect.x + rect.w,
+    top: rect.y,
+    bottom: rect.y + rect.h,
+    centerY: Math.round(anchorPt.y),
+    rect,
+    bodyRect,
+    chipRect,
+    protectedRects,
+    protectedBounds,
+  };
+}
+
 /**
  * Locate the pixel NPC hotspot in the current scene ONLY for anchoring an already-explicit
- * non-portrait `speech` beat (`beat.speakerId` / `beat.speakerLabel`).
+ * non-portrait `speech` beat (`beat.speakerId` / `beat.speakerLabel`), and collect the
+ * joint protected stage rectangle covering speaker body, overhead nameplate, and adjacent
+ * associated stage props (such as the public scale beside the weigher).
  * Never used to infer whether someone speaks or who speaks.
  */
 export function findSpeakerAnchor(worldHotspots = [], beat = null, actionId = null) {
@@ -754,16 +1071,274 @@ export function findSpeakerAnchor(worldHotspots = [], beat = null, actionId = nu
           (h.dialogue || h.portraitKind) &&
           Array.isArray(h.actions) &&
           h.actions.some(a => (typeof a === 'string' ? a === actionId : a?.id === actionId))
-      ) ?? null;
+      ) ??
+      worldHotspots.find(
+        h =>
+          Array.isArray(h.actions) &&
+          h.actions.some(a => (typeof a === 'string' ? a === actionId : a?.id === actionId))
+      ) ??
+      null;
   }
   if (!match) return null;
+
+  const matchBody = rr(Math.floor(match.x), Math.floor(match.y), Math.max(1, Math.ceil(match.x + match.w) - Math.floor(match.x)), Math.max(1, Math.ceil(match.y + match.h) - Math.floor(match.y)));
+  const matchChip = match.chip
+    ? rr(Math.floor(match.chip.x), Math.floor(match.chip.y), Math.max(1, Math.ceil(match.chip.x + match.chip.w) - Math.floor(match.chip.x)), Math.max(1, Math.ceil(match.chip.y + match.chip.h) - Math.floor(match.chip.y)))
+    : null;
+  const matchVis = hotspotVisualRect(match);
+  const protectedRects = [
+    {
+      id: match.id,
+      label: match.label ?? '',
+      rect: matchVis,
+      bodyRect: matchBody,
+      chipRect: matchChip,
+      isSpeaker: true,
+    },
+  ];
+
+  for (const h of worldHotspots) {
+    if (!h || h === match || isExitHotspot(h)) continue;
+    const hv = hotspotVisualRect(h);
+    const sameAction =
+      !!actionId &&
+      Array.isArray(h.actions) &&
+      h.actions.some(a => (typeof a === 'string' ? a === actionId : a?.id === actionId));
+    const hGap = Math.max(0, Math.max(matchVis.x - (hv.x + hv.w), hv.x - (matchVis.x + matchVis.w)));
+    const vGap = Math.max(0, Math.max(matchVis.y - (hv.y + hv.h), hv.y - (matchVis.y + matchVis.h)));
+    const adjacentStageProp =
+      hGap <= Math.max(matchVis.w, hv.w) * 1.4 && vGap <= Math.min(matchVis.h, hv.h) * 0.45;
+    if (sameAction || adjacentStageProp) {
+      protectedRects.push({
+        id: h.id,
+        label: h.label ?? '',
+        rect: hv,
+        bodyRect: rr(Math.floor(h.x), Math.floor(h.y), Math.max(1, Math.ceil(h.x + h.w) - Math.floor(h.x)), Math.max(1, Math.ceil(h.y + h.h) - Math.floor(h.y))),
+        chipRect: h.chip
+          ? rr(Math.floor(h.chip.x), Math.floor(h.chip.y), Math.max(1, Math.ceil(h.chip.x + h.chip.w) - Math.floor(h.chip.x)), Math.max(1, Math.ceil(h.chip.y + h.chip.h) - Math.floor(h.chip.y)))
+          : null,
+        isSpeaker: false,
+      });
+    }
+  }
+
+  const protectedBounds = unionRects(protectedRects.map(e => e.rect)) ?? matchVis;
+
   return {
     hotspotId: match.id,
     anchorX: Math.round(match.x + match.w / 2),
-    top: Math.round(match.y),
-    bottom: Math.round(match.y + match.h),
+    left: matchVis.x,
+    right: matchVis.x + matchVis.w,
+    top: matchVis.y,
+    bottom: matchVis.y + matchVis.h,
     centerY: Math.round(match.y + match.h / 2),
+    rect: matchVis,
+    bodyRect: matchBody,
+    chipRect: matchChip,
+    protectedRects,
+    protectedBounds,
   };
+}
+
+function buildTailForDirection(dir, bubbleRect, feedbackRect, anchor, safe) {
+  if (!dir || !anchor || !bubbleRect) return null;
+  let tail = null;
+  const padBase = Math.min(28, Math.floor(Math.min(bubbleRect.w, bubbleRect.h) / 4));
+  if (dir === 'down') {
+    const baseX = clamp(anchor.anchorX, bubbleRect.x + padBase, bubbleRect.x + bubbleRect.w - padBase);
+    const baseY = bubbleRect.y + bubbleRect.h;
+    const minTipY = baseY + 4;
+    const maxTipY = safe.y + safe.h - 4;
+    if (minTipY <= maxTipY) {
+      const targetTipY = Math.min(anchor.top - 2, baseY + 16);
+      const tipX = clamp(anchor.anchorX, safe.x + 8, safe.x + safe.w - 8);
+      const tipY = clamp(targetTipY, minTipY, maxTipY);
+      tail = { dir, baseX, baseY, tipX, tipY };
+    }
+  } else if (dir === 'up') {
+    const baseX = clamp(anchor.anchorX, bubbleRect.x + padBase, bubbleRect.x + bubbleRect.w - padBase);
+    const baseY = bubbleRect.y;
+    const minTipY = safe.y + 4;
+    const maxTipY = baseY - 4;
+    if (minTipY <= maxTipY) {
+      const targetTipY = Math.max(anchor.bottom + 2, baseY - 16);
+      const tipX = clamp(anchor.anchorX, safe.x + 8, safe.x + safe.w - 8);
+      const tipY = clamp(targetTipY, minTipY, maxTipY);
+      tail = { dir, baseX, baseY, tipX, tipY };
+    }
+  } else if (dir === 'right') {
+    const baseX = bubbleRect.x + bubbleRect.w;
+    const baseY = clamp(anchor.centerY, bubbleRect.y + padBase, bubbleRect.y + bubbleRect.h - padBase);
+    const minTipX = baseX + 4;
+    const maxTipX = safe.x + safe.w - 4;
+    if (minTipX <= maxTipX) {
+      const targetLeft = anchor.left ?? anchor.anchorX;
+      const targetTipX = Math.min(targetLeft - 2, baseX + 16);
+      const tipX = clamp(targetTipX, minTipX, maxTipX);
+      const tipY = clamp(anchor.centerY, safe.y + 8, safe.y + safe.h - 8);
+      tail = { dir, baseX, baseY, tipX, tipY };
+    }
+  } else if (dir === 'left') {
+    const baseX = bubbleRect.x;
+    const baseY = clamp(anchor.centerY, bubbleRect.y + padBase, bubbleRect.y + bubbleRect.h - padBase);
+    const minTipX = safe.x + 4;
+    const maxTipX = baseX - 4;
+    if (minTipX <= maxTipX) {
+      const targetRight = anchor.right ?? anchor.anchorX;
+      const targetTipX = Math.max(targetRight + 2, baseX - 16);
+      const tipX = clamp(targetTipX, minTipX, maxTipX);
+      const tipY = clamp(anchor.centerY, safe.y + 8, safe.y + safe.h - 8);
+      tail = { dir, baseX, baseY, tipX, tipY };
+    }
+  }
+  if (tail && (pointInBox(tail.tipX, tail.tipY, bubbleRect) || pointInBox(tail.tipX, tail.tipY, feedbackRect))) {
+    return null;
+  }
+  return tail;
+}
+
+/**
+ * General 4-direction stage-aware placement for pixel NPC overhead speech bubbles.
+ * Protects the joint bounding box of speaker + nameplate + adjacent stage props without
+ * shrinking typography or touch controls, and guarantees tail tip never falls inside the bubble.
+ */
+function placeOverheadBubble(
+  safe,
+  anchor,
+  { preferredW, minSideW, bh, feedbackH = 0, feedbackGap = 0, guardPad = 4, tailGap = 14, minTailGap = 10, fallbackY = null }
+) {
+  const hasFeedback = feedbackH > 0;
+  const totalH = bh + (hasFeedback ? feedbackGap + feedbackH : 0);
+
+  if (!anchor) {
+    const bw = Math.min(preferredW, safe.w);
+    const bx = Math.round(safe.x + (safe.w - bw) / 2);
+    const by = clamp(fallbackY ?? Math.round(safe.y + (safe.h - totalH) / 2), safe.y, safe.y + safe.h - totalH);
+    const bubbleRect = rr(bx, by, bw, bh);
+    const feedbackRect = hasFeedback ? rr(bx, by + bh + feedbackGap, bw, feedbackH) : null;
+    return { bubbleRect, feedbackRect, tail: null };
+  }
+
+  const spLeft = anchor.left ?? anchor.rect?.x ?? anchor.anchorX - 18;
+  const spRight = anchor.right ?? (anchor.rect ? anchor.rect.x + anchor.rect.w : anchor.anchorX + 18);
+  const protectedBounds =
+    anchor.protectedBounds ?? rr(spLeft, anchor.top, Math.max(1, spRight - spLeft), Math.max(1, anchor.bottom - anchor.top));
+  const guard = rr(
+    protectedBounds.x - guardPad,
+    protectedBounds.y - guardPad,
+    protectedBounds.w + guardPad * 2,
+    protectedBounds.h + guardPad * 2
+  );
+
+  const materialize = (bx, by, bw, dir) => {
+    const feedbackAbove = hasFeedback && dir === 'down';
+    const bubbleY = feedbackAbove ? by + feedbackH + feedbackGap : by;
+    const bubbleRect = rr(bx, bubbleY, bw, bh);
+    const feedbackRect = hasFeedback
+      ? feedbackAbove
+        ? rr(bx, by, bw, feedbackH)
+        : rr(bx, bubbleY + bh + feedbackGap, bw, feedbackH)
+      : null;
+    const tail = buildTailForDirection(dir, bubbleRect, feedbackRect, anchor, safe);
+    return { bubbleRect, feedbackRect, tail };
+  };
+
+  // 1. ABOVE protected stage cluster (preferred: leaves full lower stage & props unobstructed)
+  {
+    const bw = Math.min(preferredW, safe.w);
+    const maxTopY = guard.y - minTailGap - totalH;
+    if (maxTopY >= safe.y) {
+      const bx = clamp(Math.round(anchor.anchorX - bw / 2), safe.x, safe.x + safe.w - bw);
+      const by = clamp(guard.y - tailGap - totalH, safe.y, maxTopY);
+      const foot = rr(bx, by, bw, totalH);
+      if (inside(foot, safe) && !rectsOverlap(foot, protectedBounds)) {
+        return materialize(bx, by, bw, 'down');
+      }
+    }
+  }
+
+  // 2. BELOW protected stage cluster (clean when speaker stands near top edge)
+  let belowCand = null;
+  {
+    const bw = Math.min(preferredW, safe.w);
+    const minBotY = guard.y + guard.h + minTailGap;
+    if (minBotY + totalH <= safe.y + safe.h) {
+      const bx = clamp(Math.round(anchor.anchorX - bw / 2), safe.x, safe.x + safe.w - bw);
+      const by = clamp(guard.y + guard.h + tailGap, minBotY, safe.y + safe.h - totalH);
+      const foot = rr(bx, by, bw, totalH);
+      if (inside(foot, safe) && !rectsOverlap(foot, protectedBounds)) {
+        belowCand = materialize(bx, by, bw, 'up');
+      }
+    }
+  }
+
+  // 3. SIDE stage/subtitle partition (LEFT or RIGHT of protected cluster)
+  const sideCandidates = [];
+  if (totalH <= safe.h) {
+    // RIGHT of protected cluster (tail points left toward speaker)
+    const minRightX = guard.x + guard.w + minTailGap;
+    const availRight = safe.x + safe.w - minRightX;
+    if (availRight >= minSideW) {
+      const bw = Math.min(preferredW, availRight);
+      const bx = clamp(guard.x + guard.w + tailGap, minRightX, safe.x + safe.w - bw);
+      const by = clamp(Math.round(anchor.centerY - totalH / 2), safe.y, safe.y + safe.h - totalH);
+      const foot = rr(bx, by, bw, totalH);
+      if (inside(foot, safe) && !rectsOverlap(foot, protectedBounds)) {
+        const directSight = protectedBounds.x + protectedBounds.w - spRight <= 8;
+        sideCandidates.push({ bw, directSight, result: materialize(bx, by, bw, 'left') });
+      }
+    }
+    // LEFT of protected cluster (tail points right toward speaker)
+    const maxLeftEnd = guard.x - minTailGap;
+    const availLeft = maxLeftEnd - safe.x;
+    if (availLeft >= minSideW) {
+      const bw = Math.min(preferredW, availLeft);
+      const bx = clamp(guard.x - tailGap - bw, safe.x, maxLeftEnd - bw);
+      const by = clamp(Math.round(anchor.centerY - totalH / 2), safe.y, safe.y + safe.h - totalH);
+      const foot = rr(bx, by, bw, totalH);
+      if (inside(foot, safe) && !rectsOverlap(foot, protectedBounds)) {
+        const directSight = spLeft - protectedBounds.x <= 8;
+        sideCandidates.push({ bw, directSight, result: materialize(bx, by, bw, 'right') });
+      }
+    }
+  }
+
+  if (belowCand) return belowCand;
+  if (sideCandidates.length > 0) {
+    sideCandidates.sort((a, b) => Number(b.directSight) - Number(a.directSight) || b.bw - a.bw);
+    return sideCandidates[0].result;
+  }
+
+  // 4. Degenerate tight-viewport fallback: minimize overlap with protectedBounds, never emit inside-box tail
+  const bw = Math.min(preferredW, safe.w);
+  const centeredX = clamp(Math.round(anchor.anchorX - bw / 2), safe.x, safe.x + safe.w - bw);
+  const fallbacks = [
+    { bx: centeredX, by: safe.y, dir: 'down' },
+    { bx: centeredX, by: clamp(safe.y + safe.h - totalH, safe.y, safe.y + safe.h - totalH), dir: 'up' },
+    { bx: safe.x, by: clamp(Math.round(anchor.centerY - totalH / 2), safe.y, safe.y + safe.h - totalH), dir: 'right' },
+    { bx: safe.x + safe.w - bw, by: clamp(Math.round(anchor.centerY - totalH / 2), safe.y, safe.y + safe.h - totalH), dir: 'left' },
+  ];
+  let best = fallbacks[0];
+  let bestOverlap = Infinity;
+  for (const cand of fallbacks) {
+    const area = rectOverlapArea(rr(cand.bx, cand.by, bw, totalH), protectedBounds);
+    if (area < bestOverlap) {
+      bestOverlap = area;
+      best = cand;
+    }
+  }
+  const res = materialize(best.bx, best.by, bw, best.dir);
+  if (res.tail) {
+    // Only keep tail when speaker edge is genuinely outside the chosen bubble direction
+    const b = res.bubbleRect;
+    const validDir =
+      (best.dir === 'down' && anchor.top > b.y + b.h + 3) ||
+      (best.dir === 'up' && anchor.bottom < b.y - 3) ||
+      (best.dir === 'right' && spLeft > b.x + b.w + 3) ||
+      (best.dir === 'left' && spRight < b.x - 3);
+    if (!validDir) res.tail = null;
+  }
+  return res;
 }
 
 /**
@@ -784,6 +1359,7 @@ export function sceneOverlayLayout(sceneBounds, snap, { anchor = null } = {}) {
     let leftPortraitRect = null;
     let rightPortraitRect = null;
     let bubbleRect = null;
+    let feedbackRect = null;
     let tail = null;
     let thoughtDots = [];
 
@@ -880,38 +1456,20 @@ export function sceneOverlayLayout(sceneBounds, snap, { anchor = null } = {}) {
         ];
       }
     } else {
-      // Narrow overhead-speech above pixel NPC (projected into viewport CSS px)
-      const bw = Math.min(portrait ? safe.w : 440, safe.w);
-      const bh = portrait ? 230 : (hasFeedback ? 196 : 210);
-      const totalH = bh + feedbackGap + feedbackH;
-      let bx;
-      let by;
-      let tailDir = null;
-      if (anchor) {
-        bx = clamp(Math.round(anchor.anchorX - bw / 2), safe.x, safe.x + safe.w - bw);
-        const preferredTop = anchor.top - 16 - totalH;
-        if (preferredTop >= safe.y) {
-          by = preferredTop;
-          tailDir = 'down';
-        } else {
-          const belowY = anchor.bottom + 16;
-          by = clamp(belowY, safe.y, safe.y + safe.h - totalH);
-          tailDir = by >= anchor.centerY ? 'up' : 'down';
-        }
-        const tailBaseX = clamp(anchor.anchorX, bx + 28, bx + bw - 28);
-        const tailBaseY = tailDir === 'down' ? by + bh : by;
-        const tailTipX = clamp(anchor.anchorX, safe.x + 8, safe.x + safe.w - 8);
-        const tailTipY = clamp(
-          tailDir === 'down' ? Math.min(anchor.top - 2, by + bh + 16) : Math.max(anchor.bottom + 2, by - 16),
-          safe.y + 4,
-          safe.y + safe.h - 4
-        );
-        tail = { dir: tailDir, baseX: tailBaseX, baseY: tailBaseY, tipX: tailTipX, tipY: tailTipY };
-      } else {
-        bx = Math.round(safe.x + (safe.w - bw) / 2);
-        by = clamp(Math.round(safe.y + (safe.h - totalH) / 2), safe.y, safe.y + safe.h - totalH);
-      }
-      bubbleRect = rr(bx, by, bw, bh);
+      // Narrow overhead-speech around pixel NPC & protected stage props (projected into viewport CSS px)
+      const placed = placeOverheadBubble(safe, anchor, {
+        preferredW: Math.min(portrait ? safe.w : 440, safe.w),
+        minSideW: 312,
+        bh: portrait ? 230 : 186,
+        feedbackH,
+        feedbackGap,
+        guardPad: 4,
+        tailGap: 14,
+        minTailGap: 10,
+      });
+      bubbleRect = placed.bubbleRect;
+      feedbackRect = placed.feedbackRect;
+      tail = placed.tail;
     }
 
     // 44px-tall non-overlapping touch controls inside bottom of bubbleRect
@@ -927,9 +1485,9 @@ export function sceneOverlayLayout(sceneBounds, snap, { anchor = null } = {}) {
     const skipRect = rr(advRect.x - gap - skipW, ctrlY, skipW, ctrlH);
     const replayRect = rr(skipRect.x - gap - replayW, ctrlY, replayW, ctrlH);
 
-    const feedbackRect = hasFeedback
-      ? rr(bubbleRect.x, bubbleRect.y + bubbleRect.h + feedbackGap, bubbleRect.w, feedbackH)
-      : null;
+    if (!feedbackRect && hasFeedback) {
+      feedbackRect = rr(bubbleRect.x, bubbleRect.y + bubbleRect.h + feedbackGap, bubbleRect.w, feedbackH);
+    }
 
     const rectsToCheck = [
       bubbleRect,
@@ -983,6 +1541,7 @@ export function sceneOverlayLayout(sceneBounds, snap, { anchor = null } = {}) {
   let leftPortraitRect = null;
   let rightPortraitRect = null;
   let bubbleRect = null;
+  let feedbackRect = null;
   let tail = null;
   let thoughtDots = [];
 
@@ -1017,38 +1576,21 @@ export function sceneOverlayLayout(sceneBounds, snap, { anchor = null } = {}) {
       { x: Math.round(startX + (endX - startX) * 0.84), y: Math.round(startY + (endY - startY) * 0.84), r: 3.5 },
     ];
   } else {
-    // overhead-speech above pixel NPC (or safe center fallback if anchor unavailable)
-    const bw = Math.min(488, safe.w - 24);
-    const bh = 166;
-    const totalH = bh + feedbackGap + feedbackH;
-    let bx;
-    let by;
-    let tailDir = null;
-    if (anchor) {
-      bx = clamp(Math.round(anchor.anchorX - bw / 2), safe.x, safe.x + safe.w - bw);
-      const preferredTop = anchor.top - 18 - totalH;
-      if (preferredTop >= safe.y) {
-        by = preferredTop;
-        tailDir = 'down';
-      } else {
-        const belowY = anchor.bottom + 18;
-        by = clamp(belowY, safe.y, safe.y + safe.h - totalH);
-        tailDir = by >= anchor.centerY ? 'up' : 'down';
-      }
-      const tailBaseX = clamp(anchor.anchorX, bx + 32, bx + bw - 32);
-      const tailBaseY = tailDir === 'down' ? by + bh : by;
-      const tailTipX = clamp(anchor.anchorX, safe.x + 8, safe.x + safe.w - 8);
-      const tailTipY = clamp(
-        tailDir === 'down' ? Math.min(anchor.top - 2, by + bh + 16) : Math.max(anchor.bottom + 2, by - 16),
-        safe.y + 4,
-        safe.y + safe.h - 4
-      );
-      tail = { dir: tailDir, baseX: tailBaseX, baseY: tailBaseY, tipX: tailTipX, tipY: tailTipY };
-    } else {
-      bx = Math.round(safe.x + (safe.w - bw) / 2);
-      by = clamp(Math.round(safe.y + 186), safe.y, safe.y + safe.h - totalH);
-    }
-    bubbleRect = rr(bx, by, bw, bh);
+    // overhead-speech around pixel NPC & protected stage props (or safe center fallback if anchor unavailable)
+    const placed = placeOverheadBubble(safe, anchor, {
+      preferredW: Math.min(488, safe.w - 24),
+      minSideW: 340,
+      bh: 166,
+      feedbackH,
+      feedbackGap,
+      guardPad: 6,
+      tailGap: 18,
+      minTailGap: 12,
+      fallbackY: Math.round(safe.y + 186),
+    });
+    bubbleRect = placed.bubbleRect;
+    feedbackRect = placed.feedbackRect;
+    tail = placed.tail;
   }
 
   // Controls strip strictly inside bottom of bubbleRect (zero overlap)
@@ -1062,9 +1604,9 @@ export function sceneOverlayLayout(sceneBounds, snap, { anchor = null } = {}) {
   const skipRect = rr(advRect.x - gap - skipW, ctrlY, skipW, ctrlH);
   const replayRect = rr(skipRect.x - gap - replayW, ctrlY, replayW, ctrlH);
 
-  const feedbackRect = hasFeedback
-    ? rr(bubbleRect.x, bubbleRect.y + bubbleRect.h + feedbackGap, bubbleRect.w, feedbackH)
-    : null;
+  if (!feedbackRect && hasFeedback) {
+    feedbackRect = rr(bubbleRect.x, bubbleRect.y + bubbleRect.h + feedbackGap, bubbleRect.w, feedbackH);
+  }
 
   const rectsToCheck = [
     bubbleRect,
@@ -1258,16 +1800,7 @@ export function drawV04SceneOverlay(
           const rawAnchor = findSpeakerAnchor(worldHotspots, snap.beat, player.actionId);
           if (!rawAnchor) return null;
           if (isNarrowViewport(sceneBounds) && typeof r.logicalToViewportCss === 'function') {
-            const topPt = r.logicalToViewportCss(rawAnchor.anchorX, rawAnchor.top);
-            const botPt = r.logicalToViewportCss(rawAnchor.anchorX, rawAnchor.bottom);
-            const midPt = r.logicalToViewportCss(rawAnchor.anchorX, rawAnchor.centerY);
-            return {
-              hotspotId: rawAnchor.hotspotId,
-              anchorX: Math.round(midPt.x),
-              top: Math.round(topPt.y),
-              bottom: Math.round(botPt.y),
-              centerY: Math.round(midPt.y),
-            };
+            return projectSpeakerAnchorToViewport(rawAnchor, r);
           }
           return rawAnchor;
         })()
@@ -1324,11 +1857,16 @@ export function drawV04SceneOverlay(
     }
   }
 
-  // Overhead speech pointer tail pointing toward pixel NPC
+  // Overhead speech pointer tail pointing toward pixel NPC (supports all 4 directions)
   if (snap.presentationStyle === 'overhead-speech' && layout.tail) {
     const t = layout.tail;
-    r.line(t.baseX - 8, t.baseY, t.tipX, t.tipY, P.speechBorder, 2.2);
-    r.line(t.baseX + 8, t.baseY, t.tipX, t.tipY, P.speechBorder, 2.2);
+    if (t.dir === 'left' || t.dir === 'right') {
+      r.line(t.baseX, t.baseY - 8, t.tipX, t.tipY, P.speechBorder, 2.2);
+      r.line(t.baseX, t.baseY + 8, t.tipX, t.tipY, P.speechBorder, 2.2);
+    } else {
+      r.line(t.baseX - 8, t.baseY, t.tipX, t.tipY, P.speechBorder, 2.2);
+      r.line(t.baseX + 8, t.baseY, t.tipX, t.tipY, P.speechBorder, 2.2);
+    }
     r.circle(t.tipX, t.tipY, 3, P.speechBorder);
   }
 
@@ -1451,16 +1989,21 @@ export function drawV04SceneOverlay(
     f(r, hintStr, hintX, rowY - 10, { size: hintSize, color: P.muted, maxWidth: b.x + b.w - hintX - 14, maxLines: 1 });
   } else {
     const dotY = layout.controls.advance.y + Math.floor(layout.controls.advance.h / 2);
-    for (let i = 0; i < snap.beatCount; i++) {
-      const dx = b.x + 20 + i * 16;
-      const isCur = i === snap.beatIndex;
-      const isDone = i < snap.beatIndex;
-      r.circle(dx, dotY, isCur ? 4.5 : 3, isCur ? bubbleBorder : isDone ? P.jade : '#544a58');
-    }
-    const hintX = b.x + 24 + snap.beatCount * 16 + 6;
-    const maxHintW = layout.controls.replay.x - hintX - 8;
-    if (maxHintW >= 68) {
-      f(r, hintStr, hintX, dotY - Math.round(hintSize * 0.7), { size: hintSize, color: P.muted, maxWidth: maxHintW, maxLines: 1 });
+    const availLeftForDots = layout.controls.replay.x - (b.x + 16) - 6;
+    const dotStep = snap.beatCount > 1 && availLeftForDots < snap.beatCount * 16 ? 12 : 16;
+    const dotsSpan = snap.beatCount > 0 ? (snap.beatCount - 1) * dotStep + 10 : 0;
+    if (dotsSpan <= availLeftForDots) {
+      for (let i = 0; i < snap.beatCount; i++) {
+        const dx = b.x + 20 + i * dotStep;
+        const isCur = i === snap.beatIndex;
+        const isDone = i < snap.beatIndex;
+        r.circle(dx, dotY, isCur ? 4.5 : 3, isCur ? bubbleBorder : isDone ? P.jade : '#544a58');
+      }
+      const hintX = b.x + 24 + snap.beatCount * dotStep + 6;
+      const maxHintW = layout.controls.replay.x - hintX - 8;
+      if (maxHintW >= 68) {
+        f(r, hintStr, hintX, dotY - Math.round(hintSize * 0.7), { size: hintSize, color: P.muted, maxWidth: maxHintW, maxLines: 1 });
+      }
     }
   }
 
@@ -1576,9 +2119,31 @@ export function buildInvestigationBoardModel(rawInvestigation, runtime = {}) {
   const factCount = board.cards.filter(c => c.kind === 'fact').length;
   const claimCount = board.cards.filter(c => c.kind === 'claim').length;
 
-  // Bind ONLY real public `identify` actions from runtime `view.actions`
+  // Bind ONLY real public `identify` actions from runtime `view.actions` (and same-view `hotspots` when provided)
+  const runtimeHotspots = Array.isArray(runtime.hotspots) ? runtime.hotspots : null;
   const identifyActions = Array.isArray(runtime.actions)
-    ? runtime.actions.filter(a => a && (a.v03Type === 'identify' || a.type === 'identify'))
+    ? runtime.actions
+        .filter(a => a && (a.v03Type === 'identify' || a.type === 'identify'))
+        .map(a => {
+          const spot = runtimeHotspots
+            ? runtimeHotspots.find(
+                h =>
+                  h &&
+                  ((Array.isArray(h.actions) &&
+                    h.actions.some(act => (typeof act === 'string' ? act === a.id : act?.id === a.id))) ||
+                    (a.target && h.id === a.target))
+              ) ?? null
+            : null;
+          if (runtimeHotspots && !spot) return null;
+          const targetHotspotLabel =
+            spot?.label || a.targetHotspotLabel || a.targetLabel || a.meta?.target || a.label;
+          return {
+            ...a,
+            targetHotspotId: spot?.id ?? a.target ?? null,
+            targetHotspotLabel,
+          };
+        })
+        .filter(Boolean)
     : [];
 
   const identityConfirmed = !!(runtime.v03Identity?.confirmed ?? runtime.identity?.confirmed);
@@ -1587,6 +2152,12 @@ export function buildInvestigationBoardModel(rawInvestigation, runtime = {}) {
     : Array.isArray(runtime.identity?.verifiedSources)
     ? [...runtime.identity.verifiedSources]
     : [];
+  const verifiedSourceLabels = verifiedSources.map(srcId => {
+    const matchCard =
+      board.cards.find(c => c.source === srcId && c.lane === 'identity' && c.keywords.includes('身份')) ??
+      board.cards.find(c => c.source === srcId);
+    return matchCard?.sourceLabel || srcId;
+  });
 
   return {
     version: 1,
@@ -1608,6 +2179,7 @@ export function buildInvestigationBoardModel(rawInvestigation, runtime = {}) {
     identifyActions,
     identityConfirmed,
     verifiedSources,
+    verifiedSourceLabels,
     canReplay: !!runtime.canReplay,
     replayRevision: runtime.replayRevision ?? null,
   };
@@ -1941,25 +2513,31 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
 
   // Identity submission controls inside identityBox (bound strictly to real public `identify` actions)
   const idActions = boardModel.identifyActions;
+  const selectedIdentify = uiState.selectedIdentifyId
+    ? idActions.find(a => a.id === uiState.selectedIdentifyId) ?? null
+    : null;
   const activeIdentify =
-    (uiState.selectedIdentifyId ? idActions.find(a => a.id === uiState.selectedIdentifyId) : null) ??
+    selectedIdentify ??
     idActions.find(a => !a.disabled) ??
     idActions[0] ??
     null;
+  const canSubmitIdentify = Boolean(
+    !boardModel.identityConfirmed && selectedIdentify && !selectedIdentify.disabled
+  );
 
   const identifyTargetButtons = [];
-  if (!boardModel.identityConfirmed && idActions.length > 1) {
+  if (!boardModel.identityConfirmed && idActions.length > 0) {
     const bw = Math.floor((identityBox.w - 28 - (idActions.length - 1) * 8) / idActions.length);
     idActions.forEach((act, idx) => {
       identifyTargetButtons.push({
         action: act,
-        rect: rr(identityBox.x + 14 + idx * (bw + 8), identityBox.y + 68, bw, 28),
+        rect: rr(identityBox.x + 14 + idx * (bw + 8), identityBox.y + 56, bw, 28),
       });
     });
   }
   const identifySubmitBtn =
     !boardModel.identityConfirmed && activeIdentify
-      ? rr(identityBox.x + 14, identityBox.y + identityBox.h - 46, identityBox.w - 28, 34)
+      ? rr(identityBox.x + 14, identityBox.y + identityBox.h - 42, identityBox.w - 28, 32)
       : null;
 
   return {
@@ -1978,7 +2556,9 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
     derivedJumpBtn,
     detailSectionRects,
     identityBox,
+    selectedIdentify,
     activeIdentify,
+    canSubmitIdentify,
     identifyTargetButtons,
     identifySubmitBtn,
   };
@@ -2429,10 +3009,12 @@ export function drawV04InvestigationBoard(
     align: 'right',
   });
 
-  const sourcesText = boardModel.verifiedSources.length
-    ? boardModel.verifiedSources.join('、')
-    : '暂无';
-  f(r, `已核独立来源：${sourcesText}`, ib.x + 14, ib.y + 36, {
+  const sourcesList =
+    boardModel.verifiedSourceLabels?.length
+      ? boardModel.verifiedSourceLabels
+      : boardModel.verifiedSources;
+  const sourcesText = sourcesList.length ? sourcesList.join('、') : '暂无';
+  f(r, `已核独立来源（${boardModel.verifiedSources.length}）：${sourcesText}`, ib.x + 14, ib.y + 34, {
     size: 12,
     color: boardModel.identityConfirmed ? P.jade : P.pale,
     maxWidth: ib.w - 28,
@@ -2448,37 +3030,53 @@ export function drawV04InvestigationBoard(
       maxLines: 3,
     });
   } else if (layout.activeIdentify) {
-    const act = layout.activeIdentify;
+    const selectedAct = layout.selectedIdentify;
+    const act = selectedAct ?? layout.activeIdentify;
     for (const tb of layout.identifyTargetButtons) {
-      drawBtn(r, tb.rect, ui, hit, `board:id-select:${tb.action.id}`, tb.action.label, {
-        chosen: act.id === tb.action.id,
-        quiet: act.id !== tb.action.id,
+      const isChosen = selectedAct?.id === tb.action.id;
+      const targetName = tb.action.targetHotspotLabel || tb.action.label;
+      const btnText = isChosen ? `已选对象：${targetName}` : `选择对象：${targetName}`;
+      drawBtn(r, tb.rect, ui, hit, `board:id-select:${tb.action.id}`, btnText, {
+        chosen: isChosen,
+        quiet: !isChosen,
+        accent: isChosen ? 'teal' : null,
         size: 12,
         run: () => callbacks.onSelectIdentify?.(tb.action.id),
       });
     }
-    const hintY = layout.identifyTargetButtons.length ? ib.y + 102 : ib.y + 62;
+    const hintY = layout.identifyTargetButtons.length ? ib.y + 90 : ib.y + 62;
+    const evIds = Array.isArray(act.v03Args?.evidenceIds) ? act.v03Args.evidenceIds : [];
+    const evNames = evIds.map(eid => boardModel.cardsById.get(eid)?.title ?? eid);
     const statusText = act.disabled
       ? act.disabledReason || '暂不满足身份提交条件。'
+      : !selectedAct
+      ? '请先在上方选中确认对象（本地操作不耗时），再提交两处核验。'
+      : evNames.length
+      ? `拟提交核验：${evNames.join('、')}（二次确认后耗时 ${act.cost || 1} 时）`
       : act.detail || '将在二次确认后提交当前公开的身份核验动作。';
     f(r, statusText, ib.x + 14, hintY, {
       size: 12,
-      color: act.disabled ? P.red : P.note,
+      color: act.disabled ? P.red : !selectedAct ? P.amber : P.note,
       maxWidth: ib.w - 28,
-      lineHeight: 17,
-      maxLines: layout.identifyTargetButtons.length ? 2 : 3,
+      lineHeight: 16,
+      maxLines: 2,
     });
     if (layout.identifySubmitBtn) {
       const btnLabel = act.cost > 0 ? `${act.label} · ${act.cost} 时` : act.label;
       drawBtn(r, layout.identifySubmitBtn, ui, hit, `board:id-submit:${act.id}`, btnLabel, {
-        disabled: !!act.disabled,
-        chosen: !act.disabled,
-        size: 14,
-        run: () => callbacks.onIdentifySubmit?.(act),
+        disabled: !layout.canSubmitIdentify,
+        chosen: !!layout.canSubmitIdentify,
+        size: 13,
+        run: () => selectedAct && !selectedAct.disabled && callbacks.onIdentifySubmit?.(selectedAct),
       });
     }
   } else {
-    f(r, '当前地点无可用的公开身份提交动作。请前往对应地点当面核实后再提交（支持随时阅读线索板，不可跨地点提交）。', ib.x + 14, ib.y + 64, {
+    const idLead = boardModel.leadByLane.get('identity');
+    const remoteMsg =
+      idLead?.id === 'submit-identity'
+        ? `${idLead.text} 当前地点不在本人处，不可跨地点提交。`
+        : '当前地点无可用的公开身份提交动作。请前往对应地点当面核实后再提交（支持随时阅读线索板，不可跨地点提交）。';
+    f(r, remoteMsg, ib.x + 14, ib.y + 64, {
       size: 12,
       color: P.muted,
       maxWidth: ib.w - 28,
@@ -2562,11 +3160,17 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
 
   // Identity submission bindings (strictly from real public `identify` actions)
   const idActions = boardModel.identifyActions;
+  const selectedIdentify = uiState.selectedIdentifyId
+    ? idActions.find(a => a.id === uiState.selectedIdentifyId) ?? null
+    : null;
   const activeIdentify =
-    (uiState.selectedIdentifyId ? idActions.find(a => a.id === uiState.selectedIdentifyId) : null) ??
+    selectedIdentify ??
     idActions.find(a => !a.disabled) ??
     idActions[0] ??
     null;
+  const canSubmitIdentify = Boolean(
+    !boardModel.identityConfirmed && selectedIdentify && !selectedIdentify.disabled
+  );
 
   // Linked & lead metadata
   const linkedEndpoints = new Set();
@@ -2950,7 +3554,7 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
   let identityBackBtn = null;
   if (identityPanelRect) {
     const ip = identityPanelRect;
-    if (!boardModel.identityConfirmed && idActions.length > 1) {
+    if (!boardModel.identityConfirmed && idActions.length > 0) {
       const bw = Math.floor((ip.w - 24 - (idActions.length - 1) * 8) / idActions.length);
       idActions.forEach((act, idx) => {
         identifyTargetButtons.push({
@@ -2960,7 +3564,7 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
       });
     }
     if (!boardModel.identityConfirmed && activeIdentify) {
-      identifySubmitBtn = rr(ip.x + 12, ip.y + ip.h - 60, ip.w - 24, 48);
+      identifySubmitBtn = rr(ip.x + 12, ip.y + ip.h - 58, ip.w - 24, 48);
     } else if (portrait) {
       identityBackBtn = rr(ip.x + 12, ip.y + ip.h - 56, ip.w - 24, 44);
     }
@@ -3005,7 +3609,9 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
     derivedJumpBtn,
     relationRows,
     identityPanelRect,
+    selectedIdentify,
     activeIdentify,
+    canSubmitIdentify,
     identifyTargetButtons,
     identifySubmitBtn,
     identityBackBtn,
@@ -3486,12 +4092,16 @@ export function drawV04NarrowInvestigationBoard(
       align: 'right',
     });
 
-    const sourcesText = boardModel.verifiedSources.length ? boardModel.verifiedSources.join('、') : '暂无';
-    f(r, `已核独立来源：${sourcesText}`, ib.x + 14, ib.y + 46, {
-      size: 15,
+    const sourcesList =
+      boardModel.verifiedSourceLabels?.length
+        ? boardModel.verifiedSourceLabels
+        : boardModel.verifiedSources;
+    const sourcesText = sourcesList.length ? sourcesList.join('、') : '暂无';
+    f(r, `已核独立来源（${boardModel.verifiedSources.length}）：${sourcesText}`, ib.x + 14, ib.y + 42, {
+      size: 14,
       color: boardModel.identityConfirmed ? P.jade : P.pale,
       maxWidth: ib.w - 28,
-      lineHeight: 22,
+      lineHeight: 19,
       maxLines: 2,
     });
 
@@ -3504,37 +4114,53 @@ export function drawV04NarrowInvestigationBoard(
         maxLines: 4,
       });
     } else if (layout.activeIdentify) {
-      const act = layout.activeIdentify;
+      const selectedAct = layout.selectedIdentify;
+      const act = selectedAct ?? layout.activeIdentify;
       for (const tb of layout.identifyTargetButtons) {
-        drawBtn(r, tb.rect, ui, hit, `board:id-select:${tb.action.id}`, tb.action.label, {
-          chosen: act.id === tb.action.id,
-          quiet: act.id !== tb.action.id,
-          size: 14,
+        const isChosen = selectedAct?.id === tb.action.id;
+        const targetName = tb.action.targetHotspotLabel || tb.action.label;
+        const btnText = isChosen ? `已选对象：${targetName}` : `选择对象：${targetName}`;
+        drawBtn(r, tb.rect, ui, hit, `board:id-select:${tb.action.id}`, btnText, {
+          chosen: isChosen,
+          quiet: !isChosen,
+          accent: isChosen ? 'teal' : null,
+          size: 15,
           run: () => callbacks.onSelectIdentify?.(tb.action.id),
         });
       }
-      const hintY = layout.identifyTargetButtons.length ? ib.y + 138 : ib.y + 88;
+      const hintY = layout.identifyTargetButtons.length ? ib.y + 136 : ib.y + 88;
+      const evIds = Array.isArray(act.v03Args?.evidenceIds) ? act.v03Args.evidenceIds : [];
+      const evNames = evIds.map(eid => boardModel.cardsById.get(eid)?.title ?? eid);
       const statusText = act.disabled
         ? act.disabledReason || '暂不满足身份提交条件。'
+        : !selectedAct
+        ? '请先点击上方选中确认对象（不耗时），再提交两处核验。'
+        : evNames.length
+        ? `拟提交核验：${evNames.join('、')}（确认后耗时 ${act.cost || 1} 时）`
         : act.detail || '将在二次确认后提交当前公开的身份核验动作。';
       f(r, statusText, ib.x + 14, hintY, {
         size: 15,
-        color: act.disabled ? P.red : P.note,
+        color: act.disabled ? P.red : !selectedAct ? P.amber : P.note,
         maxWidth: ib.w - 28,
-        lineHeight: 22,
-        maxLines: 4,
+        lineHeight: 20,
+        maxLines: 3,
       });
       if (layout.identifySubmitBtn) {
         const btnLabel = act.cost > 0 ? `${act.label} · ${act.cost} 时` : act.label;
         drawBtn(r, layout.identifySubmitBtn, ui, hit, `board:id-submit:${act.id}`, btnLabel, {
-          disabled: !!act.disabled,
-          chosen: !act.disabled,
-          size: 16,
-          run: () => callbacks.onIdentifySubmit?.(act),
+          disabled: !layout.canSubmitIdentify,
+          chosen: !!layout.canSubmitIdentify,
+          size: 15,
+          run: () => selectedAct && !selectedAct.disabled && callbacks.onIdentifySubmit?.(selectedAct),
         });
       }
     } else {
-      f(r, '当前地点无可用的公开身份提交动作。请前往对应地点当面核实后再提交（支持随时阅读线索板，不可跨地点提交）。', ib.x + 14, ib.y + 88, {
+      const idLead = boardModel.leadByLane.get('identity');
+      const remoteMsg =
+        idLead?.id === 'submit-identity'
+          ? `${idLead.text} 当前地点不在本人处，不可跨地点提交。`
+          : '当前地点无可用的公开身份提交动作。请前往对应地点当面核实后再提交（支持随时阅读线索板，不可跨地点提交）。';
+      f(r, remoteMsg, ib.x + 14, ib.y + 88, {
         size: 15,
         color: P.muted,
         maxWidth: ib.w - 28,

@@ -158,9 +158,10 @@ test('旧档按原历史恢复；登记终态、旧配置和耗尽时的最后�
   assert.equal(expired.state.report,null);
 });
 
-test('交割卡只随已写报告出现，金额取本次见证；单联不开放身份确认或医棚反序', () => {
+test('交割卡只随已写报告出现，金额取本次见证；腕先仍须核第二联并向本人提交', () => {
   const holder = play(['market-broker','ask-clerk','broker-lodging']);
-  assert.ok(!view(holder).actions.some(a => ['lodging-clinic','inspect-clinic-record'].includes(a.id)));
+  assert.ok(view(holder).actions.some(a => a.id === 'lodging-clinic' && a.enabled));
+  assert.ok(!view(holder).actions.some(a => a.id === 'inspect-clinic-record'));
   const wrist = play(['read-wrist','lodging-clinic'],holder);
   assert.deepEqual(view(wrist).identity.verifiedSources,[]);
   assert.deepEqual(ids(board(wrist).leads),['find-register']);
@@ -222,7 +223,7 @@ test('取消、拒绝、写档失败及旧确认均无现场；同一预览只�
   assert.equal(stale.dispatchResult,undefined);
   assert.deepEqual(ok.dispatchResult.scene,samples.samples[1].scene);
   const persisted = storage.getItem(saveKey);
-  assert.doesNotMatch(persisted,/beats|investigation|scene|keywords/);
+  assert.doesNotMatch(persisted,/"(?:beats|investigation|scene|keywords)":/);
   const reloaded = await slot.boot();
   assert.equal(reloaded.rawView.scene,undefined);
   assert.equal(reloaded.dispatchResult,undefined);

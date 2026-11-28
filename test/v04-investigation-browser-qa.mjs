@@ -19,11 +19,21 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import {
+  createV04DesireRun,
+  v04DesireView,
+  v04DesireDispatch,
+  loadV04DesireSave,
+} from '../dist/v04-desire.mjs';
+import { buildV03Command } from '../dist/v03-adapter.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CHECKOUT_ROOT = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(CHECKOUT_ROOT, 'dist');
 const FIXTURE_PATH = path.join(CHECKOUT_ROOT, 'test', 'fixtures', 'v04-investigation.json');
+const LEGACY_S3_FIXTURE_PATH = path.join(CHECKOUT_ROOT, 'test', 'fixtures', 'desire-investigation-legacy-s3.json');
+const V04_SAVE_KEY = 'summoning-prototype-v04:desire:self-interested';
+const V04_HOME_KEY = V04_SAVE_KEY + ':home';
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_BINARY,
@@ -189,7 +199,7 @@ export function v04DesireView(state) {
   } else if (stage === 3) {
     position = 'lodging';
     inv = byId['ledger-open'].view.investigation;
-    hotspots = [{ id: 'hero', label: '外来者', kind: 'worker', u: 0.52, v: 0.68, mode: 'visible', actions: ['show-contract', 'camera-hero'] }];
+    hotspots = [{ id: 'hero', label: '外来者', kind: 'worker', u: 0.52, v: 0.68, mode: 'visible', actions: ['show-contract', 'camera-hero', 'confirm-identity'] }];
     actions = [
       { id: 'show-contract', type: 'interact', target: 'hero', label: '请本人展开原契', cost: 1, enabled: true, disabledReason: null, args: {} },
       { id: 'camera-hero', type: 'interact', target: 'hero', label: '核对现场备注（无短拍）', cost: 0, enabled: true, disabledReason: null, args: {} },
@@ -198,7 +208,7 @@ export function v04DesireView(state) {
   } else {
     position = 'lodging';
     inv = STACK_BOARD;
-    hotspots = [{ id: 'hero', label: '外来者', kind: 'worker', u: 0.52, v: 0.68, mode: 'visible', actions: ['camera-hero'] }];
+    hotspots = [{ id: 'hero', label: '外来者', kind: 'worker', u: 0.52, v: 0.68, mode: 'visible', actions: ['camera-hero', ...(state.identityConfirmed ? [] : ['confirm-identity'])] }];
     actions = [
       { id: 'camera-hero', type: 'interact', target: 'hero', label: '核对现场备注（无短拍）', cost: 0, enabled: true, disabledReason: null, args: {} },
       ...(state.identityConfirmed ? [] : [
@@ -494,9 +504,66 @@ class CDPClient {
   }
 }
 
+const PAGE_QA_HOOKS = `(() => {
+  if (globalThis.__qaHooksInstalled) return;
+  globalThis.__qaHooksInstalled = true;
+  globalThis.__qaTextLog = { fill: [], measure: [] };
+  const rec = (bucket, font, text) => {
+    const log = globalThis.__qaTextLog;
+    if (!log) return;
+    log[bucket].push({ font: String(font || ''), text: String(text ?? '') });
+  };
+  for (const Ctor of [globalThis.OffscreenCanvasRenderingContext2D, globalThis.CanvasRenderingContext2D]) {
+    if (!Ctor?.prototype) continue;
+    const origFill = Ctor.prototype.fillText;
+    Ctor.prototype.fillText = function(text, ...rest) {
+      rec('fill', this.font, text);
+      return origFill.call(this, text, ...rest);
+    };
+    const origMeasure = Ctor.prototype.measureText;
+    Ctor.prototype.measureText = function(text, ...rest) {
+      rec('measure', this.font, text);
+      return origMeasure.call(this, text, ...rest);
+    };
+  }
+  const origNow = performance.now.bind(performance);
+  let paused = false;
+  let virtualNow = 0;
+  let offset = 0;
+  performance.now = () => (paused ? virtualNow : origNow() + offset);
+  globalThis.__qaClock = {
+    pause() {
+      if (!paused) {
+        virtualNow = origNow() + offset;
+        paused = true;
+      }
+      return virtualNow;
+    },
+    advance(ms) {
+      if (!paused) {
+        virtualNow = origNow() + offset;
+        paused = true;
+      }
+      virtualNow += Number(ms) || 0;
+      return virtualNow;
+    },
+    resume() {
+      if (paused) {
+        offset = virtualNow - origNow();
+        paused = false;
+      }
+      return performance.now();
+    },
+    now() {
+      return performance.now();
+    },
+  };
+})();`;
+
 async function createPageDriver(cdp, errors) {
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
+  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: PAGE_QA_HOOKS });
   cdp.on('Runtime.exceptionThrown', p => {
     errors.push(`RuntimeException: ${p.exceptionDetails?.text || 'error'} ${p.exceptionDetails?.exception?.description || ''}`);
   });
@@ -631,7 +698,41 @@ async function createPageDriver(cdp, errors) {
     await sleep(140);
   };
 
-  return { evalJs, dbg, waitUntil, clickClient, clickLogical, clickHit, touchDrag, pinchZoom, pressKey, captureScreenshot, setViewport };
+  const clearTextLog = () => evalJs(`(() => { window.__qaTextLog = { fill: [], measure: [] }; })()`);
+  const readTextLog = async () => {
+    await evalJs(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))`);
+    return evalJs(`(() => {
+      const log = window.__qaTextLog || { fill: [], measure: [] };
+      const allFill = log.fill.map(e => e.text).join(' ');
+      const allMeasure = log.measure.map(e => e.text).join(' ');
+      return { allFill, allMeasure, allRendered: allFill + ' ' + allMeasure };
+    })()`);
+  };
+  const clockPause = () => evalJs(`window.__qaClock.pause()`);
+  const clockAdvance = async ms => {
+    await evalJs(`window.__qaClock.advance(${Number(ms)})`);
+    await evalJs(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+  };
+  const clockResume = () => evalJs(`window.__qaClock.resume()`);
+
+  return {
+    evalJs,
+    dbg,
+    waitUntil,
+    clickClient,
+    clickLogical,
+    clickHit,
+    touchDrag,
+    pinchZoom,
+    pressKey,
+    captureScreenshot,
+    setViewport,
+    clearTextLog,
+    readTextLog,
+    clockPause,
+    clockAdvance,
+    clockResume,
+  };
 }
 
 async function openContext(browserCdp, baseUrl, port, pathWithQuery) {
@@ -715,38 +816,66 @@ async function main() {
         assert.equal(st.hits[0].id, 'scene-play:backdrop');
         assert.equal(st.hits.some(h => h.id.startsWith('scene:')), false, 'no scene hotspots clickable during playback');
 
-        // Verify typewriter reveal & double-click guard cleanly on beat 0 (re-sync start if CPU jitter already revealed beat 0)
-        if ((await d.dbg()).scenePlayer?.revealed) {
+        // Verify real typewriter progression, tap guard (<140ms), click-to-reveal without skipping,
+        // and immediate double-click guard deterministically using controllable browser clock!
+        await d.clockPause();
+        try {
           await d.clickHit('scene-play:replay');
-          await d.waitUntil(`window.__uiHitDebug?.().scenePlayer?.beatIndex === 0 && window.__uiHitDebug?.().scenePlayer?.revealed === false`, 4000, 'fresh beat 0 typing');
-        }
-        await sleep(145);
-        const beforeAdv = await d.dbg();
-        const wasTyping = beforeAdv.scenePlayer?.revealed === false;
-        await d.clickHit('scene-play:advance');
-        let afterReveal = await d.dbg();
-        if (wasTyping) {
+          st = await d.waitUntil(
+            `window.__uiHitDebug?.().scenePlayer?.beatIndex === 0 && window.__uiHitDebug?.().scenePlayer?.revealed === false`,
+            4000,
+            'deterministic beat 0 start'
+          );
+          assert.equal(st.scenePlayer.visibleText.length, 1, 'beat 0 starts at 1 char under real typewriter');
+
+          // +80ms (<140ms guard, ~3 chars revealed): real typewriter advances chars, premature tap is guarded!
+          await d.clockAdvance(80);
+          st = await d.dbg();
+          assert.equal(st.scenePlayer.beatIndex, 0);
+          assert.equal(st.scenePlayer.revealed, false);
+          assert.ok(
+            st.scenePlayer.visibleText.length > 1 && st.scenePlayer.visibleText.length < st.scenePlayer.fullText.length,
+            `typewriter progressed mid-line: "${st.scenePlayer.visibleText}" / "${st.scenePlayer.fullText}"`
+          );
+          await d.clickHit('scene-play:advance');
+          st = await d.dbg();
+          assert.equal(st.scenePlayer.beatIndex, 0, 'tap within <140ms guard does not skip');
+          assert.equal(st.scenePlayer.revealed, false, 'tap within <140ms guard does not prematurely reveal');
+
+          // +70ms (total +150ms > 140ms guard, ~6 chars < 9): first valid click completes line WITHOUT skipping beat 0!
+          await d.clockAdvance(70);
+          st = await d.dbg();
+          assert.equal(st.scenePlayer.revealed, false, 'still typing at +150ms before click');
+          await d.clickHit('scene-play:advance');
+          const afterReveal = await d.waitUntil(
+            `window.__uiHitDebug?.().scenePlayer?.beatIndex === 0 && window.__uiHitDebug?.().scenePlayer?.revealed === true`,
+            4000,
+            'first click reveals full beat 0'
+          );
           assert.equal(afterReveal.scenePlayer.beatIndex, 0, 'first click reveals line without skipping beat 0');
-          assert.equal(afterReveal.scenePlayer.revealed, true);
-        }
-        const guardedBeat = afterReveal.scenePlayer.beatIndex;
-        // Immediate rapid second tap within guard window (<140ms) must be ignored
-        const advHit = afterReveal.hits.find(h => h.id === 'scene-play:advance');
-        const [ax, ay] = center(advHit);
-        await d.clickLogical(ax, ay); // ~70ms elapsed -> guarded
-        assert.equal((await d.dbg()).scenePlayer.beatIndex, guardedBeat, 'rapid double-click guarded on current beat');
-        // After guard window, next click advances to next beat
-        if (guardedBeat === 0) {
-          await sleep(160);
+          assert.equal(afterReveal.scenePlayer.visibleText, afterReveal.scenePlayer.fullText);
+
+          // Immediate second click at +150ms (0ms after reveal, <140ms guard) MUST be guarded!
+          const advHit = afterReveal.hits.find(h => h.id === 'scene-play:advance');
+          const [ax, ay] = center(advHit);
+          await d.clickLogical(ax, ay);
+          assert.equal((await d.dbg()).scenePlayer.beatIndex, 0, 'rapid double-click guarded on beat 0');
+
+          // +150ms (total +300ms > 140ms guard): next click cleanly advances to beat 1 (fresh typing)!
+          await d.clockAdvance(150);
           await d.clickHit('scene-play:advance');
           st = await d.waitUntil(`window.__uiHitDebug?.().scenePlayer?.beatIndex === 1`, 4000, 'beat 1');
           assert.equal(st.scenePlayer.beatIndex, 1);
+          assert.equal(st.scenePlayer.revealed, false, 'beat 1 begins typing cleanly');
+
+          // Advance past skip guard (+100ms) and skip cleanly to explore scene at 0 cost
+          await d.clockAdvance(100);
+          await d.clickHit('scene-play:skip');
+          st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'skip ask-witch');
+          assert.equal(st.elapsed, 2);
+        } finally {
+          await d.clockResume();
         }
-        // Skip button finishes cleanly to explore scene at 0 cost
-        await sleep(120);
-        await d.clickHit('scene-play:skip');
-        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'skip ask-witch');
-        assert.equal(st.elapsed, 2);
 
         // Open Clue Board (claim-only) & test zero-cost replay
         await d.clickHit('journal');
@@ -879,9 +1008,14 @@ async function main() {
         await d.clickHit('board:lane:account', { touch: true });
         await d.waitUntil(`window.__uiHitDebug?.().boardState?.activeLaneId === 'account'`, 4000, 'switched back to account lane');
 
-        // Real identify submit from narrow board identity tab: cancel returns to board (0 cost), confirm commits!
+        // Real identify submit from narrow board identity tab: requires selecting person first, cancel returns to board (0 cost), confirm commits!
         await d.clickHit('board:narrow-tab:identity', { touch: true });
-        await d.waitUntil(`window.__uiHitDebug?.().boardState?.narrowSubView === 'identity'`, 4000, 'opened narrow identity tab');
+        st = await d.waitUntil(`window.__uiHitDebug?.().boardState?.narrowSubView === 'identity'`, 4000, 'opened narrow identity tab');
+        assert.equal(st.boardState.canSubmitIdentify, false, 'submit disabled until person selected in board');
+        assert.equal(st.hits.some(h => h.id === 'board:id-submit:confirm-identity'), false, 'submit hit absent before selecting person');
+        await d.clickHit('board:id-select:confirm-identity', { touch: true });
+        st = await d.waitUntil(`window.__uiHitDebug?.().boardState?.canSubmitIdentify === true`, 4000, 'selected person in narrow board');
+        assert.equal(st.elapsed, 9, 'selecting person locally spends 0 time');
         await d.clickHit('board:id-submit:confirm-identity', { touch: true });
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'identify confirm');
         await d.clickHit('confirm-cancel', { touch: true });
@@ -1086,6 +1220,24 @@ async function main() {
         assert.equal(st.scenePlayer.presentationStyle, 'overhead-speech');
         assert.equal(st.scenePlayer.clampedInsideCanvas, true);
         assert.ok(st.scenePlayer.metrics.textSize >= 16);
+        assert.ok(st.scenePlayer.bubbleCssRect && st.scenePlayer.tailCss, '390x844 clerk overhead exposes bubbleCssRect & tailCss');
+        {
+          const bRect = st.scenePlayer.bubbleCssRect;
+          const fbRect = st.scenePlayer.feedbackCssRect;
+          const clerkSpot = (st.playbackBackdrop?.worldHotspots ?? []).find(h => h.id === 'clerk');
+          assert.ok(clerkSpot?.cssBodyRect, '390x844 clerk hotspot rendered in playbackBackdrop');
+          assert.equal(overlaps(bRect, clerkSpot.cssBodyRect), false, '390x844 clerk bubble must not overlap clerk body');
+          if (clerkSpot.cssChipRect) {
+            assert.equal(overlaps(bRect, clerkSpot.cssChipRect), false, '390x844 clerk bubble must not overlap clerk nameplate');
+          }
+          if (fbRect) {
+            assert.equal(overlaps(fbRect, clerkSpot.cssBodyRect), false, '390x844 clerk feedback must not overlap clerk body');
+            assert.equal(overlaps(bRect, fbRect), false, '390x844 clerk feedback disjoint from bubble');
+          }
+          const t = st.scenePlayer.tailCss;
+          const tipInBubble = t.tipX >= bRect.x && t.tipX <= bRect.x + bRect.w && t.tipY >= bRect.y && t.tipY <= bRect.y + bRect.h;
+          assert.equal(tipInBubble, false, '390x844 clerk tail tip must stay outside bubble');
+        }
         const clerkOverheadShot = await d.captureScreenshot('real-b-r5-overhead-390x844.png');
         await sleep(160);
         await d.clickHit('scene-play:skip', { touch: true });
@@ -1429,6 +1581,884 @@ async function main() {
           v03KeepsOriginalJournal: true,
           expeditionWary390PinchZoom: { scaleBefore, scaleAfter },
         };
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // =========================================================================
+    // PATH D: Real S2 End-to-End Acceptance in Chrome WebGL
+    //   D1 (Desktop 1440x810): Dual-entry opening + Clinic-first reverse order +
+    //       half-tag & remote submit gates + Board select person & confirm +
+    //       settle-one preview/cancel + full 8-beat playback + report + active
+    //       rewatch + reload + reopen (zero extra writes/time/transaction)
+    //   D2 (Touch 390x844 & 844x390): Forward wrist-first order + narrow board
+    //       target select (>=44px) & confirm + escort beats + two-tier preview/cancel
+    //       + settle-two 7-beat narrow playback + report + touch rewatch + reload
+    //   D3 (Real Late Synthetic Save elapsed=39, Desktop & Touch): Normal UI
+    //       confirm of settle-two & settle-one -> direct failed report (NEVER plays
+    //       or rewatches success transaction, reload stays failed)
+    //   D4 (Legacy S3 Archive): pre-v2 complete & expired open read-only with no rewatch
+    // =========================================================================
+    const buildLateMarketSave = () => {
+      let s = createV04DesireRun(0, 'self-interested');
+      const runStep = id => {
+        const raw = v04DesireView(s);
+        const act = raw.actions.find(a => a.id === id);
+        assert.ok(act && act.enabled, `late save builder step ${id} enabled`);
+        const res = v04DesireDispatch(s, buildV03Command(raw, act));
+        assert.equal(res.ok, true, `late save builder step ${id} ok`);
+        s = res.state;
+      };
+      for (const id of [
+        'market-broker', 'read-ledger', 'check-seal', 'ask-clerk', 'broker-lodging',
+        'show-contract', 'compare-archive', 'read-wrist', 'lodging-clinic', 'check-clinic',
+        'clinic-lodging', 'confirm-identity', 'lodging-broker', 'verify-receipt',
+        'broker-lodging', 'agree-price',
+      ]) runStep(id);
+      while (s.elapsed < 36) runStep('show-contract');
+      for (const id of ['lodging-clinic', 'clinic-market', 'invite-parties']) runStep(id);
+      assert.equal(s.elapsed, 39, 'late synthetic save reaches exact elapsed 39');
+      assert.equal(s.position, 'market');
+      assert.equal(s.phase, 'explore');
+      const verified = loadV04DesireSave(JSON.stringify(s), 'self-interested');
+      assert.deepEqual(verified, s, 'late synthetic save passes real loadV04DesireSave verification');
+      return s;
+    };
+
+    const SETTLEMENT_LEAK_TOKENS = [
+      '当场称付与交契',
+      '勇者展开原契 →',
+      '公秤员见证本次称付',
+      '收足后亲手交契',
+      '自愿送返',
+      '双方约定余款就此了结',
+      '原先实收一两',
+      '本次另收',
+      '合计现银',
+      '旧账短付二两',
+      '仍拒认召唤责任',
+      '结案评分明细',
+    ];
+
+    const assertNoSettlementLeakOnCanvas = async (d, label) => {
+      await d.clearTextLog();
+      const textLog = await d.readTextLog();
+      const cur = await d.dbg();
+      assert.equal(cur.dialogKind, 'v04-scene', `${label}: must be in v04-scene`);
+      assert.equal(cur.playbackBackdrop?.notice, null, `${label}: bottom HUD notice suppressed during playback`);
+      assert.equal(cur.playbackBackdrop?.hasReport, false, `${label}: report masked in backdrop`);
+      assert.equal(cur.playbackBackdrop?.hasSettlement, false, `${label}: settlement masked in backdrop`);
+      const spots = cur.playbackBackdrop?.worldHotspots ?? [];
+      assert.ok(spots.some(h => h.id === 'scale'), `${label}: public scale visible on canvas`);
+      assert.ok(spots.some(h => h.id === 'weigher'), `${label}: weigher visible on canvas`);
+      for (const token of SETTLEMENT_LEAK_TOKENS) {
+        assert.equal(
+          textLog.allRendered.includes(token),
+          false,
+          `${label}: rendered WebGL canvas MUST NOT leak "${token}"`
+        );
+      }
+      assert.ok(textLog.allRendered.includes('集市街口'), `${label}: neutral market location drawn on canvas`);
+      assert.ok(textLog.allRendered.includes('公秤员'), `${label}: weigher label drawn on canvas`);
+      return { cur, textLog };
+    };
+
+    const pointInsideRect = (px, py, rc) =>
+      !!rc && px >= rc.x && px <= rc.x + rc.w && py >= rc.y && py <= rc.y + rc.h;
+
+    const assertOverheadStageClearance = (cur, label, { expectedSpeaker = 'weigher', requireScale = true, narrow = false } = {}) => {
+      assert.equal(cur.dialogKind, 'v04-scene', `${label}: expected v04-scene`);
+      assert.equal(cur.scenePlayer.presentationStyle, 'overhead-speech', `${label}: expected overhead-speech`);
+      assert.equal(cur.scenePlayer.clampedInsideCanvas, true, `${label}: clampedInsideCanvas`);
+      assert.equal(cur.scenePlayer.anchor?.hotspotId, expectedSpeaker, `${label}: anchors to ${expectedSpeaker}`);
+
+      const bubble = cur.scenePlayer.bubbleCssRect;
+      const fb = cur.scenePlayer.feedbackCssRect ?? null;
+      const tail = cur.scenePlayer.tailCss;
+      assert.ok(bubble, `${label}: bubbleCssRect present`);
+      assert.ok(tail, `${label}: tailCss present`);
+      assert.equal(
+        pointInsideRect(tail.tipX, tail.tipY, bubble),
+        false,
+        `${label}: tail tip (${tail.tipX},${tail.tipY}) MUST NOT fall inside bubble ${JSON.stringify(bubble)}`
+      );
+      if (fb) {
+        assert.equal(overlaps(bubble, fb), false, `${label}: feedback disjoint from bubble`);
+        assert.equal(pointInsideRect(tail.tipX, tail.tipY, fb), false, `${label}: tail tip outside feedback`);
+      }
+
+      const spots = cur.playbackBackdrop?.worldHotspots ?? [];
+      const speakerSpot = spots.find(h => h.id === expectedSpeaker);
+      assert.ok(speakerSpot?.cssBodyRect, `${label}: speaker ${expectedSpeaker} rendered body rect`);
+      assert.equal(
+        overlaps(bubble, speakerSpot.cssBodyRect),
+        false,
+        `${label}: bubble ${JSON.stringify(bubble)} MUST NOT overlap ${expectedSpeaker} body ${JSON.stringify(speakerSpot.cssBodyRect)}`
+      );
+      if (speakerSpot.cssChipRect) {
+        assert.equal(
+          overlaps(bubble, speakerSpot.cssChipRect),
+          false,
+          `${label}: bubble ${JSON.stringify(bubble)} MUST NOT overlap ${expectedSpeaker} nameplate ${JSON.stringify(speakerSpot.cssChipRect)}`
+        );
+      }
+      if (fb) {
+        assert.equal(overlaps(fb, speakerSpot.cssBodyRect), false, `${label}: feedback must not overlap speaker body`);
+        if (speakerSpot.cssChipRect) {
+          assert.equal(overlaps(fb, speakerSpot.cssChipRect), false, `${label}: feedback must not overlap speaker nameplate`);
+        }
+      }
+
+      let scaleSpot = null;
+      if (requireScale) {
+        scaleSpot = spots.find(h => h.id === 'scale');
+        assert.ok(scaleSpot?.cssBodyRect, `${label}: public scale rendered body rect`);
+        assert.equal(
+          overlaps(bubble, scaleSpot.cssBodyRect),
+          false,
+          `${label}: bubble ${JSON.stringify(bubble)} MUST NOT overlap scale body ${JSON.stringify(scaleSpot.cssBodyRect)}`
+        );
+        if (scaleSpot.cssChipRect) {
+          assert.equal(
+            overlaps(bubble, scaleSpot.cssChipRect),
+            false,
+            `${label}: bubble ${JSON.stringify(bubble)} MUST NOT overlap scale nameplate ${JSON.stringify(scaleSpot.cssChipRect)}`
+          );
+        }
+        if (fb) {
+          assert.equal(overlaps(fb, scaleSpot.cssBodyRect), false, `${label}: feedback must not overlap scale body`);
+          if (scaleSpot.cssChipRect) {
+            assert.equal(overlaps(fb, scaleSpot.cssChipRect), false, `${label}: feedback must not overlap scale nameplate`);
+          }
+        }
+      }
+
+      const prot = cur.scenePlayer.anchor?.protectedBounds ?? null;
+      if (prot) {
+        // In narrow viewport mode, anchor.protectedBounds is already CSS px; in desktop 1440x810 logical == CSS 1:1.
+        assert.equal(
+          overlaps(bubble, prot),
+          false,
+          `${label}: bubble ${JSON.stringify(bubble)} MUST NOT overlap joint protectedBounds ${JSON.stringify(prot)}`
+        );
+      }
+
+      if (narrow) {
+        assert.equal(cur.scenePlayer.layoutMode, 'narrow', `${label}: narrow layoutMode`);
+        assert.ok(cur.scenePlayer.metrics?.textSize >= 16, `${label}: textSize >= 16 CSS px`);
+        assert.ok(cur.scenePlayer.metrics?.minFontSize >= 14, `${label}: minFontSize >= 14 CSS px`);
+        const interactive = cur.hits.filter(h => !h.hidden);
+        assert.equal(interactive.length, 3, `${label}: 3 narrow scene controls`);
+        for (const h of interactive) {
+          assert.ok(h.cssRect.w >= 44 && h.cssRect.h >= 44, `${label}: control ${h.id} >= 44x44, got ${h.cssRect.w}x${h.cssRect.h}`);
+        }
+        for (let i = 0; i < interactive.length; i++) {
+          for (let j = i + 1; j < interactive.length; j++) {
+            assert.equal(overlaps(interactive[i].cssRect, interactive[j].cssRect), false, `${label}: controls disjoint`);
+          }
+        }
+      }
+
+      return {
+        viewport: `${cur.renderProjection.cssWidth}x${cur.renderProjection.cssHeight}`,
+        beatIndex: cur.scenePlayer.beatIndex,
+        text: cur.scenePlayer.fullText,
+        bubbleCssRect: bubble,
+        tailCss: tail,
+        speakerBodyCss: speakerSpot.cssBodyRect,
+        speakerChipCss: speakerSpot.cssChipRect,
+        scaleBodyCss: scaleSpot?.cssBodyRect ?? null,
+        scaleChipCss: scaleSpot?.cssChipRect ?? null,
+        protectedBounds: prot,
+      };
+    };
+
+    const advanceAllBeats = async (d, { touch = false, onBeat = null } = {}) => {
+      const seen = [];
+      let cur = await d.dbg();
+      assert.equal(cur.dialogKind, 'v04-scene', 'expected v04-scene active');
+      const total = cur.scenePlayer.beatCount;
+      for (let i = 0; i < total; i++) {
+        cur = await d.waitUntil(
+          `window.__uiHitDebug?.().dialogKind === 'v04-scene' && window.__uiHitDebug?.().scenePlayer?.beatIndex === ${i}`,
+          4000,
+          `scene beat ${i}`
+        );
+        if (onBeat) await onBeat(i, cur);
+        seen.push({
+          index: cur.scenePlayer.beatIndex,
+          mode: cur.scenePlayer.mode,
+          speakerId: cur.scenePlayer.speakerId,
+          speakerLabel: cur.scenePlayer.speakerLabel,
+          counterpartId: cur.scenePlayer.counterpartId,
+          style: cur.scenePlayer.presentationStyle,
+          anchor: cur.scenePlayer.anchor ?? null,
+          tail: cur.scenePlayer.tail ?? null,
+          text: cur.scenePlayer.fullText,
+        });
+        for (let attempt = 0; attempt < 3; attempt++) {
+          await sleep(165);
+          const beforeClick = await d.dbg();
+          if (beforeClick.dialogKind !== 'v04-scene' || beforeClick.scenePlayer?.beatIndex !== i) break;
+          await d.clickHit('scene-play:advance', { touch });
+          const afterClick = await d.dbg();
+          if (afterClick.dialogKind !== 'v04-scene' || afterClick.scenePlayer?.beatIndex !== i) break;
+        }
+      }
+      return seen;
+    };
+
+    const doRealAction = async (d, hotspotId, actionId, { touch = false, skip = true } = {}) => {
+      await d.clickHit(`scene:${hotspotId}`, { touch });
+      await d.waitUntil(`window.__uiHitDebug?.().radialTarget === ${JSON.stringify(hotspotId)}`, 4000, `radial ${hotspotId}`);
+      await d.clickHit(`radial:${actionId}`, { touch });
+      await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, `confirm ${actionId}`);
+      await d.clickHit('confirm-ok', { touch });
+      const out = await d.waitUntil(
+        `window.__uiHitDebug?.().dialogKind === 'v04-scene' || window.__uiHitDebug?.().dialogKind === 'result'`,
+        5000,
+        `after ${actionId}`
+      );
+      if (out.dialogKind === 'v04-scene' && skip) {
+        await sleep(140);
+        await d.clickHit('scene-play:skip', { touch });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, `closed scene ${actionId}`);
+      } else if (out.dialogKind === 'result' && skip) {
+        await d.clickHit('result-back', { touch });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, `closed result ${actionId}`);
+      }
+      return out;
+    };
+
+    const travelRealMap = async (d, nodeId, { touch = false } = {}) => {
+      await d.clickHit(`map:node:${nodeId}`, { touch });
+      await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, `confirm travel ${nodeId}`);
+      await d.clickHit('confirm-ok', { touch });
+      const out = await d.waitUntil(
+        `window.__uiHitDebug?.().position === ${JSON.stringify(nodeId)} && (window.__uiHitDebug?.().dialogKind === null || window.__uiHitDebug?.().dialogKind === 'v04-scene')`,
+        5000,
+        `arrived ${nodeId}`
+      );
+      if (out.dialogKind === 'v04-scene') {
+        await sleep(140);
+        await d.clickHit('scene-play:skip', { touch });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, `closed travel scene ${nodeId}`);
+      }
+      return out;
+    };
+
+    // --- D1: Desktop (1440x810) Clinic-First Reverse Order + Board Target Selection + settle-one 8-beat + Rewatch + Reload + Reopen ---
+    {
+      const ctx = await openContext(browserCdp, baseUrl, browserPort, '/index.html?desire=self-interested');
+      const { driver: d, errors } = ctx;
+      try {
+        await d.setViewport({ width: 1440, height: 810, mobile: false, hasTouch: false });
+        let st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true`, 8000, 'D1 ready');
+
+        // Dual-entry neutral opening & 1h exits
+        assert.match(st.areaDescription, /中介所柜员.*兑票.*魔女.*签名/);
+        assert.deepEqual(st.minimapNodes.map(n => n.id), ['market', 'broker', 'witch']);
+        assert.equal(st.minimapNodes.find(n => n.id === 'broker').travelCost, 1);
+        assert.equal(st.minimapNodes.find(n => n.id === 'witch').travelCost, 1);
+
+        // Broker -> ask-clerk: clinic MUST NOT appear before visiting lodging
+        await travelRealMap(d, 'broker');
+        await doRealAction(d, 'clerk', 'ask-clerk');
+        st = await d.dbg();
+        assert.equal(st.minimapNodes.some(n => n.id === 'clinic'), false, 'clinic hidden before visiting lodging');
+        assert.equal(st.minimapNodes.some(n => n.id === 'lodging'), true);
+
+        // Visit lodging -> clinic NOW appears on minimap (cost 1)
+        await travelRealMap(d, 'lodging');
+        st = await d.dbg();
+        const clinicMm = st.minimapNodes.find(n => n.id === 'clinic');
+        assert.ok(clinicMm && clinicMm.canTravel && clinicMm.travelCost === 1, 'visiting lodging reveals clinic on minimap');
+
+        // Reverse order: lodging -> clinic (no evidence) -> inspect-clinic-record (medic overhead + thought)
+        await travelRealMap(d, 'clinic');
+        const beforeClinicRec = await d.dbg();
+        assert.equal(beforeClinicRec.evidenceSummary.totalCount, 1, 'arriving at clinic grants no evidence');
+        await doRealAction(d, 'medic', 'inspect-clinic-record', { skip: false });
+        const clinicBeats = await advanceAllBeats(d);
+        assert.equal(clinicBeats.length, 2);
+        assert.equal(clinicBeats[0].speakerId, 'medic');
+        assert.equal(clinicBeats[0].speakerLabel, '值班人');
+        assert.equal(clinicBeats[0].style, 'overhead-speech');
+        assert.equal(clinicBeats[1].mode, 'thought');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'D1 after inspect-clinic-record');
+
+        // Away from hero (at clinic): Clue Board shows find-wrist lead & NO target/submit controls
+        await d.clickHit('journal');
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal' && window.__uiHitDebug?.().boardState != null`, 4000, 'D1 clinic board');
+        assert.deepEqual(st.boardState.verifiedSources, [], 'clinic-record alone grants 0 identity sources');
+        assert.equal(st.boardState.leads.find(l => l.lane === 'identity')?.id, 'find-wrist');
+        assert.deepEqual(st.boardState.identifyTargetIds, [], 'cannot select/submit identity away from hero');
+        assert.equal(st.hits.some(h => h.id.startsWith('board:id-submit:')), false);
+        await d.clickHit('modal-close');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'D1 close clinic board');
+
+        // Back to lodging: compare-archive -> half-tag still blocks submission in Clue Board!
+        await travelRealMap(d, 'lodging');
+        await doRealAction(d, 'hero', 'compare-archive');
+        await d.clickHit('journal');
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal' && window.__uiHitDebug?.().boardState != null`, 4000, 'D1 half-tag board');
+        assert.deepEqual(st.boardState.verifiedSources, ['missing-archive']);
+        assert.equal(st.boardState.identifyActionEnabled, false, 'half-tag cannot submit identity');
+        await d.clickHit('board:id-select:confirm-identity');
+        st = await d.waitUntil(`window.__uiHitDebug?.().boardState?.selectedIdentifyId === 'confirm-identity'`, 4000, 'D1 select disabled target');
+        assert.equal(st.boardState.canSubmitIdentify, false);
+        assert.equal(st.hits.some(h => h.id === 'board:id-submit:confirm-identity'), false, 'half-tag submit remains disabled');
+        await d.clickHit('modal-close');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'D1 close half-tag board');
+
+        // read-wrist at lodging (replacement beats!) merges clinic-record + wrist-tag + clinic-match
+        await doRealAction(d, 'hero', 'read-wrist', { skip: false });
+        const wristBeats = await advanceAllBeats(d);
+        assert.equal(wristBeats.length, 2);
+        assert.equal(wristBeats[0].speakerId, 'hero');
+        assert.equal(wristBeats[0].speakerLabel, '外来者');
+        assert.ok(wristBeats[0].text.includes('另一联在我腕上'));
+        assert.ok(wristBeats[1].text.includes('簿联对上了'));
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'D1 after reverse read-wrist');
+
+        // Clue Board: 3 clinic cards stacked under clinic-rescue, submit-identity lead, select person -> cancel -> confirm!
+        await d.clickHit('journal');
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal' && window.__uiHitDebug?.().boardState != null`, 4000, 'D1 ready board');
+        assert.deepEqual(st.boardState.verifiedSources, ['missing-archive', 'clinic-rescue']);
+        assert.equal(st.boardState.leads.find(l => l.lane === 'identity')?.id, 'submit-identity');
+        const clinicCards = st.boardState.cards.filter(c => c.stackId === 'clinic-rescue');
+        assert.deepEqual(clinicCards.map(c => c.id), ['clinic-record', 'wrist-tag', 'clinic-match'], 'all 3 clinic cards share clinic-rescue stack');
+        assert.ok(st.hits.some(h => h.id === 'board:stack:identity:clinic-rescue'), 'same-source clinic stack button rendered');
+        // Expand clinic stack and verify links
+        await d.clickHit('board:stack:identity:clinic-rescue');
+        st = await d.waitUntil(`window.__uiHitDebug?.().boardState?.expandedStacks?.includes('identity:clinic-rescue')`, 4000, 'D1 expanded clinic stack');
+        assert.ok(st.boardState.links.some(lk => lk.id === 'clinic-first'));
+        assert.ok(st.boardState.links.some(lk => lk.id === 'two-proofs'));
+        // Must select person locally first (0 cost)
+        assert.equal(st.boardState.canSubmitIdentify, false);
+        assert.equal(st.hits.some(h => h.id === 'board:id-submit:confirm-identity'), false);
+        const preSelElapsed = st.elapsed;
+        const preSelRev = st.revision;
+        await d.clickHit('board:id-select:confirm-identity');
+        st = await d.waitUntil(`window.__uiHitDebug?.().boardState?.canSubmitIdentify === true`, 4000, 'D1 selected person');
+        assert.equal(st.elapsed, preSelElapsed, 'selecting person in board spends 0 time');
+        assert.equal(st.revision, preSelRev, 'selecting person in board sends 0 commands');
+        // Submit -> cancel returns to board at 0 cost
+        await d.clickHit('board:id-submit:confirm-identity');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'D1 confirm identify cancel');
+        await d.clickHit('confirm-cancel');
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'D1 cancel returns to board');
+        assert.equal(st.elapsed, preSelElapsed);
+        assert.equal(st.identityConfirmed, false);
+        // Submit -> confirm commits real identify command & plays 3 beats (pre-confirmation 外来者)
+        await d.clickHit('board:id-submit:confirm-identity');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'D1 confirm identify ok');
+        await d.clickHit('confirm-ok');
+        const idBeats = await advanceAllBeats(d);
+        assert.equal(idBeats.length, 3);
+        assert.equal(idBeats[2].speakerId, 'hero');
+        assert.equal(idBeats[2].speakerLabel, '外来者', 'confirm-identity beat uses pre-confirmation label');
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'D1 after confirm-identity');
+        assert.equal(st.identityConfirmed, true);
+        assert.deepEqual(st.verifiedSources, ['missing-archive', 'clinic-rescue']);
+        // Verify identity leads collapsed after confirmation
+        await d.clickHit('journal');
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal' && window.__uiHitDebug?.().boardState != null`, 4000, 'D1 confirmed board');
+        assert.equal(st.boardState.leads.filter(l => l.lane === 'identity').length, 0, 'all identity leads collapsed after confirmation');
+        assert.deepEqual(st.boardState.verifiedSources, ['missing-archive', 'clinic-rescue']);
+        await d.clickHit('modal-close');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'D1 close confirmed board');
+
+        // Contract -> market -> invite-parties (hero -> witch portrait switch!) -> settle-one preview/cancel -> full 8-beat -> report -> rewatch -> reload -> reopen
+        await doRealAction(d, 'contract', 'show-contract');
+        await travelRealMap(d, 'clinic');
+        await travelRealMap(d, 'market');
+        await doRealAction(d, 'scale', 'invite-parties', { skip: false });
+        const invBeats = await advanceAllBeats(d);
+        assert.deepEqual(invBeats.map(b => [b.speakerId, b.speakerLabel, b.counterpartId]), [
+          ['hero', '勇者', 'hero'],
+          ['witch', '魔女', 'witch'],
+        ]);
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'D1 after invite-parties');
+
+        // Preview settle-one & cancel (0 cost, no transaction)
+        const preSettleDbg = await d.dbg();
+        await d.clickHit('scene:scale');
+        await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'D1 scale radial');
+        await d.clickHit('radial:settle-one');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'D1 settle-one preview');
+        await d.clickHit('confirm-cancel');
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'D1 settle-one cancelled');
+        assert.equal(st.elapsed, preSettleDbg.elapsed, 'cancelling settle-one spends 0 time');
+        assert.equal(JSON.parse(await d.evalJs(`localStorage.getItem(${JSON.stringify(V04_SAVE_KEY)})`)).silverReceived, 0);
+
+        // Confirm settle-one -> plays 8 beats BEFORE report (capturing actual canvas text & scale/weigher anchors!) -> advances to already-written report -> rewatch/reload/reopen 0 writes!
+        await d.clickHit('radial:settle-one');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'D1 settle-one confirm');
+        await d.clickHit('confirm-ok');
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'D1 settle-one plays scene first');
+        const savedAfterSettleOne = await d.evalJs(`localStorage.getItem(${JSON.stringify(V04_SAVE_KEY)})`);
+        assert.equal(JSON.parse(savedAfterSettleOne).silverReceived, 1);
+
+        const s1DesktopOverheadRects = [];
+        const s1Beats = await advanceAllBeats(d, {
+          onBeat: async (idx, curBeat) => {
+            if (idx === 0) {
+              await assertNoSettlementLeakOnCanvas(d, 'D1-settle-one-initial-beat0');
+            } else if (idx === 1 || idx === 4) {
+              s1DesktopOverheadRects.push(
+                assertOverheadStageClearance(curBeat, `D1-settle-one-desktop-initial-beat${idx}`, {
+                  expectedSpeaker: 'weigher',
+                  requireScale: true,
+                  narrow: false,
+                })
+              );
+            }
+          },
+        });
+        assert.equal(s1Beats.length, 8);
+        assert.deepEqual(
+          s1Beats.map(b => [b.speakerId, b.style, b.counterpartId]),
+          [
+            ['hero', 'portrait-dialogue', 'hero'],
+            ['weigher', 'overhead-speech', 'hero'],
+            ['witch', 'portrait-dialogue', 'witch'],
+            ['hero', 'portrait-dialogue', 'hero'],
+            ['weigher', 'overhead-speech', 'hero'],
+            ['hero', 'portrait-dialogue', 'hero'],
+            ['hero', 'portrait-dialogue', 'hero'],
+            ['hero', 'portrait-dialogue', 'hero'],
+          ]
+        );
+        assert.ok(s1Beats[0].text.includes('原契'));
+        assert.ok(s1Beats[4].text.includes('现银一两'));
+        assert.ok(s1Beats[5].text.includes('收好'));
+        assert.ok(s1Beats[6].text.includes('契给你'));
+        assert.ok(s1Beats[7].text.includes('跟你回去'));
+
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'D1 settle-one report revealed');
+        await d.clearTextLog();
+        const s1ReportCanvasText = await d.readTextLog();
+        assert.ok(s1ReportCanvasText.allRendered.includes('结案评分明细'), 'report modal renders after playback');
+        assert.equal(st.elapsed, 15);
+        assert.equal(st.settlementColumns.find(c => c.id === 'totalScore').valueText, '70');
+        assert.equal(st.canReplaySettlement, true);
+        assert.equal(await d.evalJs(`localStorage.getItem(${JSON.stringify(V04_SAVE_KEY)})`), savedAfterSettleOne, 'playing settle-one beats causes 0 extra writes');
+
+        // Reload & fresh reopen -> directly shows report (NO auto-replay), 0 writes; then test post-reload terminal active rewatch canvas masking + anchors!
+        await ctx.pageCdp.send('Page.reload', { ignoreCache: true });
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete' && window.__uiHitDebug?.().inputReady === true`, 6000, 'D1 reload settled report');
+        assert.equal(st.canReplaySettlement, true);
+        assert.equal(await d.evalJs(`localStorage.getItem(${JSON.stringify(V04_SAVE_KEY)})`), savedAfterSettleOne, 'reload causes 0 writes');
+
+        // Post-reload active rewatch from report (priorBackdrop is null -> generic neutral public-scale backdrop!)
+        await d.clickHit('v04:settlement-replay');
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene' && window.__uiHitDebug?.().scenePlayer?.isReplay === true`, 4000, 'D1 post-reload settle-one rewatch');
+        assert.equal(st.scenePlayer.beatCount, 8);
+        await assertNoSettlementLeakOnCanvas(d, 'D1-settle-one-post-reload-rewatch-beat0');
+        // Advance to beat 1 (weigher) during post-reload rewatch and verify weigher anchor + tail!
+        await sleep(260);
+        await d.clickHit('scene-play:advance');
+        let rewBeat1 = await d.dbg();
+        if (rewBeat1.scenePlayer?.beatIndex === 0) {
+          await sleep(165);
+          await d.clickHit('scene-play:advance');
+          rewBeat1 = await d.waitUntil(`window.__uiHitDebug?.().scenePlayer?.beatIndex === 1`, 4000, 'D1 rewatch beat 1');
+        }
+        assert.equal(rewBeat1.scenePlayer.speakerId, 'weigher');
+        const s1RewatchDesktopRect = assertOverheadStageClearance(rewBeat1, 'D1-settle-one-post-reload-desktop-rewatch-beat1', {
+          expectedSpeaker: 'weigher',
+          requireScale: true,
+          narrow: false,
+        });
+        // Also verify cold-start settle-one rewatch in 844x390 landscape & 390x844 portrait (no overlap, tail outside, anti-spoiler intact!)
+        await d.setViewport({ width: 844, height: 390, mobile: true, hasTouch: true });
+        const rewBeat1Land = await d.waitUntil(
+          `window.__uiHitDebug?.().renderProjection?.mode === 'viewport' && window.__uiHitDebug?.().renderProjection?.cssWidth === 844 && window.__uiHitDebug?.().scenePlayer?.beatIndex === 1`,
+          4000,
+          'D1 settle-one rewatch 844x390 landscape'
+        );
+        const s1RewatchLandscapeRect = assertOverheadStageClearance(rewBeat1Land, 'D1-settle-one-post-reload-844x390-rewatch-beat1', {
+          expectedSpeaker: 'weigher',
+          requireScale: true,
+          narrow: true,
+        });
+        await d.setViewport({ width: 390, height: 844, mobile: true, hasTouch: true });
+        const rewBeat1Port = await d.waitUntil(
+          `window.__uiHitDebug?.().renderProjection?.mode === 'viewport' && window.__uiHitDebug?.().renderProjection?.cssWidth === 390 && window.__uiHitDebug?.().scenePlayer?.beatIndex === 1`,
+          4000,
+          'D1 settle-one rewatch 390x844 portrait'
+        );
+        const s1RewatchPortraitRect = assertOverheadStageClearance(rewBeat1Port, 'D1-settle-one-post-reload-390x844-rewatch-beat1', {
+          expectedSpeaker: 'weigher',
+          requireScale: true,
+          narrow: true,
+        });
+        await d.setViewport({ width: 1440, height: 810, mobile: false, hasTouch: false });
+        await d.waitUntil(`window.__uiHitDebug?.().renderProjection?.mode === 'logical' && window.__uiHitDebug?.().scenePlayer?.beatIndex === 1`, 4000, 'D1 restore 1440x810');
+        await sleep(140);
+        await d.clickHit('scene-play:skip');
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 4000, 'D1 rewatch skip back to report');
+        assert.equal(st.elapsed, 15);
+        assert.equal(await d.evalJs(`localStorage.getItem(${JSON.stringify(V04_SAVE_KEY)})`), savedAfterSettleOne, 'active rewatch causes 0 writes');
+
+        await ctx.pageCdp.send('Page.navigate', { url: baseUrl + '/index.html?desire=self-interested' });
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete' && window.__uiHitDebug?.().inputReady === true`, 6000, 'D1 reopen settled report');
+        assert.equal(st.elapsed, 15);
+        assert.equal(await d.evalJs(`localStorage.getItem(${JSON.stringify(V04_SAVE_KEY)})`), savedAfterSettleOne, 'reopen causes 0 writes');
+        assert.deepEqual(errors, [], 'zero console/page errors on D1');
+
+        report.s2DesktopReverseAndSettleOne = {
+          ok: true,
+          clinicFirstBeats: clinicBeats.length,
+          wristMergeBeats: wristBeats.length,
+          settleOneBeats: s1Beats.length,
+          elapsed: st.elapsed,
+          score: st.settlementColumns.find(c => c.id === 'totalScore').valueText,
+          rewatchReloadReopenZeroWrite: true,
+          overheadRects: {
+            desktopInitial: s1DesktopOverheadRects,
+            desktopColdRewatch: s1RewatchDesktopRect,
+            landscape844x390ColdRewatch: s1RewatchLandscapeRect,
+            portrait390x844ColdRewatch: s1RewatchPortraitRect,
+          },
+        };
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // --- D2: Touch (390x844 & 844x390) Forward Order + Narrow Board Select/Confirm + Escort + settle-two 7-beat + Rewatch + Reload ---
+    {
+      const ctx = await openContext(browserCdp, baseUrl, browserPort, '/index.html?desire=self-interested');
+      const { driver: d, errors } = ctx;
+      try {
+        await d.setViewport({ width: 390, height: 844, mobile: true, hasTouch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true`, 8000, 'D2 touch ready');
+
+        await travelRealMap(d, 'broker', { touch: true });
+        await doRealAction(d, 'ledger', 'read-ledger', { touch: true });
+        await doRealAction(d, 'register', 'check-seal', { touch: true });
+        await doRealAction(d, 'clerk', 'ask-clerk', { touch: true });
+        await travelRealMap(d, 'lodging', { touch: true });
+        await doRealAction(d, 'contract', 'show-contract', { touch: true });
+        await doRealAction(d, 'hero', 'compare-archive', { touch: true });
+
+        // Forward wrist-first order: read-wrist -> find-register lead, half-tag blocked
+        const rwOut = await doRealAction(d, 'hero', 'read-wrist', { touch: true, skip: false });
+        assert.ok(rwOut.scenePlayer.fullText.includes('包扎时给我系的'));
+        await sleep(140);
+        await d.clickHit('scene-play:skip', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'D2 after forward read-wrist');
+
+        await d.clickHit('journal', { touch: true });
+        let st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal' && window.__uiHitDebug?.().boardState != null`, 4000, 'D2 half-tag narrow board');
+        assert.equal(st.boardState.leads.find(l => l.lane === 'identity')?.id, 'find-register');
+        await d.clickHit('board:narrow-tab:identity', { touch: true });
+        st = await d.waitUntil(`window.__uiHitDebug?.().boardState?.narrowSubView === 'identity'`, 4000, 'D2 half-tag id tab');
+        assert.equal(st.boardState.identifyActionEnabled, false);
+        assert.equal(st.hits.some(h => h.id === 'board:id-submit:confirm-identity'), false);
+        await d.clickHit('modal-close', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'D2 close half-tag board');
+
+        // Clinic -> check-clinic -> away from hero still cannot submit!
+        await travelRealMap(d, 'clinic', { touch: true });
+        await doRealAction(d, 'medic', 'check-clinic', { touch: true });
+        await d.clickHit('journal', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'D2 clinic board');
+        await d.clickHit('board:narrow-tab:identity', { touch: true });
+        st = await d.waitUntil(`window.__uiHitDebug?.().boardState?.narrowSubView === 'identity'`, 4000, 'D2 clinic id tab');
+        assert.deepEqual(st.boardState.verifiedSources, ['missing-archive', 'clinic-rescue']);
+        assert.deepEqual(st.boardState.identifyTargetIds, [], 'away from hero cannot submit even with 2 sources');
+        await d.clickHit('modal-close', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'D2 close clinic board');
+
+        // Back to lodging -> narrow 390x844 board target select (>=44px!) -> confirm-identity!
+        await travelRealMap(d, 'lodging', { touch: true });
+        await d.clickHit('journal', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'D2 lodging narrow board');
+        await d.clickHit('board:narrow-tab:identity', { touch: true });
+        st = await d.waitUntil(`window.__uiHitDebug?.().boardState?.narrowSubView === 'identity'`, 4000, 'D2 lodging id tab');
+        const selTouchHit = st.hits.find(h => h.id === 'board:id-select:confirm-identity');
+        assert.ok(selTouchHit && selTouchHit.cssRect.h >= 44 && selTouchHit.cssRect.w >= 44, 'narrow target select >= 44px');
+        assert.equal(st.hits.some(h => h.id === 'board:id-submit:confirm-identity'), false, 'submit gated before selection on touch');
+        await d.clickHit('board:id-select:confirm-identity', { touch: true });
+        st = await d.waitUntil(`window.__uiHitDebug?.().boardState?.canSubmitIdentify === true`, 4000, 'D2 selected target on touch');
+        const subTouchHit = st.hits.find(h => h.id === 'board:id-submit:confirm-identity');
+        assert.ok(subTouchHit && subTouchHit.cssRect.h >= 44 && subTouchHit.cssRect.w >= 44, 'narrow submit button >= 44px');
+        assert.ok(!overlaps(selTouchHit.cssRect, subTouchHit.cssRect), 'narrow target select & submit disjoint');
+        await d.clickHit('board:id-submit:confirm-identity', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'D2 touch identify confirm');
+        await d.clickHit('confirm-ok', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'D2 touch identify scene');
+        await sleep(140);
+        await d.clickHit('scene-play:skip', { touch: true });
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'D2 after touch confirm-identity');
+        assert.equal(st.identityConfirmed, true);
+
+        // Escort to broker (verifies escort beat!) -> verify-receipt -> escort back (verifies return beat!) -> agree-price -> market -> invite-parties
+        const escortGo = await travelRealMap(d, 'broker', { touch: true });
+        assert.equal(escortGo.dialogKind, 'v04-scene');
+        assert.ok(escortGo.scenePlayer.fullText.includes('带我去柜前看看原页'));
+        await doRealAction(d, 'accompanying-hero', 'verify-receipt', { touch: true });
+        const escortBack = await travelRealMap(d, 'lodging', { touch: true });
+        assert.equal(escortBack.dialogKind, 'v04-scene');
+        assert.ok(escortBack.scenePlayer.fullText.includes('我跟你回后巷'));
+        await doRealAction(d, 'contract', 'agree-price', { touch: true });
+        await travelRealMap(d, 'clinic', { touch: true });
+        await travelRealMap(d, 'market', { touch: true });
+        await doRealAction(d, 'scale', 'invite-parties', { touch: true });
+
+        // Switch to 844x390 landscape touch: preview both tiers & cancel at 0 cost -> confirm settle-two -> full 7-beat narrow playback -> report -> rewatch -> reload
+        await d.setViewport({ width: 844, height: 390, mobile: true, hasTouch: true });
+        const preTwoElapsed = (await d.dbg()).elapsed;
+        await d.clickHit('scene:scale', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, 'D2 scale radial');
+        for (const tid of ['settle-one', 'settle-two']) {
+          await d.clickHit(`radial:${tid}`, { touch: true });
+          await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, `D2 preview ${tid}`);
+          await d.clickHit('confirm-cancel', { touch: true });
+          await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, `D2 cancel ${tid}`);
+          assert.equal((await d.dbg()).elapsed, preTwoElapsed, `cancelling ${tid} spends 0 time`);
+        }
+
+        await d.clickHit('radial:settle-two', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'D2 confirm settle-two');
+        await d.clickHit('confirm-ok', { touch: true });
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'D2 settle-two narrow scene');
+        assert.equal(st.renderProjection.mode, 'viewport', '844x390 settle-two uses viewport projection');
+        assert.equal(st.scenePlayer.layoutMode, 'narrow');
+        const savedAfterSettleTwo = await d.evalJs(`localStorage.getItem(${JSON.stringify(V04_SAVE_KEY)})`);
+        assert.equal(JSON.parse(savedAfterSettleTwo).silverReceived, 2);
+
+        const s2LandscapeInitialRects = [];
+        const s2Beats = await advanceAllBeats(d, {
+          touch: true,
+          onBeat: async (idx, curBeat) => {
+            if (idx === 0) {
+              await assertNoSettlementLeakOnCanvas(d, 'D2-settle-two-touch-initial-beat0');
+            } else if (idx === 1 || idx === 3) {
+              s2LandscapeInitialRects.push(
+                assertOverheadStageClearance(curBeat, `D2-settle-two-844x390-initial-beat${idx}`, {
+                  expectedSpeaker: 'weigher',
+                  requireScale: true,
+                  narrow: true,
+                })
+              );
+            }
+          },
+        });
+        assert.equal(s2Beats.length, 7);
+        assert.deepEqual(
+          s2Beats.map(b => [b.speakerId, b.style, b.counterpartId]),
+          [
+            ['hero', 'portrait-dialogue', 'hero'],
+            ['weigher', 'overhead-speech', 'hero'],
+            ['witch', 'portrait-dialogue', 'witch'],
+            ['weigher', 'overhead-speech', 'witch'],
+            ['hero', 'portrait-dialogue', 'hero'],
+            ['hero', 'portrait-dialogue', 'hero'],
+            ['hero', 'portrait-dialogue', 'hero'],
+          ]
+        );
+        assert.ok(s2Beats[3].text.includes('现银二两'));
+        assert.ok(s2Beats[4].text.includes('银子进袋了'));
+        assert.ok(s2Beats[5].text.includes('原契还你'));
+        assert.ok(s2Beats[6].text.includes('回家'));
+
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 5000, 'D2 settle-two report');
+        assert.equal(st.elapsed, 23);
+        assert.equal(st.settlementColumns.find(c => c.id === 'totalScore').valueText, '74');
+        assert.equal(st.canReplaySettlement, true);
+        assert.equal(await d.evalJs(`localStorage.getItem(${JSON.stringify(V04_SAVE_KEY)})`), savedAfterSettleTwo);
+
+        // Reload settled 2-tael save -> verify direct report -> active rewatch (with null priorBackdrop!) masks cumulative/debt/handover on canvas and anchors weigher!
+        await ctx.pageCdp.send('Page.reload', { ignoreCache: true });
+        st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete' && window.__uiHitDebug?.().inputReady === true`, 6000, 'D2 reload report');
+        assert.equal(await d.evalJs(`localStorage.getItem(${JSON.stringify(V04_SAVE_KEY)})`), savedAfterSettleTwo);
+
+        await d.clickHit('v04:settlement-replay', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene' && window.__uiHitDebug?.().scenePlayer?.isReplay === true`, 4000, 'D2 post-reload touch rewatch');
+        await assertNoSettlementLeakOnCanvas(d, 'D2-settle-two-post-reload-touch-rewatch-beat0');
+        await sleep(260);
+        await d.clickHit('scene-play:advance', { touch: true });
+        let s2RewB1 = await d.dbg();
+        if (s2RewB1.scenePlayer?.beatIndex === 0) {
+          await sleep(165);
+          await d.clickHit('scene-play:advance', { touch: true });
+          s2RewB1 = await d.waitUntil(`window.__uiHitDebug?.().scenePlayer?.beatIndex === 1`, 4000, 'D2 rewatch beat 1');
+        }
+        assert.equal(s2RewB1.scenePlayer.speakerId, 'weigher');
+        assert.ok(s2RewB1.scenePlayer.fullText.includes('契上写的报酬是三两'));
+        const s2RewatchLandscapeB1 = assertOverheadStageClearance(s2RewB1, 'D2-settle-two-post-reload-844x390-rewatch-beat1', {
+          expectedSpeaker: 'weigher',
+          requireScale: true,
+          narrow: true,
+        });
+        // Also verify 390x844 portrait on cold-start settle-two rewatch beat 1, then restore 844x390 and advance to beat 3
+        await d.setViewport({ width: 390, height: 844, mobile: true, hasTouch: true });
+        const s2RewB1Port = await d.waitUntil(
+          `window.__uiHitDebug?.().renderProjection?.cssWidth === 390 && window.__uiHitDebug?.().scenePlayer?.beatIndex === 1`,
+          4000,
+          'D2 settle-two rewatch 390x844 portrait'
+        );
+        const s2RewatchPortraitB1 = assertOverheadStageClearance(s2RewB1Port, 'D2-settle-two-post-reload-390x844-rewatch-beat1', {
+          expectedSpeaker: 'weigher',
+          requireScale: true,
+          narrow: true,
+        });
+        await d.setViewport({ width: 844, height: 390, mobile: true, hasTouch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().renderProjection?.cssWidth === 844 && window.__uiHitDebug?.().scenePlayer?.beatIndex === 1`, 4000, 'D2 restore 844x390');
+        // Advance through beat 2 to beat 3 (second weigher beat) in cold-start 844x390 rewatch!
+        for (const targetIdx of [2, 3]) {
+          for (let attempt = 0; attempt < 3; attempt++) {
+            await sleep(165);
+            const cur = await d.dbg();
+            if (cur.scenePlayer?.beatIndex >= targetIdx) break;
+            await d.clickHit('scene-play:advance', { touch: true });
+          }
+        }
+        const s2RewB3 = await d.waitUntil(`window.__uiHitDebug?.().scenePlayer?.beatIndex === 3`, 4000, 'D2 rewatch beat 3');
+        const s2RewatchLandscapeB3 = assertOverheadStageClearance(s2RewB3, 'D2-settle-two-post-reload-844x390-rewatch-beat3', {
+          expectedSpeaker: 'weigher',
+          requireScale: true,
+          narrow: true,
+        });
+        await sleep(140);
+        await d.clickHit('scene-play:skip', { touch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'complete'`, 4000, 'D2 touch rewatch back');
+        await d.clearTextLog();
+        const s2ReportCanvasText = await d.readTextLog();
+        assert.ok(
+          s2ReportCanvasText.allRendered.includes('合计现银三两') && s2ReportCanvasText.allRendered.includes('旧账短付二两'),
+          'written 2-tael report renders after rewatch finishes'
+        );
+        assert.equal(await d.evalJs(`localStorage.getItem(${JSON.stringify(V04_SAVE_KEY)})`), savedAfterSettleTwo);
+        assert.deepEqual(errors, [], 'zero console/page errors on D2');
+
+        report.s2TouchForwardAndSettleTwo = {
+          ok: true,
+          settleTwoBeats: s2Beats.length,
+          elapsed: st.elapsed,
+          score: st.settlementColumns.find(c => c.id === 'totalScore').valueText,
+          touchRewatchAndReloadZeroWrite: true,
+          landscapeOverheadRects: {
+            initial844x390: s2LandscapeInitialRects,
+            coldRewatch844x390Beat1: s2RewatchLandscapeB1,
+            coldRewatch844x390Beat3: s2RewatchLandscapeB3,
+            coldRewatch390x844Beat1: s2RewatchPortraitB1,
+          },
+        };
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // --- D3: Real Late Synthetic Save (elapsed=39) -> Normal settle-two (Desktop) & settle-one (Touch) -> Direct Failed Report, NO playback or rewatch ---
+    {
+      const lateSave = buildLateMarketSave();
+      const lateResults = {};
+      for (const cfg of [
+        { actionId: 'settle-two', name: 'desktop-settle-two', width: 1440, height: 810, mobile: false, touch: false },
+        { actionId: 'settle-one', name: 'touch-settle-one', width: 390, height: 844, mobile: true, touch: true },
+      ]) {
+        const ctx = await openContext(browserCdp, baseUrl, browserPort, '/index.html');
+        const { driver: d, errors } = ctx;
+        try {
+          await d.setViewport({ width: cfg.width, height: cfg.height, mobile: cfg.mobile, hasTouch: cfg.touch });
+          await d.waitUntil(`window.__uiHitDebug?.().inputReady === true`, 6000, `D3 ${cfg.name} bootstrap`);
+          await d.evalJs(`(() => {
+            localStorage.setItem(${JSON.stringify(V04_SAVE_KEY)}, ${JSON.stringify(JSON.stringify(lateSave))});
+            localStorage.removeItem(${JSON.stringify(V04_HOME_KEY)});
+          })()`);
+          await ctx.pageCdp.send('Page.navigate', { url: baseUrl + '/index.html?desire=self-interested' });
+          let st = await d.waitUntil(
+            `window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().elapsed === 39 && window.__uiHitDebug?.().inputReady === true`,
+            8000,
+            `D3 ${cfg.name} loaded late save`
+          );
+          assert.equal(st.position, 'market');
+
+          // Normal player action on final hour 39 -> 40
+          await d.clickHit('scene:scale', { touch: cfg.touch });
+          await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'scale'`, 4000, `D3 ${cfg.name} scale radial`);
+          await d.clickHit(`radial:${cfg.actionId}`, { touch: cfg.touch });
+          await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, `D3 ${cfg.name} confirm`);
+          await d.clickHit('confirm-ok', { touch: cfg.touch });
+
+          // Must jump DIRECTLY to failed report (NEVER v04-scene!)
+          st = await d.waitUntil(
+            `window.__uiHitDebug?.().dialogKind === 'failed' || window.__uiHitDebug?.().dialogKind === 'v04-scene'`,
+            5000,
+            `D3 ${cfg.name} terminal outcome`
+          );
+          assert.equal(st.dialogKind, 'failed', `${cfg.name} exhaustion MUST show failed report directly, never v04-scene`);
+          assert.equal(st.phase, 'failed');
+          assert.equal(st.elapsed, 40);
+          assert.equal(st.scenePlayer, null);
+          assert.equal(st.handoverSteps, null);
+          assert.equal(st.canReplaySettlement, false);
+          assert.equal(st.hits.some(h => h.id === 'v04:settlement-replay'), false, 'failed report never exposes rewatch button');
+
+          const savedFailed = JSON.parse(await d.evalJs(`localStorage.getItem(${JSON.stringify(V04_SAVE_KEY)})`));
+          assert.equal(savedFailed.phase, 'failed');
+          assert.equal(savedFailed.elapsed, 40);
+          assert.equal(savedFailed.report, null);
+          assert.equal(savedFailed.silverReceived, 0);
+          assert.equal(savedFailed.contractHolder, 'hero');
+          assert.equal(savedFailed.returned, false);
+
+          // Reload failed save -> stays failed with zero replay option
+          await ctx.pageCdp.send('Page.reload', { ignoreCache: true });
+          st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'failed' && window.__uiHitDebug?.().inputReady === true`, 6000, `D3 ${cfg.name} reloaded failed`);
+          assert.equal(st.canReplaySettlement, false);
+          assert.equal(st.hits.some(h => h.id === 'v04:settlement-replay'), false);
+          assert.deepEqual(errors, [], `zero console/page errors on D3 ${cfg.name}`);
+
+          lateResults[cfg.name] = {
+            ok: true,
+            elapsed: st.elapsed,
+            phase: st.phase,
+            silverReceived: savedFailed.silverReceived,
+            canReplaySettlement: st.canReplaySettlement,
+          };
+        } finally {
+          await ctx.close();
+        }
+      }
+      report.s2LateExhaustionFailure = lateResults;
+    }
+
+    // --- D4: Legacy S3 Archived Complete & Expired Saves (`desire-investigation-legacy-s3.json`) stay read-only with no rewatch ---
+    {
+      const legacyS3 = JSON.parse(await fs.readFile(LEGACY_S3_FIXTURE_PATH, 'utf8'));
+      const ctx = await openContext(browserCdp, baseUrl, browserPort, '/index.html');
+      const { driver: d, errors } = ctx;
+      try {
+        await d.setViewport({ width: 1440, height: 810, mobile: false, hasTouch: false });
+        await d.waitUntil(`window.__uiHitDebug?.().inputReady === true`, 6000, 'D4 bootstrap');
+        const archivedResults = {};
+        for (const [label, sample, expectedDialog] of [
+          ['complete', legacyS3.complete, 'complete'],
+          ['expired', legacyS3.expired, 'failed'],
+        ]) {
+          await d.evalJs(`(() => {
+            localStorage.setItem(${JSON.stringify(V04_SAVE_KEY)}, ${JSON.stringify(JSON.stringify(sample))});
+            localStorage.removeItem(${JSON.stringify(V04_HOME_KEY)});
+          })()`);
+          await ctx.pageCdp.send('Page.navigate', { url: baseUrl + '/index.html?desire=self-interested' });
+          const st = await d.waitUntil(
+            `window.__uiHitDebug?.().dialogKind === ${JSON.stringify(expectedDialog)} && window.__uiHitDebug?.().inputReady === true`,
+            6000,
+            `D4 legacyS3.${label}`
+          );
+          assert.equal(st.canReplaySettlement, false, `legacy S3 ${label} archive returns null review and hides rewatch`);
+          assert.equal(st.hits.some(h => h.id === 'v04:settlement-replay'), false);
+          archivedResults[label] = { dialogKind: st.dialogKind, elapsed: st.elapsed, canReplaySettlement: st.canReplaySettlement };
+        }
+        assert.deepEqual(errors, [], 'zero console/page errors on D4');
+        report.s2LegacyS3Archives = { ok: true, ...archivedResults };
       } finally {
         await ctx.close();
       }

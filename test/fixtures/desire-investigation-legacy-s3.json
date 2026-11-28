@@ -1,0 +1,295 @@
+{
+  "active": {
+    "inventoryVersion": 1,
+    "items": [
+      {
+        "itemId": "I06",
+        "instanceId": "camera-1",
+        "label": "即时相机",
+        "origin": "bureau",
+        "width": 1,
+        "height": 1,
+        "x": 0,
+        "y": 0,
+        "rotatable": false,
+        "rotation": 0,
+        "maxUses": 5,
+        "usesLeft": 4
+      }
+    ],
+    "taken": [
+      "camera-1"
+    ],
+    "version": "v04-desire-s3",
+    "configId": "desire-s2",
+    "caseId": "desire",
+    "profile": "self-interested",
+    "seed": 0,
+    "revision": 6,
+    "elapsed": 6,
+    "phase": "explore",
+    "position": "lodging",
+    "visited": [
+      "market",
+      "broker",
+      "lodging"
+    ],
+    "firstEntrance": "A",
+    "evidence": [
+      "ledger-read",
+      "photo-ledger",
+      "clerk-lead"
+    ],
+    "confirmed": false,
+    "escort": false,
+    "attendance": {
+      "weigher": true,
+      "hero": false,
+      "witch": false
+    },
+    "contractHolder": "hero",
+    "silverReceived": 0,
+    "returned": false,
+    "report": null,
+    "history": [
+      {
+        "id": "equip-camera",
+        "args": {
+          "instanceId": "camera-1"
+        }
+      },
+      "market-broker",
+      "read-ledger",
+      "shoot-ledger",
+      "ask-clerk",
+      "broker-lodging"
+    ]
+  },
+  "complete": {
+    "inventoryVersion": 1,
+    "items": [
+      {
+        "itemId": "I06",
+        "instanceId": "camera-1",
+        "label": "即时相机",
+        "origin": "bureau",
+        "width": 1,
+        "height": 1,
+        "x": 0,
+        "y": 0,
+        "rotatable": false,
+        "rotation": 0,
+        "maxUses": 5,
+        "usesLeft": 3
+      }
+    ],
+    "taken": [
+      "camera-1"
+    ],
+    "version": "v04-desire-s3",
+    "configId": "desire-s2",
+    "caseId": "desire",
+    "profile": "self-interested",
+    "seed": 0,
+    "revision": 19,
+    "elapsed": 19,
+    "phase": "complete",
+    "position": "market",
+    "visited": [
+      "market",
+      "broker",
+      "lodging",
+      "clinic"
+    ],
+    "firstEntrance": "A",
+    "evidence": [
+      "ledger-read",
+      "photo-ledger",
+      "clerk-lead",
+      "contract-terms",
+      "photo-contract",
+      "receipt-verified",
+      "archive-match",
+      "wrist-tag",
+      "clinic-match"
+    ],
+    "confirmed": true,
+    "escort": false,
+    "attendance": {
+      "weigher": true,
+      "hero": true,
+      "witch": true
+    },
+    "contractHolder": "witch",
+    "silverReceived": 1,
+    "returned": true,
+    "report": {
+      "caseId": "desire",
+      "profile": "self-interested",
+      "endingId": "settle-one",
+      "endingLabel": "一两赎契",
+      "notes": [
+        "已留存契文影像，可供复查"
+      ],
+      "outcome": {
+        "speaker": "勇者",
+        "quote": "银子进了我的袋，余款就此了结。走吧。",
+        "result": "公秤员见证本次称付现银一两。勇者收足后亲手交契，自愿送返。双方约定余款就此了结。勇者对照付款账页影像复核，原先实收一两，本次另收一两，合计现银二两。魔女赎回签名，仍拒认召唤责任。"
+      },
+      "handoverSteps": [
+        "勇者展开原契",
+        "公秤员读约款",
+        "现银一两上秤",
+        "勇者先收银再交契",
+        "自愿送返"
+      ],
+      "witness": {
+        "source": "public-scale",
+        "amount": 1,
+        "scope": [
+          "当场展开的契文",
+          "本次银重",
+          "当场收付"
+        ]
+      },
+      "breakdown": {
+        "policy": "v04-base-time",
+        "configId": "desire-s2",
+        "solution": "当面交割 · 另付一两",
+        "baseTier": "other",
+        "baseScore": 70,
+        "elapsed": 19,
+        "parTime": 15,
+        "timeAdjustment": -8,
+        "total": 62
+      }
+    },
+    "history": [
+      {
+        "id": "equip-camera",
+        "args": {
+          "instanceId": "camera-1"
+        }
+      },
+      "market-broker",
+      "read-ledger",
+      "shoot-ledger",
+      "ask-clerk",
+      "broker-lodging",
+      "show-contract",
+      "shoot-contract",
+      "show-ledger-photo",
+      "compare-archive",
+      "read-wrist",
+      "lodging-clinic",
+      "check-clinic",
+      "clinic-lodging",
+      "confirm-identity",
+      "lodging-clinic",
+      "clinic-market",
+      "invite-parties",
+      "settle-one"
+    ]
+  },
+  "expired": {
+    "inventoryVersion": 1,
+    "items": [
+      {
+        "itemId": "I06",
+        "instanceId": "camera-1",
+        "label": "即时相机",
+        "origin": "bureau",
+        "width": 1,
+        "height": 1,
+        "x": 0,
+        "y": 0,
+        "rotatable": false,
+        "rotation": 0,
+        "maxUses": 5,
+        "usesLeft": 4
+      }
+    ],
+    "taken": [
+      "camera-1"
+    ],
+    "version": "v04-desire-s3",
+    "configId": "desire-s2",
+    "caseId": "desire",
+    "profile": "self-interested",
+    "seed": 0,
+    "revision": 40,
+    "elapsed": 40,
+    "phase": "failed",
+    "position": "lodging",
+    "visited": [
+      "market",
+      "broker",
+      "lodging"
+    ],
+    "firstEntrance": "A",
+    "evidence": [
+      "ledger-read",
+      "photo-ledger",
+      "clerk-lead",
+      "contract-terms"
+    ],
+    "confirmed": false,
+    "escort": false,
+    "attendance": {
+      "weigher": true,
+      "hero": false,
+      "witch": false
+    },
+    "contractHolder": "hero",
+    "silverReceived": 0,
+    "returned": false,
+    "report": null,
+    "history": [
+      {
+        "id": "equip-camera",
+        "args": {
+          "instanceId": "camera-1"
+        }
+      },
+      "market-broker",
+      "read-ledger",
+      "shoot-ledger",
+      "ask-clerk",
+      "broker-lodging",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract",
+      "show-contract"
+    ]
+  }
+}

@@ -170,7 +170,7 @@ test('Clock exhaustion and forged saves cannot create photos, paper, custody or 
 
 test('S2 baseline saves replay before upgrading and both filed reports and failure survive verbatim',() => {
   const active = load(s2.active);
-  assert.deepEqual(active,{...s2.active,version:start().version,items:[],taken:[],inventoryVersion:1});
+  assert.deepEqual(active,{...s2.active,version:start().version,items:[],taken:[],inventoryVersion:1,investigationDataVersion:2});
   const done = play(['lodging-broker','verify-receipt','broker-lodging','agree-price',...convene,'settle-two'],active);
   assert.deepEqual(done.report,s2.two.report);
   for (const saved of [s2.one,s2.two,s2.expired]) {

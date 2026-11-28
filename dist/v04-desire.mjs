@@ -1,6 +1,6 @@
 import {
   caseId, profile, configId, title, timeLimit, scoring, nodes, edges, evidence, identityProofs,
-  oldAccount, interactions, hotspots, inventory,
+  oldAccount, interactions, hotspots, inventory, investigationDataVersion,
 } from './v04-desire-case.mjs';
 import {createInventory} from './v03-inventory.mjs';
 import {projectInvestigation, investigationScene} from './v04-investigation.mjs';
@@ -24,14 +24,15 @@ const byId = new Map(rules.map(a => [a.id,a]));
 const bag = createInventory({inventory, nodes, actions:rules, evidence:Object.entries(evidence).map(([id,e]) => ({id,...e}))});
 const has = (s, id) => s.evidence.includes(id);
 const hasAll = (s, ids) => ids.every(id => has(s,id));
-const revealed = (s, n) => !n.requires || has(s,n.requires);
+const revealed = (s, n) => !n.requires || has(s,n.requires) ||
+  (n.id === 'clinic' && s.investigationDataVersion === investigationDataVersion && s.visited.includes('lodging'));
 const partyPresent = s => s.attendance.hero && s.attendance.witch;
 const reason = (code, text) => ({code,text});
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export function createV04DesireRun(seed = 0, requested = profile) {
   if (requested !== profile) throw new RangeError('未开放的欲望性格');
-  return {...bag.fields(), ...initialRun(seed,version,configId)};
+  return {...bag.fields(), ...initialRun(seed,version,configId), investigationDataVersion};
 }
 
 function initialRun(seed,version,configId) {
@@ -80,6 +81,8 @@ function accompanies(s, a) {
 function actionView(s, a) {
   if (s.phase !== 'explore' || s.position !== a.at || (a.to && !revealed(s,places.get(a.to)))) return null;
   if ((a.since === 3 && s.version !== version) || (a.since === 2 && s.version === s1Version)) return null;
+  if (a.dataVersion && a.dataVersion !== s.investigationDataVersion) return null;
+  if (a.hiddenIf && has(s,a.hiddenIf)) return null;
   if (a.id === 'equip-camera' && (s.firstEntrance || s.evidence.length)) return null;
   if (a.id === 'verify-receipt' && !s.escort) return null;
   if (a.visibleIf && !has(s,a.visibleIf)) return null;
@@ -90,6 +93,7 @@ function actionView(s, a) {
   const {blocked:itemBlock,...itemView} = item;
   const blocked = itemBlock ?? lock(s,a);
   let {label, detail = ''} = a;
+  if (a.id === 'read-wrist' && has(s,'clinic-record')) label = '请本人出示腕签，与医棚簿联合核';
   let args = {};
   if (a.type === 'travel') {
     args = {edgeId:a.id};
@@ -148,6 +152,7 @@ function advance(s, a, args, shown) {
     next.attendance = {...s.attendance, hero:false, witch:false};
   }
   if (a.grant && !has(s,a.grant)) next.evidence = [...s.evidence,a.grant];
+  if (a.id === 'read-wrist' && has(s,'clinic-record')) next.evidence.push('clinic-match');
   if (a.type === 'identify') next.confirmed = true;
   if (a.id === 'invite-parties') next.attendance = {...s.attendance, hero:true, witch:true};
   return next;
@@ -166,6 +171,8 @@ export function v04DesireView(s) {
     : places.get(s.position).description;
   const entries = s.evidence.map(id => ({id, derivedFrom:null, capabilities:identityProofs.includes(id) ? ['identity'] : [],
     ...structuredClone(evidence[id]),
+    ...(id === 'wrist-tag' && s.investigationDataVersion === investigationDataVersion && has(s,'clinic-match') ?
+      {text:'本人腕签记着初六、乙九、左臂灼伤，已与施救簿联合核。'} : {}),
     ...(id === 'receipt-verified' && s.history.includes('show-ledger-photo') ? {
       sourceLabel:'付款账页，由勇者在落脚处对照影像复核',
       text:'勇者逐项指认影像上的收讫手印和辛七票号：“进袋的是一两银子。这一栏给我的是票。”'} : {})}));
@@ -186,6 +193,7 @@ export function v04DesireView(s) {
 function sameJSON(a,b) {
   if (a === b) return true;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a) && a.length !== b.length) return false;
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b,k) && sameJSON(a[k],b[k]));
 }
@@ -228,7 +236,11 @@ function verifiedReplay(raw, expectedProfile, reviewRevision) {
     const legacy = candidate.version === s1Version || candidate.version === s2Version;
     if ((!legacy && candidate.version !== version) ||
         candidate.configId !== (candidate.version === s1Version ? s1Config : configId)) return null;
-    let state = legacy ? initialRun(candidate.seed,candidate.version,candidate.configId) : createV04DesireRun(candidate.seed);
+    const currentData = Object.hasOwn(candidate,'investigationDataVersion');
+    if (currentData && (legacy || candidate.investigationDataVersion !== investigationDataVersion)) return null;
+    let state = initialRun(candidate.seed,candidate.version,candidate.configId);
+    if (!legacy) state = {...bag.fields(),...state};
+    if (currentData) state.investigationDataVersion = investigationDataVersion;
     let scene = null;
     for (const entry of candidate.history) {
       const a = byId.get(object(entry) ? entry.id : entry);
@@ -243,7 +255,10 @@ function verifiedReplay(raw, expectedProfile, reviewRevision) {
     }
     if (!sameJSON(state,candidate)) return null;
     // Historical reports are already filed. Upgrade an active run only after exact replay.
-    if (legacy && state.phase === 'explore') state = {...bag.fields(),...state,version,configId};
+    if (!currentData) {
+      if (state.phase !== 'explore') return {state:structuredClone(candidate), scene:null};
+      state = {...bag.fields(),...state,version,configId,investigationDataVersion};
+    }
     return {state, scene};
   } catch {
     return null;
@@ -256,6 +271,6 @@ export function loadV04DesireSave(raw, expectedProfile = profile) {
 
 export function v04DesireReview(verifiedState, revision) {
   if (!object(verifiedState) || !Number.isInteger(revision) || revision < 1 || revision > verifiedState.revision) return null;
-  if (verifiedState.version !== version && verifiedState.phase !== 'explore') return null;
+  if (verifiedState.investigationDataVersion !== investigationDataVersion && verifiedState.phase !== 'explore') return null;
   return verifiedReplay(verifiedState,profile,revision)?.scene ?? null;
 }

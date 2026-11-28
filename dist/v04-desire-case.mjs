@@ -4,6 +4,7 @@ import stageTwoItems from './v03-stage2.json' with {type:'json'};
 export const caseId = 'desire';
 export const profile = 'self-interested';
 export const configId = 'desire-s2';
+export const investigationDataVersion = 2;
 export const title = '欲望 · 利己';
 export const timeLimit = 40;
 export const scoring = {parTime:15, pointsPerUnit:2, base:{other:70, optimal:90}};
@@ -51,6 +52,8 @@ export const evidence = {
     text:'对照失踪档案照片，眼前人的面貌和左耳上缘的旧缺口均相符。'},
   'wrist-tag': {kind:'fact', source:'clinic-rescue', sourceLabel:'本人腕上的医棚诊签', label:'腕签上的施救线索',
     text:'他露出左腕。诊签写着初六、乙九、左臂灼伤。另一联留在医棚，须找当天施救的人核对。'},
+  'clinic-record': {kind:'fact', source:'clinic-rescue', sourceLabel:'当班人亲历及施救簿联', label:'值班人出示的施救簿联',
+    text:'当班人亲见伤者从阵里跌出，给他包扎了左臂。簿联记着初六、乙九、左臂灼伤。'},
   'clinic-match': {kind:'fact', source:'clinic-rescue', sourceLabel:'医棚值班人亲历与双联诊签', label:'当日到场与施救记录核合',
     text:'值班人亲眼看见他从亮起的阵中跌出，亲手给他包扎左臂。施救簿所系诊签与本人腕签同记初六、乙九、左臂灼伤。'},
   'receipt-verified': {kind:'fact', source:'payment-ledger', sourceLabel:'柜上原账页，由勇者当面复核', label:'本人核实原先实收一两',
@@ -107,7 +110,9 @@ export const interactions = [
   {id:'show-contract', at:'lodging', target:'contract', label:'请本人展开原契', grant:'contract-terms', repeat:true},
   {id:'compare-archive', at:'lodging', target:'hero', label:'当面比对档案照与耳廓', grant:'archive-match'},
   {id:'read-wrist', at:'lodging', target:'hero', label:'请本人出示腕签', grant:'wrist-tag'},
-  {id:'check-clinic', at:'clinic', target:'medic', label:'问当日目击者并核对双联诊签', requires:['wrist-tag'], grant:'clinic-match'},
+  {id:'inspect-clinic-record', at:'clinic', target:'medic', dataVersion:investigationDataVersion,
+    hiddenIf:'wrist-tag', label:'请当班人出示施救簿联', grant:'clinic-record'},
+  {id:'check-clinic', at:'clinic', target:'medic', label:'问当日目击者并核对双联诊签', visibleIf:'wrist-tag', requires:['wrist-tag'], grant:'clinic-match'},
   {id:'confirm-identity', at:'lodging', target:'hero', type:'identify', label:'持两处核验记录向本人确认', requires:identityProofs},
   {id:'agree-price', at:'lodging', target:'contract', label:'向勇者说明旧账，商量赎价', requires:oldAccount, grant:'price-agreed'},
 ];
@@ -155,6 +160,81 @@ export const investigationBeats = {
     ['hero','我展开给你看，契得跟着我。'],
     ['investigator','签名上面写着报酬三两。'],
   ],
+  'ask-weigher': [
+    ['weigher','我领的是集市的定俸。'],
+    ['weigher','谁收了秤前的银子，我能作证。'],
+    ['weigher','以前给过多少，你得问当时的人。'],
+  ],
+  'compare-archive': [
+    ['investigator','面貌对得上。'],
+    ['investigator','左耳上缘那道旧缺口，档案照里也有。'],
+  ],
+  'read-wrist': [
+    ['hero','包扎时给我系的，还在这儿。'],
+    ['investigator','初六、乙九，左臂灼伤。'],
+  ],
+  'inspect-clinic-record': [
+    ['medic','我见他从阵里跌出来，左臂是我包的。'],
+    ['investigator','簿联上是初六、乙九。得看看伤者腕上的另一联。'],
+  ],
+  'check-clinic': [
+    ['medic','我亲眼看见他从亮起来的阵里跌出来。'],
+    ['medic','他左臂是我包的，簿联在这儿。'],
+    ['investigator','初六、乙九，伤处也和腕签对上了。'],
+  ],
+  'confirm-identity': [
+    ['investigator','档案照和眼前这个人对上了。'],
+    ['investigator','医棚也查清了他到场的经过。'],
+    ['hero','嗯，你要找的人是我。'],
+  ],
+  'verify-receipt': [
+    ['hero','原页上这个收讫手印是我按的。'],
+    ['hero','进袋的是一两银子。'],
+    ['hero','辛七，那一笔给我的是票。'],
+  ],
+  'agree-price': [
+    ['investigator','契上约了三两。'],
+    ['investigator','实收的一两之外，余票在这里兑不了。'],
+    ['hero','让她带二两到集市公秤来。'],
+    ['hero','称完我自己收。'],
+  ],
+  'invite-parties': [
+    ['hero','契我带来了，还在我手上。'],
+    ['witch','我带了现银来赎签名。'],
+  ],
+  'settle-one': [
+    ['hero','原契在这里，你读吧。'],
+    ['weigher','报酬三两，契上是这么写的。'],
+    ['witch','再付一两现银赎契，余款就此了结。'],
+    ['hero','这一两现在给，我现在走。'],
+    ['weigher','秤平了，现银一两。'],
+    ['hero','这一两我收好了，余款就此了结。'],
+    ['hero','契给你。'],
+    ['hero','走吧，我跟你回去。'],
+  ],
+  'settle-two': [
+    ['hero','我把契展开了。'],
+    ['weigher','契上写的报酬是三两。'],
+    ['witch','照谈好的价，这二两赎我的签名。'],
+    ['weigher','现银二两，称足了。'],
+    ['hero','银子进袋了。'],
+    ['hero','原契还你。'],
+    ['hero','这回账清了。你说的回家，怎么走？'],
+  ],
+};
+
+// Match against the states of this confirmation, including during historical review.
+export const investigationBeatVariants = {
+  'read-wrist': {when:before => before.evidence.includes('clinic-record'), beats:[
+    ['hero','另一联在我腕上。'],
+    ['investigator','初六、乙九、左臂灼伤，和当班人给我看的簿联对上了。'],
+  ]},
+  'lodging-broker': {when:(_before,after) => after.escort, beats:[
+    ['hero','带我去柜前看看原页。'],
+  ]},
+  'broker-lodging': {when:before => before.escort, beats:[
+    ['hero','我跟你回后巷。'],
+  ]},
 };
 
 export const investigationLanes = [{id:'identity', label:'身份核实'}, {id:'account', label:'旧账与交割'}];
@@ -171,6 +251,7 @@ export const investigationCards = {
   'contract-terms': card('account','手中的签名原契','本人展开原契，签名上方约定报酬三两。','原契','约款'),
   'archive-match': card('identity','当面辨貌','面貌和左耳旧缺口与失踪档案照相符。','辨貌','身份'),
   'wrist-tag': card('identity','腕上的诊签','本人腕签记着初六、乙九、左臂灼伤。','乙九','腕签'),
+  'clinic-record': card('identity','医棚的簿联','当班人亲历施救，簿联记着初六、乙九、左臂灼伤。','乙九','簿联'),
   'clinic-match': card('identity','医棚核合记录','当值者亲见到场并施救，两联的日期、编号与伤处相符。','乙九','身份'),
   'receipt-verified': card('account','本人核过收讫栏','本人认出手印和辛七票号，确认原先到手一两现银。','手印','实收'),
   'price-agreed': card('account','本人同意的赎价','他要求在公秤称足二两，亲自收银。','赎价','公秤'),
@@ -199,6 +280,7 @@ export const investigationLinks = [
   link('disputed','witch-claim/结清','receipt-verified/实收','“已结清”与核实的旧账冲突','contract-terms','seal-checked'),
   link('two-proofs','archive-match/身份','clinic-match/身份','两处独立核验'),
   link('wrist-match','wrist-tag/乙九','clinic-match/乙九','腕签与施救记录合核'),
+  link('clinic-first','clinic-record/乙九','clinic-match/乙九','回本人处核合簿联'),
   link('ledger-copy','ledger-read/手印','photo-ledger/手印','同一账页留影'),
   link('contract-copy','contract-terms/原契','photo-contract/原契','同一原契留影'),
   link('price-basis','receipt-verified/实收','price-agreed/赎价','按已核旧账议价','contract-terms','seal-checked'),
@@ -220,8 +302,9 @@ export const investigationLeads = [
   lead('show-copy','photo-ledger/手印',55,['contract-terms'],['receipt-verified'],'把账页相片带到落脚处，请本人核对。'),
   lead('negotiate','contract-terms/约款',60,['receipt-verified','seal-checked'],['price-agreed'],'把核清的旧账摊开，请本人定赎价。'),
   lead('meet-holder','clerk-lead/后巷',10,['clerk-lead'],['archive-match'],'对照失踪档案，核一核后巷询价人的面貌。'),
-  lead('find-rescue','archive-match/辨貌',20,['archive-match'],['wrist-tag','clinic-match'],'再问问他到集市那天是谁照料的。'),
+  lead('find-rescue','archive-match/辨貌',20,['archive-match'],['wrist-tag','clinic-record','clinic-match'],'再问问他到集市那天是谁照料的。'),
   lead('find-register','wrist-tag/乙九',40,['wrist-tag'],['clinic-match'],'去医棚找当值人，核对当日的另一联。'),
+  lead('find-wrist','clinic-record/乙九',40,['clinic-record'],['clinic-match'],'回到落脚处，请本人出示腕上的另一联。'),
   lead('compare-face','clinic-match/身份',45,['clinic-match'],['archive-match'],'到本人面前比对失踪档案照。'),
   lead('submit-identity','archive-match/身份',50,['clinic-match'],['#confirmed'],'在落脚处选中本人，提交两处核验。'),
 ];

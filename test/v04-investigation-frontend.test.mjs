@@ -19,11 +19,14 @@ import {
   normalizeSceneV1,
   extractSceneFromCommitResult,
   createScenePlayer,
+  capturePlaybackBackdropSnapshot,
+  buildPlaybackBackdropView,
   getSceneBeatSnapshot,
   advanceScenePlayer,
   skipScenePlayer,
   replayScenePlayer,
   findSpeakerAnchor,
+  projectSpeakerAnchorToViewport,
   sceneOverlayLayout,
   drawV04SceneOverlay,
   buildInvestigationBoardModel,
@@ -40,7 +43,9 @@ import {
   createV04DesireRunForProfile,
 } from '../dist/v04-route.mjs';
 import { buildV03Command } from '../dist/v03-adapter.mjs';
-import { SCENE, drawHud } from '../dist/hud-gl.mjs';
+import { SCENE, SAFE_SCENE, drawHud } from '../dist/hud-gl.mjs';
+import { drawScene } from '../dist/scene-gl.mjs';
+import { v04SettlementLayout, drawV04SettlementModal } from '../dist/v04-ui.mjs';
 import { overlayBounds, mainMenuButton } from '../dist/ui-logic.mjs';
 import { overlaps, inside } from '../dist/v03-layout.mjs';
 
@@ -534,35 +539,60 @@ test('same-source stackId collapsing/expanding, derivedFrom original jump, and r
   assert.ok(expanded.derivedJumpBtn && expanded.origCard?.id === 'ledger-read', 'photo card provides derivedFrom jump to original card');
 
   const recLocked = makeRecorder();
-  drawV04InvestigationBoard(recLocked.r, lockedModel, SCENE, {}, recLocked.hit, { expandedStacks: [] });
+  drawV04InvestigationBoard(recLocked.r, lockedModel, SCENE, {}, recLocked.hit, {
+    expandedStacks: [],
+    selectedIdentifyId: 'confirm-identity',
+  });
+  assert.equal(
+    recLocked.hits.some(h => h.id === 'board:id-select:confirm-identity'),
+    true,
+    'target selector is shown locally in Clue Board'
+  );
   assert.equal(
     recLocked.hits.some(h => h.id === 'board:id-submit:confirm-identity'),
     false,
-    'disabled identify action registers no clickable hit'
+    'disabled identify action registers no clickable hit even after selecting target'
   );
   assert.ok(recLocked.texts.some(t => t.value.includes('须齐两处独立来源')));
 
-  // Enabled identify action -> registers clickable hit bound to real action
+  // Enabled identify action -> requires local target selection first, then registers clickable submit hit
   const enabledModel = buildInvestigationBoardModel(synthInvestigation, {
     v03Identity: { confirmed: false, verifiedSources: ['missing-archive', 'clinic-rescue'] },
+    hotspots: [{ id: 'hero', label: '外来者', actions: ['confirm-identity'] }],
     actions: [
       {
         id: 'confirm-identity',
         v03Type: 'identify',
+        target: 'hero',
         label: '向本人确认身份',
         cost: 1,
         disabled: false,
         disabledReason: null,
-        v03Args: { suspectId: 'hero' },
+        v03Args: { suspectId: 'hero', evidenceIds: ['archive-match', 'clinic-match'] },
       },
     ],
   });
+  const recUnselected = makeRecorder();
+  drawV04InvestigationBoard(recUnselected.r, enabledModel, SCENE, {}, recUnselected.hit, {});
+  assert.equal(
+    recUnselected.hits.some(h => h.id === 'board:id-select:confirm-identity'),
+    true,
+    'enabled identify action exposes target selector button before submit'
+  );
+  assert.equal(
+    recUnselected.hits.some(h => h.id === 'board:id-submit:confirm-identity'),
+    false,
+    'submit button remains gated until user selects the person in the Clue Board'
+  );
+
   const recEnabled = makeRecorder();
-  drawV04InvestigationBoard(recEnabled.r, enabledModel, SCENE, {}, recEnabled.hit, {});
+  drawV04InvestigationBoard(recEnabled.r, enabledModel, SCENE, {}, recEnabled.hit, {
+    selectedIdentifyId: 'confirm-identity',
+  });
   assert.equal(
     recEnabled.hits.some(h => h.id === 'board:id-submit:confirm-identity'),
     true,
-    'enabled public identify action is clickable from Clue Board'
+    'enabled public identify action is clickable from Clue Board after selecting target'
   );
 });
 
@@ -1008,5 +1038,475 @@ test('narrow Clue Board pointer gesture state machine strictly matches start poi
     // Subsequent fresh click outside narrow board works normally
     const normalOutside = handleNarrowBoardPointerUp(ps, { pointerId: 2, pt: { x: 200, y: 200 }, endHitId: 'scene:clerk', inNarrowBoard: false });
     assert.equal(normalOutside.allowClick, true);
+  }
+});
+
+test('S2 clinic-first reverse identity flow, board target selection (desktop + narrow), multi-speaker settlement beats, settlement rewatch layout, and failed-run precedence', async () => {
+  const loaded = await loadV04DesireEngine();
+  assert.equal(loaded.ok, true);
+  const { v03View, v03Dispatch, v04Review } = loaded.engine;
+
+  let st = createV04DesireRunForProfile(loaded.engine, 0, 'self-interested');
+  const step = id => {
+    const raw = v03View(st);
+    const vm = adaptV04DesireView(raw);
+    const act = vm.actions.find(a => a.id === id);
+    assert.ok(act && !act.disabled, `expected enabled action ${id}`);
+    const res = v03Dispatch(st, buildV03Command(raw, act));
+    assert.equal(res.ok, true, `dispatch ${id} ok: ${res.reason}`);
+    st = res.state;
+    return res;
+  };
+
+  // 1. Before visiting lodging, clinic is absent from regionGraph
+  step('market-broker');
+  step('ask-clerk');
+  assert.equal(adaptV04DesireView(v03View(st)).regionGraph.nodes.some(n => n.id === 'clinic'), false);
+
+  // 2. Arriving at lodging reveals clinic on regionGraph (dataVersion 2)
+  step('broker-lodging');
+  const vmLodging = adaptV04DesireView(v03View(st));
+  const clinicNode = vmLodging.regionGraph.nodes.find(n => n.id === 'clinic');
+  assert.ok(clinicNode && clinicNode.canTravel && clinicNode.travelCost === 1);
+
+  // 3. Reverse order: lodging -> clinic -> inspect-clinic-record (medic overhead speech + investigator thought)
+  step('lodging-clinic');
+  const recRes = step('inspect-clinic-record');
+  assert.ok(recRes.scene && recRes.scene.beats.length === 2);
+  const recPlayer = createScenePlayer(recRes.scene, { nowMs: 0, typewriter: false });
+  const recSnap0 = getSceneBeatSnapshot(recPlayer, 0);
+  assert.equal(recSnap0.beat.speakerId, 'medic');
+  assert.equal(recSnap0.beat.speakerLabel, '值班人');
+  assert.equal(recSnap0.presentationStyle, 'overhead-speech');
+  const medicAnchor = findSpeakerAnchor(
+    [{ id: 'medic', label: '当班施救人与簿册', x: 700, y: 400, w: 78, h: 116, actions: ['inspect-clinic-record'] }],
+    recSnap0.beat,
+    'inspect-clinic-record'
+  );
+  assert.equal(medicAnchor?.hotspotId, 'medic');
+
+  // At clinic (away from hero), board shows find-wrist lead and ZERO identify actions
+  const vmClinic = adaptV04DesireView(v03View(st));
+  const clinicBoard = buildInvestigationBoardModel(vmClinic.investigation, {
+    position: vmClinic.position,
+    actions: vmClinic.actions,
+    hotspots: vmClinic.authoredHotspots,
+    v03Identity: vmClinic.v03Identity,
+  });
+  assert.deepEqual(clinicBoard.verifiedSources, []);
+  assert.equal(clinicBoard.identifyActions.length, 0);
+  assert.equal(clinicBoard.leadByLane.get('identity')?.id, 'find-wrist');
+
+  // 4. Return to lodging: compare-archive + half-tag (clinic-record only) still locks confirm-identity
+  step('clinic-lodging');
+  step('compare-archive');
+  const vmHalf = adaptV04DesireView(v03View(st));
+  const halfBoard = buildInvestigationBoardModel(vmHalf.investigation, {
+    position: vmHalf.position,
+    actions: vmHalf.actions,
+    hotspots: vmHalf.authoredHotspots,
+    v03Identity: vmHalf.v03Identity,
+  });
+  assert.deepEqual(halfBoard.verifiedSources, ['missing-archive']);
+  assert.equal(halfBoard.identifyActions.length, 1);
+  assert.equal(halfBoard.identifyActions[0].disabled, true);
+  assert.equal(halfBoard.identifyActions[0].targetHotspotLabel, '外来者');
+
+  // 5. read-wrist replacement beats merge clinic-record + wrist-tag + clinic-match into ONE clinic-rescue stack
+  const wristRes = step('read-wrist');
+  assert.ok(wristRes.scene && wristRes.scene.beats[0].text.includes('另一联在我腕上'));
+  const vmReady = adaptV04DesireView(v03View(st));
+  const readyBoard = buildInvestigationBoardModel(vmReady.investigation, {
+    position: vmReady.position,
+    actions: vmReady.actions,
+    hotspots: vmReady.authoredHotspots,
+    v03Identity: vmReady.v03Identity,
+  });
+  assert.deepEqual(readyBoard.verifiedSources, ['missing-archive', 'clinic-rescue']);
+  assert.equal(readyBoard.leadByLane.get('identity')?.id, 'submit-identity');
+  const clinicStack = readyBoard.stacksByLane.get('identity').find(s => s.stackId === 'clinic-rescue');
+  assert.deepEqual(clinicStack.cards.map(c => c.id), ['clinic-record', 'wrist-tag', 'clinic-match']);
+
+  // Verify board target selection layout on desktop AND narrow (390x844, 844x390)
+  for (const vp of [
+    { name: 'desktop', bounds: SCENE, minHit: 24, uiBase: {} },
+    { name: '390x844', bounds: { x: 0, y: 0, w: 390, h: 844 }, minHit: 44, uiBase: { narrowSubView: 'identity' } },
+    { name: '844x390', bounds: { x: 0, y: 0, w: 844, h: 390 }, minHit: 44, uiBase: { narrowSubView: 'identity' } },
+  ]) {
+    const recPre = makeRecorder();
+    recPre.r.pushClip = () => {};
+    recPre.r.popClip = () => {};
+    drawV04InvestigationBoard(recPre.r, readyBoard, vp.bounds, {}, recPre.hit, vp.uiBase);
+    const selHit = recPre.hits.find(h => h.id === 'board:id-select:confirm-identity');
+    assert.ok(selHit && selHit.h >= vp.minHit, `${vp.name} exposes target select hit >= ${vp.minHit}px`);
+    assert.equal(
+      recPre.hits.some(h => h.id === 'board:id-submit:confirm-identity'),
+      false,
+      `${vp.name} blocks submit until target selected`
+    );
+
+    const recSel = makeRecorder();
+    recSel.r.pushClip = () => {};
+    recSel.r.popClip = () => {};
+    drawV04InvestigationBoard(recSel.r, readyBoard, vp.bounds, {}, recSel.hit, {
+      ...vp.uiBase,
+      selectedIdentifyId: 'confirm-identity',
+    });
+    const subHit = recSel.hits.find(h => h.id === 'board:id-submit:confirm-identity');
+    assert.ok(subHit && subHit.h >= vp.minHit, `${vp.name} enables submit after selecting target`);
+    const interactive = recSel.hits.filter(h => !h.hidden);
+    for (let i = 0; i < interactive.length; i++) {
+      assert.ok(inside(interactive[i], vp.bounds), `${vp.name} ${interactive[i].id} inside viewport`);
+      if (vp.minHit >= 44) {
+        assert.ok(interactive[i].h >= 44 && interactive[i].w >= 44, `${vp.name} ${interactive[i].id} >= 44x44`);
+        for (let j = i + 1; j < interactive.length; j++) {
+          assert.ok(!overlaps(interactive[i], interactive[j]), `${vp.name} ${interactive[i].id} & ${interactive[j].id} disjoint`);
+        }
+      }
+    }
+    if (vp.minHit < 44) {
+      assert.ok(!overlaps(selHit, subHit), 'desktop target select and submit buttons disjoint');
+    }
+  }
+
+  // 6. Confirm identity -> beats use pre-confirmation 外来者 -> identity leads collapse -> 2 sources
+  const idRes = step('confirm-identity');
+  assert.equal(idRes.scene.beats[2].speakerLabel, '外来者');
+  const vmConfirmed = adaptV04DesireView(v03View(st));
+  assert.equal(vmConfirmed.v03Identity.confirmed, true);
+  assert.deepEqual(vmConfirmed.v03Identity.verifiedSources, ['missing-archive', 'clinic-rescue']);
+  assert.equal(vmConfirmed.investigation.board.leads.filter(l => l.lane === 'identity').length, 0);
+
+  // 7. Settlement multi-speaker beats switch portrait between hero (勇者) & witch (魔女), and weigher uses overhead-speech
+  step('show-contract');
+  step('lodging-clinic');
+  step('clinic-market');
+  const weigherRes = step('ask-weigher');
+  const weigherAnchor = findSpeakerAnchor(
+    [{ id: 'scale', label: '公秤与值秤员', x: 640, y: 480, w: 74, h: 82, actions: ['ask-weigher'] }],
+    weigherRes.scene.beats[0],
+    'ask-weigher'
+  );
+  assert.equal(weigherAnchor?.hotspotId, 'scale', 'ask-weigher anchors above public scale hotspot');
+
+  const invRes = step('invite-parties');
+  const invPlayer = createScenePlayer(invRes.scene, { nowMs: 0, typewriter: false });
+  assert.equal(getSceneBeatSnapshot(invPlayer, 0).counterpartId, 'hero');
+  const invBeat1 = advanceScenePlayer(invPlayer, 300, { typewriter: false }).player;
+  assert.equal(getSceneBeatSnapshot(invBeat1, 300).counterpartId, 'witch', 'invite-parties beat 1 switches right portrait to witch');
+
+  // Test settle-one beats + settlement rewatch layout
+  const s1Res = step('settle-one');
+  assert.equal(s1Res.scene.beats.length, 8);
+  let sp = createScenePlayer(s1Res.scene, { nowMs: 0, typewriter: false, afterSceneDialog: { kind: 'complete' } });
+  const observed = [];
+  for (let i = 0; i < 8; i++) {
+    const snap = getSceneBeatSnapshot(sp, i * 300);
+    observed.push({ speakerId: snap.beat.speakerId, speakerLabel: snap.beat.speakerLabel, style: snap.presentationStyle, counterpartId: snap.counterpartId });
+    const adv = advanceScenePlayer(sp, (i + 1) * 300, { typewriter: false });
+    if (i < 7) {
+      assert.equal(adv.status, 'next-beat');
+      sp = adv.player;
+    } else {
+      assert.equal(adv.status, 'finished');
+      assert.deepEqual(adv.nextDialog, { kind: 'complete' });
+    }
+  }
+  assert.equal(observed[0].speakerId, 'hero');
+  assert.equal(observed[0].counterpartId, 'hero');
+  assert.equal(observed[1].speakerId, 'weigher');
+  assert.equal(observed[1].style, 'overhead-speech');
+  assert.equal(observed[2].speakerId, 'witch');
+  assert.equal(observed[2].counterpartId, 'witch', 'settlement witch beat switches right portrait to witch');
+  assert.equal(observed[4].speakerId, 'weigher');
+  assert.equal(observed[4].style, 'overhead-speech');
+  assert.equal(observed[7].speakerId, 'hero');
+
+  // Settlement modal with canReplayScene: true renders non-overlapping replay button
+  const vmSettled = adaptV04DesireView(v03View(st));
+  const reviewable = v04Review(st, st.revision);
+  assert.deepEqual(reviewable, s1Res.scene);
+  const sLayout = v04SettlementLayout(SCENE, {
+    handoverSteps: vmSettled.settlement.handoverSteps,
+    notes: vmSettled.settlement.notes,
+    canReplayScene: true,
+  });
+  assert.ok(sLayout.replaySceneBtn && inside(sLayout.replaySceneBtn, sLayout.panel));
+  assert.ok(!overlaps(sLayout.replaySceneBtn, sLayout.restartBtn));
+  assert.ok(!overlaps(sLayout.replaySceneBtn, sLayout.returnHomeBtn));
+  assert.ok(!overlaps(sLayout.replaySceneBtn, sLayout.timeBox));
+
+  const recSettle = makeRecorder();
+  drawV04SettlementModal(recSettle.r, vmSettled, SCENE, {}, recSettle.hit, { canReplayScene: true });
+  assert.equal(recSettle.hits.some(h => h.id === 'v04:settlement-replay'), true);
+
+  const recNoReplay = makeRecorder();
+  drawV04SettlementModal(recNoReplay.r, vmSettled, SCENE, {}, recNoReplay.hit, { canReplayScene: false });
+  assert.equal(recNoReplay.hits.some(h => h.id === 'v04:settlement-replay'), false);
+});
+
+test('settlement scene playback (initial + post-reload active rewatch) masks completed outcome/notice/report and keeps neutral scale + weigher anchors on both settle-one and settle-two', async () => {
+  const loaded = await loadV04DesireEngine();
+  assert.equal(loaded.ok, true);
+  const { v03View, v03Dispatch, v04Review } = loaded.engine;
+
+  const LEAK_PATTERNS = [
+    '当场称付与交契',
+    '勇者展开原契 →',
+    '公秤员见证本次称付',
+    '收足后亲手交契',
+    '自愿送返',
+    '双方约定余款就此了结',
+    '原先实收一两',
+    '本次另收',
+    '合计现银',
+    '旧账短付二两',
+    '仍拒认召唤责任',
+    '结案评分明细',
+  ];
+
+  const runRoute = (steps, settleId) => {
+    let st = createV04DesireRunForProfile(loaded.engine, 0, 'self-interested');
+    for (const id of steps) {
+      const raw = v03View(st);
+      const act = adaptV04DesireView(raw).actions.find(a => a.id === id);
+      const res = v03Dispatch(st, buildV03Command(raw, act));
+      assert.equal(res.ok, true, `step ${id}`);
+      st = res.state;
+    }
+    const priorVm = adaptV04DesireView(v03View(st));
+    const priorBackdrop = capturePlaybackBackdropSnapshot(priorVm);
+    assert.ok(priorBackdrop && priorBackdrop.position === 'market');
+    const rawPre = v03View(st);
+    const settleAct = priorVm.actions.find(a => a.id === settleId);
+    const settleRes = v03Dispatch(st, buildV03Command(rawPre, settleAct));
+    assert.equal(settleRes.ok, true);
+    const settledState = settleRes.state;
+    const settledVm = adaptV04DesireView(settleRes.view, {
+      noticeOverride: '[事实] 当场称付与交契：勇者展开原契 → 公秤员读约款 → 现银二两上秤 → 勇者先收银再交契 → 自愿送返',
+    });
+    const reviewScene = v04Review(settledState, settledState.revision);
+    assert.deepEqual(reviewScene, settleRes.scene);
+    return { settledVm, priorBackdrop, scene: settleRes.scene };
+  };
+
+  const cases = [
+    {
+      name: 'settle-one',
+      steps: [
+        'market-broker', 'ask-clerk', 'broker-lodging', 'show-contract', 'compare-archive',
+        'read-wrist', 'lodging-clinic', 'check-clinic', 'clinic-lodging', 'confirm-identity',
+        'lodging-clinic', 'clinic-market', 'invite-parties',
+      ],
+      settleId: 'settle-one',
+      weigherBeatIndices: [1, 4],
+    },
+    {
+      name: 'settle-two',
+      steps: [
+        'market-broker', 'read-ledger', 'check-seal', 'ask-clerk', 'broker-lodging',
+        'show-contract', 'compare-archive', 'read-wrist', 'lodging-clinic', 'check-clinic',
+        'clinic-lodging', 'confirm-identity', 'lodging-broker', 'verify-receipt',
+        'broker-lodging', 'agree-price', 'lodging-clinic', 'clinic-market', 'invite-parties',
+      ],
+      settleId: 'settle-two',
+      weigherBeatIndices: [1, 3],
+    },
+  ];
+
+  for (const c of cases) {
+    const { settledVm, priorBackdrop, scene } = runRoute(c.steps, c.settleId);
+    // Confirm the raw settled view itself WOULD leak without backdrop masking
+    assert.ok(settledVm.area.description.includes('公秤员见证本次称付'));
+    assert.ok(settledVm.notice.includes('当场称付与交契'));
+
+    for (const [modeLabel, backdropArg] of [
+      ['initial', priorBackdrop],
+      ['terminal-rewatch-no-prior', null],
+    ]) {
+      const player = createScenePlayer(scene, {
+        nowMs: 0,
+        typewriter: false,
+        isReplay: modeLabel !== 'initial',
+        afterSceneDialog: { kind: 'complete' },
+        backdropSnapshot: backdropArg,
+      });
+      const backdrop = buildPlaybackBackdropView(settledVm, player, { priorBackdrop: backdropArg });
+
+      // Never mutates settledVm
+      assert.equal(settledVm.phase, 'complete');
+      assert.ok(settledVm.settlement);
+
+      // Backdrop masks terminal outcome, notice, and report
+      assert.equal(backdrop.phase, 'explore');
+      assert.equal(backdrop.notice, null);
+      assert.equal(backdrop.settlement, null);
+      assert.equal(backdrop.currentReport, null);
+
+      // Render beat 0 (full drawScene + drawHud + drawV04SceneOverlay) and check EVERY drawn text!
+      const rec0 = makeRecorder();
+      const world = drawScene(rec0.r, SCENE, backdrop, null, 0, null, SAFE_SCENE, {});
+      drawHud(rec0.r, backdrop, { notice: backdrop.notice }, null, 0);
+      drawV04SceneOverlay(rec0.r, player, SCENE, {}, rec0.hit, 0, { worldHotspots: world, typewriter: false });
+
+      const drawn0 = rec0.texts.map(t => t.value).join('\n');
+      for (const forbidden of LEAK_PATTERNS) {
+        assert.equal(
+          drawn0.includes(forbidden),
+          false,
+          `${c.name} (${modeLabel}) Beat 0 MUST NOT leak "${forbidden}" on canvas`
+        );
+      }
+      assert.ok(drawn0.includes('集市街口 · 公秤'), `${c.name} (${modeLabel}) keeps neutral market title`);
+
+      // Both scale AND weigher must be rendered in world hotspots and non-overlapping
+      const scaleSpot = world.find(h => h.id === 'scale');
+      const weigherSpot = world.find(h => h.id === 'weigher');
+      assert.ok(scaleSpot, `${c.name} (${modeLabel}) keeps public scale visible`);
+      assert.ok(weigherSpot, `${c.name} (${modeLabel}) keeps weigher visible`);
+      assert.ok(!overlaps(scaleSpot, weigherSpot), `${c.name} (${modeLabel}) scale and weigher disjoint`);
+
+      // Check weigher beats anchor directly to weigher hotspot with non-null tail and ZERO overlap against weigher/nameplate/scale across desktop, portrait, and landscape!
+      const makeProjector = (vpW, vpH) => {
+        const scale = Math.min(vpW / SCENE.w, vpH / SCENE.h);
+        const vw = Math.round(scale * SCENE.w);
+        const vh = Math.round(scale * SCENE.h);
+        const ox = Math.floor((vpW - vw) / 2);
+        const oy = Math.floor((vpH - vh) / 2);
+        return {
+          logicalToViewportCss(lx, ly) {
+            return { x: ox + (lx / SCENE.w) * vw, y: oy + (ly / SCENE.h) * vh };
+          },
+        };
+      };
+      const pointInside = (px, py, rc) =>
+        !!rc && px >= rc.x && px <= rc.x + rc.w && py >= rc.y && py <= rc.y + rc.h;
+
+      for (const wIdx of c.weigherBeatIndices) {
+        const wPlayer = { ...player, beatIndex: wIdx };
+        const wSnap = getSceneBeatSnapshot(wPlayer, 0, { typewriter: false });
+        assert.equal(wSnap.beat.speakerId, 'weigher');
+        assert.equal(wSnap.presentationStyle, 'overhead-speech');
+        const rawAnchor = findSpeakerAnchor(world, wSnap.beat, c.settleId);
+        assert.equal(rawAnchor?.hotspotId, 'weigher', `${c.name} (${modeLabel}) beat ${wIdx} anchors to weigher`);
+        assert.ok(
+          rawAnchor.protectedRects.some(p => p.id === 'weigher') &&
+            rawAnchor.protectedRects.some(p => p.id === 'scale'),
+          `${c.name} (${modeLabel}) beat ${wIdx} protects BOTH weigher and scale`
+        );
+
+        for (const vp of [
+          { name: 'desktop-1440x810', bounds: SCENE, narrow: false },
+          { name: 'portrait-390x844', bounds: { x: 0, y: 0, w: 390, h: 844 }, narrow: true },
+          { name: 'landscape-844x390', bounds: { x: 0, y: 0, w: 844, h: 390 }, narrow: true },
+        ]) {
+          const proj = vp.narrow ? makeProjector(vp.bounds.w, vp.bounds.h) : null;
+          const anchor = proj ? projectSpeakerAnchorToViewport(rawAnchor, proj) : rawAnchor;
+          const recW = makeRecorder();
+          if (proj) recW.r.logicalToViewportCss = proj.logicalToViewportCss;
+          const drawnW = drawV04SceneOverlay(recW.r, wPlayer, vp.bounds, {}, recW.hit, 0, {
+            worldHotspots: world,
+            typewriter: false,
+          });
+          const layout = drawnW.layout;
+          assert.equal(layout.clampedInsideCanvas, true, `${c.name} (${modeLabel}) ${vp.name} beat ${wIdx} clamped`);
+          assert.ok(layout.tail, `${c.name} (${modeLabel}) ${vp.name} beat ${wIdx} renders speech tail`);
+          assert.equal(
+            pointInside(layout.tail.tipX, layout.tail.tipY, layout.bubbleRect),
+            false,
+            `${c.name} (${modeLabel}) ${vp.name} beat ${wIdx} tail tip stays outside bubbleRect`
+          );
+          assert.equal(
+            overlaps(layout.bubbleRect, anchor.protectedBounds),
+            false,
+            `${c.name} (${modeLabel}) ${vp.name} beat ${wIdx} bubble must not overlap joint weigher+nameplate+scale region`
+          );
+          for (const pr of anchor.protectedRects) {
+            assert.equal(overlaps(layout.bubbleRect, pr.bodyRect), false, `${vp.name} bubble avoids ${pr.id} body`);
+            if (pr.chipRect) {
+              assert.equal(overlaps(layout.bubbleRect, pr.chipRect), false, `${vp.name} bubble avoids ${pr.id} nameplate`);
+            }
+          }
+          if (vp.narrow) {
+            assert.ok(layout.metrics.textSize >= 16, `${vp.name} textSize >= 16`);
+            assert.ok(layout.metrics.minFontSize >= 14, `${vp.name} minFontSize >= 14`);
+            const ctrlHits = recW.hits.filter(h => !h.hidden);
+            assert.equal(ctrlHits.length, 3);
+            for (const h of ctrlHits) {
+              assert.ok(h.w >= 44 && h.h >= 44, `${vp.name} control ${h.id} >= 44x44`);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Also verify landscape 844x390 side stage/subtitle partition when feedback strip prevents placing above (ask-weigher, trace-ticket, inspect-clinic-record)
+  {
+    const vp844 = { x: 0, y: 0, w: 844, h: 390 };
+    const scale = Math.min(844 / SCENE.w, 390 / SCENE.h);
+    const vw = Math.round(scale * SCENE.w);
+    const vh = Math.round(scale * SCENE.h);
+    const ox = Math.floor((844 - vw) / 2);
+    const oy = Math.floor((390 - vh) / 2);
+    const proj844 = {
+      logicalToViewportCss(lx, ly) {
+        return { x: ox + (lx / SCENE.w) * vw, y: oy + (ly / SCENE.h) * vh };
+      },
+    };
+    const pointInside = (px, py, rc) =>
+      !!rc && px >= rc.x && px <= rc.x + rc.w && py >= rc.y && py <= rc.y + rc.h;
+
+    const fbCases = [
+      {
+        name: 'ask-weigher-feedback',
+        actionId: 'ask-weigher',
+        beat: { mode: 'speech', speakerId: 'weigher', speakerLabel: '公秤员', text: '我领的是集市的定俸。' },
+        feedback: ['已记录公秤员的见证范围'],
+        world: [
+          { id: 'scale', label: '公秤与值秤员', x: 700, y: 535, w: 72, h: 79, chip: { x: 688, y: 535, w: 95, h: 22 }, actions: [{ id: 'ask-weigher' }] },
+          { id: 'weigher', label: '公秤员', x: 791, y: 489, w: 76, h: 112, chip: { x: 802, y: 489, w: 54, h: 22 }, dialogue: true, actions: [{ id: '__playback_anchor__' }] },
+        ],
+      },
+      {
+        name: 'trace-ticket-clerk-feedback',
+        actionId: 'trace-ticket',
+        beat: { mode: 'speech', speakerId: 'clerk', speakerLabel: '柜员', text: '辛七？拿这张票的人问过现银价。' },
+        feedback: ['已记录询价人的去向'],
+        world: [
+          { id: 'clerk', label: '柜员', x: 597, y: 401, w: 76, h: 112, chip: { x: 608, y: 401, w: 53, h: 22 }, dialogue: true, actions: [{ id: 'trace-ticket' }] },
+        ],
+      },
+      {
+        name: 'inspect-clinic-record-medic-feedback',
+        actionId: 'inspect-clinic-record',
+        beat: { mode: 'speech', speakerId: 'medic', speakerLabel: '值班人', text: '我见他从阵里跌出来，左臂是我包的。' },
+        feedback: ['已记录医棚施救簿联'],
+        world: [
+          { id: 'medic', label: '当班施救人与簿册', x: 775, y: 462, w: 76, h: 112, chip: { x: 752, y: 462, w: 122, h: 22 }, dialogue: true, actions: [{ id: 'inspect-clinic-record' }] },
+        ],
+      },
+    ];
+
+    for (const fc of fbCases) {
+      const scene = { version: 1, revision: 1, actionId: fc.actionId, beats: [fc.beat], feedback: fc.feedback };
+      const player = createScenePlayer(scene, { nowMs: 0, typewriter: false });
+      const rawAnchor = findSpeakerAnchor(fc.world, fc.beat, fc.actionId);
+      const anchor = projectSpeakerAnchorToViewport(rawAnchor, proj844);
+      const rec = makeRecorder();
+      rec.r.logicalToViewportCss = proj844.logicalToViewportCss;
+      const drawn = drawV04SceneOverlay(rec.r, player, vp844, {}, rec.hit, 0, { worldHotspots: fc.world, typewriter: false });
+      const l = drawn.layout;
+      assert.equal(l.clampedInsideCanvas, true, `${fc.name} clamped in 844x390`);
+      assert.equal(overlaps(l.bubbleRect, anchor.protectedBounds), false, `${fc.name} bubble avoids protected stage region in 844x390`);
+      assert.ok(l.feedbackRect && !overlaps(l.feedbackRect, anchor.protectedBounds), `${fc.name} feedback avoids protected stage region in 844x390`);
+      assert.equal(overlaps(l.bubbleRect, l.feedbackRect), false, `${fc.name} feedback disjoint from bubble`);
+      assert.ok(l.tail && ['left', 'right'].includes(l.tail.dir), `${fc.name} uses horizontal side partition tail in 844x390`);
+      assert.equal(pointInside(l.tail.tipX, l.tail.tipY, l.bubbleRect), false, `${fc.name} tail tip outside bubble`);
+      assert.equal(pointInside(l.tail.tipX, l.tail.tipY, l.feedbackRect), false, `${fc.name} tail tip outside feedback`);
+      for (const h of rec.hits.filter(x => !x.hidden)) {
+        assert.ok(h.w >= 44 && h.h >= 44, `${fc.name} control ${h.id} >= 44x44`);
+      }
+    }
   }
 });
