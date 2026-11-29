@@ -28,6 +28,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { findHero, optimal, replay } from './v04-desire-routes.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CHECKOUT_ROOT = path.resolve(__dirname, '..');
@@ -614,7 +615,7 @@ async function main() {
         assert.equal(st.suitcaseCaption, null, 'empty box suitcase footer is blank');
         await d.clickHit('scene:kit');
         await d.clickHit('radial:qa-equip-cam');
-        await d.clickHit('confirm-ok');
+        await d.clickHit('confirm-ok'); // This stub supplies no fit preview.
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 5000, 'equip result');
         await d.clickHit('result-back');
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 5000, 'after equip');
@@ -629,7 +630,6 @@ async function main() {
         // 1B. Recent Clue Box: overflowing 4-line notice -> desktop 3 lines bottom-up + unified rect + keyboard full-text modal!
         await d.clickHit('scene:clerk');
         await d.clickHit('radial:qa-long-notice');
-        await d.clickHit('confirm-ok');
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 5000, 'long notice result');
         await d.clickHit('result-back');
         st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().recentClue?.overflow === true`, 5000, 'recent clue overflow');
@@ -691,7 +691,6 @@ async function main() {
         await d.evalJs(`window.__qaSaveWrites.length = 0`);
         await d.clickHit('scene:clerk');
         await d.clickHit('radial:qa-alt-chat');
-        await d.clickHit('confirm-ok');
         st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'enter qa-alt-chat');
         const saveWritesAfterCommit = await d.evalJs(`window.__qaSaveWrites.filter(w => w.key.includes('desire')).length`);
         assert.equal(saveWritesAfterCommit, 1, 'exactly 1 save write on successful action');
@@ -971,7 +970,6 @@ async function main() {
         })`);
         await d.clickHit('scene:clerk');
         await d.clickHit('radial:qa-vip-talk');
-        await d.clickHit('confirm-ok');
         st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'enter qa-vip-talk');
         // Beat 0: investigator only -> MUST NOT infer qa-vip from future beat 1!
         assert.equal(st.scenePlayer.beatIndex, 0);
@@ -1036,7 +1034,6 @@ async function main() {
         //   Case 1: clerk hidden AFTER commit even though clerk still has an executable action -> NO tail!
         await d.clickHit('scene:clerk');
         await d.clickHit('radial:qa-clerk-hidden-action');
-        await d.clickHit('confirm-ok');
         st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'qa-clerk-hidden-action scene');
         assert.equal(
           st.playbackBackdrop.renderedObjects.some(o => o.id === 'clerk'),
@@ -1051,7 +1048,6 @@ async function main() {
         // Reset clerk via kit
         await d.clickHit('scene:kit');
         await d.clickHit('radial:qa-reset-clerk');
-        await d.clickHit('confirm-ok');
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 4000);
         await d.clickHit('result-back');
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000);
@@ -1059,7 +1055,6 @@ async function main() {
         //   Case 2: clerk visibly drawn AFTER commit with ZERO remaining actions -> HAS pointed tail!
         await d.clickHit('scene:clerk');
         await d.clickHit('radial:qa-clerk-visible-noaction');
-        await d.clickHit('confirm-ok');
         st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'qa-clerk-visible-noaction scene');
         assert.equal(
           st.playbackBackdrop.worldHotspots.some(o => o.id === 'clerk'),
@@ -1092,16 +1087,25 @@ async function main() {
     {
       const d = await openContext(browserCdp, chrome.port, `${origin}/index.html?desire=self-interested`);
       try {
+        await d.clickHit('scene:kit');
+        await d.clickHit('radial:equip-camera');
+        const pickup = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`);
+        assert.equal(pickup.boxUsedCells, 1);
+        assert.equal(pickup.cameraUsesLeft, 5);
+        assert.equal(pickup.elapsed, 0);
+        await d.clickHit('result-back');
+
         // Go to witch and trigger real ask-witch (witch anchored to scene character, zero fake bust!)
         await d.clickHit('scene:witch-road');
         await d.clickHit('radial:market-witch');
-        await d.clickHit('confirm-ok');
         await d.waitUntil(`window.__uiHitDebug?.().position === 'witch' && window.__uiHitDebug?.().dialogKind === null`, 6000);
 
         await d.clickHit('scene:witch');
         await d.clickHit('radial:ask-witch');
-        await d.clickHit('confirm-ok');
         let st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'real ask-witch');
+        assert.equal(st.scenePlayer.beatIndex, 0);
+        assert.equal(st.revision, pickup.revision + 2, 'one trip and one question');
+        assert.equal(st.elapsed, 2);
         assert.equal(st.scenePlayer.presentationStyle, 'overhead-speech', 'real witch uses scene NPC mode by default');
         assert.equal(st.scenePlayer.rightPortraitStatus, 'none', 'real witch has no fake full-body portrait');
         assert.equal(st.scenePlayer.anchor?.hotspotId, 'witch', 'real witch anchored uniquely to witch character');
@@ -1132,6 +1136,87 @@ async function main() {
         assert.equal(st.scenePlayer.respectsRightRail, true);
         assert.equal(st.scenePlayer.clampedInsideCanvas, true);
         summary.screenshots.push(await d.screenshot('mobile-844x390-real-desire-witch.png'));
+
+        const writes = () => d.evalJs(`window.__qaSaveWrites.filter(w => w.key === window.__uiHitDebug().saveKey).length`);
+        const loadRoute = async steps => {
+          const {state} = replay(steps);
+          await d.evalJs(`localStorage.setItem(window.__uiHitDebug().saveKey, ${JSON.stringify(JSON.stringify(state))})`);
+          await d.cdp.send('Page.reload');
+          await d.waitUntil(`window.__uiHitDebug?.().inputReady && window.__uiHitDebug().revision === ${state.revision} && !window.__uiHitDebug().dialogKind`);
+          return state;
+        };
+
+        // The contract remains available after each reading. A second tap on the old menu
+        // position, or auto-repeat from a held activation key, must leave the first beat intact.
+        await loadRoute(findHero);
+        for (const keyboard of [false, true]) {
+          await d.clickHit('scene:contract', {touch: true});
+          const before = await d.dbg();
+          const count = await writes();
+          await d.evalJs('window.__qaClock.pause()');
+          if (keyboard) {
+            for (let i = 0; i < before.hits.length && (await d.dbg()).keyboard !== 'radial:show-contract'; i++) {
+              await d.pressKey('Tab');
+            }
+            assert.equal((await d.dbg()).keyboard, 'radial:show-contract');
+            await d.cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key:'Enter', code:'Enter'});
+            await d.waitUntil(`window.__uiHitDebug?.().scenePlayer?.actionId === 'show-contract'`);
+            await d.evalJs('window.__qaClock.advance(2000)');
+            await d.cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key:'Enter', code:'Enter', autoRepeat:true});
+            await d.cdp.send('Input.dispatchKeyEvent', {type:'keyUp', key:'Enter', code:'Enter'});
+          } else {
+            // Repeat the release during the pending commit, then tap again after repaint.
+            await d.evalJs(`document.querySelector('canvas').addEventListener('pointerup', e => {
+              e.target.dispatchEvent(new PointerEvent('pointerup', {
+                pointerType:e.pointerType, pointerId:e.pointerId, button:e.button, clientX:e.clientX, clientY:e.clientY
+              }));
+            }, {once:true})`);
+            const {cssRect} = await d.clickHit('radial:show-contract', {touch:true});
+            await d.clickCss(cssRect.x + cssRect.w / 2, cssRect.y + cssRect.h / 2, {touch:true});
+          }
+          await d.nextFrames();
+          st = await d.dbg();
+          assert.equal(st.scenePlayer?.actionId, 'show-contract');
+          assert.equal(st.scenePlayer.beatIndex, 0);
+          assert.equal(st.scenePlayer.pageIndex, 0);
+          if (!keyboard) assert.equal(st.scenePlayer.revealed, false);
+          assert.equal(st.revision, before.revision + 1);
+          assert.equal(st.elapsed, before.elapsed + 1);
+          assert.equal(await writes(), count + 1);
+          await d.evalJs('window.__qaClock.advance(200)');
+          await d.clickHit('scene-play:skip', {touch:true});
+          await d.evalJs('window.__qaClock.resume()');
+        }
+
+        await d.clickHit('map:node:broker', {touch:true});
+        st = await d.waitUntil(`window.__uiHitDebug?.().position === 'broker'`);
+        assert.equal(st.dialogKind, null);
+        await d.pressKey('g');
+        await d.clickHit('expanded:node:lodging', {touch:true});
+        const back = await d.waitUntil(`window.__uiHitDebug?.().position === 'lodging'`);
+        assert.equal(back.dialogKind, null);
+        assert.equal(back.revision, st.revision + 1);
+
+        // Both quotes have the same interact type as the question. Check each on a
+        // real save where both tiers are available, including cancel and commit.
+        for (const ending of ['settle-one', 'settle-two']) {
+          const ready = await loadRoute(optimal.slice(0, -1));
+          const count = await writes();
+          await d.clickHit('scene:scale', {touch:true});
+          await d.clickHit('radial:' + ending, {touch:true});
+          st = await d.dbg();
+          assert.equal(st.dialogKind, 'confirm', ending);
+          await d.clickHit('confirm-cancel', {touch:true});
+          assert.equal((await d.dbg()).elapsed, ready.elapsed);
+          assert.equal(await writes(), count);
+          await d.clickHit('radial:' + ending, {touch:true});
+          await d.clickHit('confirm-ok', {touch:true});
+          st = await d.waitUntil(`window.__uiHitDebug?.().phase === 'complete'`);
+          assert.equal(st.scenePlayer?.actionId, ending);
+          assert.equal(st.elapsed, ready.elapsed + 1);
+          assert.equal(st.revision, ready.revision + 1);
+          assert.equal(await writes(), count + 1);
+        }
 
         assert.deepEqual(d.errors, [], `zero console/page errors on real Desire: ${JSON.stringify(d.errors)}`);
         summary.checks.realDesire = 'PASS';

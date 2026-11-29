@@ -8,7 +8,7 @@
  *   1. Single-canvas WebGL (`body > * === ['CANVAS']`, zero HTML UI elements) + accessible `aria-label`.
  *   2. Real 3×3 suitcase rendering for I01–I06 (1×1, 1×2/2×1 rotated, 2×2), mouse + touch input.
  *   3. Pickup preview & atomic discard+pickup confirmation:
- *      - Direct fit (`fits: true`) with 3×3 preview & cancel preserving items + 0 time.
+ *      - Direct fit cup enters immediately. Canceling wedge orientation preserves items + 0 time.
  *      - I02 wooden wedge 1×2 auto-rotating to 2×1 (`rotation: 90`) alongside 2×2 cup + camera + receipt.
  *      - I02 wooden wedge `use-wedge` via suitcase `选对象` picker -> enters Z03 with exception record, wedge consumed.
  *      - T04 shape conflict at Z03 (`cup-1` 2×2 + `camera-1` + `receipt-1` vs `cabinet-1` 2×2):
@@ -289,7 +289,7 @@ async function run() {
 
     const dbg = () => evalJs('window.__uiHitDebug?.()');
     const hitById = async id => {
-      await waitUntil('!!window.__uiHitDebug && window.__uiHitDebug().inputReady === true', 6000, 'inputReady before ' + id);
+      await waitUntil(`window.__uiHitDebug?.().inputReady && window.__uiHitDebug().hits.some(h => h.id === ${JSON.stringify(id)})`, 6000, 'rendered hit ' + id);
       const d = await dbg();
       const h = d?.hits?.find(x => x.id === id);
       assert.ok(h, `expected hit '${id}', found: ${(d?.hits || []).map(x => x.id).join(', ')}`);
@@ -306,6 +306,14 @@ async function run() {
       return h;
     };
 
+    const shot = async name => {
+      const dir = process.env.QA_SHOT_DIR;
+      if (!dir) return;
+      await fs.mkdir(dir, { recursive: true });
+      const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+      await fs.writeFile(path.join(dir, name + '.png'), Buffer.from(data, 'base64'), { flag: 'wx' });
+    };
+
     const assertSingleWebGLCanvas = async stage => {
       const bodyTags = await evalJs('Array.from(document.querySelectorAll("body > *")).map(e => e.tagName)');
       assert.deepEqual(bodyTags, ['CANVAS'], `${stage}: single CANVAS, zero HTML game elements`);
@@ -316,11 +324,14 @@ async function run() {
     const doRadialAction = async (hotspotId, actionId) => {
       await clickHit('scene:' + hotspotId);
       let d = await dbg();
-      assert.equal(d.radialTarget, hotspotId, `radial opened on ${hotspotId}`);
+      assert.equal(d.radialTarget, hotspotId);
+      const nextRevision = d.revision + 1;
       await clickHit('radial:' + actionId);
-      d = await dbg();
-      assert.equal(d.dialogKind, 'confirm', `confirm opened for ${actionId}`);
-      await clickHit('confirm-ok');
+      if (['identify'].includes(actionId)) {
+        assert.equal((await dbg()).dialogKind, 'confirm', actionId);
+        await clickHit('confirm-ok');
+      }
+      await waitUntil('window.__uiHitDebug?.().inputReady && window.__uiHitDebug().revision === ' + nextRevision, 6000, 'committed ' + actionId);
       d = await dbg();
       if (d.dialogKind === 'result') {
         await clickHit('result-back');
@@ -330,10 +341,9 @@ async function run() {
 
     const travelViaMinimap = async destNodeId => {
       await clickHit('map:node:' + destNodeId);
-      let d = await dbg();
-      assert.equal(d.dialogKind, 'confirm', `minimap click on ${destNodeId} opens confirm`);
-      await clickHit('confirm-ok');
-      d = await dbg();
+      await waitUntil('window.__uiHitDebug?.().inputReady && window.__uiHitDebug().position === ' + JSON.stringify(destNodeId), 6000, 'arrived at ' + destNodeId);
+      const d = await dbg();
+      assert.equal(d.dialogKind, null);
       assert.equal(d.position, destNodeId, `arrived at ${destNodeId}`);
       return d;
     };
@@ -372,31 +382,67 @@ async function run() {
     assert.equal(d.boxSlots[0].itemId, 'I06');
     assertBoxGridValid(d.boxSlots, 'initial box');
 
-    // 3. Read receipt, then test pickup preview cancel (I05 cup) -> 0 time, 0 items added
     await doRadialAction('Z01-1', 'read-receipt');
-    await clickHit('scene:Z01-1');
-    await clickHit('radial:take-cup');
-    d = await dbg();
-    assert.equal(d.dialogKind, 'confirm');
-    assert.equal(d.confirmMode, 'pickup');
-    assert.equal(d.pickupPreviewState?.fits, true);
-    const ariaPickup = await evalJs('document.querySelector("canvas").getAttribute("aria-label")');
-    assert.ok(ariaPickup.includes('拾取预览'), 'canvas aria-label reflects pickup preview modal');
-    const revBeforeCancel = d.revision;
-    const elapsedBeforeCancel = d.elapsed;
-    await clickHit('confirm-cancel');
-    d = await dbg();
-    assert.equal(d.dialogKind, null);
-    assert.equal(d.revision, revBeforeCancel, 'pickup cancel did not dispatch');
-    assert.equal(d.elapsed, elapsedBeforeCancel, 'pickup cancel spent 0 time');
-    assert.equal(d.boxSlots.length, 1, 'pickup cancel kept box unchanged');
+    const saveKey = 'summoning-prototype-v03:expedition:wary';
+    const readSlot = () => evalJs(`localStorage.getItem(${JSON.stringify(saveKey)})`);
+    const afterReading = await readSlot();
 
-    // Now pick up I05 cup (2x2) via touch tap + I01 receipt (1x1)
+    // The cabinet fits without a discard or rotation, but it moves both held items.
+    await travelViaMinimap('Z02B');
+    await clickHit('scene:freight-cart');
+    await clickHit('radial:take-wedge');
+    await clickHit('confirm-ok'); // Accept the default upright wedge.
+    await clickHit('result-back');
+    const beforeCabinet = await doRadialAction('Z02B-roads', 'wait-freight');
+    const pose = (view, id) => {
+      const {x, y, rotation} = view.boxSlots.find(it => it.instanceId === id);
+      return [x, y, rotation];
+    };
+    assert.deepEqual(pose(beforeCabinet, 'camera-1'), [0, 0, 0]);
+    assert.deepEqual(pose(beforeCabinet, 'wedge-1'), [1, 0, 0]);
+    const beforeCabinetSave = await readSlot();
+    await evalJs(`(() => {
+      window.cabinetSaveWrites = 0;
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, value) {
+        setItem.call(this, key, value);
+        if (this === localStorage && key === ${JSON.stringify(saveKey)}) window.cabinetSaveWrites++;
+      };
+    })()`);
+    await clickHit('scene:Z03-0');
+    await clickHit('radial:take-cabinet');
+    d = await dbg();
+    assert.equal(d.confirmMode, 'pickup');
+    assert.equal(d.pickupPreviewState.actionId, 'take-cabinet');
+    assert.equal(d.pickupPreviewState.fits, true);
+    assert.equal(d.hits.some(h => h.id === 'pickup-rotate'), false);
+    await shot('cabinet-moves-held-items');
+    await clickHit('confirm-cancel');
+    assert.equal(await readSlot(), beforeCabinetSave);
+    assert.equal((await dbg()).elapsed, beforeCabinet.elapsed);
+    assert.equal(await evalJs('window.cabinetSaveWrites'), 0);
+    await clickHit('radial:take-cabinet');
+    await clickHit('confirm-ok');
+    await hitById('result-back');
+    d = await dbg();
+    assert.equal(await evalJs('window.cabinetSaveWrites'), 1);
+    assert.equal(d.revision, beforeCabinet.revision + 1);
+    assert.equal(d.elapsed, beforeCabinet.elapsed + 1);
+    assert.deepEqual(pose(d, 'cabinet-1'), [0, 0, 0]);
+    assert.deepEqual(pose(d, 'camera-1'), [0, 2, 0]);
+    assert.deepEqual(pose(d, 'wedge-1'), [2, 0, 0]);
+
+    // Resume the original cup/receipt route at the branch point.
+    await evalJs(`localStorage.setItem(${JSON.stringify(saveKey)}, ${JSON.stringify(afterReading)})`);
+    await cdp.send('Page.reload');
+    await waitUntil('window.__uiHitDebug?.().revision === 1 && window.__uiHitDebug().inputReady', 8000, 'restored receipt');
+    // A square cup that fits goes straight into the case.
+    await clickHit('scene:Z01-1');
+    const cupRevision = (await dbg()).revision;
     await tapHit('radial:take-cup');
     d = await dbg();
-    assert.equal(d.dialogKind, 'confirm', 'touch tap opened pickup preview');
-    await tapHit('confirm-ok');
-    d = await dbg();
+    assert.equal(d.dialogKind, 'result');
+    assert.equal(d.revision, cupRevision + 1);
     if (d.dialogKind === 'result') await tapHit('result-back');
     d = await dbg();
     assert.equal(d.boxSlots.some(s => s.instanceId === 'cup-1' && s.width === 2 && s.height === 2), true, 'I05 2x2 placed in 3x3 box');
@@ -417,15 +463,37 @@ async function run() {
     assert.equal(d.dialogKind, 'confirm');
     assert.equal(d.confirmMode, 'pickup');
     assert.ok(d.hits.some(h => h.id === 'pickup-rotate'), 'rotatable I02 offers 0°↔90° rotation preview toggle');
-    // Toggle rotation once (90° -> 0°) and again (0° -> 90°), then confirm 2x1 rotated placement
+    const ariaPickup = await evalJs('document.querySelector("canvas").getAttribute("aria-label")');
+    assert.ok(ariaPickup.includes('拾取预览'));
+    const beforeWedge = d;
+    const savedBeforeWedge = await readSlot();
     await clickHit('pickup-rotate');
+    await clickHit('confirm-cancel');
+    d = await dbg();
+    assert.equal(d.revision, beforeWedge.revision);
+    assert.equal(d.elapsed, beforeWedge.elapsed);
+    assert.deepEqual(d.boxSlots, beforeWedge.boxSlots);
+    await clickHit('radial:take-wedge');
     await clickHit('pickup-rotate');
+    await clickHit('confirm-ok');
+    await shot('wedge-upright');
+    const upright = (await dbg()).boxSlots.find(s => s.instanceId === 'wedge-1');
+    assert.deepEqual([upright.rotation, upright.width, upright.height, upright.x, upright.y], [0, 1, 2, 2, 0]);
+
+    // Restore this fixture's exact pre-pickup save and accept the default.
+    await evalJs(`localStorage.setItem(${JSON.stringify(saveKey)}, ${JSON.stringify(savedBeforeWedge)})`);
+    await cdp.send('Page.reload');
+    await waitUntil('window.__uiHitDebug?.().position === "Z02B" && window.__uiHitDebug().inputReady && window.__uiHitDebug().revision === ' + beforeWedge.revision, 8000, 'restored pre-wedge run');
+    await clickHit('scene:freight-cart');
+    await clickHit('radial:take-wedge');
     await clickHit('confirm-ok');
     d = await dbg();
     if (d.dialogKind === 'result') await clickHit('result-back');
     d = await dbg();
     const wedge = d.boxSlots.find(s => s.instanceId === 'wedge-1');
-    assert.ok(wedge && wedge.rotatable && wedge.rotation === 90 && wedge.width === 2 && wedge.height === 1, 'I02 confirmed in 2x1 rotated orientation');
+    await shot('wedge-default');
+    assert.ok(wedge.rotatable);
+    assert.deepEqual([wedge.rotation, wedge.width, wedge.height, wedge.x, wedge.y], [90, 2, 1, 0, 2]);
     assert.equal(wedge.usesLeft, 1);
     assertBoxGridValid(d.boxSlots, 'after take-wedge');
 

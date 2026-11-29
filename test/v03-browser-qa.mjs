@@ -279,7 +279,7 @@ async function run() {
     };
     const dbg = () => evalJs('window.__uiHitDebug?.()');
     const hitById = async id => {
-      await waitUntil('!!window.__uiHitDebug && window.__uiHitDebug().inputReady === true', 5000, 'inputReady before ' + id);
+      await waitUntil(`window.__uiHitDebug?.().inputReady && window.__uiHitDebug().hits.some(h => h.id === ${JSON.stringify(id)})`, 5000, 'rendered hit ' + id);
       const d = await dbg();
       const h = d?.hits?.find(x => x.id === id);
       assert.ok(h, `expected hit '${id}', found: ${(d?.hits || []).map(x => x.id).join(', ')}`);
@@ -309,11 +309,14 @@ async function run() {
     const doRadialAction = async (hotspotId, actionId) => {
       await clickHit('scene:' + hotspotId);
       let d = await dbg();
-      assert.equal(d.radialTarget, hotspotId, `radial opened on ${hotspotId}`);
+      assert.equal(d.radialTarget, hotspotId);
+      const nextRevision = d.revision + 1;
       await clickHit('radial:' + actionId);
-      d = await dbg();
-      assert.equal(d.dialogKind, 'confirm', `confirm opened for ${actionId}`);
-      await clickHit('confirm-ok');
+      if (['identify', 'wary-neutral'].includes(actionId)) {
+        assert.equal((await dbg()).dialogKind, 'confirm', actionId);
+        await clickHit('confirm-ok');
+      }
+      await waitUntil('window.__uiHitDebug?.().inputReady && window.__uiHitDebug().revision === ' + nextRevision, 6000, 'committed ' + actionId);
       d = await dbg();
       if (d.dialogKind === 'result') {
         await clickHit('result-back');
@@ -323,10 +326,9 @@ async function run() {
 
     const travelViaMinimap = async destNodeId => {
       await clickHit('map:node:' + destNodeId);
-      let d = await dbg();
-      assert.equal(d.dialogKind, 'confirm', `minimap click on ${destNodeId} opens confirm`);
-      await clickHit('confirm-ok');
-      d = await dbg();
+      await waitUntil('window.__uiHitDebug?.().inputReady && window.__uiHitDebug().position === ' + JSON.stringify(destNodeId), 6000, 'arrived at ' + destNodeId);
+      const d = await dbg();
+      assert.equal(d.dialogKind, null);
       assert.equal(d.position, destNodeId, `arrived at ${destNodeId}`);
       return d;
     };
@@ -474,15 +476,15 @@ async function run() {
     assert.equal(d.elapsed, elapsedAtZ05, 'blocked travel spends no time');
     assert.ok(d.mapFeedbackText && d.mapFeedbackText.includes(z04BlockedHit.disabledReason));
 
-    // Cancel travel confirm spends 0 time; then return to Z01
-    await clickHit('map:node:Z01');
-    assert.equal((await dbg()).dialogKind, 'confirm');
-    await clickHit('confirm-cancel');
+    // Dismissing the expanded map preserves position and clock.
+    await clickHit('map:expand');
+    await key('Escape', 'Escape');
     d = await dbg();
     assert.equal(d.dialogKind, null);
     assert.equal(d.position, 'Z05');
     assert.equal(d.elapsed, elapsedAtZ05);
     d = await travelViaMinimap('Z01');
+    assert.ok(d.elapsed > elapsedAtZ05);
 
     // Test H hide HUD, M pause menu -> save-home -> reload -> continue
     await key('h', 'KeyH');
@@ -545,7 +547,23 @@ async function run() {
 
     await doRadialAction('Z05-0', 'match-wrist');
     await doRadialAction('Z05-0', 'match-notch');
-    await doRadialAction('Z05-0', 'identify');
+    const beforeIdentify = await dbg();
+    const readSlot = () => evalJs(`localStorage.getItem(${JSON.stringify(V03_KEY)})`);
+    const beforeIdentifySave = await readSlot();
+    await clickHit('scene:Z05-0');
+    await clickHit('radial:identify');
+    assert.equal((await dbg()).dialogKind, 'confirm');
+    await clickHit('confirm-cancel');
+    d = await dbg();
+    assert.equal(d.radialTarget, 'Z05-0');
+    assert.equal(d.position, beforeIdentify.position);
+    assert.equal(d.elapsed, beforeIdentify.elapsed);
+    assert.equal(d.revision, beforeIdentify.revision);
+    assert.equal(await readSlot(), beforeIdentifySave);
+    await clickHit('radial:identify');
+    await clickHit('confirm-ok');
+    assert.equal((await dbg()).revision, beforeIdentify.revision + 1);
+    await clickHit('result-back');
     assert.equal((await dbg()).identityConfirmed, true);
 
     // Inspect Journal in v0.3 mode
@@ -673,6 +691,9 @@ async function run() {
       proc.kill('SIGTERM');
       await sleep(200);
       if (proc.exitCode === null) proc.kill('SIGKILL');
+      // Chrome helpers can inherit stderr after the browser has exited.
+      proc.stderr.destroy();
+      proc.stdout.destroy();
     }
     server.closeAllConnections?.();
     server.close();

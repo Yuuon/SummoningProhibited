@@ -317,7 +317,7 @@ async function run() {
     };
     const dbg = () => evalJs('window.__uiHitDebug?.()');
     const hitById = async id => {
-      await waitUntil('!!window.__uiHitDebug && window.__uiHitDebug().inputReady === true', 6000, 'inputReady before ' + id);
+      await waitUntil(`window.__uiHitDebug?.().inputReady && window.__uiHitDebug().hits.some(h => h.id === ${JSON.stringify(id)})`, 6000, 'rendered hit ' + id);
       const d = await dbg();
       const h = d?.hits?.find(x => x.id === id);
       assert.ok(h, `expected hit '${id}', found: ${(d?.hits || []).map(x => x.id).join(', ')}`);
@@ -355,13 +355,14 @@ async function run() {
       await clickHit('scene:' + hotspotId);
       await waitUntil(`window.__uiHitDebug?.().radialTarget === ${JSON.stringify(hotspotId)}`, 4000, `radial opened on ${hotspotId}`);
       let d = await dbg();
-      assert.equal(d.radialTarget, hotspotId, `radial opened on ${hotspotId}`);
+      assert.equal(d.radialTarget, hotspotId);
+      const nextRevision = d.revision + 1;
       await clickHit('radial:' + actionId);
-      await waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, `confirm opened for ${actionId}`);
-      d = await dbg();
-      assert.equal(d.dialogKind, 'confirm', `confirm opened for ${actionId}`);
-      await clickHit('confirm-ok');
-      await waitUntil(`window.__uiHitDebug?.().v03Busy === false && window.__uiHitDebug?.().inputReady === true && window.__uiHitDebug?.().dialogKind !== 'confirm'`, 6000, `commit finished for ${actionId}`);
+      if (['identify', 'personal-confirm', 'choose-return', 'wary-neutral', 'wary-private'].includes(actionId)) {
+        assert.equal((await dbg()).dialogKind, 'confirm', actionId);
+        await clickHit('confirm-ok');
+      }
+      await waitUntil('window.__uiHitDebug?.().inputReady && window.__uiHitDebug().revision === ' + nextRevision, 6000, 'committed ' + actionId);
       d = await dbg();
       if (d.dialogKind === 'result') {
         await clickHit('result-back');
@@ -372,12 +373,9 @@ async function run() {
 
     const travelViaMinimap = async destNodeId => {
       await clickHit('map:node:' + destNodeId);
-      await waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, `minimap confirm for ${destNodeId}`);
-      let d = await dbg();
-      assert.equal(d.dialogKind, 'confirm', `minimap click on ${destNodeId} opens confirm`);
-      await clickHit('confirm-ok');
-      await waitUntil(`window.__uiHitDebug?.().v03Busy === false && window.__uiHitDebug?.().inputReady === true && window.__uiHitDebug?.().position === ${JSON.stringify(destNodeId)}`, 6000, `arrived at ${destNodeId}`);
-      d = await dbg();
+      await waitUntil('window.__uiHitDebug?.().inputReady && window.__uiHitDebug().position === ' + JSON.stringify(destNodeId), 6000, 'arrived at ' + destNodeId);
+      const d = await dbg();
+      assert.equal(d.dialogKind, null);
       assert.equal(d.position, destNodeId, `arrived at ${destNodeId}`);
       return d;
     };

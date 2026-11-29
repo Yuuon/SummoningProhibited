@@ -173,6 +173,7 @@ export function createV03Engine(pack, previousEngine) {
       evidenceIds:s.evidence.filter(id => identity.proof.includes(id))});
     return {id:a.id, type:a.type, target:a.target, label:a.label, cost, enabled:!blocked,
       disabledReason:blocked, args:itemAction.args ?? args,
+      ...(a.ending || a.identify ? {requiresConfirmation:true} : {}),
       ...(photo ? {itemId:camera.itemId,targetLabel:a.targetLabel} : {}),
       ...(itemAction.itemId ? {itemId:itemAction.itemId} : {}),
       ...(itemAction.targetLabel ? {targetLabel:itemAction.targetLabel} : {}),

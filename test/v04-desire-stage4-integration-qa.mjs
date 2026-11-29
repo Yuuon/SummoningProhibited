@@ -35,7 +35,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createRun, dispatch as legacyDispatch } from '../dist/game.mjs';
 import { createV03Run, v03View, v03Dispatch } from '../dist/v03-engine.mjs';
-import { createV04DesireRun, v04DesireView, v04DesireDispatch } from '../dist/v04-desire.mjs';
+import { replay } from './v04-desire-routes.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CHECKOUT_ROOT = path.resolve(__dirname, '..');
@@ -228,10 +228,8 @@ function buildDistinctSyntheticSaves() {
     ind = v03Dispatch(ind, { type: act.type, actionId: act.id, args: act.args ?? {}, revision: ind.revision }).state;
   }
 
-  // v0.4 Desire self-interested: market-broker (rev 1, at broker)
-  let desire = createV04DesireRun(0, 'self-interested');
-  const desireAct = v04DesireView(desire).actions.find(a => a.id === 'market-broker');
-  desire = v04DesireDispatch(desire, { type: desireAct.type, actionId: desireAct.id, args: desireAct.args ?? {}, revision: desire.revision }).state;
+  // Prepare the camera and its ledger target for the stale-confirmation test.
+  const { state: desire } = replay(['equip-camera', 'market-broker', 'read-ledger']);
 
   return {
     [KEYS.legacy]: JSON.stringify(legacy),
@@ -454,8 +452,6 @@ async function run() {
     await tab.clickHit('scene:Z01-1');
     await tab.waitUntil('window.__uiHitDebug?.().radialTarget === "Z01-1"', 6000, 'v0.3 Z01-1 radial');
     await tab.clickHit('radial:take-original');
-    await tab.waitUntil('window.__uiHitDebug?.().dialogKind === "confirm"', 6000, 'v0.3 pickup confirm');
-    await tab.clickHit('confirm-ok');
     await tab.waitUntil('window.__uiHitDebug?.().revision === 2 && window.__uiHitDebug?.().inputReady === true', 8000, 'v0.3 wary rev 2');
     if ((await tab.dbg()).dialogKind === 'result') await tab.clickHit('result-back');
     await tab.clickHit('menu');
@@ -482,7 +478,7 @@ async function run() {
     assert.equal(d.saveKey, KEYS.v04Desire);
     assert.equal(d.v03LockMode, 'web-locks');
     assert.equal(d.position, 'broker');
-    assert.equal(d.revision, 1);
+    assert.equal(d.revision, 3);
     await tab.assertSingleCanvas('v04-desire-home');
 
     await tab.clickHit('home-desire-self-interested');
@@ -490,9 +486,7 @@ async function run() {
     await tab.clickHit('scene:clerk');
     await tab.waitUntil('window.__uiHitDebug?.().radialTarget === "clerk"', 6000, 'v0.4 clerk radial');
     await tab.clickHit('radial:ask-clerk');
-    await tab.waitUntil('window.__uiHitDebug?.().dialogKind === "confirm"', 6000, 'v0.4 ask-clerk confirm');
-    await tab.clickHit('confirm-ok');
-    await tab.waitUntil('window.__uiHitDebug?.().revision === 2 && window.__uiHitDebug?.().inputReady === true', 8000, 'v0.4 desire rev 2');
+    await tab.waitUntil('window.__uiHitDebug?.().revision === 4 && window.__uiHitDebug?.().inputReady === true', 8000, 'v0.4 desire rev 4');
     const postAskKind = (await tab.dbg()).dialogKind;
     if (postAskKind === 'result') await tab.clickHit('result-back');
     else if (postAskKind === 'v04-scene') {
@@ -503,7 +497,7 @@ async function run() {
 
     const afterV04 = await tab.dumpAll();
     assert.notEqual(afterV04[KEYS.v04Desire], beforeV04[KEYS.v04Desire], 'v0.4 desire slot updated');
-    assert.equal(JSON.parse(afterV04[KEYS.v04Desire]).revision, 2);
+    assert.equal(JSON.parse(afterV04[KEYS.v04Desire]).revision, 4);
     for (const k of ALL_KEYS) {
       if (k !== KEYS.v04Desire && k !== KEYS.v04DesireHome) {
         assert.equal(afterV04[k], beforeV04[k], `v0.4 desire play must not touch ${k}`);
@@ -518,36 +512,39 @@ async function run() {
     assert.ok(targetB?.webSocketDebuggerUrl);
     cdpB = await CDPClient.connect(targetB.webSocketDebuggerUrl);
     const tabB = await createTabHelper(cdpB, errors);
-    await tabB.waitUntil('window.__uiHitDebug?.().v03Status === "ready" && window.__uiHitDebug?.().revision === 2 && window.__uiHitDebug?.().inputReady === true', 8000, 'Desire Tab B loaded rev 2');
+    await tabB.waitUntil('window.__uiHitDebug?.().v03Status === "ready" && window.__uiHitDebug?.().revision === 4 && window.__uiHitDebug?.().inputReady === true', 8000, 'Desire Tab B loaded rev 4');
 
-    // Tab A opens confirm for read-ledger at rev 2
+    // Tab A opens confirm for shoot-ledger at rev 4
     await cdp.send('Page.bringToFront');
+    await tab.clickHit('item:camera-1');
     await tab.clickHit('scene:ledger');
     await tab.waitUntil('window.__uiHitDebug?.().radialTarget === "ledger"', 6000, 'Tab A ledger radial');
-    await tab.clickHit('radial:read-ledger');
+    await tab.clickHit('radial:shoot-ledger');
     await tab.waitUntil('window.__uiHitDebug?.().dialogKind === "confirm"', 6000, 'Tab A stale confirm open');
 
-    // Tab B performs read-ledger -> rev 3
+    // Tab B performs shoot-ledger -> rev 5
     await cdpB.send('Page.bringToFront');
+    await tabB.clickHit('item:camera-1');
     await tabB.clickHit('scene:ledger');
     await tabB.waitUntil('window.__uiHitDebug?.().radialTarget === "ledger"', 6000, 'Tab B ledger radial');
-    await tabB.clickHit('radial:read-ledger');
-    await tabB.waitUntil('window.__uiHitDebug?.().dialogKind === "confirm"', 6000, 'Tab B read-ledger confirm');
+    await tabB.clickHit('radial:shoot-ledger');
+    await tabB.waitUntil('window.__uiHitDebug?.().dialogKind === "confirm"', 6000, 'Tab B shoot-ledger confirm');
     await tabB.clickHit('confirm-ok');
-    await tabB.waitUntil('window.__uiHitDebug?.().revision === 3 && window.__uiHitDebug?.().inputReady === true', 8000, 'Tab B committed rev 3');
-    const diskAtRev3 = await tabB.evalJs(`localStorage.getItem(${JSON.stringify(KEYS.v04Desire)})`);
-    assert.equal(JSON.parse(diskAtRev3).revision, 3);
+    await tabB.waitUntil('window.__uiHitDebug?.().revision === 5 && window.__uiHitDebug?.().inputReady === true', 8000, 'Tab B committed rev 5');
+    const diskAtRev5 = await tabB.evalJs(`localStorage.getItem(${JSON.stringify(KEYS.v04Desire)})`);
+    assert.equal(JSON.parse(diskAtRev5).revision, 5);
 
-    // Tab A clicks stale confirm -> MUST reject under V04 SAVE_KEY Web Lock, recover rev 3, NOT overwrite disk!
+    // Tab A clicks stale confirm -> MUST reject under V04 SAVE_KEY Web Lock, recover rev 5, NOT overwrite disk!
     await cdp.send('Page.bringToFront');
     await tab.clickHit('confirm-ok');
     await tab.waitUntil('window.__uiHitDebug?.().dialogKind === "result" && window.__uiHitDebug?.().inputReady === true', 8000, 'Tab A stale Desire confirm rejected');
     d = await tab.dbg();
     assert.equal(d.dialogTitle, '存档进度已更新');
-    assert.equal(d.revision, 3);
+    assert.equal(d.revision, 5);
+    assert.equal(d.cameraUsesLeft, 4, 'stale confirmation spends no second film');
     assert.equal(d.mode, 'v04-desire');
     assert.equal(d.isV04, true);
-    assert.equal(await tab.evalJs(`localStorage.getItem(${JSON.stringify(KEYS.v04Desire)})`), diskAtRev3, 'Tab A stale Desire confirm never overwrote Tab B rev 3');
+    assert.equal(await tab.evalJs(`localStorage.getItem(${JSON.stringify(KEYS.v04Desire)})`), diskAtRev5, 'Tab A stale Desire confirm never overwrote Tab B rev 5');
 
     cdpB.close();
     cdpB = null;
@@ -571,7 +568,7 @@ async function run() {
     assert.equal(nlDbg.v03LockMode, 'unavailable');
     assert.equal(nlDbg.v03ReadOnly, true);
     assert.equal(nlDbg.mode, 'v04-desire');
-    assert.equal(nlDbg.revision, 3);
+    assert.equal(nlDbg.revision, 5);
     // Dismiss read-only notice and try to mutate (`check-seal`, enabled after `read-ledger`) -> must refuse without touching disk
     if (nlDbg.dialogKind === 'result') {
       await tabNL.clickHit('result-back');
@@ -580,9 +577,7 @@ async function run() {
     await tabNL.clickHit('scene:register');
     await tabNL.waitUntil('window.__uiHitDebug?.().radialTarget === "register"', 6000, 'read-only register radial');
     await tabNL.clickHit('radial:check-seal');
-    await tabNL.waitUntil('window.__uiHitDebug?.().dialogKind === "confirm"', 6000, 'read-only confirm');
-    await tabNL.clickHit('confirm-ok');
-    await tabNL.waitUntil('Boolean(window.__uiHitDebug?.().dialogError) && window.__uiHitDebug?.().inputReady === true', 8000, 'read-only mutation refused');
+    await tabNL.waitUntil('window.__uiHitDebug?.().dialogKind === "result" && window.__uiHitDebug?.().dialogTitle === "只读模式：未能写入存档" && window.__uiHitDebug?.().inputReady === true', 8000, 'read-only mutation refused');
     assert.deepEqual(await tabNL.dumpAll(), preNoLock, 'Web Locks unavailable must never overwrite Desire or any other key');
 
     cdpNoLock.close();

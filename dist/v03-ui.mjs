@@ -498,7 +498,7 @@ export function drawV03ExpandedMapModal(r, viewModel, sceneBounds, ui = {}, hit)
   });
   f(
     r,
-    targetNode?.description || '点击带有可执行移动动作的邻点发起确认；未开放或未相邻节点不消耗行动时间。',
+    targetNode?.description || '点击可达的相邻节点即可前往。点击未开放或不相邻的节点只查看信息，不消耗行动时间。',
     layout.infoBar.x + 16,
     layout.infoBar.y + 36,
     {

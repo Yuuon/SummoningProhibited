@@ -281,7 +281,7 @@ async function run() {
 
       const dbg = () => evalJs('window.__uiHitDebug?.()');
       const hitById = async id => {
-        await waitUntil('!!window.__uiHitDebug && window.__uiHitDebug().inputReady === true', 6000, 'inputReady before ' + id);
+        await waitUntil(`window.__uiHitDebug?.().inputReady && window.__uiHitDebug().hits.some(h => h.id === ${JSON.stringify(id)})`, 6000, 'rendered hit ' + id);
         const d = await dbg();
         const h = d?.hits?.find(x => x.id === id);
         assert.ok(h, `expected hit '${id}', found: ${(d?.hits || []).map(x => x.id).join(', ')}`);
@@ -313,13 +313,14 @@ async function run() {
       if (useTouch) await tapHit('scene:' + hotspotId);
       else await clickHit('scene:' + hotspotId);
       let d = await dbg();
-      assert.equal(d.radialTarget, hotspotId, `radial opened on ${hotspotId}`);
-      if (useTouch) await tapHit('radial:' + actionId);
-      else await clickHit('radial:' + actionId);
-      d = await dbg();
-      assert.equal(d.dialogKind, 'confirm', `confirm opened for ${actionId}`);
-      if (useTouch) await tapHit('confirm-ok');
-      else await clickHit('confirm-ok');
+      assert.equal(d.radialTarget, hotspotId);
+      const nextRevision = d.revision + 1;
+      await (useTouch ? tapHit : clickHit)('radial:' + actionId);
+      if (['identify', 'personal-confirm', 'wary-neutral', 'file-handoff', 'compare-batch'].includes(actionId)) {
+        assert.equal((await dbg()).dialogKind, 'confirm', actionId);
+        await (useTouch ? tapHit : clickHit)('confirm-ok');
+      }
+      await waitUntil('window.__uiHitDebug?.().inputReady && window.__uiHitDebug().revision === ' + nextRevision, 6000, 'committed ' + actionId);
       d = await dbg();
       if (d.dialogKind === 'result') {
         if (useTouch) await tapHit('result-back');
@@ -331,11 +332,9 @@ async function run() {
     const travelViaMinimap = async (destNodeId, useTouch = false) => {
       if (useTouch) await tapHit('map:node:' + destNodeId);
       else await clickHit('map:node:' + destNodeId);
-      let d = await dbg();
-      assert.equal(d.dialogKind, 'confirm', `minimap click on ${destNodeId} opens confirm`);
-      if (useTouch) await tapHit('confirm-ok');
-      else await clickHit('confirm-ok');
-      d = await dbg();
+      await waitUntil('window.__uiHitDebug?.().inputReady && window.__uiHitDebug().position === ' + JSON.stringify(destNodeId), 6000, 'arrived at ' + destNodeId);
+      const d = await dbg();
+      assert.equal(d.dialogKind, null);
       assert.equal(d.position, destNodeId, `arrived at ${destNodeId}`);
       return d;
     };
@@ -860,7 +859,6 @@ async function run() {
     // Tab B advances again (visit-pump -> rev + 3); Tab A attempts stale save-to-home -> MUST also reject and recover rev + 3!
     await cdpB.send('Page.bringToFront');
     await tabB.clickHit('map:node:pump');
-    await tabB.clickHit('confirm-ok');
     await tabB.waitUntil('window.__uiHitDebug?.().inputReady === true && window.__uiHitDebug?.().position === "pump" && window.__uiHitDebug?.().revision === ' + (sharedZ07Rev + 3), 8000, 'Tab B moved to pump rev + 3');
     const rawAfterTabB3 = await tabB.evalJs(`localStorage.getItem(${JSON.stringify(WARY_KEY)})`);
 

@@ -38,7 +38,10 @@ async function geometry(page,name,args={}) {
 }
 
 function interact(page) {
-  const tick=()=>page.waitForTimeout(110);
+  const tick=async()=>{
+    await page.waitForTimeout(110);
+    await page.waitForFunction(()=>window.__uiHitDebug?.().inputReady || (window.__qaLost && !window.__qaRestored));
+  };
   const saved=()=>page.evaluate(async()=>{
     const {saveKeyForProfile}=await import('/game.mjs');
     return JSON.parse(localStorage.getItem(saveKeyForProfile(new URL(location.href).searchParams.get('reform'))));
@@ -69,7 +72,9 @@ function interact(page) {
     assert.ok(action,'listed action exists: '+(id??'first'));
     const entry=layout.items.find(it=>it.action.id===action.id);
     assert.ok(entry,'radial action button exists');
-    await choose(entry.rect);
+    const hit=(await debugUi()).hits.find(h=>h.id==='radial:'+action.id);
+    assert.ok(hit&&!hit.disabled,action.id);
+    await choose(hit);
     return {action,layout,entry};
   };
   const confirmOk=async h=>{
@@ -82,23 +87,28 @@ function interact(page) {
     await choose(c.cancel);
     return c;
   };
-  const confirm=async(h,id=null)=>{
-    await pickAction(h,id);
+  const act=async(h,id=null)=>{
+    const {action}=await pickAction(h,id);
     const dbg=await debugUi();
-    assert.equal(dbg.dialogKind,'confirm','enabled radial action opens single-action confirmation');
-    await confirmOk(h);
+    if(action.group==='close'){
+      assert.equal(dbg.dialogKind,'confirm',action.id);
+      await confirmOk(h);
+    }else{
+      assert.equal(dbg.dialogKind,action.group==='navigate'?null:'result',action.id);
+    }
   };
   const identity=async(index=0)=>{
     const a=await geometry(page,'overlay',{kind:'journal'});
     await hud('journal');
     await click(a.x+26+164*index+76,a.y+403);
     await click(a.x+a.w-26-111,a.y+469);
+    assert.equal((await debugUi()).dialogKind,'result','identity submission returns its result');
     await keypress('Escape');
   };
   const shot=async name=>{
     if(process.env.SCREENSHOTS)await page.screenshot({path:process.env.SCREENSHOTS+'/'+name+'.png'});
   };
-  return {saved,settings,debugUi,click,open,hud,menu,pickAction,confirmOk,confirmCancel,confirm,identity,shot,keypress,tick};
+  return {saved,settings,debugUi,click,open,hud,menu,pickAction,confirmOk,confirmCancel,act,identity,shot,keypress,tick};
 }
 
 (async()=>{
@@ -115,7 +125,7 @@ function interact(page) {
     assert.deepEqual(await page.locator('body > *').evaluateAll(es=>es.map(e=>e.tagName)),['CANVAS']);
     assert.ok(await page.evaluate(()=>document.querySelector('canvas').getContext('webgl') instanceof WebGLRenderingContext));
 
-    const {saved,settings,debugUi,click,open,hud,menu,pickAction,confirmOk,confirmCancel,confirm,identity,shot,keypress,tick}=interact(page);
+    const {saved,settings,debugUi,click,open,hud,menu,pickAction,confirmOk,confirmCancel,act,identity,shot,keypress,tick}=interact(page);
     const {scene,safe,layout}=await geometry(page,'layout');
     assert.deepEqual(scene,{x:0,y:0,w:1440,h:810});
     assert.ok(inside(safe,scene));
@@ -179,15 +189,6 @@ function interact(page) {
     assert.ok(overlaps(towerBtnHit,layout.right),'right-side radial menu overlaps right HUD');
     assert.ok(overlaps(towerBtnHit,officeMapNode),'tower-door radial button overlaps map go-office button');
     const [ovX,ovY]=overlapPoint(towerBtnHit,officeMapNode);
-    await click(ovX,ovY);
-    assert.equal((await debugUi()).dialogKind,'confirm','overlap click opens radial action confirm, not covered map action');
-    assert.equal((await saved()).time,30,'selecting radial action never spends time');
-    await confirmCancel(towerPreview);
-    assert.equal((await debugUi()).dialogKind,null,'cancel closes confirmation');
-    assert.equal((await debugUi()).radialTarget,'tower-door','cancel returns to hotspot radial menu');
-    assert.equal((await saved()).time,30,'cancel never spends time');
-    assert.equal((await saved()).area,'square','covered map go-office was not triggered');
-
     // H and M remain usable while radial menu is open.
     await keypress('h');
     assert.equal((await debugUi()).hudHidden,true);
@@ -235,7 +236,7 @@ function interact(page) {
 
     const door=await open('office-door');
     assert.equal((await saved()).time,30);
-    await confirm(door);assert.equal((await saved()).area,'office');
+    await act(door);assert.equal((await saved()).area,'office');
     await checkTargets();
     const key=(await geometry(page,'targets')).find(h=>h.id==='copper-key');
     assert.equal(key.mode,'hidden');
@@ -245,12 +246,16 @@ function interact(page) {
     await click(kx,ky);assert.ok(!(await saved()).items.includes('key'));
     assert.equal((await debugUi()).radialTarget,'copper-key','hidden clue opens radial menu');
     await shot('webgl-rack-hidden-popup');
-    await confirm(key);assert.ok((await saved()).items.includes('key'));
+    await act(key);assert.ok((await saved()).items.includes('key'));
     await keypress('Escape');
     assert.ok(!(await geometry(page,'targets')).some(h=>h.id==='copper-key'),'collected hidden clue is omitted');
-    const exit=await open('square-door');await confirm(exit);
+    const exit=await open('square-door');await act(exit);
     assert.equal((await saved()).area,'square');
-    const tower=await open('tower-door');await confirm(tower);
+    await open('tower-door');
+    const beforeTower=await saved();
+    await click(ovX,ovY);
+    assert.equal((await debugUi()).dialogKind,null);
+    assert.equal((await saved()).time,beforeTower.time-1,'overlapping radial travel executes once');
     assert.equal((await saved()).area,'tower');
     assert.equal((await geometry(page,'targets')).find(h=>h.id==='tower-echo'),undefined);
     const echo=(await geometry(page,'targets',{selectedItem:'clamp'})).find(h=>h.id==='tower-echo');
@@ -268,7 +273,7 @@ function interact(page) {
     await page.mouse.move(ex,ey);await tick();
     assert.equal(await page.locator('canvas').evaluate(el=>el.style.cursor),'pointer');
     assert.notDeepEqual(await page.screenshot({clip}),before);
-    await click(ex,ey);await confirm(echo);
+    await click(ex,ey);await act(echo);
     assert.ok((await saved()).evidence.includes('echo'));
     await keypress('Escape');
     assert.equal((await geometry(page,'targets',{selectedItem:'clamp'})).find(h=>h.id==='tower-echo'),undefined,'scanned echo is omitted');
@@ -289,7 +294,7 @@ function interact(page) {
     assert.deepEqual(await saved(),persisted);
     await menu('home','continue');
     assert.deepEqual(await saved(),persisted);
-    const fromTower=await open('square-door');await confirm(fromTower);
+    const fromTower=await open('square-door');await act(fromTower);
     assert.equal((await saved()).area,'square');
 
     // After echo is collected, visible hotspot shows unselected clamp action grayed out with tool-selection reason.
@@ -299,7 +304,7 @@ function interact(page) {
       'unselected tool action on visible hotspot explains selecting clamp');
     await keypress('Escape');
     await hud('item:clamp');
-    const miya=await open('miya','clamp');await confirm(miya,'compare-miya');
+    const miya=await open('miya','clamp');await act(miya,'compare-miya');
     assert.ok((await saved()).evidence.includes('match'));
     await keypress('Escape');
     await identity();
@@ -315,6 +320,11 @@ function interact(page) {
     const [cxOv,cyOv]=overlapPoint(compHit,layout.suitcase);
     await click(cxOv,cyOv);
     assert.equal((await debugUi()).dialogKind,'confirm');
+    const beforeClose=await saved();
+    await confirmCancel(file);
+    assert.equal((await debugUi()).radialTarget,'case-table');
+    assert.deepEqual(await saved(),beforeClose,'cancelling closure costs nothing');
+    await click(cxOv,cyOv);
     await confirmOk(file);
     assert.equal((await saved()).phase,'resupply');
     await shot('webgl-rack-resupply');
@@ -347,11 +357,10 @@ function interact(page) {
     assert.ok(!(await saved()).items.includes('key'),'run-specific inventory was discarded');
 
     // Before a fresh GPU frame there must be no usable old confirmation region, and restored confirmation executes at most once.
-    const liveDoor=await open('office-door');
-    await pickAction(liveDoor,'go-office');
+    await hud('action:wait');
     assert.equal((await debugUi()).dialogKind,'confirm');
     const preLoss=await saved();
-    const confirmGeom=await geometry(page,'confirm',{target:liveDoor});
+    const confirmGeom=await geometry(page,'confirm');
     const contextLoss=await page.evaluate(()=>{
       const canvas=document.querySelector('canvas'), gl=canvas.getContext('webgl');
       const ext=gl.getExtension('WEBGL_lose_context');
@@ -374,7 +383,7 @@ function interact(page) {
     await page.mouse.click(...center(confirmGeom.confirm));
     await page.mouse.click(...center(confirmGeom.confirm));
     await tick();
-    assert.equal((await saved()).area,'office');
+    assert.equal((await saved()).area,preLoss.area);
     assert.equal((await saved()).time,preLoss.time-1,'restored confirmation executes exactly once');
     assert.deepEqual(errors,[]);
 
@@ -390,8 +399,8 @@ function interact(page) {
         const p=interact(reform);
         const use=async(h,id=null,selected=null)=>{
           const target=await p.open(h,selected);
-          await p.confirm(target,id);
-          await p.keypress('Escape');
+          await p.act(target,id);
+          if ((await p.debugUi()).dialogKind === 'result') await p.keypress('Escape');
           return target;
         };
         if(profile==='justice'){
@@ -436,7 +445,7 @@ function interact(page) {
           const condition=await use('reform-condition');
           assert.equal(condition.actions[0].label,'验证独立试纸');
           await use('works-door');
-          await p.confirm(await p.open('case-table'),'ideal');
+          await p.act(await p.open('case-table'),'ideal');
           assert.equal((await p.saved()).reports[0].grade,'S');
           assert.equal((await p.saved()).exposure,3);
           const trialResult=await p.saved();
@@ -450,7 +459,7 @@ function interact(page) {
           await reform.waitForURL(u=>u.searchParams.get('reform')==='justice'); await reform.waitForLoadState('networkidle');
           assert.deepEqual(await p.saved(),trialResult);
         }else{
-          await p.confirm(await p.open('case-table'),'assist-repair');
+          await p.act(await p.open('case-table'),'assist-repair');
           assert.equal((await p.saved()).reports[0].grade,'A');
           assert.ok((await p.saved()).items.includes('gauge'));
           // Reload with no prior popup: resupply must be restored, not an inert map.
@@ -482,7 +491,7 @@ function interact(page) {
           await p.hud('item:clamp');
           await use('shipwright','compare-shipwright','clamp');
           await p.identity();
-          await p.confirm(await p.open('case-table'),'compromise');
+          await p.act(await p.open('case-table'),'compromise');
           assert.equal((await p.saved()).phase,'complete');
           assert.equal((await p.saved()).reports[1].elapsed,10);
         }
@@ -512,14 +521,22 @@ function interact(page) {
     assert.ok(touchDbg1.radialReason&&touchDbg1.radialReason.includes('残响'),'touch on grayed action displays reason');
     const touchTalk=touchRadial.items.find(it=>it.action.id==='talk-miya');
     await tapLogical(...center(touchTalk.rect));
-    assert.equal((await small.evaluate(()=>window.__uiHitDebug?.())).dialogKind,'confirm');
-    const touchConfirm=await geometry(small,'confirm',{target:touchMiya});
-    await tapLogical(...center(touchConfirm.cancel));
-    const touchDbg2=await small.evaluate(()=>window.__uiHitDebug?.());
-    assert.equal(touchDbg2.dialogKind,null);
-    assert.equal(touchDbg2.radialTarget,'miya','touch cancel returns to hotspot radial menu');
-    assert.equal(await small.evaluate(key=>JSON.parse(localStorage.getItem(key)).time,storage),30);
-    console.log('Full-stage WebGL scene, radial arc menu over right HUD priority, grayed-out reasons, single-action confirmation, hidden clue, clamped reveal, keyboard-only HUD, umbrella preview, persistent settings and save/resume, cancel/confirm discard, preserved wallet, context-loss single-execution gating, 2× landscape touch, and all three routes: passed.');
+    assert.equal((await small.evaluate(()=>window.__uiHitDebug?.())).dialogKind,'result');
+    const touchSave=()=>small.evaluate(key=>JSON.parse(localStorage.getItem(key)),storage);
+    const afterTalk=await touchSave();
+    assert.equal(afterTalk.time,28);
+    assert.ok(afterTalk.evidence.includes('wish'));
+    const touchHit=async id=>{
+      const h=await small.evaluate(id=>window.__uiHitDebug().hits.find(h=>h.id===id),id);
+      await tapLogical(...center(h));
+    };
+    await touchHit('result-back');
+    await touchHit('action:wait');
+    assert.equal((await small.evaluate(()=>window.__uiHitDebug())).dialogKind,'confirm');
+    await touchHit('confirm-cancel');
+    assert.equal((await small.evaluate(()=>window.__uiHitDebug())).dialogKind,null);
+    assert.deepEqual(await touchSave(),afterTalk,'touch cancel spends no time');
+    console.log('Full-stage WebGL scene, radial arc menu over right HUD priority, grayed-out reasons, one-tap ordinary actions and confirmed closure, hidden clue, clamped reveal, keyboard-only HUD, umbrella preview, persistent settings and save/resume, cancel/confirm discard, preserved wallet, context-loss single-execution gating, 2× landscape touch, and all three routes: passed.');
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e); process.exitCode=1;});
 
