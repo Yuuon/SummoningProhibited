@@ -1458,6 +1458,7 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
     return {
       id: a.id,
       v03Type: a.type,
+      requiresConfirmation: a.requiresConfirmation === true,
       type: a.type,
       target: a.target ?? null,
       targetLabel,

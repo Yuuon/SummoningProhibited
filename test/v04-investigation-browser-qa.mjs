@@ -966,8 +966,6 @@ async function main() {
         // 3. Fixture 1 (claim-only): ask-witch -> left-right portrait dialogue, typewriter, double-click guard, underlying hotspots blocked, skip, replay
         await d.clickHit('scene:witch');
         await d.clickHit('radial:ask-witch');
-        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm ask-witch');
-        await d.clickHit('confirm-ok');
         st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene' && window.__uiHitDebug?.().inputReady === true`, 5000, 'v04-scene ask-witch');
         assert.equal(st.scenePlayer.presentationStyle, 'overhead-speech');
         assert.equal(st.scenePlayer.speakerId, 'witch');
@@ -1075,7 +1073,6 @@ async function main() {
         // Fixture 2 (ledger-open / read-ledger): investigator thought bubble, immediately revealed with typewriter=false
         await d.clickHit('scene:ledger');
         await d.clickHit('radial:read-ledger');
-        await d.clickHit('confirm-ok');
         st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'v04-scene read-ledger');
         assert.equal(st.scenePlayer.presentationStyle, 'thought');
         assert.equal(st.scenePlayer.mode, 'thought');
@@ -1089,7 +1086,6 @@ async function main() {
         // 5. Pixel NPC overhead speech near right-top edge (`trace-ticket` / `clerk`): verify clamping & independent feedback
         await d.clickHit('scene:clerk');
         await d.clickHit('radial:trace-ticket');
-        await d.clickHit('confirm-ok');
         st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'v04-scene trace-ticket');
         assert.equal(st.scenePlayer.presentationStyle, 'overhead-speech');
         assert.equal(st.scenePlayer.speakerId, 'clerk');
@@ -1102,7 +1098,6 @@ async function main() {
         // 6. Non-scene action on hero hotspot (`camera-hero`) MUST show ordinary result modal, NOT inferred beats!
         await d.clickHit('scene:hero');
         await d.clickHit('radial:camera-hero');
-        await d.clickHit('confirm-ok');
         st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 4000, 'ordinary result on hero hotspot');
         assert.equal(st.dialogKind, 'result', 'ordinary hero action without scene must not infer dialogue beats');
         await d.clickHit('result-back');
@@ -1112,7 +1107,6 @@ async function main() {
         await d.setViewport({ width: 844, height: 390, mobile: true, hasTouch: true });
         await d.clickHit('scene:hero', { touch: true });
         await d.clickHit('radial:show-contract', { touch: true });
-        await d.clickHit('confirm-ok', { touch: true });
         st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'touch v04-scene show-contract');
         assert.equal(st.scenePlayer.speakerId, 'hero');
         assert.equal(st.scenePlayer.presentationStyle, 'overhead-speech');
@@ -1256,12 +1250,10 @@ async function main() {
         // Walk real B r1..r6 on desktop: market-witch -> ask-witch -> witch-broker -> read-ledger -> trace-ticket -> check-seal
         await d.clickHit('scene:witch-road');
         await d.clickHit('radial:market-witch');
-        await d.clickHit('confirm-ok');
         await d.waitUntil(`window.__uiHitDebug?.().position === 'witch' && window.__uiHitDebug?.().dialogKind === null`, 5000, 'desktop arrived witch');
 
         await d.clickHit('scene:witch');
         await d.clickHit('radial:ask-witch');
-        await d.clickHit('confirm-ok');
         st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'desktop ask-witch scene');
         assert.equal(st.scenePlayer.presentationStyle, 'overhead-speech');
         assert.equal(st.scenePlayer.speakerId, 'witch');
@@ -1270,12 +1262,10 @@ async function main() {
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'desktop skip ask-witch');
 
         await d.clickHit('map:node:broker');
-        await d.clickHit('confirm-ok');
         await d.waitUntil(`window.__uiHitDebug?.().position === 'broker' && window.__uiHitDebug?.().dialogKind === null`, 5000, 'desktop arrived broker');
 
         await d.clickHit('scene:ledger');
         await d.clickHit('radial:read-ledger');
-        await d.clickHit('confirm-ok');
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'desktop read-ledger scene');
         await sleep(140);
         await d.clickHit('scene-play:skip');
@@ -1283,7 +1273,6 @@ async function main() {
 
         await d.clickHit('scene:clerk');
         await d.clickHit('radial:trace-ticket');
-        await d.clickHit('confirm-ok');
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'desktop trace-ticket scene');
         await sleep(140);
         await d.clickHit('scene-play:skip');
@@ -1291,7 +1280,6 @@ async function main() {
 
         await d.clickHit('scene:register');
         await d.clickHit('radial:check-seal');
-        await d.clickHit('confirm-ok');
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'desktop check-seal scene');
         await sleep(140);
         await d.clickHit('scene-play:skip');
@@ -1355,12 +1343,10 @@ async function main() {
 
         // Walk real B r1..r6 via touch!
         await d.clickHit('map:node:witch', { touch: true });
-        await d.clickHit('confirm-ok', { touch: true });
         await d.waitUntil(`window.__uiHitDebug?.().position === 'witch' && window.__uiHitDebug?.().dialogKind === null`, 5000, 'touch arrived witch');
 
         await d.clickHit('scene:witch', { touch: true });
         await d.clickHit('radial:ask-witch', { touch: true });
-        await d.clickHit('confirm-ok', { touch: true });
         st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'touch ask-witch portrait-dialogue');
         assert.equal(st.renderProjection.mode, 'viewport', '390x844 portrait-dialogue uses viewport projection');
         assert.equal(st.scenePlayer.layoutMode, 'narrow');
@@ -1375,12 +1361,10 @@ async function main() {
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'touch skip ask-witch');
 
         await d.clickHit('map:node:broker', { touch: true });
-        await d.clickHit('confirm-ok', { touch: true });
         await d.waitUntil(`window.__uiHitDebug?.().position === 'broker' && window.__uiHitDebug?.().dialogKind === null`, 5000, 'touch arrived broker');
 
         await d.clickHit('scene:ledger', { touch: true });
         await d.clickHit('radial:read-ledger', { touch: true });
-        await d.clickHit('confirm-ok', { touch: true });
         st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'touch read-ledger thought');
         assert.equal(st.renderProjection.mode, 'viewport');
         assert.equal(st.scenePlayer.presentationStyle, 'thought');
@@ -1391,7 +1375,6 @@ async function main() {
 
         await d.clickHit('scene:clerk', { touch: true });
         await d.clickHit('radial:trace-ticket', { touch: true });
-        await d.clickHit('confirm-ok', { touch: true });
         st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'touch trace-ticket overhead-speech');
         assert.equal(st.renderProjection.mode, 'viewport');
         assert.equal(st.scenePlayer.presentationStyle, 'overhead-speech');
@@ -1422,7 +1405,6 @@ async function main() {
 
         await d.clickHit('scene:register', { touch: true });
         await d.clickHit('radial:check-seal', { touch: true });
-        await d.clickHit('confirm-ok', { touch: true });
         st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'touch check-seal thought');
         assert.equal(st.scenePlayer.presentationStyle, 'thought');
         await sleep(160);
@@ -1998,12 +1980,14 @@ async function main() {
       return seen;
     };
 
-    const doRealAction = async (d, hotspotId, actionId, { touch = false, skip = true } = {}) => {
+    const doRealAction = async (d, hotspotId, actionId, { touch = false, skip = true, confirm = false } = {}) => {
       await d.clickHit(`scene:${hotspotId}`, { touch });
       await d.waitUntil(`window.__uiHitDebug?.().radialTarget === ${JSON.stringify(hotspotId)}`, 4000, `radial ${hotspotId}`);
       await d.clickHit(`radial:${actionId}`, { touch });
-      await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, `confirm ${actionId}`);
-      await d.clickHit('confirm-ok', { touch });
+      if (confirm) {
+        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, `confirm ${actionId}`);
+        await d.clickHit('confirm-ok', { touch });
+      }
       const out = await d.waitUntil(
         `window.__uiHitDebug?.().dialogKind === 'v04-scene' || window.__uiHitDebug?.().dialogKind === 'result'`,
         5000,
@@ -2022,8 +2006,6 @@ async function main() {
 
     const travelRealMap = async (d, nodeId, { touch = false } = {}) => {
       await d.clickHit(`map:node:${nodeId}`, { touch });
-      await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, `confirm travel ${nodeId}`);
-      await d.clickHit('confirm-ok', { touch });
       const out = await d.waitUntil(
         `window.__uiHitDebug?.().position === ${JSON.stringify(nodeId)} && (window.__uiHitDebug?.().dialogKind === null || window.__uiHitDebug?.().dialogKind === 'v04-scene')`,
         5000,
@@ -2716,8 +2698,6 @@ async function main() {
         await d.clickHit('scene:kit', { touch: true });
         await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'kit'`, 4000, 'E1 kit radial');
         await d.clickHit('radial:equip-camera', { touch: true });
-        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm' && window.__uiHitDebug?.().confirmMode === 'pickup'`, 4000, 'E1 equip confirm');
-        await d.clickHit('confirm-ok', { touch: true });
         let st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 4000, 'E1 equip legacy result');
         assert.equal(st.dialogKind, 'result', 'equip-camera uses old system feedback modal, not v04-scene');
         assert.equal(st.cameraUsesLeft, 5);
@@ -2867,14 +2847,12 @@ async function main() {
         await travelRealMap(d, 'clinic', { touch: true });
         await doRealAction(d, 'medic', 'check-clinic', { touch: true });
         await travelRealMap(d, 'lodging', { touch: true });
-        await doRealAction(d, 'hero', 'confirm-identity', { touch: true });
+        await doRealAction(d, 'hero', 'confirm-identity', { touch: true, confirm: true });
 
         await resetSaveWrites(d);
         await d.clickHit('scene:hero', { touch: true });
         await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'hero'`, 4000, 'E1 hero show-ledger-photo radial');
         await d.clickHit('radial:show-ledger-photo', { touch: true });
-        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'E1 confirm show-ledger-photo');
-        await d.clickHit('confirm-ok', { touch: true });
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'E1 show-ledger-photo scene');
         assert.equal(await readSaveWrites(d), 1, 'show-ledger-photo writes localStorage exactly ONCE');
         const showPhotoGeom844 = await assertNarrowPortraitOrThoughtScene(d, 'E1-show-ledger-photo-844x390-beat0', {
@@ -2949,7 +2927,7 @@ async function main() {
         await travelRealMap(d, 'broker');
         await doRealAction(d, 'ledger', 'read-ledger');
         await d.clickHit('item:camera-1');
-        await doRealAction(d, 'ledger', 'shoot-ledger');
+        await doRealAction(d, 'ledger', 'shoot-ledger', { confirm: true });
         await doRealAction(d, 'clerk', 'trace-ticket');
         await doRealAction(d, 'register', 'check-seal');
         await travelRealMap(d, 'lodging');
@@ -2959,7 +2937,7 @@ async function main() {
         await travelRealMap(d, 'clinic');
         await doRealAction(d, 'medic', 'check-clinic');
         await travelRealMap(d, 'lodging');
-        await doRealAction(d, 'hero', 'confirm-identity');
+        await doRealAction(d, 'hero', 'confirm-identity', { confirm: true });
         await doRealAction(d, 'hero', 'show-ledger-photo');
         await doRealAction(d, 'contract', 'agree-price');
         await travelRealMap(d, 'clinic');
@@ -3050,8 +3028,6 @@ async function main() {
         await d.clickHit('scene:hero');
         await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'hero'`, 4000, 'E3 hero radial at 39');
         await d.clickHit('radial:show-ledger-photo');
-        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'E3 confirm show-ledger-photo at 39');
-        await d.clickHit('confirm-ok');
         st = await d.waitUntil(
           `window.__uiHitDebug?.().dialogKind === 'failed' || window.__uiHitDebug?.().dialogKind === 'v04-scene'`,
           5000,
@@ -3081,7 +3057,7 @@ async function main() {
         assert.equal(st.cameraUsesLeft, 4);
         await doRealAction(d, 'contract', 'show-contract');
         await d.clickHit('item:camera-1');
-        await doRealAction(d, 'contract', 'shoot-contract');
+        await doRealAction(d, 'contract', 'shoot-contract', { confirm: true });
         assert.equal((await d.dbg()).cameraUsesLeft, 3);
         await resetSaveWrites(d);
         await d.clickHit('journal');
@@ -3121,8 +3097,6 @@ async function main() {
         await d.clickHit('scene:reweigher');
         await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'reweigher'`, 4000, 'F reweigher radial');
         await d.clickHit('radial:reweigh-alone');
-        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'F confirm reweigh-alone');
-        await d.clickHit('confirm-ok');
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'F initial reweigh-alone scene');
 
         const assertSyntheticCanvas = async (label, { narrow = false } = {}) => {
@@ -3211,8 +3185,6 @@ async function main() {
         await d.clickHit('scene:calibration-scale');
         await d.waitUntil(`window.__uiHitDebug?.().radialTarget === 'calibration-scale'`, 4000, 'F2 calibration-scale radial');
         await d.clickHit('radial:clear-table');
-        await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'F2 confirm clear-table');
-        await d.clickHit('confirm-ok');
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'F2 initial clear-table scene');
 
         const assertEmptyTableCanvas = async label => {

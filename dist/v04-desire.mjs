@@ -111,7 +111,8 @@ function actionView(s, a) {
     detail += '确认后在公秤称足，勇者先收银，再亲手交契，自愿送返。收起报价仍可调查。';
   }
   return {id:a.id, type:a.type, target:a.type === 'travel' ? a.id : a.target,
-    label, detail, cost:a.cost, enabled:!blocked, disabledReason:blocked, args, ...itemView};
+    label, detail, cost:a.cost, enabled:!blocked, disabledReason:blocked, args, ...itemView,
+    ...(a.tier ? {requiresConfirmation:true} : {})};
 }
 
 function settle(s, a) {

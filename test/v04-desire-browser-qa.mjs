@@ -12,7 +12,7 @@
  *      - Two neutral clues rendered on WebGL canvas with NO dedicated opening popup (`dialogKind === null`).
  *      - Scene hotspots (`scene:road` & `scene:witch-road`) AND web-like minimap (`map:node:broker` &
  *        `map:node:witch`) + expanded map simultaneously show both 1-hour exits.
- *      - Both exits support confirmation, cancel-at-0-cost, and movement from both scene hotspots and minimap.
+ *      - Both exit radials dismiss at zero cost and travel directly from both scene hotspots and minimap.
  *   3. Route B full E2E (Witch first -> Ledger 3 read-only columns -> Trace ticket -> 2-source identity ->
  *      Regular 1-tael AND Complete 2-tael delivery, mouse + touch):
  *      - `ask-witch` renders `witch-claim` as 说法 / 人物说法 (never 事实) in result & Journal, 0 identity sources.
@@ -455,8 +455,10 @@ async function createPageDriver(cdp, errors, { captureText = false } = {}) {
     await clickHit('scene:' + hotspotId, useTouch);
     await waitUntil(`window.__uiHitDebug?.().radialTarget === ${JSON.stringify(hotspotId)}`, 4000, 'radial ' + hotspotId);
     await clickHit('radial:' + actionId, useTouch);
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm ' + actionId);
-    await clickHit('confirm-ok', useTouch);
+    if (actionId === 'confirm-identity') {
+      await waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm ' + actionId);
+      await clickHit('confirm-ok', useTouch);
+    }
     if (expectResultDialog) {
       await waitUntil(
         `window.__uiHitDebug?.().dialogKind === 'result' || window.__uiHitDebug?.().dialogKind === 'v04-scene'`,
@@ -478,8 +480,6 @@ async function createPageDriver(cdp, errors, { captureText = false } = {}) {
     await clickHit('scene:' + hotspotId, useTouch);
     await waitUntil(`window.__uiHitDebug?.().radialTarget === ${JSON.stringify(hotspotId)}`, 4000, 'radial ' + hotspotId);
     await clickHit('radial:' + actionId, useTouch);
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'travel confirm ' + actionId);
-    await clickHit('confirm-ok', useTouch);
     await waitUntil(
       `window.__uiHitDebug?.().position === ${JSON.stringify(destNodeId)} && (window.__uiHitDebug?.().dialogKind === null || window.__uiHitDebug?.().dialogKind === 'v04-scene')`,
       4000,
@@ -494,8 +494,6 @@ async function createPageDriver(cdp, errors, { captureText = false } = {}) {
 
   const travelMap = async (nodeId, useTouch = false) => {
     await clickHit('map:node:' + nodeId, useTouch);
-    await waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'travel confirm ' + nodeId);
-    await clickHit('confirm-ok', useTouch);
     await waitUntil(
       `window.__uiHitDebug?.().position === ${JSON.stringify(nodeId)} && (window.__uiHitDebug?.().dialogKind === null || window.__uiHitDebug?.().dialogKind === 'v04-scene')`,
       4000,
@@ -755,13 +753,10 @@ async function run() {
     assert.equal(await b.evalJs(`document.getElementById('game').style.cursor`), 'pointer');
     await b.clickLogical(536, 409);
     await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'road'`, 4000, 'road radial from (536,409)');
-    await b.clickHit('radial:market-broker');
-    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm market-broker');
-    await b.clickHit('confirm-cancel');
+    await b.clickLogical(20, 20);
     await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'cancel market-broker');
     assert.equal((await b.dbg()).elapsed, 0);
     assert.equal((await b.dbg()).firstEntrance, null);
-    await b.clickLogical(20, 20);
     await b.waitUntil(`window.__uiHitDebug?.().radialTarget === null`, 4000, 'road radial dismissed');
 
     // road left chip edge, far right chip edge, door center all open radial; just outside chip & under wing do not
@@ -786,13 +781,10 @@ async function run() {
     assert.equal(await b.evalJs(`document.getElementById('game').style.cursor`), 'pointer');
     await b.clickLogical(970, 409);
     await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'witch-road'`, 4000, 'witch-road radial from (970,409)');
-    await b.clickHit('radial:market-witch');
-    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm market-witch cancel');
-    await b.clickHit('confirm-cancel');
+    await b.clickLogical(20, 20);
     await b.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'cancel market-witch');
     assert.equal((await b.dbg()).elapsed, 0);
     assert.equal((await b.dbg()).firstEntrance, null);
-    await b.clickLogical(20, 20);
     await b.waitUntil(`window.__uiHitDebug?.().radialTarget === null`, 4000, 'witch-road radial dismissed');
 
     for (const [tag, pt] of [
@@ -806,12 +798,10 @@ async function run() {
       await b.waitUntil(`window.__uiHitDebug?.().radialTarget === null`, 4000, `dismiss after ${tag}`);
     }
 
-    // Enter Route B via witch-road right chip edge (970, 409) -> radial -> confirm (1 hour)
+    // Enter Route B via witch-road right chip edge (970, 409) -> radial action (1 hour)
     await b.clickLogical(970, 409);
     await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'witch-road'`, 4000, 'witch-road radial enter B');
     await b.clickHit('radial:market-witch');
-    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm enter B');
-    await b.clickHit('confirm-ok');
     await b.waitUntil(
       `window.__uiHitDebug?.().position === 'witch' && window.__uiHitDebug?.().dialogKind === null`,
       4000,
@@ -823,10 +813,8 @@ async function run() {
     // Ask witch -> v04-scene portrait dialogue (or fallback result) & Clue Board mark `witch-claim` as 说法 (NOT 事实), 0 identity sources
     await b.clickHit('scene:witch');
     await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'witch'`, 4000, 'witch radial');
-    await b.clickHit('radial:ask-witch');
-    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm ask-witch');
     await b.clearTextLog();
-    await b.clickHit('confirm-ok');
+    await b.clickHit('radial:ask-witch');
     await b.waitUntil(
       `window.__uiHitDebug?.().dialogKind === 'v04-scene' || window.__uiHitDebug?.().dialogKind === 'result'`,
       4000,
@@ -882,10 +870,8 @@ async function run() {
     // Read ledger -> v04-scene thought beats & Clue Board 3 read-only columns (总栏, 现银栏, 兑票栏) rendered on WebGL canvas, zero section hits, no fabricated sources
     await b.clickHit('scene:ledger');
     await b.waitUntil(`window.__uiHitDebug?.().radialTarget === 'ledger'`, 4000, 'ledger radial');
-    await b.clickHit('radial:read-ledger');
-    await b.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm read-ledger');
     await b.clearTextLog();
-    await b.clickHit('confirm-ok');
+    await b.clickHit('radial:read-ledger');
     await b.waitUntil(
       `window.__uiHitDebug?.().dialogKind === 'v04-scene' || window.__uiHitDebug?.().dialogKind === 'result'`,
       4000,
@@ -1279,10 +1265,8 @@ async function run() {
     // Also verify repeat show-contract from S1 active save draws contract terms (not "已完成")
     await s1.clickHit('scene:contract', true);
     await s1.waitUntil(`window.__uiHitDebug?.().radialTarget === 'contract'`, 4000, 'ctxS1 contract radial');
-    await s1.clickHit('radial:show-contract', true);
-    await s1.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'ctxS1 confirm repeat contract');
     await s1.clearTextLog();
-    await s1.clickHit('confirm-ok', true);
+    await s1.clickHit('radial:show-contract', true);
     await s1.waitUntil(
       `window.__uiHitDebug?.().dialogKind === 'v04-scene' || window.__uiHitDebug?.().dialogKind === 'result'`,
       4000,
@@ -1384,16 +1368,13 @@ async function run() {
     const pRoadMidY = pRoad.chip.y + pRoad.chip.h / 2;
     const pWitchMidY = pWitch.chip.y + pWitch.chip.h / 2;
 
-    // Portrait: tap road right chip edge (536, 409) -> confirm -> cancel (0 cost)
+    // Portrait: tap road right chip edge (536, 409) -> dismiss radial (0 cost)
     await t.clickLogical(536, 409, true);
     await t.waitUntil(`window.__uiHitDebug?.().radialTarget === 'road'`, 4000, '390x844 road radial (536,409)');
-    await t.clickHit('radial:market-broker', true);
-    await t.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, '390x844 road confirm');
-    await t.clickHit('confirm-cancel', true);
+    await t.clickLogical(20, 20, true);
     await t.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, '390x844 road cancel');
     assert.equal((await t.dbg()).elapsed, 0);
     assert.equal((await t.dbg()).firstEntrance, null);
-    await t.clickLogical(20, 20, true); // dismiss radial
     await t.waitUntil(`window.__uiHitDebug?.().radialTarget === null`, 4000, '390x844 dismiss road radial');
 
     // Portrait: tap road left chip edge & door center; witch-road left chip edge & door center
@@ -1407,12 +1388,10 @@ async function run() {
     await t.clickLogical(...center(pWitch), true);
     await t.waitUntil(`window.__uiHitDebug?.().radialTarget === null`, 4000, '390x844 witch door center toggle');
 
-    // Portrait: tap witch-road right chip edge (970, 409) -> confirm -> arrive witch (1 hour)
+    // Portrait: tap witch-road right chip edge (970, 409) -> arrive witch (1 hour)
     await t.clickLogical(970, 409, true);
     await t.waitUntil(`window.__uiHitDebug?.().radialTarget === 'witch-road'`, 4000, '390x844 witch radial (970,409)');
     await t.clickHit('radial:market-witch', true);
-    await t.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, '390x844 witch confirm');
-    await t.clickHit('confirm-ok', true);
     await t.waitUntil(
       `window.__uiHitDebug?.().position === 'witch' && window.__uiHitDebug?.().dialogKind === null`,
       4000,
@@ -1435,16 +1414,13 @@ async function run() {
     const lRoadMidY = lRoad.chip.y + lRoad.chip.h / 2;
     const lWitchMidY = lWitch.chip.y + lWitch.chip.h / 2;
 
-    // Landscape: tap witch-road right chip edge (970, 409) -> confirm -> cancel (0 cost)
+    // Landscape: tap witch-road right chip edge (970, 409) -> dismiss radial (0 cost)
     await t.clickLogical(970, 409, true);
     await t.waitUntil(`window.__uiHitDebug?.().radialTarget === 'witch-road'`, 4000, '844x390 witch radial (970,409)');
-    await t.clickHit('radial:market-witch', true);
-    await t.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, '844x390 witch confirm');
-    await t.clickHit('confirm-cancel', true);
+    await t.clickLogical(20, 20, true);
     await t.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, '844x390 witch cancel');
     assert.equal((await t.dbg()).elapsed, 0);
     assert.equal((await t.dbg()).firstEntrance, null);
-    await t.clickLogical(20, 20, true);
     await t.waitUntil(`window.__uiHitDebug?.().radialTarget === null`, 4000, '844x390 dismiss witch radial');
 
     // Landscape: tap witch-road far right edge & door center; road left chip edge & door center
@@ -1458,12 +1434,10 @@ async function run() {
     await t.clickLogical(...center(lRoad), true);
     await t.waitUntil(`window.__uiHitDebug?.().radialTarget === null`, 4000, '844x390 road door center toggle');
 
-    // Landscape: tap road right chip edge (536, 409) -> confirm -> arrive broker (1 hour)
+    // Landscape: tap road right chip edge (536, 409) -> arrive broker (1 hour)
     await t.clickLogical(536, 409, true);
     await t.waitUntil(`window.__uiHitDebug?.().radialTarget === 'road'`, 4000, '844x390 road radial (536,409)');
     await t.clickHit('radial:market-broker', true);
-    await t.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, '844x390 road confirm');
-    await t.clickHit('confirm-ok', true);
     await t.waitUntil(
       `window.__uiHitDebug?.().position === 'broker' && window.__uiHitDebug?.().dialogKind === null`,
       4000,
@@ -1474,9 +1448,9 @@ async function run() {
     await assertIsolatedUnchanged(t, 'after 390x844 and 844x390 touch chip QA');
 
     summary.chipHitQa = {
-      desktopMouse1440x810: { roadRepro: [536, 409], witchRepro: [970, 409], cancelCost: 0, confirmCost: 1 },
-      mobileTouch390x844: { cancelCost: 0, confirmDestination: 'witch', confirmCost: 1 },
-      mobileTouch844x390: { cancelCost: 0, confirmDestination: 'broker', confirmCost: 1 },
+      desktopMouse1440x810: { roadRepro: [536, 409], witchRepro: [970, 409], cancelCost: 0, travelCost: 1 },
+      mobileTouch390x844: { cancelCost: 0, travelDestination: 'witch', travelCost: 1 },
+      mobileTouch844x390: { cancelCost: 0, travelDestination: 'broker', travelCost: 1 },
     };
     await ctxTouch.dispose();
     openContexts.pop();
@@ -1515,24 +1489,19 @@ async function run() {
       assert.ok(!overlaps(kitHit, oh), `kit does not overlap ${otherId}`);
     }
 
-    // Equip camera preview -> cancel at 0 cost -> confirm -> 1x1 I06 (5/5), 0 elapsed, firstEntrance still null
+    // Dismiss the kit radial at zero cost, then equip directly -> 1x1 I06 (5/5), 0 elapsed, firstEntrance still null
     await l.clickHit('scene:kit');
     await l.waitUntil(`window.__uiHitDebug?.().radialTarget === 'kit'`, 4000, 'kit radial');
-    await l.clickHit('radial:equip-camera');
-    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm' && window.__uiHitDebug?.().confirmMode === 'pickup'`, 4000, 'equip pickup preview');
-    assert.equal((await l.dbg()).pickupPreviewState.fits, true);
-    await l.clickHit('confirm-cancel');
-    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'cancel equip preview');
+    await l.clickLogical(20, 20);
+    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'dismiss camera radial');
     let d5 = await l.dbg();
     assert.equal(d5.boxSlots.length, 0, 'cancelling equip leaves box empty');
     assert.equal(d5.elapsed, 0);
     assert.equal(d5.revision, 0);
     assert.equal(d5.firstEntrance, null);
-
-    await l.clickHit('radial:equip-camera');
-    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm' && window.__uiHitDebug?.().confirmMode === 'pickup'`, 4000, 'reopen equip preview');
+    await l.clickHit('scene:kit');
     await l.clearTextLog();
-    await l.clickHit('confirm-ok');
+    await l.clickHit('radial:equip-camera');
     await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'result'`, 4000, 'equip result modal');
     const equipText = await l.readTextLog();
     assert.ok(equipText.allFill.includes('即时相机') && equipText.allFill.includes('5/5'), 'equip result displays camera and 5/5 film');
@@ -1683,8 +1652,6 @@ async function run() {
     await l.clickHit('scene:hero');
     await l.waitUntil(`window.__uiHitDebug?.().radialTarget === 'hero'`, 4000, 'hero radial show-ledger-photo');
     await l.clickHit('radial:show-ledger-photo');
-    await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm show-ledger-photo');
-    await l.clickHit('confirm-ok');
     await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 4000, 'scene show-ledger-photo');
     const showPhotoScene = await l.dbg();
     assert.equal(showPhotoScene.scenePlayer.actionId, 'show-ledger-photo');
@@ -1831,17 +1798,15 @@ async function run() {
       assert.equal(pLedger.stackId, 'payment-ledger');
       assert.equal(jdInit.evidenceSummary.photoCount, 2, 'both photos counted in evidence summary');
       assert.equal(jdInit.cameraUsesLeft, 3, '3/5 film preserved');
-      // Expand both same-source stacks and select photo cards to verify drawn WebGL labels & paper-only limitation
-      if (jdInit.hits.some(h => h.id === 'board:stack:account:original-contract')) {
-        await s3.clickHit('board:stack:account:original-contract', true);
-        await s3.waitUntil(`window.__uiHitDebug?.().boardState?.expandedStacks?.includes('account:original-contract')`, 4000, 'expand contract stack');
-      }
-      if ((await s3.dbg()).hits.some(h => h.id === 'board:card:photo-contract')) {
-        await s3.clickHit('board:card:photo-contract', true);
-      } else if ((await s3.dbg()).hits.some(h => h.id === 'board:page:account:next')) {
+      // The account lane shows six cards per page. Open the contract stack before selecting its photo.
+      await s3.clickHit('board:lane:account', true);
+      await s3.clickHit('board:stack:account:original-contract', true);
+      await s3.waitUntil(`window.__uiHitDebug?.().boardState?.expandedStacks?.includes('account:original-contract')`, 4000, 'expand contract stack');
+      if (!(await s3.dbg()).hits.some(h => h.id === 'board:card:photo-contract')) {
         await s3.clickHit('board:page:account:next', true);
-        await s3.clickHit('board:card:photo-contract', true);
       }
+      const photoCardHit = await s3.hitById('board:card:photo-contract');
+      await s3.clickLogical(photoCardHit.x + 12, photoCardHit.y + 40, true);
       await s3.waitUntil(`window.__uiHitDebug?.().boardState?.selectedCardId === 'photo-contract'`, 4000, 'selected photo-contract');
       const boardText = await s3.readTextLog();
       assert.ok(

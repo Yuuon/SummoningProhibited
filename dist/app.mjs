@@ -14,6 +14,8 @@ import {
   getTransitionOption,
   canResumeV03FromHome,
   buildPickupCommandArgs,
+  findAlternatePickupRotation,
+  resolvePreviewGridItems,
   buildPairMatchCommandArgs,
   computeRearrangeCandidates,
   loadV03Engine,
@@ -21,6 +23,7 @@ import {
   buildV03Command,
   reasonText,
 } from './v03-adapter.mjs';
+import { validPlacements } from './v03-packing.mjs';
 import { createV03SlotCoordinator } from './v03-storage.mjs';
 import {
   minimapLayout,
@@ -597,6 +600,36 @@ function actionUsable(a) {
   const live=currentAction(a.id);
   return !!live&&(live.group!=='item'||(live.itemId!=null&&item===live.itemId));
 }
+function selectFieldAction(target, action, returnRadial=null, returnDialog=null) {
+  if(!inputAllowed()||!actionUsable(action)) return;
+  const live=currentAction(action.id);
+  let directPickup=false;
+  if(live.v03Type==='pickup' && live.pickupPreview?.fits) {
+    const raw=last.rawV03?.actions?.find(a=>a.id===live.id);
+    const held=last.rawV03?.box?.items;
+    const incoming=raw?.pickupPreview?.item??raw?.item;
+    const placements=raw?.pickupPreview?.placements;
+    if(Array.isArray(held) && held.every(item=>item?.rotation===0 || item?.rotation===90) &&
+      incoming && validPlacements([...held,incoming],placements)) {
+      const tiles=resolvePreviewGridItems(last.v03Box,live,placements);
+      directPickup=!tiles.some(tile=>!tile.isNew && (tile.moved || tile.rotated)) &&
+        !findAlternatePickupRotation(last.v03Box,live,placements);
+    }
+  }
+  const direct=last.isV03
+    ? ['interact','travel','wait'].includes(live.v03Type) || directPickup
+    : ['inspect','talk','navigate','wait','item'].includes(live.group);
+  if(!direct || live.requiresConfirmation || live.meta?.consumes?.length) {
+    openConfirm(target,live,returnRadial,returnDialog);
+    return;
+  }
+  if(last.isV03) {
+    const args=live.v03Type==='pickup'?buildPickupCommandArgs(live):null;
+    commitV03(live,target,args);
+  } else {
+    commit({type:'act',id:live.id},target);
+  }
+}
 function openConfirm(target, action, returnRadial=null, returnDialog=null, extraArgs=null) {
   if(!actionUsable(action)) return;
   const live=currentAction(action.id);
@@ -900,7 +933,7 @@ function handleV03MapNodeClick(nodeId, fromExpanded=false) {
   mapFeedbackText=describeV03NodeStatus(node);
   const enabledTravel=(node.travelActions??[]).find(a=>!a.disabled)??null;
   if(enabledTravel) {
-    openConfirm(
+    selectFieldAction(
       {label:node.label,description:enabledTravel.detail||node.description||`前往 ${node.label}。`},
       enabledTravel,
       null,
@@ -1106,7 +1139,7 @@ function doHud(h) {
   if(!id) return;
   const a=currentAction(id); if(!a)return;
   if(id==='wait') openConfirm({label:'行动钟',description:'暂留原处，时间会继续向前走。'},a,null);
-  else if(a.group==='navigate') openConfirm({label:a.label,description:a.detail},a,null);
+  else if(a.group==='navigate') selectFieldAction({label:a.label,description:a.detail},a,null);
 }
 function drawRadial(target) {
   const radialCanvas=lastRecentClueLayout?.rect
@@ -1175,7 +1208,7 @@ function drawRadial(target) {
     bind({
       ...b,id,label:action.label,kind:'radial-action',actionId:action.id,disabled,
       disabledReason:action.disabledReason??null,keepFocus:disabled,
-      run:disabled?()=>{if(radial)radial.inspectedId=action.id;}:()=>openConfirm(target,action,target.id),
+      run:disabled?()=>{if(radial)radial.inspectedId=action.id;}:()=>selectFieldAction(target,action,target.id),
     });
   }
 
@@ -1811,7 +1844,7 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
     button(RECT(x,a.y+a.h-64,180,42),current.returnDialog?'返回':'返回现场','result-back',()=>change(current.returnDialog??null));
   } else if(k==='journal') drawJournal(a,current);
   else if(k==='help') {
-    para('点场景里泛金光的人物、物件或出口，确认后才会行动。地图也可以用来前往相邻区域。',x,y+5,w,19);
+    para('点泛金光的人物、物件或出口打开菜单，选普通行动即可执行。也可点地图上可达的邻点直接前往。',x,y+5,w,19);
     para('有些线索不会发光，也没有悬停提示。选中手提箱里的回声夹，可以看到特定可调查位置。',x,y+84,w,19);
     para('Tab 切换可见目标，Enter 确认，Esc 关闭窗口或取消选中的道具。看案卷不会耗时。',x,y+163,w,19);
     para(saveAvailable?'当前浏览器自动保存进度。':v03Status==='read-only'?'当前处于只读模式（Web Locks 不可用），无法写入存档。':'当前浏览器无法保存进度。',x,y+238,w,18,COLORS.muted);
@@ -2609,6 +2642,7 @@ window.addEventListener('keydown',e=>{
   }
   else if(e.key==='Tab'){e.preventDefault();keyStep(e.shiftKey?-1:1);}
   else if(e.key==='Enter'||e.key===' '){
+    if(e.repeat){e.preventDefault();return;}
     const h=hits.find(k=>k.id===keyboard);
     if(h){e.preventDefault();fire(h);}
     else if(dialog?.kind==='v04-scene'){e.preventDefault();handleSceneAdvance(dialog);}
