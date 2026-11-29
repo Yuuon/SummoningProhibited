@@ -113,17 +113,73 @@ export function pointInHotspot(target, p) {
   }
   return pointInRect(p, target);
 }
+const CHARACTER_SPRITE_KINDS = new Set(['official', 'worker', 'clerk', 'guard']);
+
+function objectVisualBounds(bounds, obj) {
+  const {cx, cy, unit} = boundsOf(bounds, obj);
+  const character = CHARACTER_SPRITE_KINDS.has(obj.kind);
+  const ww = (character ? 78 : obj.mode === 'hidden' ? 40 : 74) * unit;
+  const hh = (character ? 116 : obj.mode === 'hidden' ? 36 : 82) * unit;
+  const top = cy - (character ? 96 : obj.mode === 'hidden' ? 24 : 56) * unit;
+  const body = {x: cx - ww / 2, y: top, w: ww, h: hh};
+  return {cx, cy, unit, character, body, top};
+}
+
+function isObjectRenderedInFrame(obj, target, view) {
+  if (!obj) return false;
+  if (obj.mode === 'hidden' || (obj.mode === 'tool' && !target)) return false;
+  // Seed-specific desk/board and post-identification document don't exist in the other state.
+  if ((obj.liveOnly || ['case-table', 'register-board', 'register-desk', 'transfer-note'].includes(obj.id)) &&
+      !(view.actions ?? []).some(a => obj.actions.includes(a.id))) return false;
+  return true;
+}
+
+function buildRenderedObjectEntry(obj, target, playBounds) {
+  const {character, body} = objectVisualBounds(playBounds, obj);
+  const chip = target?.chip ?? null;
+  return {
+    id: obj.id,
+    ...body,
+    chip,
+    label: obj.label,
+    description: obj.description,
+    actions: target?.actions ?? [],
+    mode: obj.mode ?? 'visible',
+    rendered: true,
+    spriteKind: obj.kind ?? null,
+    isCharacter: character || obj.dialogue === true || Boolean(obj.portraitKind),
+    ...(obj.speakerId ? {speakerId: obj.speakerId} : {}),
+    ...(obj.stageGroup ? {stageGroup: obj.stageGroup} : {}),
+    ...(obj.protectGroup ? {protectGroup: obj.protectGroup} : {}),
+    ...(obj.protected === true ? {protected: true} : {}),
+    ...(obj.protectWithSpeaker === true ? {protectWithSpeaker: true} : {}),
+    dialogue: typeof obj.dialogue === 'boolean' ? obj.dialogue : (character && obj.kind !== 'guard'),
+    portraitKind: obj.portraitKind ?? (character ? obj.kind : null),
+  };
+}
+
+/**
+ * Pure geometry of objects actually rendered in this frame (independent of whether they currently
+ * have executable interactive actions). Hidden objects are NEVER included even if they have actions;
+ * visible drawn characters ARE included even when all their actions are completed/unavailable.
+ */
+export function renderedSceneObjects(playBounds, view, selectedItem) {
+  const active = hotspots(playBounds, view, selectedItem);
+  const rendered = [];
+  for (const obj of sceneObjects(view)) {
+    const target = active.find(a => a.id === obj.id) ?? null;
+    if (!isObjectRenderedInFrame(obj, target, view)) continue;
+    rendered.push(buildRenderedObjectEntry(obj, target, playBounds));
+  }
+  return rendered;
+}
+
 export function hotspots(bounds, view, selectedItem) {
   const found = [];
   for (const obj of sceneObjects(view)) {
     const actions = getActions(obj, view, selectedItem);
     if (!hittable(obj, actions)) continue;
-    const {cx,cy,unit} = boundsOf(bounds, obj);
-    const character = ['official', 'worker', 'clerk', 'guard'].includes(obj.kind);
-    const ww = (character ? 78 : obj.mode === 'hidden' ? 40 : 74)*unit;
-    const hh = (character ? 116 : obj.mode === 'hidden' ? 36 : 82)*unit;
-    const top = cy-(character ? 96 : obj.mode === 'hidden' ? 24 : 56)*unit;
-    const body = {x:cx-ww/2, y:top, w:ww, h:hh};
+    const {cx, unit, character, body, top} = objectVisualBounds(bounds, obj);
     const chip = hotspotChip(obj, actions, view, cx, top, unit);
     const hitRects = chip && chip.w > body.w ? [body, {x:chip.x, y:chip.y, w:chip.w, h:chip.h}] : [body];
     found.push({id:obj.id, ...body, chip, hitRects,
@@ -225,14 +281,12 @@ export function drawScene(r, bounds, view, selectedItem, t=0, hover=null, playBo
   else if(view.isV03) drawV03Backdrop(r,bounds,view.area,view.moment);
   if (!view.isV03 && view.moment==='黄昏') r.rect(x,y,w,h,'#362447',.21);
   const active = hotspots(playBounds,view,selectedItem);
+  const rendered = [];
   const hoverId=typeof hover==='string'?hover:hover?.id;
   for (const obj of sceneObjects(view)) {
     const {cx,cy,unit}=boundsOf(playBounds,obj);
-    const target=active.find(a=>a.id===obj.id);
-    if (obj.mode==='hidden' || (obj.mode==='tool' && !target)) continue;
-    // Seed-specific desk/board and post-identification document don't exist in the other state.
-    if ((obj.liveOnly||['case-table','register-board','register-desk','transfer-note'].includes(obj.id)) &&
-        !(view.actions ?? []).some(a=>obj.actions.includes(a.id))) continue;
+    const target=active.find(a=>a.id===obj.id) ?? null;
+    if (!isObjectRenderedInFrame(obj, target, view)) continue;
     const ready=target?.actions?.some(a=>!a.disabled);
     const col=!ready?LOCKED:target?.mode==='tool'?TOOL:GOLD;
     const over=target?.id===hoverId;
@@ -248,6 +302,12 @@ export function drawScene(r, bounds, view, selectedItem, t=0, hover=null, playBo
       r.outline(chipX, chipY, chipW, chipH, col, unit, over?1:(ready?.73:.55));
       r.text(chipLabel, chipX+chipW/2, chipY+2*unit, {size:14*unit, weight:700, color:col, align:'center'});
     }
+    rendered.push(buildRenderedObjectEntry(obj, target, playBounds));
   }
+  Object.defineProperty(active, 'renderedObjects', {
+    value: rendered,
+    enumerable: false,
+    configurable: true,
+  });
   return active;
 }

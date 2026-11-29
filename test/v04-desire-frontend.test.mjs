@@ -1107,9 +1107,9 @@ test('drawHud synthesizes both v0.3 Stage 4 supplyPoints/non-consumable hints an
   assert.ok(texts.some(t => t.includes('补给点 3') && t.includes('基准 7 时')), 'v0.3 Stage 4 subheader preserves supplyPoints');
   assert.ok(texts.some(t => t.includes('签柜可用')), 'v0.3 Stage 4 non-consumable use tool hint preserved');
 
-  // v0.4 Desire with walletBadge and 0-uses camera
-  texts.length = 0;
-  drawHud(mockR, {
+  // v0.4 Desire with walletBadge and 0-uses camera:
+  // footer stays blank when nothing selected, and displays name + actual state ONLY when validly selected!
+  const v04CameraView = {
     isV03: true,
     isV04: true,
     title: '欲望 · 利己',
@@ -1127,9 +1127,15 @@ test('drawHud synthesizes both v0.3 Stage 4 supplyPoints/non-consumable hints an
       usedCells: 1,
       items: [{ id: 'camera-1', instanceId: 'camera-1', itemId: 'I06', name: '即时相机', x: 0, y: 0, width: 1, height: 1, usesLeft: 0, maxUses: 5 }],
     },
-  });
+  };
+  texts.length = 0;
+  drawHud(mockR, v04CameraView, { selectedItem: null });
   assert.ok(texts.some(t => t === '基准 15 时 · 独立档'), 'v0.4 Desire walletBadge preserved');
-  assert.ok(texts.some(t => t.includes('即时相机已用完（0/5）')), 'v0.4 Desire zero-uses hint preserved');
+  assert.equal(texts.some(t => t.includes('即时相机已用完')), false, 'v0.4 Desire unselected suitcase footer stays blank');
+
+  texts.length = 0;
+  drawHud(mockR, v04CameraView, { selectedItem: 'camera-1' });
+  assert.ok(texts.some(t => t.includes('即时相机已用完（0/5）')), 'v0.4 Desire selected zero-uses hint preserved');
 });
 
 test('drawV04SettlementModal uses generic "现场步骤" header for custom/saved steps and omits section when empty or missing', () => {

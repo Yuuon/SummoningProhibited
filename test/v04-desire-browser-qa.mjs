@@ -834,7 +834,7 @@ async function run() {
     );
     const witchOut = await b.dbg();
     if (witchOut.dialogKind === 'v04-scene') {
-      assert.equal(witchOut.scenePlayer.presentationStyle, 'portrait-dialogue', 'ask-witch plays witch portrait dialogue');
+      assert.equal(witchOut.scenePlayer.presentationStyle, 'overhead-speech', 'ask-witch plays scene-NPC speech until official full-body witch asset exists');
       assert.equal(witchOut.scenePlayer.speakerId, 'witch');
       assert.equal(witchOut.scenePlayer.speakerLabel, '魔女');
       await sleep(120);
@@ -1688,7 +1688,7 @@ async function run() {
     await l.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 4000, 'scene show-ledger-photo');
     const showPhotoScene = await l.dbg();
     assert.equal(showPhotoScene.scenePlayer.actionId, 'show-ledger-photo');
-    assert.equal(showPhotoScene.scenePlayer.presentationStyle, 'portrait-dialogue');
+    assert.equal(showPhotoScene.scenePlayer.presentationStyle, 'overhead-speech');
     assert.equal(showPhotoScene.scenePlayer.speakerId, 'hero');
     assert.equal(showPhotoScene.scenePlayer.speakerLabel, '勇者');
     assert.equal(showPhotoScene.scenePlayer.beatCount, 3);

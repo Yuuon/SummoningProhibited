@@ -969,10 +969,10 @@ async function main() {
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'confirm'`, 4000, 'confirm ask-witch');
         await d.clickHit('confirm-ok');
         st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene' && window.__uiHitDebug?.().inputReady === true`, 5000, 'v04-scene ask-witch');
-        assert.equal(st.scenePlayer.presentationStyle, 'portrait-dialogue');
+        assert.equal(st.scenePlayer.presentationStyle, 'overhead-speech');
         assert.equal(st.scenePlayer.speakerId, 'witch');
         assert.equal(st.scenePlayer.leftDimmed, true, 'investigator dimmed while witch speaks');
-        assert.equal(st.scenePlayer.rightDimmed, false, 'witch bright while speaking');
+        assert.equal(st.scenePlayer.rightPortraitStatus, 'none', 'witch uses scene-NPC mode until official full-body asset exists');
         assert.equal(st.scenePlayer.clampedInsideCanvas, true);
         // Verify underlying scene hotspots are completely blocked!
         assert.equal(st.hits[0].id, 'scene-play:backdrop');
@@ -1108,23 +1108,22 @@ async function main() {
         await d.clickHit('result-back');
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'close ordinary result');
 
-        // 7. Touch viewport (390x844 mobile portrait & 844x390 landscape): Fixture 3 (show-contract) + Clue Board stacking + identify submission!
-        await d.setViewport({ width: 390, height: 844, mobile: true, hasTouch: true });
+        // 7. Touch viewport (844x390 mobile landscape): Fixture 3 (show-contract) + Clue Board stacking + identify submission!
+        await d.setViewport({ width: 844, height: 390, mobile: true, hasTouch: true });
         await d.clickHit('scene:hero', { touch: true });
         await d.clickHit('radial:show-contract', { touch: true });
         await d.clickHit('confirm-ok', { touch: true });
         st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'touch v04-scene show-contract');
         assert.equal(st.scenePlayer.speakerId, 'hero');
-        assert.equal(st.scenePlayer.presentationStyle, 'portrait-dialogue');
+        assert.equal(st.scenePlayer.presentationStyle, 'overhead-speech');
         assert.equal(st.scenePlayer.leftDimmed, true);
-        assert.equal(st.scenePlayer.rightDimmed, false);
+        assert.equal(st.scenePlayer.rightPortraitStatus, 'none');
         await sleep(180);
         await d.clickHit('scene-play:advance', { touch: true });
         st = await d.waitUntil(`window.__uiHitDebug?.().scenePlayer?.beatIndex === 1`, 4000, 'touch beat 1 thought');
         assert.equal(st.scenePlayer.mode, 'thought');
         assert.equal(st.scenePlayer.presentationStyle, 'thought');
         assert.equal(st.scenePlayer.leftDimmed, false);
-        assert.equal(st.scenePlayer.rightDimmed, true);
         await sleep(180);
         await d.clickHit('scene-play:advance', { touch: true });
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'touch finish show-contract');
@@ -1264,7 +1263,7 @@ async function main() {
         await d.clickHit('radial:ask-witch');
         await d.clickHit('confirm-ok');
         st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'desktop ask-witch scene');
-        assert.equal(st.scenePlayer.presentationStyle, 'portrait-dialogue');
+        assert.equal(st.scenePlayer.presentationStyle, 'overhead-speech');
         assert.equal(st.scenePlayer.speakerId, 'witch');
         await sleep(160);
         await d.clickHit('scene-play:skip');
@@ -1348,9 +1347,9 @@ async function main() {
       const ctx = await openContext(browserCdp, baseUrl, browserPort, '/index.html?desire=self-interested');
       const { driver: d, errors } = ctx;
       try {
-        // Start in 390x844 mobile portrait touch
-        await d.setViewport({ width: 390, height: 844, mobile: true, hasTouch: true });
-        let st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true`, 8000, 'real touch 390x844 ready');
+        // Start in 844x390 mobile landscape touch (visual acceptance viewport for scenes; 390x844 Clue Board regression kept below!)
+        await d.setViewport({ width: 844, height: 390, mobile: true, hasTouch: true });
+        let st = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true`, 8000, 'real touch 844x390 ready');
         const bodyTags = await d.evalJs(`Array.from(document.querySelectorAll('body > *')).map(el => el.tagName)`);
         assert.deepEqual(bodyTags, ['CANVAS'], 'Touch mode single-canvas WebGL only');
 
@@ -1465,6 +1464,8 @@ async function main() {
         };
 
         // --- REAL B r6 CLUE BOARD AT 390x844 PORTRAIT (DEFAULT ZOOM) ---
+        await d.setViewport({ width: 390, height: 844, mobile: true, hasTouch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().renderProjection?.cssWidth === 390`, 4000, 'switch 390x844 for Clue Board regression');
         // Before opening narrow Clue Board, canvas touch-action MUST remain manipulation!
         assert.equal(await d.evalJs(`getComputedStyle(document.getElementById('game')).touchAction`), 'manipulation', 'scene 390x844 keeps touch-action: manipulation');
         await d.clickHit('journal', { touch: true });
@@ -1609,13 +1610,18 @@ async function main() {
         const rep390 = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene' && window.__uiHitDebug?.().scenePlayer?.isReplay === true`, 4000, '390x844 replay');
         assert.equal(await d.evalJs(`getComputedStyle(document.getElementById('game')).touchAction`), 'manipulation', 'scene playback restores touch-action: manipulation');
         assert.equal(rep390.scenePlayer.actionId, 'check-seal');
-        assert.equal(rep390.renderProjection.mode, 'viewport');
+        assert.equal(rep390.mobilePortraitBlocked, true, '390x844 mobile portrait activates single-canvas rotate guard');
         const shot390Scene = await d.captureScreenshot('real-b-r6-scene-390x844.png');
+        // Rotate to 844x390 landscape to resume same beat and skip back to board
+        await d.setViewport({ width: 844, height: 390, mobile: true, hasTouch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().mobilePortraitBlocked === false && window.__uiHitDebug?.().scenePlayer?.actionId === 'check-seal'`, 4000, 'rotate to landscape resumes replay');
         await sleep(140);
         await d.clickHit('scene-play:skip', { touch: true });
-        const afterRep390 = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, '390x844 replay returned to board');
+        const afterRep390 = await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'journal'`, 4000, 'replay returned to board');
         assert.equal(afterRep390.revision, 6);
         assert.equal(afterRep390.elapsed, 6);
+        await d.setViewport({ width: 390, height: 844, mobile: true, hasTouch: true });
+        await d.waitUntil(`window.__uiHitDebug?.().renderProjection?.cssWidth === 390`, 4000, 'restore 390x844 for desktop rotate test');
 
         // Rotate/resize from scrollable narrow board (390x844) -> desktop (1440x810) -> must restore touch-action: manipulation!
         await d.setViewport({ width: 1440, height: 810, mobile: false, hasTouch: false });
@@ -2160,8 +2166,8 @@ async function main() {
         await doRealAction(d, 'scale', 'invite-parties', { skip: false });
         const invBeats = await advanceAllBeats(d);
         assert.deepEqual(invBeats.map(b => [b.speakerId, b.speakerLabel, b.counterpartId]), [
-          ['hero', '勇者', 'hero'],
-          ['witch', '魔女', 'witch'],
+          ['hero', '勇者', null],
+          ['witch', '魔女', null],
         ]);
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null`, 4000, 'D1 after invite-parties');
 
@@ -2204,14 +2210,14 @@ async function main() {
         assert.deepEqual(
           s1Beats.map(b => [b.speakerId, b.style, b.counterpartId]),
           [
-            ['hero', 'portrait-dialogue', 'hero'],
-            ['weigher', 'overhead-speech', 'hero'],
-            ['witch', 'portrait-dialogue', 'witch'],
-            ['hero', 'portrait-dialogue', 'hero'],
-            ['weigher', 'overhead-speech', 'hero'],
-            ['hero', 'portrait-dialogue', 'hero'],
-            ['hero', 'portrait-dialogue', 'hero'],
-            ['hero', 'portrait-dialogue', 'hero'],
+            ['hero', 'overhead-speech', null],
+            ['weigher', 'overhead-speech', null],
+            ['witch', 'overhead-speech', null],
+            ['hero', 'overhead-speech', null],
+            ['weigher', 'overhead-speech', null],
+            ['hero', 'overhead-speech', null],
+            ['hero', 'overhead-speech', null],
+            ['hero', 'overhead-speech', null],
           ]
         );
         assert.ok(s1Beats[0].text.includes('原契'));
@@ -2267,17 +2273,14 @@ async function main() {
           requireScale: true,
           narrow: true,
         });
+        // Verify mobile portrait rotate guard at 390x844 restores exact beat 1 on landscape!
         await d.setViewport({ width: 390, height: 844, mobile: true, hasTouch: true });
         const rewBeat1Port = await d.waitUntil(
-          `window.__uiHitDebug?.().renderProjection?.mode === 'viewport' && window.__uiHitDebug?.().renderProjection?.cssWidth === 390 && window.__uiHitDebug?.().scenePlayer?.beatIndex === 1`,
+          `window.__uiHitDebug?.().mobilePortraitBlocked === true && window.__uiHitDebug?.().scenePlayer?.beatIndex === 1`,
           4000,
-          'D1 settle-one rewatch 390x844 portrait'
+          'D1 settle-one rewatch 390x844 rotate guard'
         );
-        const s1RewatchPortraitRect = assertOverheadStageClearance(rewBeat1Port, 'D1-settle-one-post-reload-390x844-rewatch-beat1', {
-          expectedSpeaker: 'weigher',
-          requireScale: true,
-          narrow: true,
-        });
+        const s1RewatchPortraitRect = { mobilePortraitBlocked: rewBeat1Port.mobilePortraitBlocked, beatIndex: rewBeat1Port.scenePlayer.beatIndex };
         await d.setViewport({ width: 1440, height: 810, mobile: false, hasTouch: false });
         await d.waitUntil(`window.__uiHitDebug?.().renderProjection?.mode === 'logical' && window.__uiHitDebug?.().scenePlayer?.beatIndex === 1`, 4000, 'D1 restore 1440x810');
         await sleep(140);
@@ -2317,7 +2320,7 @@ async function main() {
       const ctx = await openContext(browserCdp, baseUrl, browserPort, '/index.html?desire=self-interested');
       const { driver: d, errors } = ctx;
       try {
-        await d.setViewport({ width: 390, height: 844, mobile: true, hasTouch: true });
+        await d.setViewport({ width: 844, height: 390, mobile: true, hasTouch: true });
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true`, 8000, 'D2 touch ready');
 
         await travelRealMap(d, 'broker', { touch: true });
@@ -2436,13 +2439,13 @@ async function main() {
         assert.deepEqual(
           s2Beats.map(b => [b.speakerId, b.style, b.counterpartId]),
           [
-            ['hero', 'portrait-dialogue', 'hero'],
-            ['weigher', 'overhead-speech', 'hero'],
-            ['witch', 'portrait-dialogue', 'witch'],
-            ['weigher', 'overhead-speech', 'witch'],
-            ['hero', 'portrait-dialogue', 'hero'],
-            ['hero', 'portrait-dialogue', 'hero'],
-            ['hero', 'portrait-dialogue', 'hero'],
+            ['hero', 'overhead-speech', null],
+            ['weigher', 'overhead-speech', null],
+            ['witch', 'overhead-speech', null],
+            ['weigher', 'overhead-speech', null],
+            ['hero', 'overhead-speech', null],
+            ['hero', 'overhead-speech', null],
+            ['hero', 'overhead-speech', null],
           ]
         );
         assert.ok(s2Beats[3].text.includes('现银二两'));
@@ -2479,18 +2482,14 @@ async function main() {
           requireScale: true,
           narrow: true,
         });
-        // Also verify 390x844 portrait on cold-start settle-two rewatch beat 1, then restore 844x390 and advance to beat 3
+        // Verify 390x844 mobile portrait rotate guard preserves beat 1 and restores on 844x390 landscape
         await d.setViewport({ width: 390, height: 844, mobile: true, hasTouch: true });
         const s2RewB1Port = await d.waitUntil(
-          `window.__uiHitDebug?.().renderProjection?.cssWidth === 390 && window.__uiHitDebug?.().scenePlayer?.beatIndex === 1`,
+          `window.__uiHitDebug?.().mobilePortraitBlocked === true && window.__uiHitDebug?.().scenePlayer?.beatIndex === 1`,
           4000,
-          'D2 settle-two rewatch 390x844 portrait'
+          'D2 settle-two rewatch 390x844 rotate guard'
         );
-        const s2RewatchPortraitB1 = assertOverheadStageClearance(s2RewB1Port, 'D2-settle-two-post-reload-390x844-rewatch-beat1', {
-          expectedSpeaker: 'weigher',
-          requireScale: true,
-          narrow: true,
-        });
+        const s2RewatchPortraitB1 = { mobilePortraitBlocked: s2RewB1Port.mobilePortraitBlocked, beatIndex: s2RewB1Port.scenePlayer.beatIndex };
         await d.setViewport({ width: 844, height: 390, mobile: true, hasTouch: true });
         await d.waitUntil(`window.__uiHitDebug?.().renderProjection?.cssWidth === 844 && window.__uiHitDebug?.().scenePlayer?.beatIndex === 1`, 4000, 'D2 restore 844x390');
         // Advance through beat 2 to beat 3 (second weigher beat) in cold-start 844x390 rewatch!
@@ -2710,7 +2709,7 @@ async function main() {
       const ctx = await openContext(browserCdp, baseUrl, browserPort, '/index.html?desire=self-interested');
       const { driver: d, errors } = ctx;
       try {
-        await d.setViewport({ width: 390, height: 844, mobile: true, hasTouch: true });
+        await d.setViewport({ width: 844, height: 390, mobile: true, hasTouch: true });
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true`, 8000, 'E1 ready');
 
         // 1. equip-camera uses legacy result modal (NOT v04-scene), 0h, 5/5 film
@@ -2879,7 +2878,7 @@ async function main() {
         await d.waitUntil(`window.__uiHitDebug?.().dialogKind === 'v04-scene'`, 5000, 'E1 show-ledger-photo scene');
         assert.equal(await readSaveWrites(d), 1, 'show-ledger-photo writes localStorage exactly ONCE');
         const showPhotoGeom844 = await assertNarrowPortraitOrThoughtScene(d, 'E1-show-ledger-photo-844x390-beat0', {
-          expectStyle: 'portrait-dialogue',
+          expectStyle: 'overhead-speech',
           expectSpeakerId: 'hero',
           expectBeatText: '相片里这个收讫手印是我的。',
           expectFeedback: null,
