@@ -223,43 +223,185 @@ export function computeScrollYToRevealCard(layout, cardId) {
   return clamp(match.rawRect.y, 0, maxScroll);
 }
 
+export const HUD_LEFT_PORTRAIT = Object.freeze({
+  x: 3,
+  y: 149,
+  w: 300,
+  h: 738,
+  sourceWidth: 100,
+  sourceHeight: 246,
+  eyeLineRatio: 36 / 246,
+  baselineRatio: 1.0,
+});
+export const HUD_RIGHT_RAIL_X = 1120;
+export const SCENE_MAX_VISIBLE_BUBBLES = 3;
+export const BUBBLE_TRANSITION_MS = 280;
+
+const BUBBLE_PALETTE = Object.freeze({
+  speechFill: '#fcfbf7',
+  speechHistFill: '#f2efe8',
+  speechTrim: '#e4ded0',
+  speechBorder: '#1f1c29',
+  speechText: '#1c1a24',
+  speechBadgeBg: '#262030',
+  speechBadgeText: '#f7e6d2',
+  thoughtFill: '#f4fbfc',
+  thoughtHistFill: '#ebf4f6',
+  thoughtTrim: '#cbe4ea',
+  thoughtBorder: '#1a3642',
+  thoughtText: '#142a34',
+  thoughtBadgeBg: '#1c3944',
+  thoughtBadgeText: '#9af0e2',
+  shadow: '#0c0b12',
+});
+
+// Only official full-body assets live here. Witch & Hero currently have NO official
+// full-body art, so they default to scene-NPC presentation until official assets exist.
 export const SPEAKER_PROFILES = Object.freeze({
   investigator: Object.freeze({
     side: 'left',
     hasPortrait: true,
+    isFullBody: true,
     portraitImage: './assets/portrait-investigator.svg',
-    portraitStyle: 'investigator',
+    sourceWidth: 100,
+    sourceHeight: 246,
+    eyeLineRatio: 36 / 246,
+    baselineRatio: 1.0,
     accent: P.teal,
   }),
   witch: Object.freeze({
-    side: 'right',
-    hasPortrait: true,
+    side: 'npc',
+    hasPortrait: false,
+    isFullBody: false,
     portraitImage: null,
-    portraitStyle: 'witch',
-    accent: '#d89ce6',
+    accent: '#9a5eb5',
   }),
   hero: Object.freeze({
-    side: 'right',
-    hasPortrait: true,
+    side: 'npc',
+    hasPortrait: false,
+    isFullBody: false,
     portraitImage: null,
-    portraitStyle: 'hero',
-    accent: P.brass,
+    accent: '#b57b3c',
   }),
   clerk: Object.freeze({
     side: 'npc',
     hasPortrait: false,
+    isFullBody: false,
     portraitImage: null,
-    portraitStyle: null,
     accent: P.amber,
   }),
   medic: Object.freeze({
     side: 'npc',
     hasPortrait: false,
+    isFullBody: false,
     portraitImage: null,
-    portraitStyle: null,
     accent: P.jade,
   }),
+  weigher: Object.freeze({
+    side: 'npc',
+    hasPortrait: false,
+    isFullBody: false,
+    portraitImage: null,
+    accent: P.blue,
+  }),
 });
+
+const registeredFullBodyPortraits = new Map();
+
+function normalizeFullBodyPortraitConfig(speakerId, config) {
+  if (typeof speakerId !== 'string' || !speakerId.trim()) return null;
+  if (!config || typeof config !== 'object') return null;
+  if (config.isFullBody !== true) return null;
+  const src = typeof config.src === 'string' ? config.src.trim() : '';
+  const sourceWidth = Number(config.sourceWidth);
+  const sourceHeight = Number(config.sourceHeight);
+  if (!src || !Number.isFinite(sourceWidth) || !Number.isFinite(sourceHeight) || sourceWidth <= 0 || sourceHeight <= 0) {
+    return null;
+  }
+  // Reject half-body/bust aspect ratios so old busts can never be upscaled as full-body portraits.
+  if (sourceHeight / sourceWidth < 1.5) return null;
+  const eyeLineRatio = Number.isFinite(Number(config.eyeLineRatio))
+    ? clamp(Number(config.eyeLineRatio), 0.05, 0.45)
+    : 36 / 246;
+  const baselineRatio = Number.isFinite(Number(config.baselineRatio))
+    ? clamp(Number(config.baselineRatio), 0.7, 1.0)
+    : 1.0;
+  if (baselineRatio - eyeLineRatio < 0.35) return null;
+  return Object.freeze({
+    speakerId: speakerId.trim(),
+    side: speakerId.trim() === 'investigator' ? 'left' : 'right',
+    isFullBody: true,
+    src,
+    sourceWidth,
+    sourceHeight,
+    eyeLineRatio,
+    baselineRatio,
+    accent: typeof config.accent === 'string' && config.accent.trim() ? config.accent.trim() : P.brass,
+  });
+}
+
+export function registerFullBodyPortrait(speakerId, config) {
+  const norm = normalizeFullBodyPortraitConfig(speakerId, config);
+  if (!norm) return null;
+  registeredFullBodyPortraits.set(norm.speakerId, norm);
+  return norm;
+}
+
+export function unregisterFullBodyPortrait(speakerId) {
+  if (typeof speakerId !== 'string') return false;
+  return registeredFullBodyPortraits.delete(speakerId.trim());
+}
+
+export function resetFullBodyPortraits() {
+  registeredFullBodyPortraits.clear();
+}
+
+export function getFullBodyPortraitAsset(speakerId, portraitRegistry = null) {
+  if (typeof speakerId !== 'string' || !speakerId.trim()) return null;
+  const sid = speakerId.trim();
+  if (portraitRegistry && typeof portraitRegistry === 'object') {
+    const raw = portraitRegistry instanceof Map ? portraitRegistry.get(sid) : portraitRegistry[sid];
+    if (raw === null) return null;
+    if (raw !== undefined) return normalizeFullBodyPortraitConfig(sid, raw);
+  }
+  if (registeredFullBodyPortraits.has(sid)) {
+    return registeredFullBodyPortraits.get(sid);
+  }
+  const base = SPEAKER_PROFILES[sid];
+  if (base?.hasPortrait && base?.isFullBody && base?.portraitImage) {
+    return normalizeFullBodyPortraitConfig(sid, {
+      src: base.portraitImage,
+      sourceWidth: base.sourceWidth ?? 100,
+      sourceHeight: base.sourceHeight ?? 246,
+      eyeLineRatio: base.eyeLineRatio ?? 36 / 246,
+      baselineRatio: base.baselineRatio ?? 1.0,
+      accent: base.accent ?? P.brass,
+      isFullBody: true,
+    });
+  }
+  return null;
+}
+
+export function resolvePortraitLoadStatus(r, asset, portraitStatuses = null) {
+  if (!asset || !asset.src) return 'none';
+  if (portraitStatuses && typeof portraitStatuses === 'object') {
+    const byId = portraitStatuses[asset.speakerId];
+    if (byId === 'loading' || byId === 'loaded' || byId === 'error') return byId;
+    const bySrc = portraitStatuses[asset.src];
+    if (bySrc === 'loading' || bySrc === 'loaded' || bySrc === 'error') return bySrc;
+  }
+  if (typeof r?.getImageStatus === 'function') {
+    const cur = r.getImageStatus(asset.src);
+    if (cur === 'idle' && typeof r.preloadImage === 'function') {
+      return r.preloadImage(asset.src, {
+        sourceWidth: asset.sourceWidth,
+        sourceHeight: asset.sourceHeight,
+      });
+    }
+    return cur === 'idle' ? 'loading' : cur;
+  }
+  return 'loaded';
+}
 
 const rr = (x, y, w, h) => ({ x, y, w, h });
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -575,54 +717,242 @@ export function extractSceneFromCommitResult(commitRes, actionId) {
 // 2. Scene Player State Machine (Pure, Deterministic, Double-Click Guarded)
 // ============================================================================
 
-export function getSpeakerProfile(speakerId) {
-  return (
-    SPEAKER_PROFILES[speakerId] ?? {
-      side: 'npc',
-      hasPortrait: false,
-      portraitImage: null,
-      portraitStyle: null,
-      accent: P.brass,
-    }
-  );
+export function getSpeakerProfile(speakerId, portraitRegistry = null) {
+  const fullBody = getFullBodyPortraitAsset(speakerId, portraitRegistry);
+  const base = SPEAKER_PROFILES[speakerId] ?? {
+    side: 'npc',
+    hasPortrait: false,
+    isFullBody: false,
+    portraitImage: null,
+    accent: P.brass,
+  };
+  if (fullBody) {
+    return {
+      ...base,
+      side: fullBody.side,
+      hasPortrait: true,
+      isFullBody: true,
+      portraitImage: fullBody.src,
+      sourceWidth: fullBody.sourceWidth,
+      sourceHeight: fullBody.sourceHeight,
+      eyeLineRatio: fullBody.eyeLineRatio,
+      baselineRatio: fullBody.baselineRatio,
+      accent: fullBody.accent ?? base.accent ?? P.brass,
+    };
+  }
+  return {
+    ...base,
+    side: speakerId === 'investigator' ? 'left' : 'npc',
+    hasPortrait: false,
+    isFullBody: false,
+    portraitImage: null,
+  };
 }
 
 /**
- * Determine if the scene itself involves a right-side portrait counterpart,
- * strictly from explicit `beats[]` data (NEVER from scene hotspots).
- * When an active portrait speaker (e.g. witch vs hero in settlement) is speaking,
- * their portrait is always shown; during investigator thought beats, pick the
- * nearest portrait speaker in the scene.
+ * Resolve active right-side full-body portrait strictly from past & current beats (`0 .. activeBeatIndex`).
+ * NEVER inspects future beats (`i > activeBeatIndex`) to infer character presence.
+ * NEVER uses half-body busts or fake procedural portraits.
  */
-export function resolveSceneCounterpartId(scene, activeBeatIndex = null) {
+export function resolveActiveRightPortrait(
+  scene,
+  activeBeatIndex = 0,
+  { portraitRegistry = null, r = null, portraitStatuses = null } = {}
+) {
   if (!scene || !Array.isArray(scene.beats) || !scene.beats.length) return null;
-  if (Number.isInteger(activeBeatIndex) && activeBeatIndex >= 0 && activeBeatIndex < scene.beats.length) {
-    const cur = scene.beats[activeBeatIndex];
-    if (cur.mode === 'speech' && cur.speakerId !== 'investigator') {
-      const prof = getSpeakerProfile(cur.speakerId);
-      if (prof.hasPortrait) return cur.speakerId;
-    }
-    for (let i = activeBeatIndex - 1; i >= 0; i--) {
-      const b = scene.beats[i];
-      if (b.mode === 'speech' && b.speakerId !== 'investigator' && getSpeakerProfile(b.speakerId).hasPortrait) {
-        return b.speakerId;
-      }
-    }
-    for (let i = activeBeatIndex + 1; i < scene.beats.length; i++) {
-      const b = scene.beats[i];
-      if (b.mode === 'speech' && b.speakerId !== 'investigator' && getSpeakerProfile(b.speakerId).hasPortrait) {
-        return b.speakerId;
-      }
-    }
-    return null;
-  }
-  for (const b of scene.beats) {
-    if (b.mode === 'speech' && b.speakerId !== 'investigator') {
-      const prof = getSpeakerProfile(b.speakerId);
-      if (prof.hasPortrait) return b.speakerId;
-    }
+  const maxIdx = Number.isInteger(activeBeatIndex)
+    ? clamp(activeBeatIndex, 0, scene.beats.length - 1)
+    : scene.beats.length - 1;
+  for (let i = maxIdx; i >= 0; i--) {
+    const b = scene.beats[i];
+    if (!b || b.speakerId === 'investigator') continue;
+    const asset = getFullBodyPortraitAsset(b.speakerId, portraitRegistry);
+    if (!asset) continue;
+    const status = resolvePortraitLoadStatus(r, asset, portraitStatuses);
+    return {
+      speakerId: b.speakerId,
+      speakerLabel: b.speakerLabel,
+      asset,
+      status,
+    };
   }
   return null;
+}
+
+export function resolveSceneCounterpartId(scene, activeBeatIndex = null, opts = {}) {
+  const right = resolveActiveRightPortrait(scene, activeBeatIndex ?? 0, opts);
+  if (!right || right.status === 'error') return null;
+  return right.speakerId;
+}
+
+/**
+ * Global visible-message retention (strictly max 3: 1 current + up to 2 history).
+ * Priority for history slots:
+ *   1. Current speaker's most recent prior line (`prevSame`)
+ *   2. Another speaker's most recent prior line (`prevOther`)
+ *   3. Any remaining empty slot filled by most recent prior beat (`recency`)
+ * Ordered chronologically so oldest is first and current is last.
+ * Evicted slots are reclaimed BEFORE the new bubble appears (never 4 visible on any frame).
+ */
+export function selectVisibleBeatIndices(beats, currentIndex = 0) {
+  if (!Array.isArray(beats) || !beats.length) {
+    return { historyIndices: [], currentIndex: -1, visibleIndices: [], evictedIndices: [] };
+  }
+  const k = clamp(Number.isInteger(currentIndex) ? currentIndex : 0, 0, beats.length - 1);
+  const curSpeaker = beats[k]?.speakerId;
+  let prevSame = -1;
+  let prevOther = -1;
+  for (let i = k - 1; i >= 0; i--) {
+    if (prevSame < 0 && beats[i]?.speakerId === curSpeaker) prevSame = i;
+    else if (prevOther < 0 && beats[i]?.speakerId !== curSpeaker) prevOther = i;
+    if (prevSame >= 0 && prevOther >= 0) break;
+  }
+  const picked = [];
+  if (prevSame >= 0) picked.push(prevSame);
+  if (prevOther >= 0 && !picked.includes(prevOther)) picked.push(prevOther);
+  if (picked.length < SCENE_MAX_VISIBLE_BUBBLES - 1) {
+    for (let i = k - 1; i >= 0 && picked.length < SCENE_MAX_VISIBLE_BUBBLES - 1; i--) {
+      if (!picked.includes(i)) picked.push(i);
+    }
+  }
+  picked.sort((a, b) => a - b);
+  const pickedSet = new Set(picked);
+  const evictedIndices = [];
+  for (let i = 0; i < k; i++) {
+    if (!pickedSet.has(i)) evictedIndices.push(i);
+  }
+  return {
+    historyIndices: picked,
+    currentIndex: k,
+    visibleIndices: [...picked, k],
+    evictedIndices,
+  };
+}
+
+function measureBubbleTextWidth(str, fontSize, weight = 540, measure = null) {
+  if (typeof measure === 'function') {
+    return measure(String(str ?? ''), { size: fontSize, weight });
+  }
+  let w = 0;
+  for (const ch of String(str ?? '')) {
+    w += ch.codePointAt(0) > 0x2e7f ? fontSize * 1.02 : fontSize * 0.58;
+  }
+  return w;
+}
+
+export function wrapBubbleText(text, maxWidth, fontSize = 18, { weight = 540, measure = null } = {}) {
+  const safeW = Math.max(fontSize * 3, maxWidth);
+  const lines = [];
+  const raw = String(text ?? '');
+  for (const paragraph of raw.split('\n')) {
+    let cur = '';
+    const tokens =
+      paragraph.match(/[\p{Script=Han}\u3000-\u303f\uff00-\uffef]|[^\s\p{Script=Han}\u3000-\u303f\uff00-\uffef]+|\s+/gu) ||
+      [];
+    for (const tok of tokens) {
+      const next = cur + tok;
+      if (cur && measureBubbleTextWidth(next, fontSize, weight, measure) > safeW) {
+        lines.push(cur.trimEnd());
+        cur = tok.trimStart();
+      } else {
+        cur = next;
+      }
+      if (cur && measureBubbleTextWidth(cur, fontSize, weight, measure) > safeW) {
+        const big = cur;
+        cur = '';
+        for (const ch of big) {
+          if (cur && measureBubbleTextWidth(cur + ch, fontSize, weight, measure) > safeW) {
+            lines.push(cur.trimEnd());
+            cur = '';
+          }
+          cur += ch;
+        }
+      }
+    }
+    if (cur.length > 0 || lines.length === 0) lines.push(cur.trimEnd());
+  }
+  return lines.length ? lines : [''];
+}
+
+export function paginateBubbleText(
+  fullText,
+  { maxWidth = 380, fontSize = 18, maxLinesPerPage = null, maxLines = null, weight = 540, measure = null } = {}
+) {
+  const allLines = wrapBubbleText(fullText, maxWidth, fontSize, { weight, measure });
+  const perPage = Math.max(1, maxLinesPerPage ?? maxLines ?? 3);
+  const pages = [];
+  for (let i = 0; i < allLines.length; i += perPage) {
+    const pageLines = allLines.slice(i, i + perPage);
+    const charCount = pageLines.reduce((acc, ln) => acc + [...ln].length, 0);
+    pages.push({
+      lines: pageLines,
+      text: pageLines.join('\n'),
+      charCount,
+    });
+  }
+  if (!pages.length) {
+    pages.push({ lines: [''], text: '', charCount: 0 });
+  }
+  return {
+    allLines,
+    pages,
+    pageCount: pages.length,
+  };
+}
+
+export function sliceLinesByCharCount(lines, visibleCount) {
+  let rem = Math.max(0, visibleCount);
+  const out = [];
+  for (const ln of lines) {
+    if (rem <= 0) {
+      out.push('');
+      continue;
+    }
+    const chars = [...ln];
+    if (rem >= chars.length) {
+      out.push(ln);
+      rem -= chars.length;
+    } else {
+      out.push(chars.slice(0, rem).join(''));
+      rem = 0;
+    }
+  }
+  return out;
+}
+
+export function compressHistoryLine(fullText, { maxWidth = 340, fontSize = 14, weight = 500, measure = null } = {}) {
+  const single = String(fullText ?? '').replace(/\s*\n\s*/g, ' ').trim();
+  if (measureBubbleTextWidth(single, fontSize, weight, measure) <= maxWidth) {
+    return { text: single, truncated: false };
+  }
+  const chars = [...single];
+  while (chars.length > 1 && measureBubbleTextWidth(chars.join('') + '…', fontSize, weight, measure) > maxWidth) {
+    chars.pop();
+  }
+  return { text: chars.join('') + '…', truncated: true };
+}
+
+export function getScenePaginationOptions(sceneBounds, r = null) {
+  const narrow = isNarrowViewport(sceneBounds);
+  const measure = typeof r?.measure === 'function' ? r.measure : null;
+  if (narrow) {
+    return {
+      maxWidth: clamp(Math.floor((sceneBounds?.w ?? 844) * 0.42), 220, 340),
+      fontSize: 16,
+      lineHeight: 22,
+      maxLinesPerPage: 2,
+      weight: 560,
+      measure,
+    };
+  }
+  return {
+    maxWidth: 400,
+    fontSize: 18,
+    lineHeight: 26,
+    maxLinesPerPage: 3,
+    weight: 560,
+    measure,
+  };
 }
 
 export function createScenePlayer(
@@ -645,13 +975,17 @@ export function createScenePlayer(
     actionId: normalized.actionId,
     isReplay: !!isReplay,
     beatIndex: 0,
+    pageIndex: 0,
     beatStartedAt: nowMs,
+    pageStartedAt: nowMs,
     lastActionAt: nowMs,
     revealed: !typewriter,
     typewriter: !!typewriter,
     returnDialog,
     afterSceneDialog,
     backdropSnapshot,
+    transitionFromBubbles: null,
+    lastRenderedBubbles: null,
   };
 }
 
@@ -829,66 +1163,158 @@ export function buildPlaybackBackdropView(liveView, player, { priorBackdrop = nu
   };
 }
 
-export function getSceneBeatSnapshot(player, nowMs = 0, { typewriter = player?.typewriter ?? true } = {}) {
+function snapshotBubblesMap(bubbles = []) {
+  if (!Array.isArray(bubbles) || !bubbles.length) return null;
+  const out = {};
+  for (const b of bubbles) {
+    if (!b || !Number.isInteger(b.beatIndex) || !b.rect) continue;
+    out[b.beatIndex] = {
+      messageId: b.messageId ?? `beat:${b.beatIndex}`,
+      beatIndex: b.beatIndex,
+      rect: rr(b.rect.x, b.rect.y, b.rect.w, b.rect.h),
+      alpha: typeof b.alpha === 'number' ? b.alpha : 1,
+    };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+export function getSceneBeatSnapshot(
+  player,
+  nowMs = 0,
+  {
+    typewriter = player?.typewriter ?? true,
+    reducedMotion = false,
+    sceneBounds = null,
+    r = null,
+    pagination = null,
+    portraitRegistry = null,
+    portraitStatuses = null,
+    worldHotspots = null,
+    renderedObjects = null,
+    anchor = null,
+    prevBubbleStates = null,
+  } = {}
+) {
   if (!player?.scene?.beats?.length) return null;
   const idx = clamp(player.beatIndex ?? 0, 0, player.scene.beats.length - 1);
   const beat = player.scene.beats[idx];
-  const chars = [...beat.text];
-  const totalChars = chars.length;
-  const useTypewriter = typewriter !== false;
 
-  let visibleCount = totalChars;
-  if (useTypewriter && !player.revealed) {
-    const elapsedSec = Math.max(0, (nowMs - (player.beatStartedAt ?? 0)) / 1000);
-    visibleCount = Math.min(totalChars, Math.max(1, Math.floor(elapsedSec * SCENE_CHARS_PER_SEC) + 1));
-  }
-  const fullyRevealed = visibleCount >= totalChars;
-  const visibleText = fullyRevealed ? beat.text : chars.slice(0, visibleCount).join('');
-
-  const speakerProf = getSpeakerProfile(beat.speakerId);
-  const counterpartId = resolveSceneCounterpartId(player.scene, idx);
-  const counterpartBeat = counterpartId
-    ? (beat.speakerId === counterpartId
-        ? beat
-        : player.scene.beats.find(b => b.speakerId === counterpartId) ?? null)
-    : null;
-  const counterpartLabel = counterpartBeat?.speakerLabel ?? null;
+  const speakerProf = getSpeakerProfile(beat.speakerId, portraitRegistry);
+  const activeRightPortrait = resolveActiveRightPortrait(player.scene, idx, {
+    portraitRegistry,
+    r,
+    portraitStatuses,
+  });
+  const rightPortraitLoaded = Boolean(activeRightPortrait && activeRightPortrait.status === 'loaded');
+  const rightPortraitStatus = activeRightPortrait ? activeRightPortrait.status : 'none';
+  const counterpartId = activeRightPortrait && activeRightPortrait.status !== 'error' ? activeRightPortrait.speakerId : null;
+  const counterpartLabel = counterpartId ? activeRightPortrait.speakerLabel : null;
 
   let presentationStyle = 'overhead-speech';
   if (beat.mode === 'thought') {
     presentationStyle = 'thought';
-  } else if (speakerProf.hasPortrait) {
+  } else if (beat.speakerId === 'investigator') {
+    presentationStyle = 'protagonist-speech';
+  } else if (activeRightPortrait && activeRightPortrait.speakerId === beat.speakerId && rightPortraitLoaded) {
     presentationStyle = 'portrait-dialogue';
   } else {
     presentationStyle = 'overhead-speech';
   }
 
-  let speakerDimming = { left: false, right: false };
-  if (presentationStyle === 'portrait-dialogue') {
-    if (beat.speakerId === 'investigator') {
-      speakerDimming = { left: false, right: true };
-    } else {
-      speakerDimming = { left: true, right: false };
+  const effectiveBounds = sceneBounds ?? { x: 0, y: 0, w: 1440, h: 810 };
+  const stageAnchors = Array.isArray(renderedObjects) ? renderedObjects : Array.isArray(worldHotspots) ? worldHotspots : null;
+  const effectivePrevBubbles = prevBubbleStates ?? player.transitionFromBubbles ?? null;
+  const selection = selectVisibleBeatIndices(player.scene.beats, idx);
+  let pagOpts = pagination ?? getScenePaginationOptions(effectiveBounds, r);
+  let adaptiveNarrowed = false;
+  if (!pagination && sceneBounds && stageAnchors) {
+    const adapted = resolveAdaptiveCurrentPagination(effectiveBounds, beat, {
+      presentationStyle,
+      activeRightPortrait,
+      actionId: player.actionId,
+      worldHotspots: stageAnchors,
+      anchor,
+      r,
+      hasFeedback: (player.scene.feedback?.length ?? 0) > 0,
+      feedback: player.scene.feedback ?? [],
+      isReplay: !!player.isReplay,
+      prevBubbleStates: effectivePrevBubbles,
+      historyIndices: selection.historyIndices,
+      reducedMotion: !!reducedMotion,
+    });
+    if (adapted?.pagOpts) {
+      pagOpts = adapted.pagOpts;
+      adaptiveNarrowed = !!adapted.narrowed;
     }
-  } else if (presentationStyle === 'thought') {
-    speakerDimming = { left: false, right: true };
+  }
+  const pag = paginateBubbleText(beat.text, pagOpts);
+  const pageCount = pag.pageCount;
+  const pageIndex = clamp(player.pageIndex ?? 0, 0, pageCount - 1);
+  const activePage = pag.pages[pageIndex];
+  const totalPageChars = activePage.charCount;
+  const useTypewriter = typewriter !== false;
+
+  let visibleCount = totalPageChars;
+  if (useTypewriter && !player.revealed) {
+    const startMs = player.pageStartedAt ?? player.beatStartedAt ?? 0;
+    const elapsedSec = Math.max(0, (nowMs - startMs) / 1000);
+    visibleCount = Math.min(totalPageChars, Math.max(1, Math.floor(elapsedSec * SCENE_CHARS_PER_SEC) + 1));
+  }
+  const pageFullyRevealed = visibleCount >= totalPageChars;
+  const visibleLines = pageFullyRevealed
+    ? activePage.lines
+    : sliceLinesByCharCount(activePage.lines, visibleCount);
+  const visibleText = visibleLines.join('\n').replace(/\n+$/, '');
+  const isLastPage = pageIndex >= pageCount - 1;
+  const fullyRevealed = pageFullyRevealed;
+
+  let speakerDimming = { left: false, right: false };
+  if (beat.mode === 'thought' || beat.speakerId === 'investigator') {
+    speakerDimming = { left: false, right: Boolean(activeRightPortrait) };
+  } else if (presentationStyle === 'portrait-dialogue') {
+    speakerDimming = { left: true, right: false };
+  } else {
+    speakerDimming = { left: true, right: Boolean(activeRightPortrait) };
   }
 
+  const rawTransition =
+    idx === 0 || reducedMotion
+      ? 1
+      : clamp((nowMs - (player.beatStartedAt ?? 0)) / BUBBLE_TRANSITION_MS, 0, 1);
+
   return {
+    scene: player.scene,
+    actionId: player.actionId,
     beat,
     beatIndex: idx,
     beatCount: player.scene.beats.length,
     isLastBeat: idx >= player.scene.beats.length - 1,
+    pageIndex,
+    pageCount,
+    isLastPage,
+    pagOpts,
+    adaptiveNarrowed,
+    pageLines: activePage.lines,
+    visibleLines,
     visibleText,
+    pageFullText: activePage.text,
     fullText: beat.text,
     visibleCount,
-    totalChars,
+    totalChars: totalPageChars,
+    totalBeatChars: [...beat.text].length,
+    pageFullyRevealed,
     fullyRevealed,
     presentationStyle,
     speakerProfile: speakerProf,
+    activeRightPortrait,
+    rightPortraitStatus,
     counterpartId,
     counterpartLabel,
     speakerDimming,
+    visibleBeatSelection: selection,
+    transitionProgress: rawTransition,
+    transitionFromBubbles: prevBubbleStates ?? player.transitionFromBubbles ?? null,
+    reducedMotion: !!reducedMotion,
     feedback: player.scene.feedback ?? [],
     hasFeedback: (player.scene.feedback?.length ?? 0) > 0,
     isReplay: !!player.isReplay,
@@ -898,14 +1324,38 @@ export function getSceneBeatSnapshot(player, nowMs = 0, { typewriter = player?.t
 export function advanceScenePlayer(
   player,
   nowMs = 0,
-  { typewriter = player?.typewriter ?? true, minIntervalMs = SCENE_TAP_GUARD_MS } = {}
+  {
+    typewriter = player?.typewriter ?? true,
+    reducedMotion = false,
+    minIntervalMs = SCENE_TAP_GUARD_MS,
+    sceneBounds = null,
+    r = null,
+    pagination = null,
+    portraitRegistry = null,
+    portraitStatuses = null,
+    worldHotspots = null,
+    renderedObjects = null,
+    anchor = null,
+    prevBubbleStates = null,
+  } = {}
 ) {
   if (!player?.scene?.beats?.length) return { status: 'finished', nextDialog: null };
   if (nowMs - (player.lastActionAt ?? -Infinity) < minIntervalMs) {
     return { status: 'ignored-guard', player };
   }
-  const snap = getSceneBeatSnapshot(player, nowMs, { typewriter });
-  if (!snap.fullyRevealed) {
+  const stageAnchors = Array.isArray(renderedObjects) ? renderedObjects : Array.isArray(worldHotspots) ? worldHotspots : null;
+  const snap = getSceneBeatSnapshot(player, nowMs, {
+    typewriter,
+    reducedMotion,
+    sceneBounds,
+    r,
+    pagination,
+    portraitRegistry,
+    portraitStatuses,
+    worldHotspots: stageAnchors,
+    anchor,
+  });
+  if (!snap.pageFullyRevealed) {
     return {
       status: 'completed-line',
       player: {
@@ -915,15 +1365,59 @@ export function advanceScenePlayer(
       },
     };
   }
+  if (!snap.isLastPage) {
+    return {
+      status: 'next-page',
+      player: {
+        ...player,
+        pageIndex: snap.pageIndex + 1,
+        pageStartedAt: nowMs,
+        lastActionAt: nowMs,
+        revealed: typewriter === false,
+      },
+    };
+  }
   if (!snap.isLastBeat) {
+    const lastRec = player.lastRenderedBubbles;
+    let fromBubbles =
+      prevBubbleStates ??
+      (lastRec && lastRec.beatIndex === snap.beatIndex && lastRec.map
+        ? lastRec.map
+        : lastRec && !('beatIndex' in lastRec)
+        ? lastRec
+        : null);
+    if (!fromBubbles && sceneBounds) {
+      const preAnchor =
+        anchor ??
+        (snap.presentationStyle === 'overhead-speech' && stageAnchors
+          ? (() => {
+              const rawAnc = findSpeakerAnchor(stageAnchors, snap.beat, player.actionId);
+              if (!rawAnc) return null;
+              return isNarrowViewport(sceneBounds) && typeof r?.logicalToViewportCss === 'function'
+                ? projectSpeakerAnchorToViewport(rawAnc, r)
+                : rawAnc;
+            })()
+          : null);
+      const preLayout = sceneOverlayLayout(sceneBounds, snap, {
+        anchor: preAnchor,
+        worldHotspots: stageAnchors ?? [],
+        r,
+        reducedMotion,
+        measure: typeof r?.measure === 'function' ? r.measure : null,
+      });
+      fromBubbles = snapshotBubblesMap(preLayout?.bubbles);
+    }
     return {
       status: 'next-beat',
       player: {
         ...player,
         beatIndex: snap.beatIndex + 1,
+        pageIndex: 0,
         beatStartedAt: nowMs,
+        pageStartedAt: nowMs,
         lastActionAt: nowMs,
         revealed: typewriter === false,
+        transitionFromBubbles: fromBubbles,
       },
     };
   }
@@ -949,16 +1443,42 @@ export function replayScenePlayer(player, nowMs = 0, { typewriter = player?.type
   return {
     ...player,
     beatIndex: 0,
+    pageIndex: 0,
     beatStartedAt: nowMs,
+    pageStartedAt: nowMs,
     lastActionAt: nowMs,
     revealed: typewriter === false,
     typewriter: typewriter !== false,
+    transitionFromBubbles: null,
+    lastRenderedBubbles: null,
   };
 }
 
 // ============================================================================
 // 3. Scene Overlay Pure Geometry & WebGL Renderer
 // ============================================================================
+
+const PROP_HOTSPOT_KINDS = new Set([
+  'door',
+  'notice',
+  'book',
+  'folder',
+  'plinth',
+  'crate',
+  'scale',
+  'ledger',
+  'item',
+  'prop',
+]);
+const CHARACTER_HOTSPOT_KINDS = new Set([
+  'official',
+  'worker',
+  'clerk',
+  'guard',
+  'npc',
+  'character',
+  'person',
+]);
 
 function hotspotVisualRect(h) {
   let x1 = h.x;
@@ -981,6 +1501,22 @@ function isExitHotspot(h) {
   if (h.spriteKind === 'door' || h.kind === 'door') return true;
   if (Array.isArray(h.actions) && h.actions.length > 0 && h.actions.every(a => a?.v03Type === 'travel')) return true;
   if (typeof h.id === 'string' && /(^road$|-road$|-door$|^playback-exit-)/.test(h.id)) return true;
+  return false;
+}
+
+export function isCharacterHotspot(h) {
+  if (!h || typeof h !== 'object') return false;
+  if (h.rendered === false || h.mode === 'hidden') return false;
+  if (isExitHotspot(h)) return false;
+  const k = h.spriteKind ?? h.kind ?? null;
+  if (k && PROP_HOTSPOT_KINDS.has(k)) return false;
+  if (h.isCharacter === true || h.dialogue === true || Boolean(h.portraitKind)) return true;
+  if (k && CHARACTER_HOTSPOT_KINDS.has(k)) return true;
+  // Unit tests sometimes omit `kind`/`dialogue` on synthetic NPC fixtures when id matches a character
+  // and no prop kind is set; reject explicit prop ids cleanly.
+  if (!k && typeof h.id === 'string' && !/^(scale|ledger|register|contract|kit|table|desk|board|sign|crate|door)/.test(h.id)) {
+    return true;
+  }
   return false;
 }
 
@@ -1032,7 +1568,13 @@ function projectRectWithRenderer(rc, r) {
 export function projectSpeakerAnchorToViewport(rawAnchor, r) {
   if (!rawAnchor || typeof r?.logicalToViewportCss !== 'function') return rawAnchor;
   const rect = projectRectWithRenderer(
-    rawAnchor.rect ?? rr(rawAnchor.left ?? rawAnchor.anchorX - 1, rawAnchor.top, Math.max(2, (rawAnchor.right ?? rawAnchor.anchorX + 1) - (rawAnchor.left ?? rawAnchor.anchorX - 1)), Math.max(2, rawAnchor.bottom - rawAnchor.top)),
+    rawAnchor.rect ??
+      rr(
+        rawAnchor.left ?? rawAnchor.anchorX - 1,
+        rawAnchor.top,
+        Math.max(2, (rawAnchor.right ?? rawAnchor.anchorX + 1) - (rawAnchor.left ?? rawAnchor.anchorX - 1)),
+        Math.max(2, rawAnchor.bottom - rawAnchor.top)
+      ),
     r
   );
   const bodyRect = projectRectWithRenderer(rawAnchor.bodyRect, r);
@@ -1064,46 +1606,47 @@ export function projectSpeakerAnchorToViewport(rawAnchor, r) {
 }
 
 /**
- * Locate the pixel NPC hotspot in the current scene ONLY for anchoring an already-explicit
- * non-portrait `speech` beat (`beat.speakerId` / `beat.speakerLabel`), and collect the
- * joint protected stage rectangle covering speaker body, overhead nameplate, and adjacent
- * or stage-grouped foreground props.
- * Never used to infer whether someone speaks or who speaks.
+ * Strictly locate a UNIQUELY confirmed scene character hotspot for an NPC speech beat.
+ * - ONLY matches scene characters (never props/doors/scales/ledgers/folders).
+ * - ONLY matches exact unique `speakerId`/`id` or exact unique trimmed `label`.
+ * - NEVER performs fuzzy substring matching (`.includes()`) and NEVER falls back via `actionId` to props.
+ * - Returns `null` when no unique character anchor can be confirmed (caller renders tailless named bubble).
  */
 export function findSpeakerAnchor(worldHotspots = [], beat = null, actionId = null) {
   if (!Array.isArray(worldHotspots) || !worldHotspots.length || !beat) return null;
-  const sid = beat.speakerId;
-  const slabel = beat.speakerLabel;
+  const sid = typeof beat.speakerId === 'string' ? beat.speakerId.trim() : '';
+  const slabel = typeof beat.speakerLabel === 'string' ? beat.speakerLabel.trim() : '';
+  if (!sid && !slabel) return null;
 
-  let match = worldHotspots.find(h => h.id === sid || h.speakerId === sid) ?? null;
-  if (!match && slabel) {
-    match =
-      worldHotspots.find(
-        h =>
-          typeof h.label === 'string' &&
-          (h.label === slabel || h.label.includes(slabel) || slabel.includes(h.label))
-      ) ?? null;
+  const characters = worldHotspots.filter(isCharacterHotspot);
+  if (!characters.length) return null;
+
+  let match = null;
+  if (sid) {
+    const idMatches = characters.filter(h => (h.speakerId && h.speakerId === sid) || h.id === sid);
+    if (idMatches.length === 1) match = idMatches[0];
+    else if (idMatches.length > 1) return null;
   }
-  if (!match && actionId) {
-    match =
-      worldHotspots.find(
-        h =>
-          (h.dialogue || h.portraitKind) &&
-          Array.isArray(h.actions) &&
-          h.actions.some(a => (typeof a === 'string' ? a === actionId : a?.id === actionId))
-      ) ??
-      worldHotspots.find(
-        h =>
-          Array.isArray(h.actions) &&
-          h.actions.some(a => (typeof a === 'string' ? a === actionId : a?.id === actionId))
-      ) ??
-      null;
+  if (!match && slabel) {
+    const labelMatches = characters.filter(h => typeof h.label === 'string' && h.label.trim() === slabel);
+    if (labelMatches.length === 1) match = labelMatches[0];
+    else if (labelMatches.length > 1) return null;
   }
   if (!match) return null;
 
-  const matchBody = rr(Math.floor(match.x), Math.floor(match.y), Math.max(1, Math.ceil(match.x + match.w) - Math.floor(match.x)), Math.max(1, Math.ceil(match.y + match.h) - Math.floor(match.y)));
+  const matchBody = rr(
+    Math.floor(match.x),
+    Math.floor(match.y),
+    Math.max(1, Math.ceil(match.x + match.w) - Math.floor(match.x)),
+    Math.max(1, Math.ceil(match.y + match.h) - Math.floor(match.y))
+  );
   const matchChip = match.chip
-    ? rr(Math.floor(match.chip.x), Math.floor(match.chip.y), Math.max(1, Math.ceil(match.chip.x + match.chip.w) - Math.floor(match.chip.x)), Math.max(1, Math.ceil(match.chip.y + match.chip.h) - Math.floor(match.chip.y)))
+    ? rr(
+        Math.floor(match.chip.x),
+        Math.floor(match.chip.y),
+        Math.max(1, Math.ceil(match.chip.x + match.chip.w) - Math.floor(match.chip.x)),
+        Math.max(1, Math.ceil(match.chip.y + match.chip.h) - Math.floor(match.chip.y))
+      )
     : null;
   const matchVis = hotspotVisualRect(match);
   const protectedRects = [
@@ -1118,7 +1661,7 @@ export function findSpeakerAnchor(worldHotspots = [], beat = null, actionId = nu
   ];
 
   for (const h of worldHotspots) {
-    if (!h || h === match || isExitHotspot(h)) continue;
+    if (!h || h === match || h.rendered === false || h.mode === 'hidden' || isExitHotspot(h)) continue;
     const hv = hotspotVisualRect(h);
     const sameAction =
       !!actionId &&
@@ -1137,9 +1680,19 @@ export function findSpeakerAnchor(worldHotspots = [], beat = null, actionId = nu
         id: h.id,
         label: h.label ?? '',
         rect: hv,
-        bodyRect: rr(Math.floor(h.x), Math.floor(h.y), Math.max(1, Math.ceil(h.x + h.w) - Math.floor(h.x)), Math.max(1, Math.ceil(h.y + h.h) - Math.floor(h.y))),
+        bodyRect: rr(
+          Math.floor(h.x),
+          Math.floor(h.y),
+          Math.max(1, Math.ceil(h.x + h.w) - Math.floor(h.x)),
+          Math.max(1, Math.ceil(h.y + h.h) - Math.floor(h.y))
+        ),
         chipRect: h.chip
-          ? rr(Math.floor(h.chip.x), Math.floor(h.chip.y), Math.max(1, Math.ceil(h.chip.x + h.chip.w) - Math.floor(h.chip.x)), Math.max(1, Math.ceil(h.chip.y + h.chip.h) - Math.floor(h.chip.y)))
+          ? rr(
+              Math.floor(h.chip.x),
+              Math.floor(h.chip.y),
+              Math.max(1, Math.ceil(h.chip.x + h.chip.w) - Math.floor(h.chip.x)),
+              Math.max(1, Math.ceil(h.chip.y + h.chip.h) - Math.floor(h.chip.y))
+            )
           : null,
         isSpeaker: false,
       });
@@ -1164,649 +1717,2019 @@ export function findSpeakerAnchor(worldHotspots = [], beat = null, actionId = nu
   };
 }
 
-function buildTailForDirection(dir, bubbleRect, feedbackRect, anchor, safe) {
-  if (!dir || !anchor || !bubbleRect) return null;
+/**
+ * Align a real full-body right-side important NPC portrait strictly on the inner side of the
+ * right function rail (`x + w <= rightRailX - pad`) with exact eye-line AND foot-baseline
+ * alignment against the single left protagonist portrait.
+ */
+export function computeAlignedRightPortraitRect(leftPortraitRect, asset, rightRailX, { padRight = 8 } = {}) {
+  if (!leftPortraitRect || !asset || !asset.isFullBody) return null;
+  const leftEyeY = leftPortraitRect.y + leftPortraitRect.h * HUD_LEFT_PORTRAIT.eyeLineRatio;
+  const leftBaselineY = leftPortraitRect.y + leftPortraitRect.h * HUD_LEFT_PORTRAIT.baselineRatio;
+  const spanRatio = Math.max(0.35, (asset.baselineRatio ?? 1.0) - (asset.eyeLineRatio ?? HUD_LEFT_PORTRAIT.eyeLineRatio));
+  const h = Math.round((leftBaselineY - leftEyeY) / spanRatio);
+  const aspect = asset.sourceWidth / asset.sourceHeight;
+  const w = Math.max(48, Math.round(h * aspect));
+  const y = Math.round(leftEyeY - h * (asset.eyeLineRatio ?? HUD_LEFT_PORTRAIT.eyeLineRatio));
+  const x = Math.round(rightRailX - padRight - w);
+  return {
+    x,
+    y,
+    w,
+    h,
+    eyeLineY: Math.round(y + h * (asset.eyeLineRatio ?? HUD_LEFT_PORTRAIT.eyeLineRatio)),
+    baselineY: Math.round(y + h * (asset.baselineRatio ?? 1.0)),
+  };
+}
+
+function easeOutCubic(t) {
+  const c = clamp(t, 0, 1);
+  return 1 - (1 - c) ** 3;
+}
+
+function inflateRect(rc, pad) {
+  if (!rc) return null;
+  return rr(rc.x - pad, rc.y - pad, rc.w + pad * 2, rc.h + pad * 2);
+}
+
+function tailBounds(tail) {
+  if (!tail) return null;
+  const hw = tail.halfWidth ?? 8;
+  let x1, y1, x2, y2;
+  if (tail.dir === 'left' || tail.dir === 'right') {
+    x1 = Math.min(tail.baseX, tail.tipX);
+    x2 = Math.max(tail.baseX, tail.tipX);
+    y1 = Math.min(tail.baseY - hw, tail.tipY - 3);
+    y2 = Math.max(tail.baseY + hw, tail.tipY + 3);
+  } else {
+    x1 = Math.min(tail.baseX - hw, tail.tipX - 3);
+    x2 = Math.max(tail.baseX + hw, tail.tipX + 3);
+    y1 = Math.min(tail.baseY, tail.tipY);
+    y2 = Math.max(tail.baseY, tail.tipY);
+  }
+  return rr(Math.floor(x1), Math.floor(y1), Math.max(1, Math.ceil(x2) - Math.floor(x1)), Math.max(1, Math.ceil(y2) - Math.floor(y1)));
+}
+
+function dotsBounds(dots) {
+  if (!Array.isArray(dots) || !dots.length) return null;
+  return unionRects(
+    dots.map(d => rr(Math.floor(d.x - d.r - 2), Math.floor(d.y - d.r - 2), Math.ceil((d.r + 2) * 2), Math.ceil((d.r + 2) * 2)))
+  );
+}
+
+function buildTailForDirection(dir, bubbleRect, targetPt, safe, { maxLen = 18 } = {}) {
+  if (!dir || !targetPt || !bubbleRect) return null;
+  const padBase = Math.min(26, Math.max(14, Math.floor(Math.min(bubbleRect.w, bubbleRect.h) / 4)));
+  const halfWidth = 8;
   let tail = null;
-  const padBase = Math.min(28, Math.floor(Math.min(bubbleRect.w, bubbleRect.h) / 4));
+
   if (dir === 'down') {
-    const baseX = clamp(anchor.anchorX, bubbleRect.x + padBase, bubbleRect.x + bubbleRect.w - padBase);
-    const baseY = bubbleRect.y + bubbleRect.h;
-    const minTipY = baseY + 4;
-    const maxTipY = safe.y + safe.h - 4;
-    if (minTipY <= maxTipY) {
-      const targetTipY = Math.min(anchor.top - 2, baseY + 16);
-      const tipX = clamp(anchor.anchorX, safe.x + 8, safe.x + safe.w - 8);
-      const tipY = clamp(targetTipY, minTipY, maxTipY);
-      tail = { dir, baseX, baseY, tipX, tipY };
+    const baseX = Math.round(clamp(targetPt.x, bubbleRect.x + padBase, bubbleRect.x + bubbleRect.w - padBase));
+    const baseY = Math.round(bubbleRect.y + bubbleRect.h);
+    const minTipY = baseY + 6;
+    const maxTipY = Math.min(safe.y + safe.h - 3, baseY + maxLen);
+    if (minTipY <= maxTipY && targetPt.y > baseY + 3) {
+      const tipX = Math.round(clamp(targetPt.x, baseX - 18, baseX + 18));
+      const clampedTipX = clamp(tipX, safe.x + 6, safe.x + safe.w - 6);
+      const tipY = Math.round(clamp(Math.min(targetPt.y, baseY + maxLen), minTipY, maxTipY));
+      tail = { dir, baseX, baseY, tipX: clampedTipX, tipY, halfWidth };
     }
   } else if (dir === 'up') {
-    const baseX = clamp(anchor.anchorX, bubbleRect.x + padBase, bubbleRect.x + bubbleRect.w - padBase);
-    const baseY = bubbleRect.y;
-    const minTipY = safe.y + 4;
-    const maxTipY = baseY - 4;
-    if (minTipY <= maxTipY) {
-      const targetTipY = Math.max(anchor.bottom + 2, baseY - 16);
-      const tipX = clamp(anchor.anchorX, safe.x + 8, safe.x + safe.w - 8);
-      const tipY = clamp(targetTipY, minTipY, maxTipY);
-      tail = { dir, baseX, baseY, tipX, tipY };
+    const baseX = Math.round(clamp(targetPt.x, bubbleRect.x + padBase, bubbleRect.x + bubbleRect.w - padBase));
+    const baseY = Math.round(bubbleRect.y);
+    const minTipY = Math.max(safe.y + 3, baseY - maxLen);
+    const maxTipY = baseY - 6;
+    if (minTipY <= maxTipY && targetPt.y < baseY - 3) {
+      const tipX = Math.round(clamp(targetPt.x, baseX - 18, baseX + 18));
+      const clampedTipX = clamp(tipX, safe.x + 6, safe.x + safe.w - 6);
+      const tipY = Math.round(clamp(Math.max(targetPt.y, baseY - maxLen), minTipY, maxTipY));
+      tail = { dir, baseX, baseY, tipX: clampedTipX, tipY, halfWidth };
     }
   } else if (dir === 'right') {
-    const baseX = bubbleRect.x + bubbleRect.w;
-    const baseY = clamp(anchor.centerY, bubbleRect.y + padBase, bubbleRect.y + bubbleRect.h - padBase);
-    const minTipX = baseX + 4;
-    const maxTipX = safe.x + safe.w - 4;
-    if (minTipX <= maxTipX) {
-      const targetLeft = anchor.left ?? anchor.anchorX;
-      const targetTipX = Math.min(targetLeft - 2, baseX + 16);
-      const tipX = clamp(targetTipX, minTipX, maxTipX);
-      const tipY = clamp(anchor.centerY, safe.y + 8, safe.y + safe.h - 8);
-      tail = { dir, baseX, baseY, tipX, tipY };
+    const baseX = Math.round(bubbleRect.x + bubbleRect.w);
+    const baseY = Math.round(clamp(targetPt.y, bubbleRect.y + padBase, bubbleRect.y + bubbleRect.h - padBase));
+    const minTipX = baseX + 6;
+    const maxTipX = Math.min(safe.x + safe.w - 3, baseX + maxLen);
+    if (minTipX <= maxTipX && targetPt.x > baseX + 3) {
+      const tipX = Math.round(clamp(Math.min(targetPt.x, baseX + maxLen), minTipX, maxTipX));
+      const tipY = Math.round(clamp(targetPt.y, baseY - 14, baseY + 14));
+      const clampedTipY = clamp(tipY, safe.y + 6, safe.y + safe.h - 6);
+      tail = { dir, baseX, baseY, tipX, tipY: clampedTipY, halfWidth };
     }
   } else if (dir === 'left') {
-    const baseX = bubbleRect.x;
-    const baseY = clamp(anchor.centerY, bubbleRect.y + padBase, bubbleRect.y + bubbleRect.h - padBase);
-    const minTipX = safe.x + 4;
-    const maxTipX = baseX - 4;
-    if (minTipX <= maxTipX) {
-      const targetRight = anchor.right ?? anchor.anchorX;
-      const targetTipX = Math.max(targetRight + 2, baseX - 16);
-      const tipX = clamp(targetTipX, minTipX, maxTipX);
-      const tipY = clamp(anchor.centerY, safe.y + 8, safe.y + safe.h - 8);
-      tail = { dir, baseX, baseY, tipX, tipY };
+    const baseX = Math.round(bubbleRect.x);
+    const baseY = Math.round(clamp(targetPt.y, bubbleRect.y + padBase, bubbleRect.y + bubbleRect.h - padBase));
+    const minTipX = Math.max(safe.x + 3, baseX - maxLen);
+    const maxTipX = baseX - 6;
+    if (minTipX <= maxTipX && targetPt.x < baseX - 3) {
+      const tipX = Math.round(clamp(Math.max(targetPt.x, baseX - maxLen), minTipX, maxTipX));
+      const tipY = Math.round(clamp(targetPt.y, baseY - 14, baseY + 14));
+      const clampedTipY = clamp(tipY, safe.y + 6, safe.y + safe.h - 6);
+      tail = { dir, baseX, baseY, tipX, tipY: clampedTipY, halfWidth };
     }
   }
-  if (tail && (pointInBox(tail.tipX, tail.tipY, bubbleRect) || pointInBox(tail.tipX, tail.tipY, feedbackRect))) {
-    return null;
-  }
+
+  if (tail && pointInBox(tail.tipX, tail.tipY, bubbleRect)) return null;
   return tail;
 }
 
-/**
- * General 4-direction stage-aware placement for pixel NPC overhead speech bubbles.
- * Protects the joint bounding box of speaker + nameplate + adjacent stage props without
- * shrinking typography or touch controls, and guarantees tail tip never falls inside the bubble.
- */
-function placeOverheadBubble(
-  safe,
-  anchor,
-  { preferredW, minSideW, bh, feedbackH = 0, feedbackGap = 0, guardPad = 4, tailGap = 14, minTailGap = 10, fallbackY = null }
+function buildThoughtDotChain(bubbleRect, targetPt, safe, { narrow = false } = {}) {
+  if (!bubbleRect || !targetPt) return [];
+  const radii = narrow ? [5, 3.5, 2.5] : [6.5, 4.5, 3];
+  const bx = clamp(targetPt.x, bubbleRect.x + 24, bubbleRect.x + bubbleRect.w - 24);
+  const by = bubbleRect.y + bubbleRect.h;
+  const distDown = targetPt.y - by;
+  let sx, sy, ex, ey;
+  if (distDown >= 12) {
+    sx = bx;
+    sy = by + 6;
+    ex = clamp(targetPt.x, safe.x + 8, safe.x + safe.w - 8);
+    ey = clamp(Math.min(targetPt.y - 4, by + (narrow ? 28 : 42)), sy + 8, safe.y + safe.h - 6);
+  } else if (targetPt.x < bubbleRect.x - 10) {
+    sx = bubbleRect.x - 6;
+    sy = clamp(targetPt.y, bubbleRect.y + 18, bubbleRect.y + bubbleRect.h - 14);
+    ex = clamp(Math.max(targetPt.x + 4, bubbleRect.x - (narrow ? 34 : 46)), safe.x + 6, sx - 8);
+    ey = clamp(targetPt.y, safe.y + 8, safe.y + safe.h - 8);
+  } else {
+    sx = bx;
+    sy = Math.min(safe.y + safe.h - 16, bubbleRect.y + bubbleRect.h + 5);
+    ex = sx;
+    ey = Math.min(safe.y + safe.h - 5, sy + (narrow ? 18 : 26));
+  }
+  const fracs = [0.14, 0.52, 0.88];
+  const dots = [];
+  for (let i = 0; i < 3; i++) {
+    const t = fracs[i];
+    const x = Math.round(clamp(sx + (ex - sx) * t, safe.x + radii[i] + 2, safe.x + safe.w - radii[i] - 2));
+    const y = Math.round(clamp(sy + (ey - sy) * t, safe.y + radii[i] + 2, safe.y + safe.h - radii[i] - 2));
+    if (!pointInBox(x, y, bubbleRect)) {
+      dots.push({ x, y, r: radii[i] });
+    }
+  }
+  return dots;
+}
+
+// ============================================================================
+// White-Background Pixel 9-Slice Bubble Renderers (Two Explicit Interfaces)
+// ============================================================================
+
+export function drawPixelNineSliceBox(
+  r,
+  rect,
+  {
+    fillColor = BUBBLE_PALETTE.speechFill,
+    trimColor = BUBBLE_PALETTE.speechTrim,
+    borderColor = BUBBLE_PALETTE.speechBorder,
+    shadowColor = BUBBLE_PALETTE.shadow,
+    alpha = 1,
+    cornerStyle = 'speech',
+    pixelSize = 2,
+  } = {}
 ) {
-  const hasFeedback = feedbackH > 0;
-  const totalH = bh + (hasFeedback ? feedbackGap + feedbackH : 0);
+  if (!r || !rect || alpha <= 0) return;
+  const x = Math.round(rect.x);
+  const y = Math.round(rect.y);
+  const w = Math.max(24, Math.round(rect.w));
+  const h = Math.max(24, Math.round(rect.h));
+  const u = Math.max(1, Math.round(pixelSize));
+  const cStep = cornerStyle === 'thought' ? 3 * u : 2 * u;
 
-  if (!anchor) {
-    const bw = Math.min(preferredW, safe.w);
-    const bx = Math.round(safe.x + (safe.w - bw) / 2);
-    const by = clamp(fallbackY ?? Math.round(safe.y + (safe.h - totalH) / 2), safe.y, safe.y + safe.h - totalH);
-    const bubbleRect = rr(bx, by, bw, bh);
-    const feedbackRect = hasFeedback ? rr(bx, by + bh + feedbackGap, bw, feedbackH) : null;
-    return { bubbleRect, feedbackRect, tail: null };
+  // Pixel-stepped shadow
+  const sx = x + u * 2;
+  const sy = y + u * 2;
+  r.rect(sx + cStep, sy, w - cStep * 2, h, shadowColor, 0.24 * alpha);
+  r.rect(sx + u, sy + u, w - u * 2, h - u * 2, shadowColor, 0.24 * alpha);
+  r.rect(sx, sy + cStep, w, h - cStep * 2, shadowColor, 0.24 * alpha);
+
+  // 9-slice interior white fill (3 horizontal slices forming chamfered/cloud pixel corners)
+  r.rect(x + cStep, y + u, w - cStep * 2, h - u * 2, fillColor, alpha);
+  r.rect(x + u, y + cStep, w - u * 2, h - cStep * 2, fillColor, alpha);
+  if (cornerStyle === 'thought') {
+    r.rect(x + 2 * u, y + 2 * u, w - 4 * u, h - 4 * u, fillColor, alpha);
   }
 
-  const spLeft = anchor.left ?? anchor.rect?.x ?? anchor.anchorX - 18;
-  const spRight = anchor.right ?? (anchor.rect ? anchor.rect.x + anchor.rect.w : anchor.anchorX + 18);
-  const protectedBounds =
-    anchor.protectedBounds ?? rr(spLeft, anchor.top, Math.max(1, spRight - spLeft), Math.max(1, anchor.bottom - anchor.top));
-  const guard = rr(
-    protectedBounds.x - guardPad,
-    protectedBounds.y - guardPad,
-    protectedBounds.w + guardPad * 2,
-    protectedBounds.h + guardPad * 2
-  );
+  // Subtle pixel inner bevel along bottom & right interior
+  r.rect(x + cStep, y + h - 2 * u, w - cStep * 2, u, trimColor, alpha);
+  r.rect(x + w - 2 * u, y + cStep, u, h - cStep * 2, trimColor, alpha);
 
-  const materialize = (bx, by, bw, dir) => {
-    const feedbackAbove = hasFeedback && dir === 'down';
-    const bubbleY = feedbackAbove ? by + feedbackH + feedbackGap : by;
-    const bubbleRect = rr(bx, bubbleY, bw, bh);
-    const feedbackRect = hasFeedback
-      ? feedbackAbove
-        ? rr(bx, by, bw, feedbackH)
-        : rr(bx, bubbleY + bh + feedbackGap, bw, feedbackH)
-      : null;
-    const tail = buildTailForDirection(dir, bubbleRect, feedbackRect, anchor, safe);
-    return { bubbleRect, feedbackRect, tail };
-  };
+  // Outer 9-slice pixel border edges
+  r.rect(x + cStep, y, w - cStep * 2, u, borderColor, alpha); // top
+  r.rect(x + cStep, y + h - u, w - cStep * 2, u, borderColor, alpha); // bottom
+  r.rect(x, y + cStep, u, h - cStep * 2, borderColor, alpha); // left
+  r.rect(x + w - u, y + cStep, u, h - cStep * 2, borderColor, alpha); // right
 
-  // 1. ABOVE protected stage cluster (preferred: leaves full lower stage & props unobstructed)
-  {
-    const bw = Math.min(preferredW, safe.w);
-    const maxTopY = guard.y - minTailGap - totalH;
-    if (maxTopY >= safe.y) {
-      const bx = clamp(Math.round(anchor.anchorX - bw / 2), safe.x, safe.x + safe.w - bw);
-      const by = clamp(guard.y - tailGap - totalH, safe.y, maxTopY);
-      const foot = rr(bx, by, bw, totalH);
-      if (inside(foot, safe) && !rectsOverlap(foot, protectedBounds)) {
-        return materialize(bx, by, bw, 'down');
+  // Dynamic 9-slice pixel corners
+  if (cornerStyle === 'thought') {
+    // Cloud-stepped pixel corners (2 stairs per corner) + subtle dashed pale-teal inner trim
+    const pts = [
+      [x + 2 * u, y + u],
+      [x + u, y + 2 * u],
+      [x + w - 3 * u, y + u],
+      [x + w - 2 * u, y + 2 * u],
+      [x + 2 * u, y + h - 2 * u],
+      [x + u, y + h - 3 * u],
+      [x + w - 3 * u, y + h - 2 * u],
+      [x + w - 2 * u, y + h - 3 * u],
+    ];
+    for (const [cx, cy] of pts) r.rect(cx, cy, u, u, borderColor, alpha);
+    for (let dx = cStep + u; dx < w - cStep - 8; dx += 12) {
+      r.rect(x + dx, y + 2 * u, 6, u, trimColor, 0.9 * alpha);
+    }
+  } else {
+    // Crisp 1-step chamfered pixel corners
+    r.rect(x + u, y + u, u, u, borderColor, alpha);
+    r.rect(x + w - 2 * u, y + u, u, u, borderColor, alpha);
+    r.rect(x + u, y + h - 2 * u, u, u, borderColor, alpha);
+    r.rect(x + w - 2 * u, y + h - 2 * u, u, u, borderColor, alpha);
+  }
+}
+
+function drawPixelSpeechTail(
+  r,
+  tail,
+  { fillColor = BUBBLE_PALETTE.speechFill, borderColor = BUBBLE_PALETTE.speechBorder, alpha = 1, pixelSize = 2 } = {}
+) {
+  if (!r || !tail || alpha <= 0) return;
+  const u = Math.max(1, Math.round(pixelSize));
+  const hw = Math.max(u * 2, Math.round(tail.halfWidth ?? 8));
+
+  if (tail.dir === 'down' || tail.dir === 'up') {
+    const dirSign = tail.dir === 'down' ? 1 : -1;
+    const len = Math.max(u * 3, Math.abs(Math.round(tail.tipY - tail.baseY)));
+    const steps = Math.max(3, Math.floor(len / u));
+    // Seamless white notch erasing the overlapping border segment
+    r.rect(Math.round(tail.baseX - hw + u), Math.round(tail.baseY - (dirSign === 1 ? u : 0)), (hw - u) * 2, u, fillColor, alpha);
+    for (let i = 0; i < steps; i++) {
+      const t = i / Math.max(1, steps - 1);
+      const half = Math.max(0, Math.round(hw * (1 - t)));
+      const cx = Math.round(tail.baseX + (tail.tipX - tail.baseX) * t);
+      const py = Math.round(tail.baseY + dirSign * i * u) - (dirSign === -1 ? u : 0);
+      if (half > u) {
+        r.rect(cx - half + u, py, (half - u) * 2, u, fillColor, alpha);
+        r.rect(cx - half, py, u, u, borderColor, alpha);
+        r.rect(cx + half - u, py, u, u, borderColor, alpha);
+      } else {
+        r.rect(cx - Math.max(u, half), py, Math.max(u * 2, half * 2), u, borderColor, alpha);
+      }
+    }
+  } else if (tail.dir === 'right' || tail.dir === 'left') {
+    const dirSign = tail.dir === 'right' ? 1 : -1;
+    const len = Math.max(u * 3, Math.abs(Math.round(tail.tipX - tail.baseX)));
+    const steps = Math.max(3, Math.floor(len / u));
+    r.rect(Math.round(tail.baseX - (dirSign === 1 ? u : 0)), Math.round(tail.baseY - hw + u), u, (hw - u) * 2, fillColor, alpha);
+    for (let i = 0; i < steps; i++) {
+      const t = i / Math.max(1, steps - 1);
+      const half = Math.max(0, Math.round(hw * (1 - t)));
+      const cy = Math.round(tail.baseY + (tail.tipY - tail.baseY) * t);
+      const px = Math.round(tail.baseX + dirSign * i * u) - (dirSign === -1 ? u : 0);
+      if (half > u) {
+        r.rect(px, cy - half + u, u, (half - u) * 2, fillColor, alpha);
+        r.rect(px, cy - half, u, u, borderColor, alpha);
+        r.rect(px, cy + half - u, u, u, borderColor, alpha);
+      } else {
+        r.rect(px, cy - Math.max(u, half), u, Math.max(u * 2, half * 2), borderColor, alpha);
       }
     }
   }
+}
 
-  // 2. BELOW protected stage cluster (clean when speaker stands near top edge)
-  let belowCand = null;
-  {
-    const bw = Math.min(preferredW, safe.w);
-    const minBotY = guard.y + guard.h + minTailGap;
-    if (minBotY + totalH <= safe.y + safe.h) {
-      const bx = clamp(Math.round(anchor.anchorX - bw / 2), safe.x, safe.x + safe.w - bw);
-      const by = clamp(guard.y + guard.h + tailGap, minBotY, safe.y + safe.h - totalH);
-      const foot = rr(bx, by, bw, totalH);
-      if (inside(foot, safe) && !rectsOverlap(foot, protectedBounds)) {
-        belowCand = materialize(bx, by, bw, 'up');
-      }
+function drawPixelThoughtDots(r, dots, alpha = 1) {
+  if (!r || !Array.isArray(dots) || !dots.length || alpha <= 0) return;
+  for (const d of dots) {
+    const x = Math.round(d.x);
+    const y = Math.round(d.y);
+    const rad = Math.max(2, Math.round(d.r));
+    const u = 2;
+    // Pixel-stepped thought dot (outer dark ink + crisp white interior)
+    r.rect(x - rad, y - rad + u, rad * 2, Math.max(u, (rad - u) * 2), BUBBLE_PALETTE.thoughtBorder, alpha);
+    r.rect(x - rad + u, y - rad, Math.max(u, (rad - u) * 2), rad * 2, BUBBLE_PALETTE.thoughtBorder, alpha);
+    if (rad > u) {
+      r.rect(x - rad + u, y - rad + u, (rad - u) * 2, (rad - u) * 2, BUBBLE_PALETTE.thoughtFill, alpha);
+    }
+  }
+}
+
+function drawBubbleInteriorContent(r, spec, { isThought = false } = {}) {
+  const b = spec.rect;
+  const alpha = spec.alpha ?? 1;
+  const padX = spec.padX ?? 14;
+  const headerH = spec.headerH ?? 24;
+  const fontSize = spec.fontSize ?? 18;
+  const lineHeight = spec.lineHeight ?? 24;
+  const badgeFont = spec.badgeFontSize ?? 13;
+
+  // Speaker name pill
+  const label = spec.speakerLabel || '';
+  const pillW = chipWidth(label, badgeFont, 16, 48, Math.max(64, b.w - padX * 2 - 48));
+  const pillH = Math.max(20, headerH - 2);
+  const pillRect = rr(Math.round(b.x + padX), Math.round(b.y + 8), pillW, pillH);
+  fill(r, pillRect, isThought ? BUBBLE_PALETTE.thoughtBadgeBg : BUBBLE_PALETTE.speechBadgeBg, alpha);
+  stroke(r, pillRect, isThought ? BUBBLE_PALETTE.thoughtBorder : BUBBLE_PALETTE.speechBorder, 1, alpha);
+  f(r, label, pillRect.x + pillRect.w / 2, pillRect.y + Math.floor((pillH - badgeFont * 1.32) / 2), {
+    size: badgeFont,
+    color: isThought ? BUBBLE_PALETTE.thoughtBadgeText : BUBBLE_PALETTE.speechBadgeText,
+    weight: 720,
+    align: 'center',
+    maxWidth: pillRect.w - 8,
+    maxLines: 1,
+    alpha,
+  });
+
+  const tagSize = badgeFont >= 14 ? 14 : Math.max(12, badgeFont - 1);
+  if (isThought) {
+    const tagX = pillRect.x + pillRect.w + 8;
+    if (tagX + 42 < b.x + b.w - padX) {
+      f(r, '思考', tagX, pillRect.y + Math.floor((pillH - tagSize * 1.25) / 2), {
+        size: tagSize,
+        color: '#2c6674',
+        weight: 700,
+        alpha,
+      });
     }
   }
 
-  // 3. SIDE stage/subtitle partition (LEFT or RIGHT of protected cluster)
-  const sideCandidates = [];
-  if (totalH <= safe.h) {
-    // RIGHT of protected cluster (tail points left toward speaker)
-    const minRightX = guard.x + guard.w + minTailGap;
-    const availRight = safe.x + safe.w - minRightX;
-    if (availRight >= minSideW) {
-      const bw = Math.min(preferredW, availRight);
-      const bx = clamp(guard.x + guard.w + tailGap, minRightX, safe.x + safe.w - bw);
-      const by = clamp(Math.round(anchor.centerY - totalH / 2), safe.y, safe.y + safe.h - totalH);
-      const foot = rr(bx, by, bw, totalH);
-      if (inside(foot, safe) && !rectsOverlap(foot, protectedBounds)) {
-        const directSight = protectedBounds.x + protectedBounds.w - spRight <= 8;
-        sideCandidates.push({ bw, directSight, result: materialize(bx, by, bw, 'left') });
-      }
-    }
-    // LEFT of protected cluster (tail points right toward speaker)
-    const maxLeftEnd = guard.x - minTailGap;
-    const availLeft = maxLeftEnd - safe.x;
-    if (availLeft >= minSideW) {
-      const bw = Math.min(preferredW, availLeft);
-      const bx = clamp(guard.x - tailGap - bw, safe.x, maxLeftEnd - bw);
-      const by = clamp(Math.round(anchor.centerY - totalH / 2), safe.y, safe.y + safe.h - totalH);
-      const foot = rr(bx, by, bw, totalH);
-      if (inside(foot, safe) && !rectsOverlap(foot, protectedBounds)) {
-        const directSight = spLeft - protectedBounds.x <= 8;
-        sideCandidates.push({ bw, directSight, result: materialize(bx, by, bw, 'right') });
-      }
-    }
+  // Right-side page indicator (for current multi-page beat) or replay tag
+  if (spec.isCurrent && spec.pageCount > 1) {
+    const pageStr = `${spec.pageIndex + 1}/${spec.pageCount}页`;
+    f(r, pageStr, b.x + b.w - padX, pillRect.y + Math.floor((pillH - tagSize * 1.25) / 2), {
+      size: tagSize,
+      color: isThought ? '#245866' : '#6c5342',
+      weight: 700,
+      align: 'right',
+      alpha,
+    });
+  } else if (spec.isCurrent && spec.isReplay) {
+    f(r, '重看', b.x + b.w - padX, pillRect.y + Math.floor((pillH - tagSize * 1.25) / 2), {
+      size: tagSize,
+      color: '#346b5a',
+      weight: 700,
+      align: 'right',
+      alpha,
+    });
   }
 
-  if (belowCand) return belowCand;
-  if (sideCandidates.length > 0) {
-    sideCandidates.sort((a, b) => Number(b.directSight) - Number(a.directSight) || b.bw - a.bw);
-    return sideCandidates[0].result;
+  // Fixed-position pre-wrapped lines (NEVER re-wraps during typewriter reveal!)
+  const textY0 = Math.round(pillRect.y + pillRect.h + (spec.headerGap ?? 6));
+  const textColor = isThought ? BUBBLE_PALETTE.thoughtText : BUBBLE_PALETTE.speechText;
+  const lines = Array.isArray(spec.visibleLines) ? spec.visibleLines : [];
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    if (!ln) continue;
+    f(r, ln, Math.round(b.x + padX), textY0 + i * lineHeight, {
+      size: fontSize,
+      color: textColor,
+      weight: spec.isCurrent ? 580 : 500,
+      maxWidth: b.w - padX * 2 + 8,
+      lineHeight,
+      maxLines: 1,
+      alpha,
+    });
   }
-
-  // 4. Degenerate tight-viewport fallback: minimize overlap with protectedBounds, never emit inside-box tail
-  const bw = Math.min(preferredW, safe.w);
-  const centeredX = clamp(Math.round(anchor.anchorX - bw / 2), safe.x, safe.x + safe.w - bw);
-  const fallbacks = [
-    { bx: centeredX, by: safe.y, dir: 'down' },
-    { bx: centeredX, by: clamp(safe.y + safe.h - totalH, safe.y, safe.y + safe.h - totalH), dir: 'up' },
-    { bx: safe.x, by: clamp(Math.round(anchor.centerY - totalH / 2), safe.y, safe.y + safe.h - totalH), dir: 'right' },
-    { bx: safe.x + safe.w - bw, by: clamp(Math.round(anchor.centerY - totalH / 2), safe.y, safe.y + safe.h - totalH), dir: 'left' },
-  ];
-  let best = fallbacks[0];
-  let bestOverlap = Infinity;
-  for (const cand of fallbacks) {
-    const area = rectOverlapArea(rr(cand.bx, cand.by, bw, totalH), protectedBounds);
-    if (area < bestOverlap) {
-      bestOverlap = area;
-      best = cand;
-    }
-  }
-  const res = materialize(best.bx, best.by, bw, best.dir);
-  if (res.tail) {
-    // Only keep tail when speaker edge is genuinely outside the chosen bubble direction
-    const b = res.bubbleRect;
-    const validDir =
-      (best.dir === 'down' && anchor.top > b.y + b.h + 3) ||
-      (best.dir === 'up' && anchor.bottom < b.y - 3) ||
-      (best.dir === 'right' && spLeft > b.x + b.w + 3) ||
-      (best.dir === 'left' && spRight < b.x - 3);
-    if (!validDir) res.tail = null;
-  }
-  return res;
 }
 
 /**
- * Pure non-overlapping, canvas-clamped geometry for any scene beat presentation style.
- * Guarantees every box fits strictly inside `sceneBounds` inset by `SCENE_EDGE_MARGIN`.
+ * Explicit Interface 1: White-background Pixel 9-Slice Speech Bubble with stepped pixel pointed tail
+ * (or tailless with speaker name when no unique scene character anchor exists).
  */
-export function sceneOverlayLayout(sceneBounds, snap, { anchor = null } = {}) {
+export function drawSpeechBubble(r, spec) {
+  if (!r || !spec?.rect) return;
+  const fillColor = spec.isHistory ? BUBBLE_PALETTE.speechHistFill : BUBBLE_PALETTE.speechFill;
+  drawPixelNineSliceBox(r, spec.rect, {
+    fillColor,
+    trimColor: BUBBLE_PALETTE.speechTrim,
+    borderColor: BUBBLE_PALETTE.speechBorder,
+    alpha: spec.alpha ?? 1,
+    cornerStyle: 'speech',
+    pixelSize: 2,
+  });
+  if (spec.tail) {
+    drawPixelSpeechTail(r, spec.tail, {
+      fillColor,
+      borderColor: BUBBLE_PALETTE.speechBorder,
+      alpha: spec.alpha ?? 1,
+      pixelSize: 2,
+    });
+  }
+  drawBubbleInteriorContent(r, spec, { isThought: false });
+}
+
+/**
+ * Explicit Interface 2: White-background Pixel 9-Slice Thought Bubble with cloud-stepped pixel corners
+ * and descending pixel thought dot chain.
+ */
+export function drawThoughtBubble(r, spec) {
+  if (!r || !spec?.rect) return;
+  const fillColor = spec.isHistory ? BUBBLE_PALETTE.thoughtHistFill : BUBBLE_PALETTE.thoughtFill;
+  drawPixelNineSliceBox(r, spec.rect, {
+    fillColor,
+    trimColor: BUBBLE_PALETTE.thoughtTrim,
+    borderColor: BUBBLE_PALETTE.thoughtBorder,
+    alpha: spec.alpha ?? 1,
+    cornerStyle: 'thought',
+    pixelSize: 2,
+  });
+  if (Array.isArray(spec.thoughtDots) && spec.thoughtDots.length) {
+    drawPixelThoughtDots(r, spec.thoughtDots, spec.alpha ?? 1);
+  }
+  drawBubbleInteriorContent(r, spec, { isThought: true });
+}
+
+// ============================================================================
+// Unified-Coordinate Multi-Bubble Layout & Collision Avoidance Solver
+// ============================================================================
+
+function computeLogicalProjector(sceneBounds, r) {
   const narrow = isNarrowViewport(sceneBounds);
-  if (narrow) {
-    const m = 10;
-    const safe = rr(sceneBounds.x + m, sceneBounds.y + m, sceneBounds.w - m * 2, sceneBounds.h - m * 2);
-    const portrait = sceneBounds.w < sceneBounds.h;
-    const style = snap?.presentationStyle ?? 'overhead-speech';
-    const hasFeedback = !!snap?.hasFeedback;
-    const fbText = hasFeedback ? (snap?.feedback ?? []).join(' ｜ ') : '';
-    const fbEstW = Math.max(180, (portrait ? safe.w : Math.min(620, safe.w)) - 106);
-    const feedbackH = hasFeedback ? (estimateWrappedLines(fbText, 14, fbEstW) > 1 ? 58 : 42) : 0;
-    const feedbackGap = hasFeedback ? 8 : 0;
-
-    let leftPortraitRect = null;
-    let rightPortraitRect = null;
-    let bubbleRect = null;
-    let feedbackRect = null;
-    let tail = null;
-    let thoughtDots = [];
-
-    if (style === 'portrait-dialogue') {
-      const bw = safe.w;
-      const bh = portrait ? (hasFeedback ? 248 : 264) : (hasFeedback ? 160 : 188);
-      const totalH = bh + feedbackGap + feedbackH;
-      const bx = safe.x;
-      const by = clamp(safe.y + safe.h - totalH, safe.y, safe.y + safe.h - totalH);
-      bubbleRect = rr(bx, by, bw, bh);
-
-      const availTopH = by - safe.y - 12;
-      if (portrait) {
-        const pw = Math.min(168, Math.floor((safe.w - 14) / 2));
-        const ph = clamp(availTopH, 130, 206);
-        const py = Math.max(safe.y, by - ph - 14);
-        if (snap?.counterpartId) {
-          const totalPW = pw * 2 + 14;
-          const px0 = Math.round(safe.x + (safe.w - totalPW) / 2);
-          leftPortraitRect = rr(px0, py, pw, ph);
-          rightPortraitRect = rr(px0 + pw + 14, py, pw, ph);
-        } else {
-          leftPortraitRect = rr(safe.x + 12, py, pw, ph);
-        }
-      } else {
-        const ph = clamp(availTopH, 112, 162);
-        const pw = clamp(Math.round(ph * 0.84), 108, 142);
-        const py = Math.max(safe.y, by - ph - 10);
-        leftPortraitRect = rr(safe.x + 12, py, pw, ph);
-        rightPortraitRect = snap?.counterpartId ? rr(safe.x + safe.w - 12 - pw, py, pw, ph) : null;
-      }
-    } else if (style === 'thought') {
-      if (portrait) {
-        const bw = safe.w;
-        const bh = hasFeedback ? 248 : 264;
-        const totalH = bh + feedbackGap + feedbackH;
-        const bx = safe.x;
-        const by = clamp(safe.y + safe.h - totalH, safe.y, safe.y + safe.h - totalH);
-        bubbleRect = rr(bx, by, bw, bh);
-
-        const availTopH = by - safe.y - 28;
-        const pw = Math.min(162, Math.floor((safe.w - 16) / 2));
-        const ph = clamp(availTopH, 128, 198);
-        const py = Math.max(safe.y, by - ph - 32);
-        leftPortraitRect = rr(safe.x + 10, py, pw, ph);
-        if (snap?.counterpartId) {
-          rightPortraitRect = rr(safe.x + safe.w - 10 - pw, py, pw, ph);
-        }
-        const sx = leftPortraitRect.x + Math.round(leftPortraitRect.w * 0.55);
-        const sy = leftPortraitRect.y + leftPortraitRect.h + 6;
-        const ex = bubbleRect.x + 88;
-        const ey = bubbleRect.y - 6;
-        thoughtDots = [
-          { x: Math.round(sx + (ex - sx) * 0.15), y: Math.round(sy + (ey - sy) * 0.15), r: 4 },
-          { x: Math.round(sx + (ex - sx) * 0.5), y: Math.round(sy + (ey - sy) * 0.5), r: 5.5 },
-          { x: Math.round(sx + (ex - sx) * 0.85), y: Math.round(sy + (ey - sy) * 0.85), r: 7.5 },
-        ];
-      } else if (snap?.counterpartId) {
-        const bw = safe.w;
-        const bh = hasFeedback ? 160 : 188;
-        const totalH = bh + feedbackGap + feedbackH;
-        const bx = safe.x;
-        const by = clamp(safe.y + safe.h - totalH, safe.y, safe.y + safe.h - totalH);
-        bubbleRect = rr(bx, by, bw, bh);
-        const ph = clamp(by - safe.y - 16, 110, 158);
-        const pw = clamp(Math.round(ph * 0.84), 106, 138);
-        const py = Math.max(safe.y, by - ph - 14);
-        leftPortraitRect = rr(safe.x + 12, py, pw, ph);
-        rightPortraitRect = rr(safe.x + safe.w - 12 - pw, py, pw, ph);
-        thoughtDots = [
-          { x: leftPortraitRect.x + pw + 10, y: leftPortraitRect.y + ph - 26, r: 4 },
-          { x: leftPortraitRect.x + pw + 22, y: leftPortraitRect.y + ph - 12, r: 5.5 },
-          { x: leftPortraitRect.x + pw + 36, y: by - 4, r: 7 },
-        ];
-      } else {
-        const pw = 148;
-        const ph = clamp(safe.h - 110, 160, 210);
-        const py = Math.round(safe.y + (safe.h - ph) / 2);
-        leftPortraitRect = rr(safe.x + 8, py, pw, ph);
-        const bw = clamp(safe.w - pw - 48, 320, 620);
-        const bh = hasFeedback ? 186 : 216;
-        const totalH = bh + feedbackGap + feedbackH;
-        const bx = clamp(leftPortraitRect.x + pw + 38, safe.x, safe.x + safe.w - bw);
-        const by = clamp(Math.round(safe.y + (safe.h - totalH) / 2), safe.y, safe.y + safe.h - totalH);
-        bubbleRect = rr(bx, by, bw, bh);
-        const startX = bubbleRect.x - 10;
-        const startY = bubbleRect.y + Math.round(bubbleRect.h * 0.5);
-        const endX = leftPortraitRect.x + leftPortraitRect.w + 8;
-        const endY = leftPortraitRect.y + Math.round(leftPortraitRect.h * 0.45);
-        thoughtDots = [
-          { x: Math.round(startX + (endX - startX) * 0.14), y: Math.round(startY + (endY - startY) * 0.14), r: 7.5 },
-          { x: Math.round(startX + (endX - startX) * 0.5), y: Math.round(startY + (endY - startY) * 0.5), r: 5.5 },
-          { x: Math.round(startX + (endX - startX) * 0.85), y: Math.round(startY + (endY - startY) * 0.85), r: 3.5 },
-        ];
-      }
-    } else {
-      // Narrow overhead-speech around pixel NPC & protected stage props (projected into viewport CSS px)
-      const placed = placeOverheadBubble(safe, anchor, {
-        preferredW: Math.min(portrait ? safe.w : 440, safe.w),
-        minSideW: 312,
-        bh: portrait ? 230 : 186,
-        feedbackH,
-        feedbackGap,
-        guardPad: 4,
-        tailGap: 14,
-        minTailGap: 10,
-      });
-      bubbleRect = placed.bubbleRect;
-      feedbackRect = placed.feedbackRect;
-      tail = placed.tail;
-    }
-
-    // 44px-tall non-overlapping touch controls inside bottom of bubbleRect
-    const padX = 12;
-    const ctrlH = 44;
-    const ctrlY = bubbleRect.y + bubbleRect.h - ctrlH - 10;
-    const gap = 8;
-    const innerW = bubbleRect.w - padX * 2;
-    const replayW = innerW >= 500 ? 96 : 78;
-    const skipW = innerW >= 500 ? 96 : 78;
-    const advW = innerW >= 500 ? 156 : clamp(innerW - replayW - skipW - gap * 2, 112, 168);
-    const advRect = rr(bubbleRect.x + bubbleRect.w - padX - advW, ctrlY, advW, ctrlH);
-    const skipRect = rr(advRect.x - gap - skipW, ctrlY, skipW, ctrlH);
-    const replayRect = rr(skipRect.x - gap - replayW, ctrlY, replayW, ctrlH);
-
-    if (!feedbackRect && hasFeedback) {
-      feedbackRect = rr(bubbleRect.x, bubbleRect.y + bubbleRect.h + feedbackGap, bubbleRect.w, feedbackH);
-    }
-
-    const rectsToCheck = [
-      bubbleRect,
-      advRect,
-      skipRect,
-      replayRect,
-      ...(leftPortraitRect ? [leftPortraitRect] : []),
-      ...(rightPortraitRect ? [rightPortraitRect] : []),
-      ...(feedbackRect ? [feedbackRect] : []),
-    ];
-    const clampedInsideCanvas = rectsToCheck.every(rc => inside(rc, safe));
-
+  if (!narrow) {
     return {
-      mode: 'narrow',
-      orientation: portrait ? 'portrait' : 'landscape',
-      safe,
-      style,
-      leftPortraitRect,
-      rightPortraitRect,
-      bubbleRect,
-      tail,
-      thoughtDots,
-      feedbackRect,
-      controls: {
-        advance: advRect,
-        skip: skipRect,
-        replay: replayRect,
-      },
-      metrics: {
-        speakerBadgeSize: 15,
-        modeTagSize: 14,
-        counterSize: 14,
-        textSize: style === 'overhead-speech' ? 16 : 17,
-        hintSize: 14,
-        buttonSize: 14,
-        feedbackSize: 14,
-        minFontSize: 14,
-        minControlHeight: ctrlH,
-      },
-      clampedInsideCanvas,
+      isProjected: false,
+      point: (lx, ly) => ({ x: lx, y: ly }),
+      rect: rc => (rc ? rr(rc.x, rc.y, rc.w, rc.h) : null),
     };
   }
+  if (typeof r?.logicalToViewportCss === 'function') {
+    return {
+      isProjected: true,
+      point: (lx, ly) => r.logicalToViewportCss(lx, ly),
+      rect: rc => projectRectWithRenderer(rc, r),
+    };
+  }
+  const scale = Math.min(sceneBounds.w / 1440, sceneBounds.h / 810);
+  const vw = Math.round(scale * 1440);
+  const vh = Math.round(scale * 810);
+  const ox = Math.floor((sceneBounds.w - vw) / 2) + sceneBounds.x;
+  const oy = Math.floor((sceneBounds.h - vh) / 2) + sceneBounds.y;
+  const point = (lx, ly) => ({ x: ox + (lx / 1440) * vw, y: oy + (ly / 810) * vh });
+  return {
+    isProjected: true,
+    point,
+    rect: rc => {
+      if (!rc) return null;
+      const p1 = point(rc.x, rc.y);
+      const p2 = point(rc.x + rc.w, rc.y + rc.h);
+      const x = Math.floor(Math.min(p1.x, p2.x));
+      const y = Math.floor(Math.min(p1.y, p2.y));
+      return rr(x, y, Math.max(1, Math.ceil(Math.max(p1.x, p2.x)) - x), Math.max(1, Math.ceil(Math.max(p1.y, p2.y)) - y));
+    },
+  };
+}
 
-  const m = SCENE_EDGE_MARGIN;
-  const safe = rr(sceneBounds.x + m, sceneBounds.y + m, sceneBounds.w - m * 2, sceneBounds.h - m * 2);
-  const style = snap?.presentationStyle ?? 'overhead-speech';
-  const hasFeedback = !!snap?.hasFeedback;
-  const feedbackH = hasFeedback ? 38 : 0;
-  const feedbackGap = hasFeedback ? 8 : 0;
+function measurePreLaidBubbleSize(
+  lines,
+  speakerLabel,
+  { fontSize, lineHeight, badgeFontSize, padX, headerH, headerGap, padBottom, minW, maxW, extraHeaderRight = 0, measure = null }
+) {
+  let maxLineW = 0;
+  for (const ln of lines) {
+    maxLineW = Math.max(maxLineW, measureBubbleTextWidth(ln, fontSize, 580, measure));
+  }
+  const headerMinW = chipWidth(speakerLabel, badgeFontSize, 22, 64, maxW) + extraHeaderRight + 16;
+  const rawW = Math.ceil(Math.max(maxLineW + padX * 2 + 12, headerMinW + padX * 2));
+  const w = clamp(rawW, Math.min(minW, maxW), maxW);
+  const h = Math.round(8 + headerH + headerGap + Math.max(1, lines.length) * lineHeight + padBottom);
+  return { w, h };
+}
 
-  let leftPortraitRect = null;
-  let rightPortraitRect = null;
-  let bubbleRect = null;
-  let feedbackRect = null;
-  let tail = null;
-  let thoughtDots = [];
+const ANIM_SAMPLES = Object.freeze([0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1]);
 
-  if (style === 'portrait-dialogue') {
-    leftPortraitRect = rr(safe.x + 56, safe.y + 136, 236, 336);
-    rightPortraitRect = snap?.counterpartId ? rr(safe.x + safe.w - 56 - 236, safe.y + 136, 236, 336) : null;
-    const bw = Math.min(960, safe.w - 80);
-    const bh = hasFeedback ? 196 : 216;
-    const totalH = bh + feedbackGap + feedbackH;
-    const bx = Math.round(safe.x + (safe.w - bw) / 2);
-    const by = clamp(safe.y + safe.h - totalH - 18, safe.y, safe.y + safe.h - totalH);
-    bubbleRect = rr(bx, by, bw, bh);
-  } else if (style === 'thought') {
-    leftPortraitRect = rr(safe.x + 56, safe.y + 168, 220, 316);
-    if (snap?.counterpartId) {
-      rightPortraitRect = rr(safe.x + safe.w - 56 - 220, safe.y + 168, 220, 316);
+function scoreCandidateRect(
+  rect,
+  stage,
+  hardObstacles,
+  placedRects,
+  { extraFootprint = null, preferPt = null, wantsTail = false, hasTail = false, softObstacles = [], softWeight = 500 } = {}
+) {
+  const fullBox = extraFootprint ? unionRects([rect, extraFootprint]) : rect;
+  const inStage = inside(rect, stage) && (!extraFootprint || inside(extraFootprint, stage));
+  let obstacleArea = 0;
+  for (const ob of hardObstacles) {
+    obstacleArea += rectOverlapArea(rect, ob);
+    if (extraFootprint) obstacleArea += rectOverlapArea(extraFootprint, ob);
+  }
+  let siblingArea = 0;
+  for (const sib of placedRects) {
+    siblingArea += rectOverlapArea(rect, sib);
+    if (extraFootprint) siblingArea += rectOverlapArea(extraFootprint, sib);
+  }
+  let softArea = 0;
+  for (const sob of softObstacles) {
+    softArea += rectOverlapArea(rect, sob);
+    if (extraFootprint) softArea += rectOverlapArea(extraFootprint, sob);
+  }
+  let distScore = 0;
+  if (preferPt) {
+    const cx = rect.x + rect.w / 2;
+    const cy = rect.y + rect.h / 2;
+    distScore = Math.hypot(cx - preferPt.x, cy - preferPt.y);
+  }
+  const tailClean = !wantsTail || hasTail;
+  // Mandatory visible tail for anchored speakers/portraits strictly outweighs any soft portrait penalty
+  const missingTailPenalty = wantsTail && !hasTail ? 5e7 : 0;
+  const hardClean = inStage && obstacleArea === 0 && siblingArea === 0 && tailClean;
+  return {
+    clean: hardClean && softArea === 0,
+    hardClean,
+    tailClean,
+    inStage,
+    obstacleArea,
+    siblingArea,
+    softArea,
+    penalty:
+      (inStage ? 0 : 1e8) +
+      missingTailPenalty +
+      siblingArea * 4000 +
+      obstacleArea * 2000 +
+      softArea * softWeight +
+      distScore * 0.01,
+    fullBox,
+  };
+}
+
+function generateFreeSpaceCandidates(w, h, stage, obstacles, { gap = 6, buildTail = null, buildDots = null, preferPt = null, wantsTail = false } = {}) {
+  const maxX = Math.max(stage.x, stage.x + stage.w - w);
+  const maxY = Math.max(stage.y, stage.y + stage.h - h);
+  const xs = new Set([stage.x, maxX, Math.round(stage.x + (maxX - stage.x) * 0.5)]);
+  const ys = new Set([stage.y, maxY, Math.round(stage.y + (maxY - stage.y) * 0.5)]);
+  for (const f of [0.16, 0.34, 0.66, 0.84]) {
+    xs.add(Math.round(stage.x + (maxX - stage.x) * f));
+    ys.add(Math.round(stage.y + (maxY - stage.y) * f));
+  }
+  for (const ob of obstacles) {
+    if (!ob) continue;
+    xs.add(Math.round(clamp(ob.x - w - gap, stage.x, maxX)));
+    xs.add(Math.round(clamp(ob.x + ob.w + gap, stage.x, maxX)));
+    xs.add(Math.round(clamp(ob.x, stage.x, maxX)));
+    xs.add(Math.round(clamp(ob.x + ob.w - w, stage.x, maxX)));
+    ys.add(Math.round(clamp(ob.y - h - gap, stage.y, maxY)));
+    ys.add(Math.round(clamp(ob.y + ob.h + gap, stage.y, maxY)));
+    ys.add(Math.round(clamp(ob.y, stage.y, maxY)));
+  }
+  const cands = [];
+  for (const y of ys) {
+    for (const x of xs) {
+      cands.push({
+        rect: rr(x, y, w, h),
+        preferPt,
+        wantsTail,
+        ...(buildTail ? { buildTail } : {}),
+        ...(buildDots ? { buildDots } : {}),
+      });
     }
-    const bw = Math.min(736, safe.w - 360);
-    const bh = 204;
-    const totalH = bh + feedbackGap + feedbackH;
-    const bx = clamp(leftPortraitRect.x + leftPortraitRect.w + 48, safe.x, safe.x + safe.w - bw);
-    const by = clamp(safe.y + 206, safe.y, safe.y + safe.h - totalH);
-    bubbleRect = rr(bx, by, bw, bh);
-    // 3 descending circular thought bubbles leading from bubble left toward investigator portrait
-    const startX = bubbleRect.x - 12;
-    const startY = bubbleRect.y + Math.round(bubbleRect.h * 0.56);
-    const endX = leftPortraitRect.x + leftPortraitRect.w + 10;
-    const endY = leftPortraitRect.y + 112;
-    thoughtDots = [
-      { x: Math.round(startX + (endX - startX) * 0.12), y: Math.round(startY + (endY - startY) * 0.12), r: 8 },
-      { x: Math.round(startX + (endX - startX) * 0.48), y: Math.round(startY + (endY - startY) * 0.48), r: 5.5 },
-      { x: Math.round(startX + (endX - startX) * 0.84), y: Math.round(startY + (endY - startY) * 0.84), r: 3.5 },
-    ];
-  } else {
-    // overhead-speech around pixel NPC & protected stage props (or safe center fallback if anchor unavailable)
-    const placed = placeOverheadBubble(safe, anchor, {
-      preferredW: Math.min(488, safe.w - 24),
-      minSideW: 340,
-      bh: 166,
-      feedbackH,
-      feedbackGap,
-      guardPad: 6,
-      tailGap: 18,
-      minTailGap: 12,
-      fallbackY: Math.round(safe.y + 186),
+  }
+  return cands;
+}
+
+function buildCleanTailForTarget(rc, dirs, targetPtForDir, stage, obstacles, { maxLen = 18 } = {}) {
+  for (const dir of dirs) {
+    const pt = typeof targetPtForDir === 'function' ? targetPtForDir(dir, rc) : targetPtForDir;
+    if (!pt) continue;
+    const t = buildTailForDirection(dir, rc, pt, stage, { maxLen });
+    if (!t) continue;
+    const tb = tailBounds(t);
+    if (!tb || !inside(tb, stage)) continue;
+    const hitsObs = obstacles.some(ob => rectsOverlap(tb, ob));
+    if (!hitsObs) return t;
+  }
+  return null;
+}
+
+function pickBestCandidate(candidates, stage, hardObstacles, placedRects, { softObstacles = [] } = {}) {
+  let best = null;
+  const seen = new Set();
+  for (const cand of candidates) {
+    if (!cand?.rect) continue;
+    const clampedRect = rr(
+      Math.round(clamp(cand.rect.x, stage.x, Math.max(stage.x, stage.x + stage.w - cand.rect.w))),
+      Math.round(clamp(cand.rect.y, stage.y, Math.max(stage.y, stage.y + stage.h - cand.rect.h))),
+      Math.round(Math.min(cand.rect.w, stage.w)),
+      Math.round(Math.min(cand.rect.h, stage.h))
+    );
+    const key = `${clampedRect.x},${clampedRect.y},${clampedRect.w},${clampedRect.h},${cand.wantsTail ? 1 : 0}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const tail = cand.buildTail ? cand.buildTail(clampedRect) : null;
+    const thoughtDots = cand.buildDots ? cand.buildDots(clampedRect) : [];
+    const extraFootprint = tail ? tailBounds(tail) : thoughtDots.length ? dotsBounds(thoughtDots) : null;
+    const scored = scoreCandidateRect(clampedRect, stage, hardObstacles, placedRects, {
+      extraFootprint,
+      preferPt: cand.preferPt ?? null,
+      wantsTail: !!cand.wantsTail,
+      hasTail: Boolean(tail || thoughtDots.length),
+      softObstacles,
     });
-    bubbleRect = placed.bubbleRect;
-    feedbackRect = placed.feedbackRect;
-    tail = placed.tail;
+    const entry = {
+      ...cand,
+      rect: clampedRect,
+      tail,
+      thoughtDots,
+      extraFootprint,
+      ...scored,
+    };
+    if (!best || entry.penalty < best.penalty) {
+      best = entry;
+    }
+  }
+  return best;
+}
+
+function buildCurrentBubbleCandidates(item, stage, ctx) {
+  const { w, h, placementKind, beatAnchor } = item;
+  const { leftHeadRect, rightPortraitRect, rightFaceRect, narrow, hardObstacles = [] } = ctx;
+  const tailGap = narrow ? 12 : 16;
+  const cands = [];
+
+  if (placementKind === 'protagonist-above') {
+    const headTop = leftHeadRect ? leftHeadRect.y : stage.y + 80;
+    const headCenterX = leftHeadRect ? Math.round(leftHeadRect.x + leftHeadRect.w * 0.56) : stage.x + 120;
+    const headRight = ctx.leftPortraitVisibleRect
+      ? ctx.leftPortraitVisibleRect.x + ctx.leftPortraitVisibleRect.w
+      : leftHeadRect
+      ? leftHeadRect.x + leftHeadRect.w
+      : stage.x + 200;
+    const targetPt = { x: headCenterX, y: headTop - 2 };
+    const leftSidePt = { x: headRight + 2, y: Math.round(headTop + (leftHeadRect?.h ?? 40) * 0.45) };
+    const mkLink = () =>
+      item.mode === 'thought'
+        ? {
+            wantsTail: true,
+            buildDots: rc => buildThoughtDotChain(rc, targetPt, stage, { narrow }),
+          }
+        : {
+            wantsTail: true,
+            buildTail: rc => {
+              const dirs = rc.y + rc.h <= headTop - 4 ? ['down', 'left'] : rc.x >= headRight + 4 ? ['left', 'down'] : ['down', 'left'];
+              return buildCleanTailForTarget(
+                rc,
+                dirs,
+                dir => (dir === 'left' ? leftSidePt : targetPt),
+                stage,
+                hardObstacles,
+                { maxLen: narrow ? 16 : 22 }
+              );
+            },
+          };
+
+    const preferPt = { x: headRight + Math.round(w * 0.4), y: stage.y + Math.round(h * 0.5) };
+    const aboveY = headTop - tailGap - h;
+    const tightAboveY = headTop - 10 - h;
+    if (aboveY >= stage.y || tightAboveY >= stage.y) {
+      const chosenY = aboveY >= stage.y ? aboveY : tightAboveY;
+      cands.push({
+        rect: rr(clamp(headCenterX - Math.round(w * 0.35), stage.x, stage.x + stage.w - w), chosenY, w, h),
+        preferPt: { x: headCenterX, y: chosenY + h / 2 },
+        ...mkLink(),
+      });
+    }
+    const upperX = clamp(headRight + (narrow ? 10 : 20), stage.x, stage.x + stage.w - w);
+    cands.push({
+      rect: rr(upperX, stage.y + (narrow ? 4 : 18), w, h),
+      preferPt,
+      ...mkLink(),
+    });
+    const clearLeft = Math.min(stage.x + stage.w - w, headRight + (narrow ? 8 : 16));
+    const clearSpan = Math.max(0, stage.x + stage.w - w - clearLeft);
+    for (const frac of [0.15, 0.5, 0.9]) {
+      const cx = Math.round(clearLeft + clearSpan * frac);
+      cands.push({
+        rect: rr(cx, stage.y + (narrow ? 4 : 16), w, h),
+        preferPt,
+        ...mkLink(),
+      });
+    }
+    cands.push(
+      ...generateFreeSpaceCandidates(w, h, stage, hardObstacles, {
+        gap: narrow ? 6 : 10,
+        preferPt,
+        ...mkLink(),
+      })
+    );
+    return cands;
   }
 
-  // Controls strip strictly inside bottom of bubbleRect (zero overlap)
-  const ctrlY = bubbleRect.y + bubbleRect.h - 44;
-  const ctrlH = 32;
-  const advW = style === 'overhead-speech' ? 104 : 124;
-  const skipW = 74;
-  const replayW = 74;
-  const gap = 8;
-  const advRect = rr(bubbleRect.x + bubbleRect.w - 14 - advW, ctrlY, advW, ctrlH);
-  const skipRect = rr(advRect.x - gap - skipW, ctrlY, skipW, ctrlH);
-  const replayRect = rr(skipRect.x - gap - replayW, ctrlY, replayW, ctrlH);
+  if (placementKind === 'right-portrait-below' && rightPortraitRect) {
+    const faceBottom = rightFaceRect ? rightFaceRect.y + rightFaceRect.h : rightPortraitRect.y + Math.round(rightPortraitRect.h * 0.34);
+    const portraitLeft = rightPortraitRect.x;
+    const targetPt = {
+      x: Math.round(rightPortraitRect.x + rightPortraitRect.w * 0.36),
+      y: Math.round(faceBottom + (narrow ? 4 : 10)),
+    };
+    const mkRightTail = rc => {
+      const dirs = [];
+      if (rc.y >= faceBottom + 4) dirs.push('up');
+      if (rc.x + rc.w <= portraitLeft - 4) dirs.push('right');
+      if (!dirs.includes('up')) dirs.push('up');
+      if (!dirs.includes('right')) dirs.push('right');
+      return buildCleanTailForTarget(
+        rc,
+        dirs,
+        (dir, box) => {
+          if (dir === 'right') {
+            return {
+              x: portraitLeft - 2,
+              y: Math.round(clamp(targetPt.y, box.y + 12, box.y + box.h - 12)),
+            };
+          }
+          return {
+            x: Math.round(clamp(rightPortraitRect.x + rightPortraitRect.w * 0.45, box.x + 14, box.x + box.w - 14)),
+            y: Math.round(faceBottom + 2),
+          };
+        },
+        stage,
+        hardObstacles,
+        { maxLen: narrow ? 16 : 22 }
+      );
+    };
 
-  if (!feedbackRect && hasFeedback) {
-    feedbackRect = rr(bubbleRect.x, bubbleRect.y + bubbleRect.h + feedbackGap, bubbleRect.w, feedbackH);
+    // Prefer lower stage BELOW right portrait's face line (compact comic bubble, never giant chat box)
+    const lowY = clamp(stage.y + stage.h - h - (narrow ? 4 : 12), Math.max(stage.y, faceBottom + 8), stage.y + stage.h - h);
+    const minRightSideX = ctx.leftPortraitVisibleRect
+      ? Math.min(stage.x + stage.w - w, ctx.leftPortraitVisibleRect.x + ctx.leftPortraitVisibleRect.w + (narrow ? 8 : 14))
+      : stage.x;
+    const belowRightX = clamp(stage.x + stage.w - w - (narrow ? 4 : 10), minRightSideX, stage.x + stage.w - w);
+    const nearRightX = clamp(portraitLeft - w - (narrow ? 10 : 18), minRightSideX, stage.x + stage.w - w);
+    const preferLowRight = { x: Math.round(rightPortraitRect.x - w * 0.25), y: lowY + h / 2 };
+
+    if (narrow || portraitLeft - w - 18 < minRightSideX) {
+      cands.push({ rect: rr(belowRightX, lowY, w, h), preferPt: preferLowRight, wantsTail: true, buildTail: mkRightTail });
+      cands.push({ rect: rr(nearRightX, lowY, w, h), preferPt: preferLowRight, wantsTail: true, buildTail: mkRightTail });
+    } else {
+      cands.push({ rect: rr(nearRightX, lowY, w, h), preferPt: preferLowRight, wantsTail: true, buildTail: mkRightTail });
+      cands.push({ rect: rr(belowRightX, lowY, w, h), preferPt: preferLowRight, wantsTail: true, buildTail: mkRightTail });
+    }
+    for (const frac of [0.5, 0.35, 0.7]) {
+      const cx = Math.round(stage.x + (stage.w - w) * frac);
+      cands.push({ rect: rr(cx, lowY, w, h), preferPt: preferLowRight, wantsTail: true, buildTail: mkRightTail });
+    }
+    // Full obstacle-aligned & 2D free-space sweep across bubbleStage (clears mid-stage NPCs like clerk & leaves room for tail!)
+    cands.push(
+      ...generateFreeSpaceCandidates(
+        w,
+        h,
+        stage,
+        [...hardObstacles, rightPortraitRect, ...(ctx.leftPortraitVisibleRect ? [ctx.leftPortraitVisibleRect] : [])],
+        {
+          gap: narrow ? 12 : 16,
+          preferPt: preferLowRight,
+          wantsTail: true,
+          buildTail: mkRightTail,
+        }
+      )
+    );
+    return cands;
+  }
+
+  if (placementKind === 'npc-anchored' && beatAnchor) {
+    const prot = beatAnchor.protectedBounds ?? beatAnchor.rect;
+    const guard = inflateRect(prot, narrow ? 4 : 6);
+    const spPtTop = { x: beatAnchor.anchorX, y: beatAnchor.top - 2 };
+    const spPtBot = { x: beatAnchor.anchorX, y: beatAnchor.bottom + 2 };
+    const spPtLeft = { x: beatAnchor.left - 2, y: beatAnchor.centerY };
+    const spPtRight = { x: beatAnchor.right + 2, y: beatAnchor.centerY };
+    const mkNpcTail = rc => {
+      const dirs = [];
+      if (beatAnchor.top > rc.y + rc.h + 4) dirs.push('down');
+      if (beatAnchor.bottom < rc.y - 4) dirs.push('up');
+      if (beatAnchor.left > rc.x + rc.w + 4) dirs.push('right');
+      if (beatAnchor.right < rc.x - 4) dirs.push('left');
+      return buildCleanTailForTarget(
+        rc,
+        dirs,
+        dir => (dir === 'down' ? spPtTop : dir === 'up' ? spPtBot : dir === 'right' ? spPtLeft : spPtRight),
+        stage,
+        hardObstacles,
+        { maxLen: narrow ? 16 : 20 }
+      );
+    };
+
+    const aboveY = guard.y - tailGap - h;
+    if (aboveY >= stage.y) {
+      const bx = clamp(Math.round(beatAnchor.anchorX - w / 2), stage.x, stage.x + stage.w - w);
+      cands.push({ rect: rr(bx, aboveY, w, h), preferPt: spPtTop, wantsTail: true, buildTail: mkNpcTail });
+      for (const shift of [-90, 90, -170, 170]) {
+        const sx = clamp(bx + shift, stage.x, stage.x + stage.w - w);
+        cands.push({ rect: rr(sx, aboveY, w, h), preferPt: spPtTop, wantsTail: true, buildTail: mkNpcTail });
+      }
+    }
+    const leftX = guard.x - tailGap - w;
+    if (leftX >= stage.x) {
+      const by = clamp(Math.round(beatAnchor.centerY - h / 2), stage.y, stage.y + stage.h - h);
+      cands.push({ rect: rr(leftX, by, w, h), preferPt: spPtLeft, wantsTail: true, buildTail: mkNpcTail });
+      cands.push({ rect: rr(leftX, stage.y + 6, w, h), preferPt: spPtLeft, wantsTail: true, buildTail: mkNpcTail });
+    }
+    const rightX = guard.x + guard.w + tailGap;
+    if (rightX + w <= stage.x + stage.w) {
+      const by = clamp(Math.round(beatAnchor.centerY - h / 2), stage.y, stage.y + stage.h - h);
+      cands.push({ rect: rr(rightX, by, w, h), preferPt: spPtRight, wantsTail: true, buildTail: mkNpcTail });
+      cands.push({ rect: rr(rightX, stage.y + 6, w, h), preferPt: spPtRight, wantsTail: true, buildTail: mkNpcTail });
+    }
+    const belowY = guard.y + guard.h + tailGap;
+    if (belowY + h <= stage.y + stage.h) {
+      const bx = clamp(Math.round(beatAnchor.anchorX - w / 2), stage.x, stage.x + stage.w - w);
+      cands.push({ rect: rr(bx, belowY, w, h), preferPt: spPtBot, wantsTail: true, buildTail: mkNpcTail });
+    }
+    cands.push(
+      ...generateFreeSpaceCandidates(w, h, stage, [...hardObstacles, ...(ctx.leftPortraitVisibleRect ? [ctx.leftPortraitVisibleRect] : [])], {
+        gap: narrow ? 12 : 16,
+        preferPt: spPtTop,
+        wantsTail: true,
+        buildTail: mkNpcTail,
+      })
+    );
+    return cands;
+  }
+
+  // Unanchored speaker: strictly TAILLESS with speaker name!
+  const centerPrefer = { x: stage.x + stage.w * 0.56, y: stage.y + stage.h * 0.32 };
+  cands.push(
+    ...generateFreeSpaceCandidates(w, h, stage, hardObstacles, {
+      gap: narrow ? 6 : 10,
+      preferPt: centerPrefer,
+      wantsTail: false,
+    })
+  );
+  return cands;
+}
+
+function buildHistoryBubbleCandidates(item, currentPlacedRect, prevHistPlacedRect, stage, ctx) {
+  const { w, h, beatAnchor, placementKind } = item;
+  const { leftHeadRect, narrow, hardObstacles = [], prevFromRect = null, driftPx = narrow ? 14 : 24 } = ctx;
+  const gap = narrow ? 8 : 12;
+  const refRect = prevHistPlacedRect ?? currentPlacedRect;
+  const cands = [];
+
+  const anchorCenterX =
+    placementKind === 'protagonist-above'
+      ? (leftHeadRect ? leftHeadRect.x + leftHeadRect.w + Math.round(w * 0.45) : stage.x + Math.round(w * 0.5))
+      : beatAnchor
+      ? beatAnchor.anchorX
+      : refRect.x + Math.round(refRect.w / 2);
+
+  // If this message already existed on the previous frame, strongly prefer gentle upward drift
+  // from its OWN previous position (zero teleport, zero tunneling across obstacles!)
+  const preferUp = prevFromRect
+    ? { x: prevFromRect.x + w / 2, y: Math.max(stage.y, prevFromRect.y - driftPx) + h / 2 }
+    : { x: anchorCenterX, y: Math.max(stage.y, currentPlacedRect.y - h - gap) };
+
+  if (prevFromRect) {
+    const px = clamp(prevFromRect.x, stage.x, stage.x + stage.w - w);
+    const py = clamp(prevFromRect.y, stage.y, stage.y + stage.h - h);
+    const localDys = [
+      -driftPx,
+      -Math.round(driftPx * 0.6),
+      -Math.max(4, Math.round(driftPx * 0.35)),
+      0,
+      -Math.round(driftPx * 1.8),
+      -Math.round(h + gap),
+    ];
+    for (const dy of localDys) {
+      const cy = clamp(py + dy, stage.y, stage.y + stage.h - h);
+      cands.push({ rect: rr(px, cy, w, h), preferPt: preferUp, isLocalPrev: true });
+      for (const dx of [-24, 24, -60, 60, -120, 120]) {
+        const cx = clamp(px + dx, stage.x, stage.x + stage.w - w);
+        cands.push({ rect: rr(cx, cy, w, h), preferPt: preferUp, isLocalPrev: true });
+      }
+    }
+  }
+
+  // 1. Directly stacked upward above reference bubble (natural upward-drift history column)
+  const stackY = refRect.y - gap - h;
+  if (stackY >= stage.y) {
+    const stackX = clamp(Math.round(anchorCenterX - w / 2), stage.x, stage.x + stage.w - w);
+    cands.push({ rect: rr(stackX, stackY, w, h), preferPt: preferUp });
+    const sameColX = clamp(refRect.x, stage.x, stage.x + stage.w - w);
+    cands.push({ rect: rr(sameColX, stackY, w, h), preferPt: preferUp });
+  }
+
+  // 2. Upper-stage lane + obstacle-aligned free-space scan
+  const preferredTopY = Math.max(stage.y + 2, Math.min(stackY >= stage.y ? stackY : stage.y + 4, currentPlacedRect.y - h - gap));
+  const yCandidates = [
+    preferredTopY,
+    stage.y + 4,
+    clamp(stage.y + h + gap + 6, stage.y, stage.y + stage.h - h),
+    clamp(refRect.y - Math.round(h * 0.5), stage.y, stage.y + stage.h - h),
+  ];
+  const xCandidates = [
+    clamp(Math.round(anchorCenterX - w / 2), stage.x, stage.x + stage.w - w),
+    clamp(refRect.x, stage.x, stage.x + stage.w - w),
+    clamp(refRect.x - w - gap, stage.x, stage.x + stage.w - w),
+    clamp(refRect.x + refRect.w + gap, stage.x, stage.x + stage.w - w),
+    stage.x + 6,
+    Math.max(stage.x, stage.x + stage.w - w - 6),
+    Math.round(stage.x + (stage.w - w) * 0.5),
+  ];
+  for (const cy of yCandidates) {
+    for (const cx of xCandidates) {
+      cands.push({ rect: rr(cx, cy, w, h), preferPt: preferUp });
+    }
+  }
+  cands.push(
+    ...generateFreeSpaceCandidates(w, h, stage, [...hardObstacles, currentPlacedRect, ...(prevHistPlacedRect ? [prevHistPlacedRect] : [])], {
+      gap: narrow ? 6 : 10,
+      preferPt: preferUp,
+      wantsTail: false,
+    })
+  );
+  return cands;
+}
+
+function computeSceneStageGeometry(
+  sceneBounds,
+  {
+    worldHotspots = [],
+    renderedObjects = null,
+    anchor = null,
+    rightPortraitInfo = null,
+    hasFeedback = false,
+    feedback = [],
+    r = null,
+  } = {}
+) {
+  const narrow = isNarrowViewport(sceneBounds);
+  const portrait = sceneBounds.w < sceneBounds.h;
+  const proj = computeLogicalProjector(sceneBounds, r);
+
+  const pad = narrow ? 8 : SCENE_EDGE_MARGIN;
+  const fullSafe = rr(sceneBounds.x + pad, sceneBounds.y + pad, sceneBounds.w - pad * 2, sceneBounds.h - pad * 2);
+  const rightRailX = Math.round(proj.point(HUD_RIGHT_RAIL_X, 0).x);
+  const leftFrameX = Math.round(proj.point(0, 0).x);
+  const stageLeftLimit = portrait
+    ? fullSafe.x
+    : Math.max(fullSafe.x, leftFrameX + (narrow ? 4 : 8));
+  const stageRightLimit = portrait
+    ? fullSafe.x + fullSafe.w
+    : Math.min(fullSafe.x + fullSafe.w, Math.max(stageLeftLimit + 260, rightRailX - (narrow ? 6 : 10)));
+  const stageSafe = rr(stageLeftLimit, fullSafe.y, Math.max(220, stageRightLimit - stageLeftLimit), fullSafe.h);
+
+  const leftPortraitRect = proj.rect(HUD_LEFT_PORTRAIT);
+  const leftPortraitVisibleRect = intersectRect(leftPortraitRect, sceneBounds);
+  const leftHeadRect = leftPortraitRect
+    ? rr(
+        Math.round(leftPortraitRect.x + leftPortraitRect.w * 0.24),
+        Math.round(leftPortraitRect.y + leftPortraitRect.h * 0.01),
+        Math.round(leftPortraitRect.w * 0.64),
+        Math.round(leftPortraitRect.h * 0.25)
+      )
+    : null;
+
+  const showRightPortrait = Boolean(
+    rightPortraitInfo && (rightPortraitInfo.status === 'loaded' || rightPortraitInfo.status === 'loading')
+  );
+  const rightPortraitRect =
+    showRightPortrait && leftPortraitRect
+      ? computeAlignedRightPortraitRect(leftPortraitRect, rightPortraitInfo.asset, rightRailX, {
+          padRight: narrow ? 6 : 10,
+        })
+      : null;
+  const rightPortraitVisibleRect = intersectRect(rightPortraitRect, sceneBounds);
+  const rightFaceRect = rightPortraitRect
+    ? rr(
+        Math.round(rightPortraitRect.x + rightPortraitRect.w * 0.14),
+        Math.round(rightPortraitRect.y + rightPortraitRect.h * 0.02),
+        Math.round(rightPortraitRect.w * 0.72),
+        Math.round(rightPortraitRect.h * 0.34)
+      )
+    : null;
+
+  const ctrlH = narrow ? NARROW_MIN_HIT_SIZE : 36;
+  const ctrlBtnGap = narrow ? 6 : 8;
+  const replayW = narrow ? 64 : 74;
+  const skipW = narrow ? 64 : 74;
+  const advW = narrow ? 120 : 124;
+  const minCtrlBarW = replayW + skipW + advW + ctrlBtnGap * 2 + (narrow ? 12 : 120);
+  const preferredCtrlLeft = leftPortraitVisibleRect
+    ? leftPortraitVisibleRect.x + leftPortraitVisibleRect.w + (narrow ? 6 : 14)
+    : stageSafe.x;
+  const ctrlBarX = stageSafe.x + stageSafe.w - preferredCtrlLeft >= minCtrlBarW ? preferredCtrlLeft : stageSafe.x;
+  const ctrlBarW = Math.max(replayW + skipW + advW + ctrlBtnGap * 2 + 8, stageSafe.x + stageSafe.w - ctrlBarX);
+  const ctrlBarY = stageSafe.y + stageSafe.h - ctrlH;
+  const controlsRect = rr(ctrlBarX, ctrlBarY, ctrlBarW, ctrlH);
+  const advRect = rr(controlsRect.x + controlsRect.w - advW, ctrlBarY, advW, ctrlH);
+  const skipRect = rr(advRect.x - ctrlBtnGap - skipW, ctrlBarY, skipW, ctrlH);
+  const replayRect = rr(skipRect.x - ctrlBtnGap - replayW, ctrlBarY, replayW, ctrlH);
+
+  const stageAnchors = Array.isArray(renderedObjects) ? renderedObjects : worldHotspots ?? [];
+  const sceneObstacles = [];
+  const renderedCharacters = [];
+  for (const h of stageAnchors) {
+    if (!h || h.rendered === false || h.mode === 'hidden' || isExitHotspot(h)) continue;
+    const body = proj.rect(
+      rr(Math.floor(h.x), Math.floor(h.y), Math.max(1, Math.ceil(h.x + h.w) - Math.floor(h.x)), Math.max(1, Math.ceil(h.y + h.h) - Math.floor(h.y)))
+    );
+    const chip = h.chip
+      ? proj.rect(
+          rr(
+            Math.floor(h.chip.x),
+            Math.floor(h.chip.y),
+            Math.max(1, Math.ceil(h.chip.x + h.chip.w) - Math.floor(h.chip.x)),
+            Math.max(1, Math.ceil(h.chip.y + h.chip.h) - Math.floor(h.chip.y))
+          )
+        )
+      : null;
+    if (isCharacterHotspot(h)) {
+      if (body) sceneObstacles.push(body);
+      if (chip) sceneObstacles.push(chip);
+      renderedCharacters.push({
+        id: h.id,
+        label: h.label ?? '',
+        bodyRect: body,
+        chipRect: chip,
+        rect: unionRects([body, chip]) ?? body,
+      });
+    }
+  }
+  if (Array.isArray(anchor?.protectedRects) && anchor.protectedRects.length) {
+    for (const pr of anchor.protectedRects) {
+      if (pr?.rect) sceneObstacles.push(pr.rect);
+    }
+  } else if (anchor?.protectedBounds) {
+    sceneObstacles.push(anchor.protectedBounds);
+  }
+  if (leftHeadRect) sceneObstacles.push(leftHeadRect);
+  if (rightFaceRect) sceneObstacles.push(rightFaceRect);
+
+  let feedbackRect = null;
+  let bubbleTopLimit = stageSafe.y;
+  let bubbleBottomLimit = controlsRect.y - (narrow ? 6 : 10);
+  if (hasFeedback) {
+    const fbText = (feedback ?? []).join(' ｜ ');
+    const fbW = ctrlBarW;
+    const fbFont = narrow ? 14 : 13;
+    const fbLines = estimateWrappedLines(fbText, fbFont, Math.max(140, fbW - 108));
+    const fbH = narrow ? (fbLines > 1 ? 52 : 40) : 34;
+    const botCand = rr(ctrlBarX, Math.max(stageSafe.y, controlsRect.y - 6 - fbH), fbW, fbH);
+    const topCand = rr(ctrlBarX, stageSafe.y, fbW, fbH);
+    const botOverlap = sceneObstacles.reduce((acc, ob) => acc + rectOverlapArea(botCand, ob), 0);
+    const topOverlap = sceneObstacles.reduce((acc, ob) => acc + rectOverlapArea(topCand, ob), 0);
+    if (botOverlap === 0 || botOverlap <= topOverlap) {
+      feedbackRect = botCand;
+      bubbleBottomLimit = feedbackRect.y - (narrow ? 6 : 10);
+    } else {
+      feedbackRect = topCand;
+      bubbleTopLimit = feedbackRect.y + feedbackRect.h + (narrow ? 6 : 10);
+    }
+  }
+
+  const bubbleStage = rr(stageSafe.x, bubbleTopLimit, stageSafe.w, Math.max(84, bubbleBottomLimit - bubbleTopLimit));
+
+  // Primary obstacles include full leftPortraitVisibleRect so bubbles stay clear of protagonist coat/body;
+  // hardObstacles are non-negotiable (characters, chips, protected props, portrait faces, HUD).
+  const hardObstacles = [
+    ...sceneObstacles,
+    controlsRect,
+    ...(feedbackRect ? [feedbackRect] : []),
+  ];
+  const softPortraitObstacles = leftPortraitVisibleRect ? [leftPortraitVisibleRect] : [];
+
+  return {
+    narrow,
+    portrait,
+    proj,
+    stageSafe,
+    fullSafe,
+    leftFrameX,
+    rightRailX,
+    leftPortraitRect,
+    leftPortraitVisibleRect,
+    leftHeadRect,
+    rightPortraitRect,
+    rightPortraitVisibleRect,
+    rightFaceRect,
+    controlsRect,
+    controls: { advance: advRect, skip: skipRect, replay: replayRect },
+    feedbackRect,
+    bubbleStage,
+    stageAnchors,
+    sceneObstacles,
+    hardObstacles,
+    softPortraitObstacles,
+    renderedCharacters,
+  };
+}
+
+function resolveAdaptiveCurrentPagination(
+  sceneBounds,
+  beat,
+  {
+    presentationStyle = 'overhead-speech',
+    activeRightPortrait = null,
+    actionId = null,
+    worldHotspots = [],
+    anchor = null,
+    r = null,
+    hasFeedback = false,
+    feedback = [],
+    isReplay = false,
+    prevBubbleStates = null,
+    historyIndices = [],
+    reducedMotion = false,
+    measure = null,
+  } = {}
+) {
+  const defaultPag = getScenePaginationOptions(sceneBounds, r);
+  const defaultMaxLinesPerPage = defaultPag.maxLinesPerPage ?? 3;
+  if (!beat?.text) return { pagOpts: defaultPag, narrowed: false };
+  const measureFn = measure ?? (typeof r?.measure === 'function' ? r.measure : null);
+  const geom = computeSceneStageGeometry(sceneBounds, {
+    worldHotspots,
+    anchor,
+    rightPortraitInfo: activeRightPortrait,
+    hasFeedback,
+    feedback,
+    r,
+  });
+  const { narrow, stageSafe, bubbleStage, hardObstacles, softPortraitObstacles, leftHeadRect, leftPortraitVisibleRect, rightPortraitRect, rightFaceRect, proj } = geom;
+
+  let placementKind = 'unanchored';
+  let beatAnchor = null;
+  if (beat.mode === 'thought' || beat.speakerId === 'investigator') {
+    placementKind = 'protagonist-above';
+  } else if (activeRightPortrait && activeRightPortrait.status === 'loaded' && activeRightPortrait.speakerId === beat.speakerId && rightPortraitRect) {
+    placementKind = 'right-portrait-below';
+  } else if (anchor) {
+    placementKind = 'npc-anchored';
+    beatAnchor = anchor;
+  } else {
+    const rawAnc = findSpeakerAnchor(worldHotspots, beat, actionId);
+    if (rawAnc) {
+      beatAnchor = proj.isProjected ? projectSpeakerAnchorToViewport(rawAnc, { logicalToViewportCss: proj.point }) : rawAnc;
+      placementKind = 'npc-anchored';
+    }
+  }
+  const extraObstacles =
+    Array.isArray(beatAnchor?.protectedRects) && beatAnchor.protectedRects.length
+      ? [...hardObstacles, ...beatAnchor.protectedRects.map(pr => pr?.rect).filter(Boolean)]
+      : beatAnchor?.protectedBounds
+      ? [...hardObstacles, beatAnchor.protectedBounds]
+      : hardObstacles;
+
+  // Account for ALL retained history bubbles' t=0 start rects when evaluating current bubble fit
+  const latestStartRects = [];
+  if (!reducedMotion && prevBubbleStates && Array.isArray(historyIndices) && historyIndices.length > 0) {
+    for (const hi of historyIndices) {
+      const prevRec = prevBubbleStates[hi];
+      if (prevRec?.rect) latestStartRects.push(prevRec.rect);
+    }
+  }
+
+  const defaultBubbleMaxW = narrow
+    ? clamp(Math.floor(stageSafe.w * 0.64), 220, 360)
+    : clamp(Math.floor(stageSafe.w * 0.43), 300, 448);
+  const bubbleMinW = narrow ? 148 : 188;
+  const padX = narrow ? 12 : 14;
+  const headerH = 24;
+  const headerGap = narrow ? 4 : 6;
+  const padBottom = narrow ? 10 : 12;
+  const badgeFontSize = narrow ? 14 : 13;
+
+  const testConfig = (widthLimit, maxLinesPerPage) => {
+    const innerMaxW = Math.max(108, widthLimit - padX * 2 - 12);
+    const candidatePag = {
+      ...defaultPag,
+      maxWidth: innerMaxW,
+      maxLinesPerPage,
+      bubbleMaxW: widthLimit,
+    };
+    const pag = paginateBubbleText(beat.text, candidatePag);
+    let maxW = 0;
+    let maxH = 0;
+    const extraHeaderRight = (beat.mode === 'thought' ? 40 : 0) + (pag.pageCount > 1 || isReplay ? 48 : 0);
+    for (const p of pag.pages) {
+      const sz = measurePreLaidBubbleSize(p.lines, beat.speakerLabel, {
+        fontSize: candidatePag.fontSize,
+        lineHeight: candidatePag.lineHeight,
+        badgeFontSize,
+        padX,
+        headerH,
+        headerGap,
+        padBottom,
+        minW: Math.min(bubbleMinW, widthLimit),
+        maxW: widthLimit,
+        extraHeaderRight,
+        measure: measureFn,
+      });
+      if (sz.w > maxW) maxW = sz.w;
+      if (sz.h > maxH) maxH = sz.h;
+    }
+    const cands = buildCurrentBubbleCandidates(
+      { w: maxW, h: maxH, placementKind, beatAnchor, mode: beat.mode },
+      bubbleStage,
+      { leftHeadRect, leftPortraitVisibleRect, rightPortraitRect, rightFaceRect, narrow, hardObstacles: extraObstacles }
+    );
+    const best = pickBestCandidate(cands, bubbleStage, extraObstacles, latestStartRects, { softObstacles: softPortraitObstacles });
+    return { candidatePag, pag, best, maxW, maxH };
+  };
+
+  const defRes = testConfig(defaultBubbleMaxW, defaultMaxLinesPerPage);
+  if (defRes.best?.clean) {
+    return { pagOpts: { ...defaultPag, maxLinesPerPage: defaultMaxLinesPerPage, bubbleMaxW: defaultBubbleMaxW }, narrowed: false };
+  }
+
+  // Default size collided or lost mandatory tail (e.g. crowded 844x390 with full-body portrait or mid-stage NPC):
+  // try progressively narrower widths and/or fewer lines per page (re-paginating cleanly so zero text is lost!).
+  const widthCandidates = Array.from(
+    new Set(
+      [
+        defaultBubbleMaxW,
+        Math.round(defaultBubbleMaxW * 0.82),
+        Math.round(defaultBubbleMaxW * 0.68),
+        Math.round(defaultBubbleMaxW * 0.54),
+        narrow ? 196 : 240,
+        narrow ? 164 : 204,
+      ].filter(w => w >= bubbleMinW && w <= defaultBubbleMaxW)
+    )
+  );
+  const lineCandidates = Array.from(
+    new Set([defaultMaxLinesPerPage, ...(defaultMaxLinesPerPage > 2 ? [2] : []), 1])
+  );
+
+  const evaluations = [];
+  for (const ml of lineCandidates) {
+    for (const wl of widthCandidates) {
+      if (wl === defaultBubbleMaxW && ml === defaultMaxLinesPerPage) continue;
+      evaluations.push(testConfig(wl, ml));
+    }
+  }
+  // Prefer clean (visible tail + 0 overlap with hard + soft portrait), then hardClean (visible tail + 0 hard overlap),
+  // then fewest pages, then widest readable width.
+  evaluations.sort((a, b) => {
+    const ac = a.best?.clean ? 0 : a.best?.hardClean ? 1 : 2;
+    const bc = b.best?.clean ? 0 : b.best?.hardClean ? 1 : 2;
+    if (ac !== bc) return ac - bc;
+    if (a.pag.pageCount !== b.pag.pageCount) return a.pag.pageCount - b.pag.pageCount;
+    return (b.candidatePag.bubbleMaxW ?? 0) - (a.candidatePag.bubbleMaxW ?? 0);
+  });
+
+  const winner = evaluations[0];
+  if (winner && winner.best && (winner.best.clean || winner.best.hardClean || winner.best.penalty < (defRes.best?.penalty ?? Infinity))) {
+    return { pagOpts: winner.candidatePag, narrowed: true };
+  }
+  return { pagOpts: { ...defaultPag, maxLinesPerPage: defaultMaxLinesPerPage, bubbleMaxW: defaultBubbleMaxW }, narrowed: false };
+}
+
+function evalPathRect(fromRect, targetRect, waypoint, eased, stage) {
+  const w = targetRect.w;
+  const h = targetRect.h;
+  let x, y;
+  if (waypoint) {
+    const u = eased;
+    const om = 1 - u;
+    x = Math.round(om * om * fromRect.x + 2 * om * u * waypoint.x + u * u * targetRect.x);
+    y = Math.round(om * om * fromRect.y + 2 * om * u * waypoint.y + u * u * targetRect.y);
+  } else {
+    x = Math.round(fromRect.x + (targetRect.x - fromRect.x) * eased);
+    y = Math.round(fromRect.y + (targetRect.y - fromRect.y) * eased);
+  }
+  return rr(
+    clamp(x, stage.x, Math.max(stage.x, stage.x + stage.w - w)),
+    clamp(y, stage.y, Math.max(stage.y, stage.y + stage.h - h)),
+    w,
+    h
+  );
+}
+
+function resolveCollisionFreeStartRect(rawFromRect, stage, hardObstacles, otherAtZero = []) {
+  const base = rr(
+    Math.round(clamp(rawFromRect.x, stage.x, Math.max(stage.x, stage.x + stage.w - rawFromRect.w))),
+    Math.round(clamp(rawFromRect.y, stage.y, Math.max(stage.y, stage.y + stage.h - rawFromRect.h))),
+    rawFromRect.w,
+    rawFromRect.h
+  );
+  const allObs = [...hardObstacles, ...otherAtZero];
+  if (!allObs.some(ob => rectsOverlap(base, ob))) return base;
+  // Minimal radial nudge ONLY if a newly appeared obstacle overlaps previous frame rect
+  let best = base;
+  let bestScore = Infinity;
+  for (const rStep of [8, 16, 28, 44, 64, 96]) {
+    for (const [dx, dy] of [
+      [0, -rStep],
+      [0, rStep],
+      [-rStep, 0],
+      [rStep, 0],
+      [-rStep, -rStep],
+      [rStep, -rStep],
+      [-rStep, rStep],
+      [rStep, rStep],
+    ]) {
+      const cand = rr(
+        Math.round(clamp(base.x + dx, stage.x, Math.max(stage.x, stage.x + stage.w - base.w))),
+        Math.round(clamp(base.y + dy, stage.y, Math.max(stage.y, stage.y + stage.h - base.h))),
+        base.w,
+        base.h
+      );
+      const area = allObs.reduce((acc, ob) => acc + rectOverlapArea(cand, ob), 0);
+      const dist = Math.hypot(cand.x - base.x, cand.y - base.y);
+      const score = area * 10000 + dist;
+      if (score < bestScore) {
+        bestScore = score;
+        best = cand;
+        if (area === 0) return cand;
+      }
+    }
+  }
+  return best;
+}
+
+function buildContinuousBubblePath(fromRect, targetRect, stage, hardObstacles, siblingEvaluators = []) {
+  const maxX = Math.max(stage.x, stage.x + stage.w - targetRect.w);
+  const maxY = Math.max(stage.y, stage.y + stage.h - targetRect.h);
+  const midX = Math.round((fromRect.x + targetRect.x) / 2);
+  const midY = Math.round((fromRect.y + targetRect.y) / 2);
+
+  const waypoints = [
+    null, // straight linear interpolation first
+    { x: clamp(midX, stage.x, maxX), y: clamp(Math.min(fromRect.y, targetRect.y) - 36, stage.y, maxY) },
+    { x: clamp(midX, stage.x, maxX), y: stage.y },
+    { x: clamp(Math.min(fromRect.x, targetRect.x) - 64, stage.x, maxX), y: clamp(midY, stage.y, maxY) },
+    { x: clamp(Math.max(fromRect.x, targetRect.x) + 64, stage.x, maxX), y: clamp(midY, stage.y, maxY) },
+    { x: stage.x, y: clamp(midY - 30, stage.y, maxY) },
+    { x: maxX, y: clamp(midY - 30, stage.y, maxY) },
+    { x: clamp(midX - 110, stage.x, maxX), y: stage.y },
+    { x: clamp(midX + 110, stage.x, maxX), y: stage.y },
+    { x: clamp(midX, stage.x, maxX), y: clamp(Math.max(fromRect.y, targetRect.y) + 48, stage.y, maxY) },
+  ];
+
+  let best = null;
+  for (const wp of waypoints) {
+    let totalOverlap = 0;
+    const sampledRects = [];
+    for (const t of ANIM_SAMPLES) {
+      const u = easeOutCubic(t);
+      const rc = evalPathRect(fromRect, targetRect, wp, u, stage);
+      sampledRects.push(rc);
+      for (const ob of hardObstacles) totalOverlap += rectOverlapArea(rc, ob);
+      for (const sibFn of siblingEvaluators) {
+        const sibBoxes = sibFn(t);
+        for (const sb of sibBoxes) totalOverlap += rectOverlapArea(rc, sb);
+      }
+    }
+    const candidate = {
+      waypoint: wp,
+      clean: totalOverlap === 0,
+      totalOverlap,
+      trajectoryRect: unionRects(sampledRects) ?? unionRects([fromRect, targetRect]),
+      evalAt: t => evalPathRect(fromRect, targetRect, wp, easeOutCubic(t), stage),
+    };
+    if (candidate.clean) return candidate;
+    if (!best || candidate.totalOverlap < best.totalOverlap) best = candidate;
+  }
+  return best;
+}
+
+/**
+ * Pure unified-coordinate layout for the entire scene overlay (desktop 1440×810 & mobile landscape 844×390).
+ * - Single left protagonist portrait (never duplicated); protagonist bubbles ABOVE.
+ * - Right full-body important NPC portrait (ONLY when configured & loaded/loading), aligned by eyeLine &
+ *   baseline on the inner side of the actual right function rail (`x = 1120`), bubbles BELOW.
+ * - Scene NPCs anchored ONLY to uniquely confirmed ACTUALLY RENDERED scene characters; hidden characters
+ *   get NO tail even if they have actions; visible drawn characters WITH zero actions DO get a tail.
+ * - Up to 3 globally visible messages (1 current + up to 2 history); evicted slots reclaimed before spawn.
+ * - Continuous per-message history transitions preserving previous frame `(rect, alpha)` by message identity.
+ * - Full time-synchronized collision avoidance across ALL animation frames (start/mid/settled/end) for
+ *   bubbles, tails, dot chains, rendered characters, portrait faces, and HUD.
+ * - Cascades gracefully on tight space: full -> compress read history to 1 line -> drop oldest -> current only
+ *   (plus adaptive narrowing + re-pagination when needed so colliding candidates are never kept).
+ */
+export function sceneOverlayLayout(
+  sceneBounds,
+  snap,
+  {
+    anchor = null,
+    worldHotspots = [],
+    renderedObjects = null,
+    r = null,
+    reducedMotion = snap?.reducedMotion ?? false,
+    prevBubbleStates = null,
+    measure = null,
+  } = {}
+) {
+  const measureFn = measure ?? (typeof r?.measure === 'function' ? r.measure : null);
+  const rightPortraitInfo = snap?.activeRightPortrait ?? null;
+  const geom = computeSceneStageGeometry(sceneBounds, {
+    worldHotspots,
+    renderedObjects,
+    anchor,
+    rightPortraitInfo,
+    hasFeedback: !!snap?.hasFeedback,
+    feedback: snap?.feedback ?? [],
+    r,
+  });
+  const {
+    narrow,
+    portrait,
+    proj,
+    stageSafe,
+    fullSafe,
+    leftFrameX,
+    rightRailX,
+    leftPortraitRect,
+    leftPortraitVisibleRect,
+    leftHeadRect,
+    rightPortraitRect,
+    rightPortraitVisibleRect,
+    rightFaceRect,
+    controlsRect,
+    controls,
+    feedbackRect,
+    bubbleStage,
+    stageAnchors,
+    sceneObstacles,
+    hardObstacles,
+    softPortraitObstacles,
+    renderedCharacters,
+  } = geom;
+  const { advance: advRect, skip: skipRect, replay: replayRect } = controls;
+
+  const beats = snap?.scene?.beats ?? (snap?.beat ? [snap.beat] : []);
+  const selection = snap?.visibleBeatSelection ?? selectVisibleBeatIndices(beats, snap?.beatIndex ?? 0);
+  const visibleIndices = selection.visibleIndices.slice(-SCENE_MAX_VISIBLE_BUBBLES);
+
+  const prevBubbleMap = prevBubbleStates ?? snap?.transitionFromBubbles ?? null;
+  let pagOpts = snap?.pagOpts ?? getScenePaginationOptions(sceneBounds, r);
+  if (!snap?.pagOpts && snap?.beat) {
+    const adapted = resolveAdaptiveCurrentPagination(sceneBounds, snap.beat, {
+      presentationStyle: snap.presentationStyle,
+      activeRightPortrait: rightPortraitInfo,
+      actionId: snap.actionId,
+      worldHotspots: stageAnchors,
+      anchor,
+      r,
+      hasFeedback: !!snap?.hasFeedback,
+      feedback: snap?.feedback ?? [],
+      isReplay: !!snap?.isReplay,
+      prevBubbleStates: prevBubbleMap,
+      historyIndices: selection.historyIndices,
+      reducedMotion,
+      measure: measureFn,
+    });
+    if (adapted?.pagOpts) pagOpts = adapted.pagOpts;
+  }
+
+  const allHardObstacles = [...hardObstacles];
+  const resolveAnchorForBeat = (b, isCurrent) => {
+    if (!b) return { placementKind: 'unanchored', beatAnchor: null };
+    if (b.mode === 'thought' || b.speakerId === 'investigator') {
+      return { placementKind: 'protagonist-above', beatAnchor: null };
+    }
+    if (rightPortraitInfo && rightPortraitInfo.status === 'loaded' && rightPortraitInfo.speakerId === b.speakerId && rightPortraitRect) {
+      return { placementKind: 'right-portrait-below', beatAnchor: null };
+    }
+    if (isCurrent && anchor) {
+      return { placementKind: 'npc-anchored', beatAnchor: anchor };
+    }
+    const rawAnc = findSpeakerAnchor(stageAnchors, b, snap?.actionId ?? null);
+    if (!rawAnc) return { placementKind: 'unanchored', beatAnchor: null };
+    const projectedAnc = proj.isProjected ? projectSpeakerAnchorToViewport(rawAnc, { logicalToViewportCss: proj.point }) : rawAnc;
+    if (Array.isArray(projectedAnc?.protectedRects) && projectedAnc.protectedRects.length) {
+      for (const pr of projectedAnc.protectedRects) {
+        if (pr?.rect) allHardObstacles.push(pr.rect);
+      }
+    } else if (projectedAnc?.protectedBounds) {
+      allHardObstacles.push(projectedAnc.protectedBounds);
+    }
+    return { placementKind: 'npc-anchored', beatAnchor: projectedAnc };
+  };
+
+  const defaultBubbleMaxW = narrow
+    ? clamp(Math.floor(stageSafe.w * 0.64), 220, 360)
+    : clamp(Math.floor(stageSafe.w * 0.43), 300, 448);
+  const curBubbleMaxW = pagOpts.bubbleMaxW ?? defaultBubbleMaxW;
+  const bubbleMinW = narrow ? 148 : 188;
+  const histMaxW = narrow ? Math.min(defaultBubbleMaxW, 312) : Math.min(defaultBubbleMaxW, 396);
+  const curFontSize = pagOpts.fontSize;
+  const curLineHeight = pagOpts.lineHeight;
+  const histFontSize = narrow ? 14 : 15;
+  const histLineHeight = narrow ? 20 : 21;
+  const badgeFontSize = narrow ? 14 : 13;
+  const padX = narrow ? 12 : 14;
+  const headerH = 24;
+  const headerGap = narrow ? 4 : 6;
+  const padBottom = narrow ? 10 : 12;
+
+  const buildSpecModel = (bi, role, histRank, { compressHistory = false, currentPagOverride = null, histMaxWOverride = null } = {}) => {
+    const b = beats[bi];
+    const isCurrent = role === 'current';
+    const { placementKind, beatAnchor } = resolveAnchorForBeat(b, isCurrent);
+    const activePagOpts = isCurrent && currentPagOverride ? currentPagOverride : pagOpts;
+    const effHistMaxW = histMaxWOverride != null ? Math.max(bubbleMinW, Math.min(histMaxW, histMaxWOverride)) : histMaxW;
+    let fullLines;
+    let visibleLines;
+    let compressed = false;
+    let activePageIndex = isCurrent ? snap.pageIndex ?? 0 : 0;
+    let activePageCount = isCurrent ? snap.pageCount ?? 1 : 1;
+    if (isCurrent) {
+      if (currentPagOverride) {
+        const rePag = paginateBubbleText(b.text, activePagOpts);
+        activePageCount = rePag.pageCount;
+        activePageIndex = clamp(snap.pageIndex ?? 0, 0, activePageCount - 1);
+        fullLines = rePag.pages[activePageIndex].lines;
+        visibleLines = snap.pageFullyRevealed ? fullLines : sliceLinesByCharCount(fullLines, snap.visibleCount ?? rePag.pages[activePageIndex].charCount);
+      } else {
+        fullLines = snap.pageLines ?? paginateBubbleText(b.text, activePagOpts).pages[0].lines;
+        visibleLines = snap.visibleLines ?? fullLines;
+      }
+    } else if (compressHistory) {
+      const comp = compressHistoryLine(b.text, { maxWidth: effHistMaxW - padX * 2 - 12, fontSize: histFontSize, measure: measureFn });
+      fullLines = [comp.text];
+      visibleLines = [comp.text];
+      compressed = comp.truncated;
+    } else {
+      const wrapped = wrapBubbleText(b.text, effHistMaxW - padX * 2 - 12, histFontSize, { weight: 500, measure: measureFn });
+      if (wrapped.length > 2) {
+        const comp = compressHistoryLine(wrapped.slice(1).join(''), { maxWidth: effHistMaxW - padX * 2 - 12, fontSize: histFontSize, measure: measureFn });
+        fullLines = [wrapped[0], comp.text];
+        compressed = comp.truncated;
+      } else {
+        fullLines = wrapped;
+      }
+      visibleLines = fullLines;
+    }
+    const fontSize = isCurrent ? activePagOpts.fontSize : histFontSize;
+    const lineHeight = isCurrent ? activePagOpts.lineHeight : histLineHeight;
+    const maxWForSpec = isCurrent ? activePagOpts.bubbleMaxW ?? curBubbleMaxW : effHistMaxW;
+    const extraHeaderRight =
+      (b.mode === 'thought' ? 40 : 0) + (isCurrent && (activePageCount > 1 || snap.isReplay) ? 48 : 0);
+    const sz = measurePreLaidBubbleSize(fullLines, b.speakerLabel, {
+      fontSize,
+      lineHeight,
+      badgeFontSize,
+      padX,
+      headerH,
+      headerGap,
+      padBottom,
+      minW: Math.min(bubbleMinW, maxWForSpec),
+      maxW: maxWForSpec,
+      extraHeaderRight,
+      measure: measureFn,
+    });
+    const messageId = b.id || `${snap?.actionId || 'scene'}:beat:${bi}`;
+    return {
+      messageId,
+      beatIndex: bi,
+      beat: b,
+      role,
+      isCurrent,
+      isHistory: !isCurrent,
+      histRank,
+      mode: b.mode,
+      speakerId: b.speakerId,
+      speakerLabel: b.speakerLabel,
+      fullText: b.text,
+      fullLines,
+      visibleLines,
+      visibleText: visibleLines.join('\n'),
+      compressed,
+      placementKind,
+      beatAnchor,
+      w: sz.w,
+      h: sz.h,
+      fontSize,
+      lineHeight,
+      badgeFontSize,
+      padX,
+      headerH,
+      headerGap,
+      pageIndex: activePageIndex,
+      pageCount: activePageCount,
+      isReplay: isCurrent ? !!snap.isReplay : false,
+    };
+  };
+
+  const histAll = visibleIndices.filter(i => i !== snap.beatIndex);
+  const latestOnly = histAll.length > 0 ? [histAll[histAll.length - 1]] : [];
+  // Graceful degradation priority:
+  // 0: all visible (<=3), full history text
+  // 1: all visible (<=3), compress ONLY oldest history to 1 line (keep latest full!)
+  // 2: all visible (<=3), compress all read history to 1 line
+  // 3: DROP OLDEST FIRST -> keep immediately-preceding message FULL text (zero loss!)
+  // 4: DROP OLDEST -> keep immediately-preceding message 1-line
+  // 5: current only (absolute last resort)
+  const cascadeConfigs = [
+    { histList: histAll, compressMode: 'none' },
+    ...(histAll.length > 1 ? [{ histList: histAll, compressMode: 'oldest' }] : []),
+    ...(histAll.length > 0 ? [{ histList: histAll, compressMode: 'all' }] : []),
+    ...(histAll.length > 1 ? [{ histList: latestOnly, compressMode: 'none' }] : []),
+    ...(histAll.length > 1 ? [{ histList: latestOnly, compressMode: 'all' }] : []),
+    ...(histAll.length > 0 ? [{ histList: [], compressMode: 'none' }] : []),
+  ];
+
+  const transRaw = snap?.transitionProgress ?? 1;
+  const eased = reducedMotion ? 1 : easeOutCubic(transRaw);
+  const driftPx = narrow ? 14 : 24;
+  const settlePx = narrow ? 8 : 14;
+
+  let bestSolution = null;
+
+  for (const cfg of cascadeConfigs) {
+    const curModel = buildSpecModel(snap.beatIndex, 'current', 0, { compressHistory: false });
+    const histModels = [];
+    for (let idx = cfg.histList.length - 1; idx >= 0; idx--) {
+      const bi = cfg.histList[idx];
+      const histRank = cfg.histList.length - idx; // 1 = immediately preceding, 2 = older
+      const compressThis =
+        cfg.compressMode === 'all' || (cfg.compressMode === 'oldest' && histRank > 1);
+      let hm = buildSpecModel(bi, 'history', histRank, { compressHistory: compressThis });
+      // If a previously narrowed bubble grew wider as history and would collide with a hard obstacle
+      // at its previous (x, y), cap its history width to prev.rect.w so it transitions from exact prev (x, y) with 0 jump!
+      const prevRec = !reducedMotion && snap.beatIndex > 0 ? prevBubbleMap?.[bi] ?? null : null;
+      if (prevRec?.rect && hm.w > prevRec.rect.w) {
+        const wideAtPrev = rr(prevRec.rect.x, prevRec.rect.y, hm.w, hm.h);
+        if (allHardObstacles.some(ob => rectsOverlap(wideAtPrev, ob)) || !inside(wideAtPrev, bubbleStage)) {
+          const fitted = buildSpecModel(bi, 'history', histRank, {
+            compressHistory: compressThis,
+            histMaxWOverride: prevRec.rect.w,
+          });
+          const fitY = clamp(prevRec.rect.y, bubbleStage.y, Math.max(bubbleStage.y, bubbleStage.y + bubbleStage.h - fitted.h));
+          const fitAtPrev = rr(prevRec.rect.x, fitY, fitted.w, fitted.h);
+          if (!allHardObstacles.some(ob => rectsOverlap(fitAtPrev, ob)) && inside(fitAtPrev, bubbleStage)) {
+            hm = fitted;
+          }
+        }
+      }
+      histModels.push(hm);
+    }
+
+    // Retained history messages that existed on the previous frame keep their exact start position at t=0
+    const retainedStartRects = [];
+    const histStartInfo = new Map();
+    for (const hModel of histModels) {
+      const prev = !reducedMotion && snap.beatIndex > 0 ? prevBubbleMap?.[hModel.beatIndex] ?? null : null;
+      if (prev?.rect) {
+        const startRc = resolveCollisionFreeStartRect(
+          rr(prev.rect.x, prev.rect.y, hModel.w, hModel.h),
+          bubbleStage,
+          allHardObstacles,
+          retainedStartRects
+        );
+        retainedStartRects.push(startRc);
+        histStartInfo.set(hModel.beatIndex, { fromRect: startRc, startAlpha: prev.alpha, hasPrev: true });
+      }
+    }
+
+    // Place current bubble satisfying mandatory visible tail + hardObstacles + retained history start rects at t=0
+    const curCands = buildCurrentBubbleCandidates(curModel, bubbleStage, {
+      leftHeadRect,
+      leftPortraitVisibleRect,
+      rightPortraitRect,
+      rightFaceRect,
+      narrow,
+      hardObstacles: allHardObstacles,
+    });
+    const curCand = pickBestCandidate(curCands, bubbleStage, allHardObstacles, retainedStartRects, {
+      softObstacles: softPortraitObstacles,
+    });
+    if (!curCand) continue;
+
+    const curTarget = curCand.rect;
+    // Choose a 100%-collision-free entry offset for current bubble across ALL animation frames t ∈ [0, 1]
+    // while strictly preserving visible tail/dots when anchored!
+    const entryOffsets =
+      reducedMotion || snap.beatIndex === 0
+        ? [[0, 0]]
+        : [
+            [0, settlePx],
+            [0, Math.round(settlePx * 0.5)],
+            [0, -Math.round(settlePx * 0.5)],
+            [-Math.round(settlePx * 0.6), 0],
+            [Math.round(settlePx * 0.6), 0],
+            [0, 0],
+          ];
+    let curFrom = curTarget;
+    let curAllFramesClean = false;
+    let bestCurOverlap = Infinity;
+    for (const [ox, oy] of entryOffsets) {
+      const testFrom = rr(
+        Math.round(clamp(curTarget.x + ox, bubbleStage.x, Math.max(bubbleStage.x, bubbleStage.x + bubbleStage.w - curTarget.w))),
+        Math.round(clamp(curTarget.y + oy, bubbleStage.y, Math.max(bubbleStage.y, bubbleStage.y + bubbleStage.h - curTarget.h))),
+        curTarget.w,
+        curTarget.h
+      );
+      let overlap = 0;
+      let inBounds = true;
+      for (const t of ANIM_SAMPLES) {
+        const u = easeOutCubic(t);
+        const rc = evalPathRect(testFrom, curTarget, null, u, bubbleStage);
+        const tl = curCand.buildTail ? curCand.buildTail(rc) : null;
+        const dt = curCand.buildDots ? curCand.buildDots(rc) : [];
+        const ex = tl ? tailBounds(tl) : dt.length ? dotsBounds(dt) : null;
+        if (curCand.wantsTail && !tl && !dt.length) inBounds = false;
+        if (!inside(rc, stageSafe) || (ex && !inside(ex, stageSafe))) inBounds = false;
+        for (const ob of allHardObstacles) {
+          overlap += rectOverlapArea(rc, ob);
+          if (ex) overlap += rectOverlapArea(ex, ob);
+        }
+        if (t === 0) {
+          for (const hs of retainedStartRects) {
+            overlap += rectOverlapArea(rc, hs);
+            if (ex) overlap += rectOverlapArea(ex, hs);
+          }
+        }
+      }
+      if (inBounds && overlap === 0) {
+        curFrom = testFrom;
+        curAllFramesClean = true;
+        bestCurOverlap = 0;
+        break;
+      }
+      if (overlap < bestCurOverlap) {
+        bestCurOverlap = overlap;
+        curFrom = testFrom;
+      }
+    }
+
+    const evalCurBoxesAt = t => {
+      const rc = reducedMotion || snap.beatIndex === 0 ? curTarget : evalPathRect(curFrom, curTarget, null, easeOutCubic(t), bubbleStage);
+      const tl = curCand.buildTail ? curCand.buildTail(rc) : null;
+      const dt = curCand.buildDots ? curCand.buildDots(rc) : [];
+      const ex = tl ? tailBounds(tl) : dt.length ? dotsBounds(dt) : null;
+      return ex ? [rc, ex] : [rc];
+    };
+
+    const curRect = evalPathRect(curFrom, curTarget, null, eased, bubbleStage);
+    const curTail = curCand.buildTail ? curCand.buildTail(curRect) : null;
+    const curDots = curCand.buildDots ? curCand.buildDots(curRect) : [];
+    const curExtra = curTail ? tailBounds(curTail) : curDots.length ? dotsBounds(curDots) : null;
+    const curSampledBoxes = ANIM_SAMPLES.flatMap(evalCurBoxesAt);
+    const curTrajectory = unionRects(curSampledBoxes) ?? curTarget;
+    const curAlpha = reducedMotion || snap.beatIndex === 0 ? 1 : Number((0.55 + 0.45 * eased).toFixed(3));
+
+    const targetPlaced = [curTarget, ...(curCand.extraFootprint ? [curCand.extraFootprint] : [])];
+    const siblingEvaluators = [evalCurBoxesAt];
+    const historyPlaced = [];
+    let allFramesClean = curAllFramesClean && curCand.hardClean;
+    let totalCollisionArea = bestCurOverlap + curCand.obstacleArea + curCand.siblingArea + (curCand.tailClean ? 0 : 1e7);
+    let prevHistRect = null;
+
+    for (const hModel of histModels) {
+      const prevInfo = histStartInfo.get(hModel.beatIndex);
+      const rawHCands = buildHistoryBubbleCandidates(hModel, curTarget, prevHistRect, bubbleStage, {
+        leftHeadRect,
+        narrow,
+        hardObstacles: allHardObstacles,
+        prevFromRect: prevInfo?.hasPrev ? prevInfo.fromRect : null,
+        driftPx,
+      });
+
+      // When a history message ALREADY started near soft portrait body (still 100% clear of head & characters),
+      // keep softWeight gentle so local upward drift is always probed instead of forcing tunneling across stage!
+      const prevTouchesSoft =
+        prevInfo?.hasPrev && softPortraitObstacles.some(ob => rectsOverlap(prevInfo.fromRect, ob));
+      const histSoftWeight = prevTouchesSoft ? 2 : 500;
+
+      const seenH = new Set();
+      const scoredHCands = [];
+      for (const cand of rawHCands) {
+        if (!cand?.rect) continue;
+        const clampedRect = rr(
+          Math.round(clamp(cand.rect.x, bubbleStage.x, Math.max(bubbleStage.x, bubbleStage.x + bubbleStage.w - cand.rect.w))),
+          Math.round(clamp(cand.rect.y, bubbleStage.y, Math.max(bubbleStage.y, bubbleStage.y + bubbleStage.h - cand.rect.h))),
+          Math.round(Math.min(cand.rect.w, bubbleStage.w)),
+          Math.round(Math.min(cand.rect.h, bubbleStage.h))
+        );
+        const key = `${clampedRect.x},${clampedRect.y},${clampedRect.w},${clampedRect.h}`;
+        if (seenH.has(key)) continue;
+        seenH.add(key);
+        const scored = scoreCandidateRect(clampedRect, bubbleStage, allHardObstacles, targetPlaced, {
+          preferPt: cand.preferPt ?? null,
+          softObstacles: softPortraitObstacles,
+          softWeight: histSoftWeight,
+        });
+        scoredHCands.push({ rect: clampedRect, isLocalPrev: !!cand.isLocalPrev, ...scored });
+      }
+      scoredHCands.sort((a, b) => a.penalty - b.penalty);
+
+      // Probe top global candidates PLUS top local candidates around prevFromRect so clean local drift is never skipped
+      const probeList = [];
+      const probedKeys = new Set();
+      const addProbe = c => {
+        const k = `${c.rect.x},${c.rect.y}`;
+        if (probedKeys.has(k)) return;
+        probedKeys.add(k);
+        probeList.push(c);
+      };
+      for (const c of scoredHCands.slice(0, 28)) addProbe(c);
+      for (const c of scoredHCands.filter(x => x.isLocalPrev && x.hardClean).slice(0, 20)) addProbe(c);
+
+      const startAlpha = prevInfo?.hasPrev ? prevInfo.startAlpha : hModel.histRank === 1 ? 1.0 : 0.78;
+      const endAlpha = hModel.histRank === 1 ? 0.78 : 0.56;
+
+      let chosenH = null;
+      for (const cand of probeList) {
+        if (!cand.hardClean) continue;
+        const hTarget = cand.rect;
+        let hFrom = hTarget;
+        if (!reducedMotion && snap.beatIndex > 0) {
+          if (prevInfo?.hasPrev) {
+            hFrom = prevInfo.fromRect;
+          } else {
+            const desiredFromY = clamp(hTarget.y + driftPx, bubbleStage.y, bubbleStage.y + bubbleStage.h - hTarget.h);
+            const testFrom = rr(hTarget.x, desiredFromY, hTarget.w, hTarget.h);
+            const curAt0 = evalCurBoxesAt(0);
+            if (!allHardObstacles.some(ob => rectsOverlap(testFrom, ob)) && !curAt0.some(cb => rectsOverlap(testFrom, cb))) {
+              hFrom = testFrom;
+            }
+          }
+        }
+        const path =
+          reducedMotion || snap.beatIndex === 0
+            ? { clean: true, totalOverlap: 0, trajectoryRect: hTarget, evalAt: () => hTarget }
+            : buildContinuousBubblePath(hFrom, hTarget, bubbleStage, allHardObstacles, siblingEvaluators);
+        const entry = { cand, hTarget, hFrom, path };
+        if (path.clean) {
+          chosenH = entry;
+          break;
+        }
+        if (!chosenH || path.totalOverlap < chosenH.path.totalOverlap) {
+          chosenH = entry;
+        }
+      }
+
+      if (!chosenH || !chosenH.cand.hardClean) {
+        allFramesClean = false;
+        totalCollisionArea += 1e6;
+        break;
+      }
+
+      const { hTarget, hFrom, path } = chosenH;
+      if (!path.clean) {
+        allFramesClean = false;
+        totalCollisionArea += path.totalOverlap;
+      }
+
+      const hRect = path.evalAt(transRaw);
+      const hAlpha = reducedMotion
+        ? endAlpha
+        : Number((startAlpha + (endAlpha - startAlpha) * eased).toFixed(3));
+
+      targetPlaced.push(hTarget);
+      siblingEvaluators.push(t => [path.evalAt(t)]);
+      prevHistRect = hTarget;
+
+      historyPlaced.unshift({
+        ...hModel,
+        rect: hRect,
+        targetRect: hTarget,
+        fromRect: hFrom,
+        trajectoryRect: path.trajectoryRect,
+        tail: null,
+        tailBounds: null,
+        thoughtDots: [],
+        dotsBounds: null,
+        alpha: hAlpha,
+        startAlpha,
+        endAlpha,
+        transitionProgress: transRaw,
+      });
+    }
+
+    const currentEntry = {
+      ...curModel,
+      rect: curRect,
+      targetRect: curTarget,
+      fromRect: curFrom,
+      trajectoryRect: curTrajectory,
+      tail: curTail,
+      tailBounds: curTail ? tailBounds(curTail) : null,
+      thoughtDots: curDots,
+      dotsBounds: curDots.length ? dotsBounds(curDots) : null,
+      alpha: curAlpha,
+      startAlpha: reducedMotion || snap.beatIndex === 0 ? 1 : 0.55,
+      endAlpha: 1,
+      transitionProgress: transRaw,
+    };
+
+    const bubbles = [...historyPlaced, currentEntry];
+    const groupBounds = unionRects(bubbles.map(b => b.trajectoryRect));
+    const completeHist = historyPlaced.length === histModels.length;
+    const solutionClean = allFramesClean && completeHist;
+
+    const solution = {
+      bubbles,
+      currentEntry,
+      groupBounds,
+      allClean: solutionClean,
+      totalCollisionArea: completeHist ? totalCollisionArea : totalCollisionArea + 1e7,
+      compressedHistory: cfg.compressMode !== 'none',
+      evictedBySpace: histAll.length - historyPlaced.length,
+    };
+
+    if (solutionClean) {
+      bestSolution = solution;
+      break;
+    }
+    if (
+      !bestSolution ||
+      solution.totalCollisionArea < bestSolution.totalCollisionArea ||
+      (solution.totalCollisionArea === bestSolution.totalCollisionArea && solution.bubbles.length > bestSolution.bubbles.length)
+    ) {
+      bestSolution = solution;
+    }
+  }
+
+  const bubbles = bestSolution?.bubbles ?? [];
+  const cur = bestSolution?.currentEntry ?? bubbles[bubbles.length - 1] ?? null;
+  const bubbleRect = cur?.rect ?? rr(bubbleStage.x, bubbleStage.y, 260, 88);
+  const tail = cur?.tail ?? null;
+  const thoughtDots = cur?.thoughtDots ?? [];
+
+  let zeroBubbleOverlap = true;
+  for (let i = 0; i < bubbles.length; i++) {
+    const biBoxes = [bubbles[i].rect, ...(bubbles[i].tailBounds ? [bubbles[i].tailBounds] : []), ...(bubbles[i].dotsBounds ? [bubbles[i].dotsBounds] : [])];
+    for (let j = i + 1; j < bubbles.length; j++) {
+      const bjBoxes = [bubbles[j].rect, ...(bubbles[j].tailBounds ? [bubbles[j].tailBounds] : []), ...(bubbles[j].dotsBounds ? [bubbles[j].dotsBounds] : [])];
+      if (biBoxes.some(a => bjBoxes.some(b => rectsOverlap(a, b)))) zeroBubbleOverlap = false;
+    }
+    if (biBoxes.some(a => rectsOverlap(a, controlsRect))) zeroBubbleOverlap = false;
+    if (feedbackRect && biBoxes.some(a => rectsOverlap(a, feedbackRect))) zeroBubbleOverlap = false;
+    if (biBoxes.some(a => sceneObstacles.some(ob => rectsOverlap(a, ob)))) zeroBubbleOverlap = false;
   }
 
   const rectsToCheck = [
-    bubbleRect,
+    ...bubbles.map(b => b.rect),
+    ...bubbles.map(b => b.targetRect),
+    ...bubbles.filter(b => b.tailBounds).map(b => b.tailBounds),
+    ...bubbles.filter(b => b.dotsBounds).map(b => b.dotsBounds),
     advRect,
     skipRect,
     replayRect,
-    ...(leftPortraitRect ? [leftPortraitRect] : []),
-    ...(rightPortraitRect ? [rightPortraitRect] : []),
     ...(feedbackRect ? [feedbackRect] : []),
   ];
-  const clampedInsideCanvas = rectsToCheck.every(rc => inside(rc, safe));
+  const clampedInsideCanvas = rectsToCheck.every(rc => inside(rc, stageSafe));
+  const respectsRightRail = portrait || rectsToCheck.every(rc => rc.x + rc.w <= rightRailX);
 
   return {
-    safe,
-    style,
+    mode: narrow ? 'narrow' : 'desktop',
+    orientation: portrait ? 'portrait' : 'landscape',
+    safe: stageSafe,
+    fullSafe,
+    bubbleStage,
+    leftFrameX,
+    rightRailX,
+    style: snap?.presentationStyle ?? 'overhead-speech',
     leftPortraitRect,
+    leftPortraitVisibleRect,
+    leftHeadRect,
     rightPortraitRect,
+    rightPortraitVisibleRect,
+    rightFaceRect,
+    rightPortraitStatus: snap?.rightPortraitStatus ?? 'none',
+    renderedCharacters,
+    bubbles,
+    groupBounds: bestSolution?.groupBounds ?? bubbleRect,
     bubbleRect,
     tail,
     thoughtDots,
     feedbackRect,
+    controlsRect,
     controls: {
       advance: advRect,
       skip: skipRect,
       replay: replayRect,
     },
+    metrics: {
+      speakerBadgeSize: badgeFontSize,
+      textSize: curFontSize,
+      historyTextSize: histFontSize,
+      buttonSize: narrow ? 14 : 13,
+      feedbackSize: narrow ? 14 : 13,
+      minFontSize: Math.min(badgeFontSize, histFontSize, narrow ? 14 : 12),
+      minControlHeight: controlsRect.h,
+    },
+    zeroBubbleOverlap,
+    allFramesClean: !!bestSolution?.allClean,
+    respectsRightRail,
     clampedInsideCanvas,
+    compressedHistory: !!bestSolution?.compressedHistory,
+    evictedBySpace: bestSolution?.evictedBySpace ?? 0,
   };
 }
 
-function drawWitchBust(r, box, alpha = 1) {
-  const cx = box.x + box.w / 2;
-  const u = Math.min(box.w / 140, box.h / 190);
-  const py = box.y + box.h - 14 * u;
-  const px = (dx, dy, w, h, c, a = 1) =>
-    r.rect(cx + dx * u, py + dy * u, w * u, h * u, c, a * alpha);
-
-  // Atmospheric moonlit halo behind silhouette
-  r.circle(cx, py - 102 * u, 48 * u, '#433052', 0.55 * alpha);
-  // Wide-brimmed witch hat
-  px(-50, -148, 100, 10, '#231d33');
-  px(-40, -154, 80, 7, '#2d2442');
-  px(-26, -172, 52, 20, '#2a223d');
-  px(-16, -184, 32, 14, '#34294a');
-  px(-26, -153, 52, 5, '#c9935a'); // hat band
-  px(-6, -154, 12, 7, '#e4b378'); // brass buckle
-  // Silver-lavender hair & face
-  px(-30, -138, 60, 52, '#a795b8');
-  px(-34, -126, 12, 54, '#8d7ca1');
-  px(22, -126, 12, 54, '#8d7ca1');
-  px(-20, -134, 40, 40, '#ecd3c3');
-  // Eyes & expression
-  px(-12, -118, 7, 3, '#382538');
-  px(5, -118, 7, 3, '#382538');
-  px(-10, -116, 4, 3, '#d99e4e');
-  px(7, -116, 4, 3, '#d99e4e');
-  px(-5, -104, 11, 2, '#9e5363');
-  // Neck & crimson collar ribbon
-  px(-9, -94, 18, 16, '#dfc1b0');
-  px(-14, -82, 28, 8, '#8d3b52');
-  px(-4, -76, 8, 16, '#b34b66');
-  // Deep plum mantle & cloak
-  px(-46, -78, 92, 76, '#33243e');
-  px(-36, -78, 72, 76, '#463154');
-  px(-44, -76, 14, 72, '#2a1d33');
-  px(30, -76, 14, 72, '#2a1d33');
-  px(-18, -76, 4, 70, '#c9935a', 0.8);
-  px(14, -76, 4, 70, '#c9935a', 0.8);
-}
-
-function drawHeroBust(r, box, alpha = 1) {
-  const cx = box.x + box.w / 2;
-  const u = Math.min(box.w / 140, box.h / 190);
-  const py = box.y + box.h - 14 * u;
-  const px = (dx, dy, w, h, c, a = 1) =>
-    r.rect(cx + dx * u, py + dy * u, w * u, h * u, c, a * alpha);
-
-  // Subtle lantern backdrop halo
-  r.circle(cx, py - 104 * u, 46 * u, '#344149', 0.55 * alpha);
-  // Messy traveler dark hair
-  px(-28, -156, 56, 26, '#2a2630');
-  px(-32, -142, 10, 32, '#242029');
-  px(22, -142, 10, 32, '#242029');
-  px(-18, -162, 34, 8, '#36303d');
-  // Face + subtle left-ear notch detail
-  px(-22, -138, 44, 44, '#d9ad8e');
-  px(-26, -124, 5, 13, '#cfa182'); // right side of portrait = left ear
-  px(21, -124, 5, 13, '#cfa182');
-  px(23, -121, 3, 3, '#242029'); // subtle old notch on ear rim
-  // Brows, eyes, guarded mouth
-  px(-14, -124, 9, 2, '#2a2026');
-  px(5, -124, 9, 2, '#2a2026');
-  px(-12, -119, 6, 3, '#2d242c');
-  px(6, -119, 6, 3, '#2d242c');
-  px(-6, -104, 13, 2, '#8b5752');
-  // Neck & traveler ochre scarf
-  px(-10, -94, 20, 14, '#c79a7b');
-  px(-34, -84, 68, 16, '#a5794d');
-  px(-28, -80, 56, 8, '#c89b66');
-  px(10, -70, 14, 28, '#936a43');
-  // Weathered dark-teal traveler coat & tucked parchment scroll edge
-  px(-48, -70, 96, 68, '#28363e');
-  px(-38, -70, 76, 68, '#344751');
-  px(-46, -68, 14, 64, '#212d34');
-  px(32, -68, 14, 64, '#212d34');
-  px(-28, -44, 18, 22, '#dfd0b0'); // rolled contract edge
-  px(-26, -40, 14, 2, '#8c6e54');
-  px(-26, -34, 12, 2, '#8c6e54');
-}
-
-function drawPortraitFrame(r, box, { speakerId, label, dimmed, activeTag, accent = P.brass }) {
-  const prof = getSpeakerProfile(speakerId);
-  const frameBg = dimmed ? '#181722' : '#242030';
-  const frameBorder = dimmed ? '#4e4556' : accent;
-  const imgAlpha = dimmed ? 0.44 : 1;
-
-  // Drop shadow
-  r.rect(box.x + 5, box.y + 7, box.w, box.h, '#09080d', dimmed ? 0.45 : 0.72);
-  fill(r, box, frameBg, dimmed ? 0.92 : 0.98);
-  stroke(r, box, frameBorder, dimmed ? 1.5 : 2.5);
-  if (!dimmed) trimCorners(r, box, accent, 2.5, 14);
-
-  const compactHeader = box.w < 200;
-  const artTopPad = compactHeader ? 36 : 8;
-  const artBox = rr(box.x + 8, box.y + artTopPad, box.w - 16, Math.max(48, box.h - artTopPad - 44));
-  fill(r, artBox, dimmed ? '#161620' : '#1d1c2b');
-  if (prof.portraitImage) {
-    const drawn = r.image(prof.portraitImage, artBox.x, artBox.y, artBox.w, artBox.h, {
+function drawFullBodyRightPortrait(r, rect, info, { dimmed = false } = {}) {
+  if (!r || !rect || !info) return;
+  if (info.status === 'loaded' && info.asset?.src) {
+    r.image(info.asset.src, rect.x, rect.y, rect.w, rect.h, {
       fit: 'contain',
-      sourceWidth: 100,
-      sourceHeight: 246,
-      alpha: imgAlpha,
+      sourceWidth: info.asset.sourceWidth,
+      sourceHeight: info.asset.sourceHeight,
+      alpha: dimmed ? 0.45 : 1,
     });
-    if (!drawn) {
-      // Deterministic silhouette fallback while SVG loads
-      r.circle(artBox.x + artBox.w / 2, artBox.y + artBox.h * 0.34, 28, '#4e6372', imgAlpha);
-      r.rect(artBox.x + artBox.w / 2 - 36, artBox.y + artBox.h * 0.48, 72, artBox.h * 0.44, '#394654', imgAlpha);
-    }
-  } else if (prof.portraitStyle === 'witch') {
-    drawWitchBust(r, artBox, imgAlpha);
-  } else if (prof.portraitStyle === 'hero') {
-    drawHeroBust(r, artBox, imgAlpha);
+    return;
   }
-
-  if (dimmed) {
-    r.rect(artBox.x, artBox.y, artBox.w, artBox.h, '#0c0b12', 0.46);
-  }
-
-  // Name plate at bottom of portrait frame
-  const nameBar = rr(box.x + 6, box.y + box.h - 40, box.w - 12, 34);
-  fill(r, nameBar, dimmed ? '#191722' : '#2c222a');
-  stroke(r, nameBar, dimmed ? '#403846' : P.dim, 1);
-  f(r, label, nameBar.x + nameBar.w / 2, nameBar.y + 7, {
-    size: 16,
-    color: dimmed ? '#8b818c' : P.pale,
-    weight: 720,
-    align: 'center',
-    maxWidth: nameBar.w - 12,
-    maxLines: 1,
-  });
-
-  if (!dimmed && activeTag) {
-    const tagFont = compactHeader ? 14 : 11;
-    const tagH = compactHeader ? 26 : 22;
-    const tagW = chipWidth(activeTag, tagFont, 16, 56, box.w - 16);
-    const tagY = compactHeader ? box.y + 6 : box.y + 8;
-    const tagRect = rr(box.x + box.w - tagW - 8, tagY, tagW, tagH);
-    fill(r, tagRect, '#1e2733', 0.94);
-    stroke(r, tagRect, accent, 1.2);
-    f(r, activeTag, tagRect.x + tagRect.w / 2, tagRect.y + Math.floor((tagH - tagFont * 1.35) / 2), {
-      size: tagFont,
-      color: accent,
-      weight: 720,
+  if (info.status === 'loading') {
+    // Explicit non-fake loading indicator (never draws a fake character bust!)
+    const badgeW = Math.min(rect.w - 12, 148);
+    const badgeH = 34;
+    const bx = Math.round(rect.x + (rect.w - badgeW) / 2);
+    const by = Math.round(rect.y + Math.min(120, rect.h * 0.22));
+    const box = rr(bx, by, badgeW, badgeH);
+    fill(r, box, '#191d28', 0.9);
+    stroke(r, box, P.blue, 1.5, 0.9);
+    f(r, `${info.speakerLabel || '立绘'} · 加载中`, box.x + box.w / 2, box.y + 8, {
+      size: 13,
+      color: P.blue,
+      weight: 680,
       align: 'center',
+      maxWidth: box.w - 12,
+      maxLines: 1,
     });
   }
 }
@@ -1818,28 +3741,57 @@ export function drawV04SceneOverlay(
   ui = {},
   hit,
   nowMs = 0,
-  { worldHotspots = [], typewriter = true, callbacks = {} } = {}
+  {
+    worldHotspots = [],
+    renderedObjects = null,
+    typewriter = true,
+    reducedMotion = false,
+    portraitRegistry = null,
+    portraitStatuses = null,
+    callbacks = {},
+  } = {}
 ) {
-  const snap = getSceneBeatSnapshot(player, nowMs, { typewriter });
+  const stageAnchors = Array.isArray(renderedObjects) ? renderedObjects : worldHotspots;
+  const snap = getSceneBeatSnapshot(player, nowMs, {
+    typewriter,
+    reducedMotion,
+    sceneBounds,
+    r,
+    portraitRegistry,
+    portraitStatuses,
+    worldHotspots: stageAnchors,
+  });
   if (!snap) return null;
 
-  const anchor =
+  const currentAnchor =
     snap.presentationStyle === 'overhead-speech'
       ? (() => {
-          const rawAnchor = findSpeakerAnchor(worldHotspots, snap.beat, player.actionId);
+          const rawAnchor = findSpeakerAnchor(stageAnchors, snap.beat, player.actionId);
           if (!rawAnchor) return null;
-          if (isNarrowViewport(sceneBounds) && typeof r.logicalToViewportCss === 'function') {
+          if (isNarrowViewport(sceneBounds) && typeof r?.logicalToViewportCss === 'function') {
             return projectSpeakerAnchorToViewport(rawAnchor, r);
           }
           return rawAnchor;
         })()
       : null;
-  const layout = sceneOverlayLayout(sceneBounds, snap, { anchor });
+
+  const layout = sceneOverlayLayout(sceneBounds, snap, {
+    anchor: currentAnchor,
+    worldHotspots: stageAnchors,
+    renderedObjects: stageAnchors,
+    r,
+    reducedMotion,
+    measure: typeof r?.measure === 'function' ? r.measure : null,
+  });
+  // Persist last rendered per-message bubble rect & alpha tagged with beatIndex for both slow & rapid transitions
+  player.lastRenderedBubbles = {
+    beatIndex: snap.beatIndex,
+    map: snapshotBubblesMap(layout.bubbles),
+  };
   const isNarrow = layout.mode === 'narrow';
 
-  // Soft scrim: lighter for overhead-speech so pixel NPC stays clearly visible
-  const scrimAlpha = snap.presentationStyle === 'overhead-speech' ? 0.34 : 0.56;
-  r.rect(sceneBounds.x, sceneBounds.y, sceneBounds.w, sceneBounds.h, '#0d0c14', scrimAlpha);
+  // Soft scrim keeping characters, nameplates, and right HUD rail clearly visible
+  r.rect(sceneBounds.x, sceneBounds.y, sceneBounds.w, sceneBounds.h, '#0d0c14', 0.26);
 
   // Full-screen blocker registered FIRST so NO underlying scene hotspot, minimap, or HUD can be clicked!
   hit?.({
@@ -1848,195 +3800,104 @@ export function drawV04SceneOverlay(
     w: sceneBounds.w,
     h: sceneBounds.h,
     id: 'scene-play:backdrop',
-    label: snap.fullyRevealed ? (snap.isLastBeat ? '完成本段' : '下一拍') : '显示整句',
+    label: !snap.pageFullyRevealed
+      ? '显示本页'
+      : !snap.isLastPage
+      ? '下一页'
+      : snap.isLastBeat
+      ? '完成本段'
+      : '下一拍',
     kind: 'scene-backdrop',
     hidden: true,
     tabSkip: true,
     run: () => callbacks.onAdvance?.(),
   });
 
-  // Portraits for portrait-dialogue and thought styles
+  // SINGLE left protagonist full-body portrait (at exact HUD LAYOUT.left, never duplicated!)
   if (layout.leftPortraitRect) {
-    drawPortraitFrame(r, layout.leftPortraitRect, {
-      speakerId: 'investigator',
-      label: snap.beat.speakerId === 'investigator' ? snap.beat.speakerLabel : '调查员',
-      dimmed: snap.speakerDimming.left,
-      activeTag: !snap.speakerDimming.left ? (snap.presentationStyle === 'thought' ? '思考中' : '发言中') : null,
-      accent: P.teal,
+    const leftAsset = getFullBodyPortraitAsset('investigator', portraitRegistry);
+    const leftSrc = leftAsset?.src ?? './assets/portrait-investigator.svg';
+    r.image(leftSrc, layout.leftPortraitRect.x, layout.leftPortraitRect.y, layout.leftPortraitRect.w, layout.leftPortraitRect.h, {
+      fit: 'contain',
+      sourceWidth: leftAsset?.sourceWidth ?? 100,
+      sourceHeight: leftAsset?.sourceHeight ?? 246,
+      alpha: snap.speakerDimming.left ? 0.52 : 1,
     });
   }
-  if (layout.rightPortraitRect && snap.counterpartId) {
-    const rightProf = getSpeakerProfile(snap.counterpartId);
-    const rightLabel =
-      snap.beat.speakerId === snap.counterpartId ? snap.beat.speakerLabel : snap.counterpartLabel || snap.counterpartId;
-    drawPortraitFrame(r, layout.rightPortraitRect, {
-      speakerId: snap.counterpartId,
-      label: rightLabel,
+
+  // Optional right full-body important NPC portrait (strictly ONLY when registered & loaded/loading!)
+  if (layout.rightPortraitRect && snap.activeRightPortrait) {
+    drawFullBodyRightPortrait(r, layout.rightPortraitRect, snap.activeRightPortrait, {
       dimmed: snap.speakerDimming.right,
-      activeTag: !snap.speakerDimming.right ? '发言中' : null,
-      accent: rightProf.accent || P.brass,
     });
   }
 
-  // Thought dot trail (distinct investigator thought style)
-  if (snap.presentationStyle === 'thought' && layout.thoughtDots.length) {
-    for (const dot of layout.thoughtDots) {
-      r.circle(dot.x, dot.y, dot.r + 1.5, P.thoughtBorder, 0.88);
-      r.circle(dot.x, dot.y, dot.r, P.thoughtBg, 0.96);
-    }
-  }
-
-  // Overhead speech pointer tail pointing toward pixel NPC (supports all 4 directions)
-  if (snap.presentationStyle === 'overhead-speech' && layout.tail) {
-    const t = layout.tail;
-    if (t.dir === 'left' || t.dir === 'right') {
-      r.line(t.baseX, t.baseY - 8, t.tipX, t.tipY, P.speechBorder, 2.2);
-      r.line(t.baseX, t.baseY + 8, t.tipX, t.tipY, P.speechBorder, 2.2);
+  // Render globally visible bubbles (<= 3: oldest history -> newer history -> current) using the TWO explicit interfaces
+  for (const bubbleSpec of layout.bubbles) {
+    if (bubbleSpec.mode === 'thought') {
+      drawThoughtBubble(r, bubbleSpec);
     } else {
-      r.line(t.baseX - 8, t.baseY, t.tipX, t.tipY, P.speechBorder, 2.2);
-      r.line(t.baseX + 8, t.baseY, t.tipX, t.tipY, P.speechBorder, 2.2);
+      drawSpeechBubble(r, bubbleSpec);
     }
-    r.circle(t.tipX, t.tipY, 3, P.speechBorder);
   }
 
-  // Main Bubble Frame
-  const b = layout.bubbleRect;
-  const isThought = snap.presentationStyle === 'thought';
-  const bubbleBg = isThought ? P.thoughtBg : P.speechBg;
-  const bubbleBorder = isThought ? P.thoughtBorder : P.speechBorder;
-
-  r.rect(b.x + 6, b.y + 8, b.w, b.h, '#09080f', 0.72);
-  fill(r, b, bubbleBg, 0.97);
-  stroke(r, b, bubbleBorder, 2);
-  if (isThought) {
-    // Inner subtle dashed-feel frame to unmistakably distinguish Thought from Speech
-    stroke(r, rr(b.x + 6, b.y + 6, b.w - 12, b.h - 12), '#3c6e78', 1, 0.85);
-    for (let dx = 18; dx < b.w - 22; dx += 22) {
-      r.rect(b.x + dx, b.y + 2, 10, 2, P.teal, 0.75);
-      r.rect(b.x + dx, b.y + b.h - 4, 10, 2, P.teal, 0.75);
-    }
-  } else {
-    trimCorners(r, b, bubbleBorder, 2.5, 14);
-  }
-
-  // Header row inside bubble: Speaker badge + Mode chip + Beat counter
-  const modeTag = isThought ? '内心思考' : snap.presentationStyle === 'portrait-dialogue' ? '当面对谈' : '现场发言';
-  const speakerBadgeText = snap.beat.speakerLabel;
-  const badgeFontSize = isNarrow ? 15 : 14;
-  const chipFontSize = isNarrow ? 14 : 11;
-  const counterFontSize = isNarrow ? 14 : 13;
-  const spH = isNarrow ? 28 : 26;
-  const spW = chipWidth(speakerBadgeText, badgeFontSize, 22, 64, isNarrow ? 140 : 180);
-  const spRect = rr(b.x + 14, b.y + 10, spW, spH);
-  fill(r, spRect, isThought ? P.thoughtChipBg : P.speechChipBg);
-  stroke(r, spRect, bubbleBorder, 1.3);
-  f(r, speakerBadgeText, spRect.x + spRect.w / 2, spRect.y + Math.floor((spH - badgeFontSize * 1.35) / 2), {
-    size: badgeFontSize,
-    color: isThought ? P.teal : P.brass,
-    weight: 740,
-    align: 'center',
-  });
-
-  const mtH = isNarrow ? 26 : 22;
-  const mtW = chipWidth(modeTag, chipFontSize, 16, 62, 112);
-  const mtRect = rr(spRect.x + spRect.w + 8, b.y + (isNarrow ? 11 : 14), mtW, mtH);
-  const counterText = isNarrow ? `${snap.beatIndex + 1}/${snap.beatCount}` : `第 ${snap.beatIndex + 1} / ${snap.beatCount} 拍`;
-  const counterReserve = isNarrow ? 54 : 108;
-  if (mtRect.x + mtRect.w < b.x + b.w - counterReserve) {
-    fill(r, mtRect, isThought ? '#1a2f3a' : '#2d2432');
-    stroke(r, mtRect, isThought ? '#56a3a6' : '#856558', 1);
-    f(r, modeTag, mtRect.x + mtRect.w / 2, mtRect.y + Math.floor((mtH - chipFontSize * 1.35) / 2), {
-      size: chipFontSize,
-      color: isThought ? P.blue : P.note,
-      weight: 660,
+  // Independent System Feedback Strip (STRICTLY outside character bubbles)
+  if (layout.feedbackRect && snap.feedback.length > 0) {
+    const fb = layout.feedbackRect;
+    fill(r, fb, '#171c26', 0.95);
+    stroke(r, fb, '#53737c', 1.2);
+    r.rect(fb.x + 1, fb.y + 1, 4, fb.h - 2, P.blue);
+    const fbFont = isNarrow ? 14 : 11;
+    const fbTagW = isNarrow ? 74 : 66;
+    const fbTagH = isNarrow ? 26 : 22;
+    const fbTag = rr(fb.x + 10, fb.y + Math.floor((fb.h - fbTagH) / 2), fbTagW, fbTagH);
+    fill(r, fbTag, '#222f3c');
+    stroke(r, fbTag, P.blue, 1);
+    f(r, '系统反馈', fbTag.x + fbTag.w / 2, fbTag.y + Math.floor((fbTagH - fbFont * 1.35) / 2), {
+      size: fbFont,
+      color: P.blue,
+      weight: 700,
       align: 'center',
     });
+    const fbBodyFont = isNarrow ? 14 : 13;
+    const fbTwoLines = isNarrow && fb.h >= 48;
+    f(r, snap.feedback.join(' ｜ '), fbTag.x + fbTag.w + 10, fbTwoLines ? fb.y + 6 : fb.y + Math.floor((fb.h - fbBodyFont * 1.35) / 2), {
+      size: fbBodyFont,
+      color: P.pale,
+      maxWidth: fb.w - fbTag.w - 26,
+      lineHeight: 19,
+      maxLines: fbTwoLines ? 2 : 1,
+    });
   }
 
-  if (snap.isReplay) {
-    const repTag = isNarrow ? '重看' : '重看 · 0耗时';
-    const rw = chipWidth(repTag, chipFontSize, 14, 48, 110);
-    const rrRect = rr(mtRect.x + mtRect.w + 6, b.y + (isNarrow ? 11 : 14), rw, mtH);
-    if (rrRect.x + rrRect.w < b.x + b.w - counterReserve) {
-      fill(r, rrRect, '#20302b');
-      stroke(r, rrRect, P.jade, 1);
-      f(r, repTag, rrRect.x + rrRect.w / 2, rrRect.y + Math.floor((mtH - chipFontSize * 1.35) / 2), {
-        size: chipFontSize,
-        color: P.jade,
-        weight: 680,
-        align: 'center',
-      });
-    }
-  }
+  // Fixed Playback Control Bar (beat progress + replay / skip / advance)
+  const cb = layout.controlsRect;
+  fill(r, cb, '#191724', 0.92);
+  stroke(r, cb, '#5b484a', 1);
 
-  f(r, counterText, b.x + b.w - 14, b.y + (isNarrow ? 14 : 16), {
-    size: counterFontSize,
-    color: P.note,
-    weight: 640,
-    align: 'right',
-  });
-
-  const divY = b.y + (isNarrow ? 44 : 44);
-  r.rect(b.x + 14, divY, b.w - 28, 1, isThought ? '#32515f' : '#4f3e42');
-
-  // Beat Text (one beat = one point, typewriter-aware)
-  const textSize = isNarrow
-    ? (snap.presentationStyle === 'overhead-speech' ? 16 : 17)
-    : (snap.presentationStyle === 'overhead-speech' ? 17 : 20);
-  const textLH = isNarrow
-    ? (snap.presentationStyle === 'overhead-speech' ? 23 : 24)
-    : (snap.presentationStyle === 'overhead-speech' ? 25 : 30);
-  const quoteText = isThought ? `（${snap.visibleText}）` : snap.visibleText;
-  const maxTextLines = isNarrow
-    ? Math.max(2, Math.floor((layout.controls.advance.y - (divY + 8) - (layout.orientation === 'portrait' ? 24 : 6)) / textLH))
-    : 3;
-  f(r, quoteText, b.x + 16, divY + 8, {
-    size: textSize,
-    color: isThought ? '#d9f2ee' : P.pale,
-    weight: isThought ? 520 : 560,
-    maxWidth: b.w - 32,
-    lineHeight: textLH,
-    maxLines: maxTextLines,
-  });
-
-  // Beat Progress Dots & hint
-  const hintStr = snap.fullyRevealed
-    ? snap.isLastBeat
-      ? '点击继续'
-      : '点击下一拍'
-    : '点击补全整句';
-  const hintSize = isNarrow ? 14 : 12;
-  if (isNarrow && layout.orientation === 'portrait') {
-    const rowY = layout.controls.advance.y - 16;
-    for (let i = 0; i < snap.beatCount; i++) {
-      const dx = b.x + 20 + i * 16;
-      const isCur = i === snap.beatIndex;
-      const isDone = i < snap.beatIndex;
-      r.circle(dx, rowY, isCur ? 4.5 : 3, isCur ? bubbleBorder : isDone ? P.jade : '#544a58');
-    }
-    const hintX = b.x + 24 + snap.beatCount * 16 + 6;
-    f(r, hintStr, hintX, rowY - 10, { size: hintSize, color: P.muted, maxWidth: b.x + b.w - hintX - 14, maxLines: 1 });
-  } else {
-    const dotY = layout.controls.advance.y + Math.floor(layout.controls.advance.h / 2);
-    const availLeftForDots = layout.controls.replay.x - (b.x + 16) - 6;
-    const dotStep = snap.beatCount > 1 && availLeftForDots < snap.beatCount * 16 ? 12 : 16;
-    const dotsSpan = snap.beatCount > 0 ? (snap.beatCount - 1) * dotStep + 10 : 0;
-    if (dotsSpan <= availLeftForDots) {
-      for (let i = 0; i < snap.beatCount; i++) {
-        const dx = b.x + 20 + i * dotStep;
+  const counterText = `${snap.beatIndex + 1}/${snap.beatCount}`;
+  const availLeft = layout.controls.replay.x - cb.x - 10;
+  if (availLeft >= 48) {
+    const cy = cb.y + Math.floor(cb.h / 2);
+    const counterSize = isNarrow ? 14 : 13;
+    f(r, isNarrow ? counterText : `第 ${snap.beatIndex + 1} / ${snap.beatCount} 拍`, cb.x + 12, cy - Math.round(counterSize * 0.68), {
+      size: counterSize,
+      color: P.note,
+      weight: 680,
+      maxWidth: availLeft - 8,
+      maxLines: 1,
+    });
+    if (!isNarrow && availLeft >= 190) {
+      const dotStart = cb.x + 104;
+      const dotStep = snap.beatCount > 6 ? 12 : 16;
+      for (let i = 0; i < snap.beatCount && dotStart + i * dotStep < layout.controls.replay.x - 12; i++) {
         const isCur = i === snap.beatIndex;
         const isDone = i < snap.beatIndex;
-        r.circle(dx, dotY, isCur ? 4.5 : 3, isCur ? bubbleBorder : isDone ? P.jade : '#544a58');
-      }
-      const hintX = b.x + 24 + snap.beatCount * dotStep + 6;
-      const maxHintW = layout.controls.replay.x - hintX - 8;
-      if (maxHintW >= 68) {
-        f(r, hintStr, hintX, dotY - Math.round(hintSize * 0.7), { size: hintSize, color: P.muted, maxWidth: maxHintW, maxLines: 1 });
+        r.circle(dotStart + i * dotStep, cy, isCur ? 4.5 : 3, isCur ? P.brass : isDone ? P.jade : '#544a58');
       }
     }
   }
 
-  // Control buttons inside bubble (registered AFTER backdrop so they take click priority)
   const btnFont = isNarrow ? 14 : 13;
   drawBtn(r, layout.controls.replay, ui, hit, 'scene-play:replay', '重看', {
     quiet: true,
@@ -2048,44 +3909,239 @@ export function drawV04SceneOverlay(
     size: btnFont,
     run: () => callbacks.onSkip?.(),
   });
-  const advLabel = !snap.fullyRevealed ? '显示整句' : snap.isLastBeat ? '继续' : '下一拍';
+  const advLabel = !snap.pageFullyRevealed
+    ? snap.pageCount > 1
+      ? '显示本页'
+      : '显示整句'
+    : !snap.isLastPage
+    ? `下一页 (${snap.pageIndex + 1}/${snap.pageCount})`
+    : snap.isLastBeat
+    ? '继续'
+    : '下一拍';
   drawBtn(r, layout.controls.advance, ui, hit, 'scene-play:advance', advLabel, {
-    chosen: snap.fullyRevealed,
-    accent: isThought ? 'teal' : null,
-    size: isNarrow ? 15 : 14,
+    chosen: snap.pageFullyRevealed,
+    accent: snap.presentationStyle === 'thought' ? 'teal' : null,
+    size: isNarrow ? 14 : 13,
     run: () => callbacks.onAdvance?.(),
   });
 
-  // Independent System Feedback strip (STRICTLY outside character speech/thought)
-  if (layout.feedbackRect && snap.feedback.length > 0) {
-    const fb = layout.feedbackRect;
-    fill(r, fb, '#171c26', 0.96);
-    stroke(r, fb, '#53737c', 1.2);
-    r.rect(fb.x + 1, fb.y + 1, 4, fb.h - 2, P.blue);
-    const fbFont = isNarrow ? 14 : 11;
-    const fbTagW = isNarrow ? 76 : 66;
-    const fbTagH = isNarrow ? 26 : 22;
-    const fbTag = rr(fb.x + 12, fb.y + Math.floor((fb.h - fbTagH) / 2), fbTagW, fbTagH);
-    fill(r, fbTag, '#222f3c');
-    stroke(r, fbTag, P.blue, 1);
-    f(r, '系统反馈', fbTag.x + fbTag.w / 2, fbTag.y + Math.floor((fbTagH - fbFont * 1.35) / 2), {
-      size: fbFont,
-      color: P.blue,
+  return { snap, layout };
+}
+
+// ============================================================================
+// Mobile Portrait Rotate Prompt (Single-Canvas Only, Zero DOM, Input-Blocked)
+// ============================================================================
+
+export function isMobilePortraitRotateBlocked(viewportBounds, { isTouchMobile = false, isV04Scene = false } = {}) {
+  if (!isV04Scene || !isTouchMobile || !viewportBounds) return false;
+  const w = Number(viewportBounds.w ?? viewportBounds.width ?? 0);
+  const h = Number(viewportBounds.h ?? viewportBounds.height ?? 0);
+  if (w <= 0 || h <= 0) return false;
+  return h > w;
+}
+
+export function drawMobilePortraitRotateOverlay(r, viewportBounds, snap, hit) {
+  if (!r || !viewportBounds) return null;
+  const b = rr(viewportBounds.x ?? 0, viewportBounds.y ?? 0, viewportBounds.w, viewportBounds.h);
+  r.rect(b.x, b.y, b.w, b.h, '#110f18', 0.94);
+
+  // Passive full-screen blocker: intercepts all touch/pointer input while portrait, zero game actions!
+  hit?.({
+    ...b,
+    id: 'rotate-guard:backdrop',
+    label: '请旋转屏幕至横屏继续',
+    kind: 'rotate-guard',
+    hidden: true,
+    tabSkip: true,
+    run: () => {},
+  });
+
+  const cardW = Math.min(b.w - 32, 320);
+  const cardH = 204;
+  const card = rr(Math.round(b.x + (b.w - cardW) / 2), Math.round(b.y + (b.h - cardH) / 2), cardW, cardH);
+  drawPixelNineSliceBox(r, card, {
+    fillColor: BUBBLE_PALETTE.speechFill,
+    trimColor: BUBBLE_PALETTE.speechTrim,
+    borderColor: BUBBLE_PALETTE.speechBorder,
+    alpha: 1,
+    cornerStyle: 'speech',
+    pixelSize: 2,
+  });
+
+  // Simple pixel phone-rotate icon
+  const cx = card.x + Math.round(card.w / 2);
+  const iy = card.y + 38;
+  r.outline(cx - 26, iy - 12, 18, 28, '#5a5060', 2);
+  r.line(cx - 2, iy + 2, cx + 10, iy + 2, '#1f1c29', 2);
+  r.line(cx + 6, iy - 3, cx + 10, iy + 2, '#1f1c29', 2);
+  r.line(cx + 6, iy + 7, cx + 10, iy + 2, '#1f1c29', 2);
+  r.outline(cx + 16, iy - 6, 30, 18, '#1f1c29', 2);
+  r.rect(cx + 42, iy - 2, 2, 10, '#1f1c29');
+
+  f(r, '请横屏继续对话', cx, card.y + 84, {
+    size: 19,
+    color: BUBBLE_PALETTE.speechText,
+    weight: 760,
+    align: 'center',
+    maxWidth: card.w - 28,
+  });
+  f(r, '将手机旋转为横屏后自动恢复当前拍次', cx, card.y + 116, {
+    size: 14,
+    color: '#4a4354',
+    weight: 540,
+    align: 'center',
+    maxWidth: card.w - 32,
+    lineHeight: 20,
+    maxLines: 2,
+  });
+  if (snap) {
+    f(r, `已暂留：第 ${snap.beatIndex + 1} / ${snap.beatCount} 拍`, cx, card.y + 166, {
+      size: 14,
+      color: '#255a66',
       weight: 700,
       align: 'center',
-    });
-    const fbBodyFont = isNarrow ? 14 : 13;
-    const fbTwoLines = isNarrow && fb.h >= 54;
-    f(r, snap.feedback.join(' ｜ '), fbTag.x + fbTag.w + 10, fbTwoLines ? fb.y + 8 : fb.y + Math.floor((fb.h - fbBodyFont * 1.35) / 2), {
-      size: fbBodyFont,
-      color: P.pale,
-      maxWidth: fb.w - fbTag.w - 30,
-      lineHeight: 20,
-      maxLines: fbTwoLines ? 2 : 1,
+      maxWidth: card.w - 28,
+      maxLines: 1,
     });
   }
+  return { card, blocked: true };
+}
 
-  return { snap, layout };
+// ============================================================================
+// Recent Clue Full-Text Modal (Keyboard & Touch Accessible, Single-Canvas)
+// ============================================================================
+
+export function v04RecentClueModalLayout(bounds, text = '', { scrollY = 0, measure = null } = {}) {
+  const narrow = isNarrowViewport(bounds);
+  const pad = narrow ? 16 : 48;
+  const panelW = narrow ? Math.min(bounds.w - pad * 2, 740) : Math.min(bounds.w - pad * 2, 820);
+  const panelH = narrow ? Math.min(bounds.h - pad * 2, 344) : Math.min(bounds.h - pad * 2, 520);
+  const panel = rr(
+    Math.round(bounds.x + (bounds.w - panelW) / 2),
+    Math.round(bounds.y + (bounds.h - panelH) / 2),
+    panelW,
+    panelH
+  );
+  const headerH = narrow ? 54 : 60;
+  const footerH = narrow ? 56 : 58;
+  const closeW = narrow ? 96 : 104;
+  const closeH = narrow ? 44 : 38;
+  const closeBtn = rr(
+    panel.x + panel.w - closeW - 14,
+    panel.y + Math.floor((headerH - closeH) / 2),
+    closeW,
+    closeH
+  );
+  const bottomCloseBtn = rr(
+    panel.x + panel.w - 144 - 14,
+    panel.y + panel.h - (narrow ? 48 : 48),
+    144,
+    narrow ? 44 : 38
+  );
+  const bodyRect = rr(panel.x + 18, panel.y + headerH + 8, panel.w - 36, Math.max(60, panel.h - headerH - footerH - 16));
+  const fontSize = narrow ? 16 : 18;
+  const lineHeight = narrow ? 24 : 28;
+  const lines = wrapBubbleText(text, bodyRect.w - 20, fontSize, { weight: 520, measure });
+  const contentH = lines.length * lineHeight + 16;
+  const maxScroll = Math.max(0, contentH - bodyRect.h);
+  const clampedScrollY = clamp(scrollY, 0, maxScroll);
+  const scrollUpBtn = maxScroll > 0 ? rr(panel.x + 14, bottomCloseBtn.y, narrow ? 84 : 88, narrow ? 44 : 38) : null;
+  const scrollDownBtn = maxScroll > 0 ? rr(panel.x + 14 + (narrow ? 92 : 96), bottomCloseBtn.y, narrow ? 84 : 88, narrow ? 44 : 38) : null;
+
+  return {
+    mode: narrow ? 'narrow' : 'desktop',
+    panel,
+    closeBtn,
+    bottomCloseBtn,
+    scrollUpBtn,
+    scrollDownBtn,
+    bodyRect,
+    lines,
+    fontSize,
+    lineHeight,
+    scrollY: clampedScrollY,
+    maxScroll,
+  };
+}
+
+export function drawV04RecentClueModal(r, bounds, text, ui = {}, hit, { scrollY = 0, callbacks = {} } = {}) {
+  const layout = v04RecentClueModalLayout(bounds, text, {
+    scrollY,
+    measure: typeof r?.measure === 'function' ? r.measure : null,
+  });
+  const isNarrow = layout.mode === 'narrow';
+  r.rect(bounds.x, bounds.y, bounds.w, bounds.h, '#0d0b12', 0.72);
+  hit?.({
+    ...bounds,
+    id: 'recent-clue-modal:backdrop',
+    label: '关闭全文',
+    kind: 'modal-backdrop',
+    hidden: true,
+    tabSkip: true,
+    run: () => callbacks.onClose?.(),
+  });
+
+  const p = layout.panel;
+  r.rect(p.x + 6, p.y + 8, p.w, p.h, '#08070d', 0.72);
+  fill(r, p, '#24202e', 0.98);
+  stroke(r, p, P.brass, 2);
+  trimCorners(r, p, P.brass, 2.5, 14);
+  f(r, '最近线索 · 全文记录', p.x + 20, p.y + (isNarrow ? 15 : 18), {
+    size: isNarrow ? 18 : 22,
+    color: P.pale,
+    weight: 740,
+    maxWidth: layout.closeBtn.x - p.x - 28,
+    maxLines: 1,
+  });
+  r.rect(p.x + 16, p.y + (isNarrow ? 54 : 60), p.w - 32, 1, P.cut);
+
+  fill(r, layout.bodyRect, '#1a1824', 0.96);
+  stroke(r, layout.bodyRect, P.cut, 1);
+  if (typeof r.pushClip === 'function') {
+    r.pushClip(layout.bodyRect.x + 2, layout.bodyRect.y + 2, layout.bodyRect.w - 4, layout.bodyRect.h - 4);
+  }
+  layout.lines.forEach((ln, idx) => {
+    const ly = layout.bodyRect.y + 10 + idx * layout.lineHeight - layout.scrollY;
+    if (ly + layout.lineHeight < layout.bodyRect.y || ly > layout.bodyRect.y + layout.bodyRect.h) return;
+    f(r, ln, layout.bodyRect.x + 12, ly, {
+      size: layout.fontSize,
+      color: P.pale,
+      weight: 500,
+      maxWidth: layout.bodyRect.w - 20,
+      lineHeight: layout.lineHeight,
+      maxLines: 1,
+    });
+  });
+  if (typeof r.popClip === 'function') r.popClip();
+
+  drawBtn(r, layout.closeBtn, ui, hit, 'recent-clue:close', '关闭', {
+    quiet: true,
+    size: isNarrow ? 14 : 14,
+    run: () => callbacks.onClose?.(),
+  });
+  if (layout.scrollUpBtn) {
+    drawBtn(r, layout.scrollUpBtn, ui, hit, 'recent-clue:scroll-up', '上翻', {
+      quiet: true,
+      disabled: layout.scrollY <= 0,
+      size: 14,
+      run: () => callbacks.onScroll?.(-layout.lineHeight * 3),
+    });
+  }
+  if (layout.scrollDownBtn) {
+    drawBtn(r, layout.scrollDownBtn, ui, hit, 'recent-clue:scroll-down', '下翻', {
+      quiet: true,
+      disabled: layout.scrollY >= layout.maxScroll,
+      size: 14,
+      run: () => callbacks.onScroll?.(layout.lineHeight * 3),
+    });
+  }
+  drawBtn(r, layout.bottomCloseBtn, ui, hit, 'recent-clue:done', '返回现场', {
+    chosen: true,
+    size: isNarrow ? 15 : 15,
+    run: () => callbacks.onClose?.(),
+  });
+
+  return layout;
 }
 
 // ============================================================================

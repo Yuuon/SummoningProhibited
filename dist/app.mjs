@@ -1,7 +1,7 @@
 import { STORAGE_KEY, saveKeyForProfile, knownProfile, createRun, loadSave, view, dispatch } from './game.mjs';
 import { createRenderer } from './webgl.mjs';
-import { SCENE, SAFE_SCENE, LAYOUT, drawHud, drawDialoguePortrait, drawMainMenu } from './hud-gl.mjs';
-import { drawScene, pointInHotspot } from './scene-gl.mjs';
+import { SCENE, SAFE_SCENE, LAYOUT, drawHud, drawDialoguePortrait, drawMainMenu, computeRecentClueLayout, resolveSuitcaseSelectedCaption } from './hud-gl.mjs';
+import { drawScene, pointInHotspot, renderedSceneObjects } from './scene-gl.mjs';
 import { overlayBounds, mainMenuButton, radialMenuLayout, confirmLayout } from './ui-logic.mjs';
 import {
   isKnownExpedition,
@@ -57,6 +57,12 @@ import {
 } from './v04-ui.mjs';
 import {
   isNarrowViewport,
+  HUD_RIGHT_RAIL_X,
+  registerFullBodyPortrait,
+  unregisterFullBodyPortrait,
+  resetFullBodyPortraits,
+  getFullBodyPortraitAsset,
+  getScenePaginationOptions,
   createNarrowBoardPointerState,
   invalidateNarrowBoardPointer,
   handleNarrowBoardPointerDown,
@@ -77,6 +83,10 @@ import {
   projectSpeakerAnchorToViewport,
   sceneOverlayLayout,
   drawV04SceneOverlay,
+  isMobilePortraitRotateBlocked,
+  drawMobilePortraitRotateOverlay,
+  v04RecentClueModalLayout,
+  drawV04RecentClueModal,
   defaultSelectedCardId,
   buildInvestigationBoardModel,
   v04BoardLayout,
@@ -111,7 +121,7 @@ const createContractRun=(seed=0)=>isV04DesireRoute
 let initial=null, homeMode=null, settings={reducedMotion:false,typewriter:true}, saveAvailable=true;
 let v03Engine=null, v03Slot=null, v03Status=isV03Route?'loading':'legacy', v03Error=null, v03HasVerifiedSave=false, v03Busy=false;
 const sessionScenes=new Map();
-let state=null, last=null, lastWorldHotspots=[];
+let state=null, last=null, lastWorldHotspots=[], lastRenderedSceneObjects=[], lastRecentClueLayout=null;
 let hitCoordSpace='logical', lastNarrowBoardLayout=null;
 const narrowPointerState=createNarrowBoardPointerState();
 let item=null, hits=[], hover=null, keyboard=null,
@@ -175,11 +185,21 @@ function activeViewportBounds() {
   const vp=r?.getViewport?.();
   return vp?{x:0,y:0,w:vp.width,h:vp.height}:SCENE;
 }
+function isTouchMobileDevice() {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches === true;
+}
+function isMobilePortraitGuardActive() {
+  return isMobilePortraitRotateBlocked(activeViewportBounds(), {
+    isTouchMobile: isTouchMobileDevice(),
+    isV04Scene: dialog?.kind === 'v04-scene',
+  });
+}
 function useViewportOverlayFor(current) {
   if(!current) return false;
   const vp=activeViewportBounds();
   if(!isNarrowViewport(vp)) return false;
   if(current.kind==='v04-scene') return true;
+  if(current.kind==='recent-clue-full') return true;
   if(current.kind==='settings') return true;
   if(current.kind==='journal'&&last?.isV04&&last?.investigation?.version===1) return true;
   return false;
@@ -945,6 +965,10 @@ function showJournal() {
 }
 function doHud(h) {
   if(h.id==='modal-close') { dismiss(); return; }
+  if(h.id==='hud:recent-clue') {
+    if(last?.isV03&&last.notice&&!dialog) change({kind:'recent-clue-full',text:last.notice,scrollY:0});
+    return;
+  }
   if(h.id==='journal') { if(last?.phase==='explore') showJournal(); return; }
   if(h.id==='menu') { openMenu(); return; }
   if(h.id==='weapon') { change({kind:'weapon'}); return; }
@@ -1085,7 +1109,10 @@ function doHud(h) {
   else if(a.group==='navigate') openConfirm({label:a.label,description:a.detail},a,null);
 }
 function drawRadial(target) {
-  const layout=radialMenuLayout(target,target.actions,SCENE);
+  const radialCanvas=lastRecentClueLayout?.rect
+    ? {x:SCENE.x,y:SCENE.y,w:SCENE.w,h:Math.max(260,lastRecentClueLayout.rect.y-6)}
+    : SCENE;
+  const layout=radialMenuLayout(target,target.actions,radialCanvas);
   if(!layout) { radialReasonText=null; return; }
   const {anchor,header,reasonBox,items,railPoints,railMid}=layout;
   r.ring(anchor.x,anchor.y,target.mode==='hidden'?20:32,COLORS.brass,2,.85);
@@ -1266,8 +1293,16 @@ function buildLiveBoardModel() {
   });
 }
 function handleSceneAdvance(current) {
-  if(!current||current.kind!=='v04-scene') return;
-  const res=advanceScenePlayer(current,performance.now(),{typewriter:settings.typewriter});
+  if(!current||current.kind!=='v04-scene'||isMobilePortraitGuardActive()) return;
+  const bounds=useViewportOverlayFor(current)?activeViewportBounds():SCENE;
+  const res=advanceScenePlayer(current,performance.now(),{
+    typewriter:settings.typewriter,
+    reducedMotion:settings.reducedMotion,
+    sceneBounds:bounds,
+    r,
+    worldHotspots:lastRenderedSceneObjects,
+    renderedObjects:lastRenderedSceneObjects,
+  });
   if(res.status==='ignored-guard') return;
   if(res.status==='finished') { change(res.nextDialog??null); return; }
   dialog=res.player;
@@ -1275,13 +1310,13 @@ function handleSceneAdvance(current) {
   queue();
 }
 function handleSceneSkip(current) {
-  if(!current||current.kind!=='v04-scene') return;
+  if(!current||current.kind!=='v04-scene'||isMobilePortraitGuardActive()) return;
   const res=skipScenePlayer(current,performance.now());
   if(res.status==='ignored-guard') return;
   change(res.nextDialog??null);
 }
 function handleSceneReplay(current) {
-  if(!current||current.kind!=='v04-scene') return;
+  if(!current||current.kind!=='v04-scene'||isMobilePortraitGuardActive()) return;
   const next=replayScenePlayer(current,performance.now(),{typewriter:settings.typewriter});
   if(next) { dialog=next; clearFocus(); queue(); }
 }
@@ -1290,13 +1325,45 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
   const k=current.kind;
   if(k==='v04-scene') {
     hits=[];
+    if(isMobilePortraitGuardActive()) {
+      const snap=getSceneBeatSnapshot(current,performance.now(),{
+        typewriter:settings.typewriter,
+        reducedMotion:settings.reducedMotion,
+        sceneBounds:overlayBoundsRect,
+        r,
+        worldHotspots:lastRenderedSceneObjects,
+        renderedObjects:lastRenderedSceneObjects,
+      });
+      drawMobilePortraitRotateOverlay(r,overlayBoundsRect,snap,bind);
+      return;
+    }
     drawV04SceneOverlay(r,current,overlayBoundsRect,{...ui,hover:hover??keyboard,focus:keyboard},bind,performance.now(),{
-      worldHotspots:world,
+      worldHotspots:lastRenderedSceneObjects,
+      renderedObjects:lastRenderedSceneObjects,
       typewriter:settings.typewriter,
+      reducedMotion:settings.reducedMotion,
       callbacks:{
         onAdvance:()=>handleSceneAdvance(current),
         onSkip:()=>handleSceneSkip(current),
         onReplay:()=>handleSceneReplay(current),
+      },
+    });
+    return;
+  }
+  if(k==='recent-clue-full') {
+    hits=[];
+    drawV04RecentClueModal(r,overlayBoundsRect,current.text??'',{...ui,hover:hover??keyboard,focus:keyboard},bind,{
+      scrollY:current.scrollY??0,
+      callbacks:{
+        onClose:()=>dismiss(),
+        onScroll:delta=>{
+          const lay=v04RecentClueModalLayout(overlayBoundsRect,current.text??'',{
+            scrollY:current.scrollY??0,
+            measure:typeof r?.measure==='function'?r.measure:null,
+          });
+          const nextY=Math.max(0,Math.min(lay.maxScroll,(current.scrollY??0)+delta));
+          if(nextY!==(current.scrollY??0)) { dialog={...current,scrollY:nextY}; queue(); }
+        },
       },
     });
     return;
@@ -1797,6 +1864,9 @@ function paint(now) {
       : last;
     world=drawScene(r,SCENE,renderView,item,now,worldHover,SAFE_SCENE,settings)??[];
     lastWorldHotspots=world;
+    lastRenderedSceneObjects=Array.isArray(world.renderedObjects)
+      ? world.renderedObjects
+      : renderedSceneObjects(SAFE_SCENE,renderView,item);
     const activeRadialTarget=!dialog&&last.phase==='explore'&&radial
       ?world.find(h=>h.id===radial.targetId)??null
       :null;
@@ -1804,7 +1874,23 @@ function paint(now) {
     if(last.phase==='explore'&&!dialog&&!activeRadialTarget) {
       for(const obj of world) bind({...obj,id:'scene:'+obj.id,label:obj.label,kind:'scene',hidden:obj.mode==='hidden',run:()=>openRadial(obj)});
     }
-    if(!hudHidden&&dialog?.kind!=='home') drawHud(r,renderView,{...ui,notice:renderView?.notice??null},activeRadialTarget?null:bind,now);
+    const vpBounds=activeViewportBounds();
+    const isMobileLandscape=isNarrowViewport(vpBounds)&&vpBounds.w>=vpBounds.h;
+    const viewportCssScale=vpBounds.w>0&&vpBounds.h>0?Math.min(vpBounds.w/W,vpBounds.h/H):1;
+    const sceneActive=dialog?.kind==='v04-scene';
+    const portraitGuard=isMobilePortraitGuardActive();
+    lastRecentClueLayout=null;
+    if(!hudHidden&&dialog?.kind!=='home') {
+      const hudOut=drawHud(r,renderView,{
+        ...ui,
+        notice:renderView?.notice??null,
+        suppressRecentClue:sceneActive,
+        isMobileLandscape,
+        viewportCssScale,
+        sceneOverlayOwnsLeftPortrait:sceneActive&&!portraitGuard,
+      },activeRadialTarget?null:bind,now);
+      lastRecentClueLayout=hudOut?.recentClue??null;
+    }
     if(activeRadialTarget) {
       bind({x:0,y:0,w:W,h:H,id:'radial:dismiss',label:'关闭菜单',kind:'radial-dismiss',hidden:true,tabSkip:true,run:closeRadial});
       for(const obj of world) {
@@ -1826,7 +1912,7 @@ function paint(now) {
     }
     popup(dialog,world,vpOverlay?activeViewportBounds():SCENE);
     const suppressMainMenu=
-      ['home','settings','abandon','v03-loading','v03-unavailable','v03-corrupt-save','expanded-map','use-target-picker','pair-match-picker','rearrange-box','v03-transition-preview','v03-reports-ledger','v04-scene'].includes(dialog.kind) ||
+      ['home','settings','abandon','v03-loading','v03-unavailable','v03-corrupt-save','expanded-map','use-target-picker','pair-match-picker','rearrange-box','v03-transition-preview','v03-reports-ledger','v04-scene','recent-clue-full'].includes(dialog.kind) ||
       (dialog.kind==='journal'&&last?.isV04&&last?.investigation?.version===1) ||
       (last?.isV03&&dialog.confirmMode==='pickup') ||
       (last?.isV03&&['complete','failed'].includes(dialog.kind));
@@ -2050,7 +2136,11 @@ if(typeof globalThis!=='undefined') {
       v03Status,
     };
     const proj=r?.getProjection?.()??{mode:'logical',width:W,height:H,cssWidth:W,cssHeight:H,dpr:1,scaleX:1,scaleY:1,offsetX:0,offsetY:0};
-    const overlayBoundsRect=useViewportOverlayFor(dialog)?activeViewportBounds():SCENE;
+    const vpBounds=activeViewportBounds();
+    const isMobileLandscape=isNarrowViewport(vpBounds)&&vpBounds.w>=vpBounds.h;
+    const viewportCssScale=vpBounds.w>0&&vpBounds.h>0?Math.min(vpBounds.w/W,vpBounds.h/H):1;
+    const mobilePortraitBlocked=isMobilePortraitGuardActive();
+    const overlayBoundsRect=useViewportOverlayFor(dialog)?vpBounds:SCENE;
     const activeBoardModel=last?.isV04&&dialog?.kind==='journal'&&last?.investigation?.version===1
       ? buildLiveBoardModel()
       : null;
@@ -2059,11 +2149,18 @@ if(typeof globalThis!=='undefined') {
       ? buildPlaybackBackdropView(last,dialog,{priorBackdrop:dialog.backdropSnapshot??null})
       : null;
     const activeSceneSnap=dialog?.kind==='v04-scene'
-      ? getSceneBeatSnapshot(dialog,performance.now(),{typewriter:settings.typewriter})
+      ? getSceneBeatSnapshot(dialog,performance.now(),{
+          typewriter:settings.typewriter,
+          reducedMotion:settings.reducedMotion,
+          sceneBounds:overlayBoundsRect,
+          r,
+          worldHotspots:lastRenderedSceneObjects,
+          renderedObjects:lastRenderedSceneObjects,
+        })
       : null;
     const activeSceneAnchor=activeSceneSnap&&activeSceneSnap.presentationStyle==='overhead-speech'
       ? (()=>{
-          const raw=findSpeakerAnchor(lastWorldHotspots,activeSceneSnap.beat,dialog.actionId);
+          const raw=findSpeakerAnchor(lastRenderedSceneObjects,activeSceneSnap.beat,dialog.actionId);
           if(!raw) return null;
           if(isNarrowViewport(overlayBoundsRect)&&typeof r?.logicalToViewportCss==='function') {
             return projectSpeakerAnchorToViewport(raw,r);
@@ -2071,9 +2168,28 @@ if(typeof globalThis!=='undefined') {
           return raw;
         })()
       : null;
-    const activeSceneLayout=activeSceneSnap
-      ? sceneOverlayLayout(overlayBoundsRect,activeSceneSnap,{anchor:activeSceneAnchor})
+    const activeSceneLayout=activeSceneSnap&&!mobilePortraitBlocked
+      ? sceneOverlayLayout(overlayBoundsRect,activeSceneSnap,{
+          anchor:activeSceneAnchor,
+          worldHotspots:lastRenderedSceneObjects,
+          renderedObjects:lastRenderedSceneObjects,
+          r,
+          reducedMotion:settings.reducedMotion,
+          measure:typeof r?.measure==='function'?r.measure:null,
+        })
       : null;
+    const activeRecentClue=last?.isV03&&!hudHidden&&dialog?.kind!=='home'
+      ? computeRecentClueLayout(
+          dialog?.kind==='v04-scene'?null:last?.notice,
+          {
+            isMobileLandscape,
+            suppress:dialog?.kind==='v04-scene',
+            viewportCssScale,
+            measure:typeof r?.measure==='function'?r.measure:null,
+          }
+        )
+      : null;
+    const activeSuitcaseCaption=resolveSuitcaseSelectedCaption(last,item);
     const activeSettingsLayout=dialog?.kind==='settings'
       ? (isNarrowViewport(overlayBoundsRect)
           ? v04NarrowSettingsLayout(overlayBoundsRect)
@@ -2115,6 +2231,39 @@ if(typeof globalThis!=='undefined') {
       inputReady:inputAllowed(),
       hudHidden,
       hitCoordSpace,
+      mobilePortraitBlocked,
+      suitcaseCaption:activeSuitcaseCaption?.text??null,
+      recentClue:activeRecentClue?{
+        visible:true,
+        rect:activeRecentClue.rect,
+        cssRect:logicalRectToCss(activeRecentClue.rect),
+        lineCount:activeRecentClue.lineCount,
+        totalLineCount:activeRecentClue.totalLineCount,
+        maxLines:activeRecentClue.maxLines,
+        fontSize:activeRecentClue.fontSize,
+        cssFontSize:activeRecentClue.cssFontSize,
+        badgeFontSize:activeRecentClue.badgeFontSize,
+        cssBadgeFontSize:activeRecentClue.cssBadgeFontSize,
+        cssHeight:activeRecentClue.cssHeight,
+        cssScale:activeRecentClue.cssScale,
+        overflow:activeRecentClue.overflow,
+        text:activeRecentClue.text,
+      }:{
+        visible:false,
+        rect:null,
+        cssRect:null,
+        lineCount:0,
+        totalLineCount:0,
+        maxLines:isMobileLandscape?2:3,
+        fontSize:null,
+        cssFontSize:null,
+        badgeFontSize:null,
+        cssBadgeFontSize:null,
+        cssHeight:null,
+        cssScale:viewportCssScale,
+        overflow:false,
+        text:null,
+      },
       canvasTouchAction:typeof getComputedStyle==='function'&&canvas?getComputedStyle(canvas).touchAction:null,
       renderProjection:proj,
       settings:{reducedMotion:!!settings.reducedMotion,typewriter:settings.typewriter!==false},
@@ -2154,43 +2303,100 @@ if(typeof globalThis!=='undefined') {
         identifyDisabledReason:activeBoardLayout.activeIdentify?.disabledReason??null,
         canReplay:activeBoardModel.canReplay,
       }:null,
-      scenePlayer:activeSceneSnap&&activeSceneLayout?{
-        layoutMode:activeSceneLayout.mode??'desktop',
-        metrics:activeSceneLayout.metrics??null,
+      scenePlayer:activeSceneSnap?{
+        layoutMode:activeSceneLayout?.mode??(isNarrowViewport(overlayBoundsRect)?'narrow':'desktop'),
+        mobilePortraitBlocked,
+        metrics:activeSceneLayout?.metrics??null,
         revision:dialog.revision,
         actionId:dialog.actionId,
         isReplay:!!dialog.isReplay,
         beatIndex:activeSceneSnap.beatIndex,
         beatCount:activeSceneSnap.beatCount,
+        pageIndex:activeSceneSnap.pageIndex,
+        pageCount:activeSceneSnap.pageCount,
+        isLastPage:activeSceneSnap.isLastPage,
+        pageLines:[...activeSceneSnap.pageLines],
+        visibleLines:[...activeSceneSnap.visibleLines],
         mode:activeSceneSnap.beat.mode,
         speakerId:activeSceneSnap.beat.speakerId,
         speakerLabel:activeSceneSnap.beat.speakerLabel,
         counterpartId:activeSceneSnap.counterpartId??null,
         counterpartLabel:activeSceneSnap.counterpartLabel??null,
+        rightPortraitStatus:activeSceneSnap.rightPortraitStatus??'none',
         fullText:activeSceneSnap.fullText,
         visibleText:activeSceneSnap.visibleText,
         revealed:activeSceneSnap.fullyRevealed,
+        transitionProgress:activeSceneSnap.transitionProgress,
+        reducedMotion:!!activeSceneSnap.reducedMotion,
         presentationStyle:activeSceneSnap.presentationStyle,
         leftDimmed:activeSceneSnap.speakerDimming.left,
         rightDimmed:activeSceneSnap.speakerDimming.right,
         feedback:[...activeSceneSnap.feedback],
         anchor:activeSceneAnchor,
-        tail:activeSceneLayout.tail,
-        tailCss:activeSceneLayout.tail?{
+        leftFrameX:activeSceneLayout?.leftFrameX??0,
+        rightRailX:activeSceneLayout?.rightRailX??HUD_RIGHT_RAIL_X,
+        rightRailCssX:activeSceneLayout?toCssPt(activeSceneLayout.rightRailX,0).x:null,
+        tail:activeSceneLayout?.tail??null,
+        tailCss:activeSceneLayout?.tail?{
           dir:activeSceneLayout.tail.dir,
           ...(({x:baseX,y:baseY})=>({baseX,baseY}))(toCssPt(activeSceneLayout.tail.baseX,activeSceneLayout.tail.baseY)),
           ...(({x:tipX,y:tipY})=>({tipX,tipY}))(toCssPt(activeSceneLayout.tail.tipX,activeSceneLayout.tail.tipY)),
         }:null,
-        bubbleRect:activeSceneLayout.bubbleRect,
-        bubbleCssRect:toCssRect(activeSceneLayout.bubbleRect),
-        feedbackRect:activeSceneLayout.feedbackRect??null,
-        feedbackCssRect:activeSceneLayout.feedbackRect?toCssRect(activeSceneLayout.feedbackRect):null,
-        leftPortraitRect:activeSceneLayout.leftPortraitRect??null,
-        leftPortraitCssRect:activeSceneLayout.leftPortraitRect?toCssRect(activeSceneLayout.leftPortraitRect):null,
-        rightPortraitRect:activeSceneLayout.rightPortraitRect??null,
-        rightPortraitCssRect:activeSceneLayout.rightPortraitRect?toCssRect(activeSceneLayout.rightPortraitRect):null,
-        controls:activeSceneLayout.controls,
-        clampedInsideCanvas:activeSceneLayout.clampedInsideCanvas,
+        thoughtDots:activeSceneLayout?.thoughtDots??[],
+        bubbles:(activeSceneLayout?.bubbles??[]).map(b=>({
+          messageId:b.messageId,
+          beatIndex:b.beatIndex,
+          role:b.role,
+          mode:b.mode,
+          speakerId:b.speakerId,
+          speakerLabel:b.speakerLabel,
+          fullText:b.fullText,
+          visibleText:b.visibleText,
+          compressed:!!b.compressed,
+          alpha:b.alpha,
+          startAlpha:b.startAlpha??b.alpha,
+          endAlpha:b.endAlpha??b.alpha,
+          transitionProgress:b.transitionProgress,
+          pageIndex:b.pageIndex,
+          pageCount:b.pageCount,
+          rect:b.rect,
+          cssRect:toCssRect(b.rect),
+          targetRect:b.targetRect,
+          fromRect:b.fromRect,
+          trajectoryRect:b.trajectoryRect,
+          tail:b.tail??null,
+          tailBounds:b.tailBounds??null,
+          tailBoundsCss:b.tailBounds?toCssRect(b.tailBounds):null,
+          thoughtDots:b.thoughtDots??[],
+          dotsBounds:b.dotsBounds??null,
+          dotsBoundsCss:b.dotsBounds?toCssRect(b.dotsBounds):null,
+        })),
+        renderedCharacters:(activeSceneLayout?.renderedCharacters??[]).map(c=>({
+          id:c.id,
+          label:c.label,
+          rect:c.rect,
+          bodyRect:c.bodyRect,
+          chipRect:c.chipRect,
+          cssRect:c.rect?toCssRect(c.rect):null,
+        })),
+        allFramesClean:activeSceneLayout?.allFramesClean??true,
+        bubbleRect:activeSceneLayout?.bubbleRect??null,
+        bubbleCssRect:activeSceneLayout?.bubbleRect?toCssRect(activeSceneLayout.bubbleRect):null,
+        groupBounds:activeSceneLayout?.groupBounds??null,
+        feedbackRect:activeSceneLayout?.feedbackRect??null,
+        feedbackCssRect:activeSceneLayout?.feedbackRect?toCssRect(activeSceneLayout.feedbackRect):null,
+        leftPortraitCount:activeSceneLayout?.leftPortraitRect?1:0,
+        leftPortraitRect:activeSceneLayout?.leftPortraitRect??null,
+        leftPortraitCssRect:activeSceneLayout?.leftPortraitRect?toCssRect(activeSceneLayout.leftPortraitRect):null,
+        rightPortraitRect:activeSceneLayout?.rightPortraitRect??null,
+        rightPortraitCssRect:activeSceneLayout?.rightPortraitRect?toCssRect(activeSceneLayout.rightPortraitRect):null,
+        controlsRect:activeSceneLayout?.controlsRect??null,
+        controls:activeSceneLayout?.controls??null,
+        zeroBubbleOverlap:activeSceneLayout?.zeroBubbleOverlap??true,
+        respectsRightRail:activeSceneLayout?.respectsRightRail??true,
+        compressedHistory:activeSceneLayout?.compressedHistory??false,
+        evictedBySpace:activeSceneLayout?.evictedBySpace??0,
+        clampedInsideCanvas:activeSceneLayout?.clampedInsideCanvas??true,
       }:null,
       playbackBackdrop:activePlaybackBackdrop?{
         phase:activePlaybackBackdrop.phase,
@@ -2202,6 +2408,19 @@ if(typeof globalThis!=='undefined') {
         worldHotspots:lastWorldHotspots.map(h=>({
           id:h.id,
           label:h.label,
+          x:h.x,y:h.y,w:h.w,h:h.h,
+          chip:h.chip?{x:h.chip.x,y:h.chip.y,w:h.chip.w,h:h.chip.h,label:h.chip.label}:null,
+          cssBodyRect:logicalRectToCss(h),
+          cssChipRect:h.chip?logicalRectToCss(h.chip):null,
+          cssVisualRect:logicalRectToCss(visualUnionRect(h)),
+        })),
+        renderedObjects:lastRenderedSceneObjects.map(h=>({
+          id:h.id,
+          label:h.label,
+          mode:h.mode,
+          rendered:!!h.rendered,
+          isCharacter:!!h.isCharacter,
+          actionCount:Array.isArray(h.actions)?h.actions.length:0,
           x:h.x,y:h.y,w:h.w,h:h.h,
           chip:h.chip?{x:h.chip.x,y:h.chip.y,w:h.chip.w,h:h.chip.h,label:h.chip.label}:null,
           cssBodyRect:logicalRectToCss(h),
@@ -2236,6 +2455,12 @@ if(typeof globalThis!=='undefined') {
       })),
     };
   };
+  globalThis.__v04PortraitAssets=Object.freeze({
+    register:(speakerId,config)=>{ const res=registerFullBodyPortrait(speakerId,config); queue(); return res; },
+    unregister:speakerId=>{ const res=unregisterFullBodyPortrait(speakerId); queue(); return res; },
+    reset:()=>{ resetFullBodyPortraits(); queue(); },
+    get:speakerId=>getFullBodyPortraitAsset(speakerId),
+  });
 }
 function handleViewportChange() {
   invalidateNarrowBoardPointer(narrowPointerState);
@@ -2257,7 +2482,7 @@ window.addEventListener('blur',()=>{
   canvas.style.cursor='default';
 });
 canvas.addEventListener('pointerdown',e=>{
-  if(!inputAllowed())return;
+  if(!inputAllowed()||isMobilePortraitGuardActive())return;
   if(!(e.button===0||e.pointerType==='touch')) return;
   if(isNarrowClueBoardActive()) {
     const pt=toActivePoint(e);
@@ -2278,7 +2503,7 @@ canvas.addEventListener('pointerdown',e=>{
   }
 });
 canvas.addEventListener('pointermove',e=>{
-  if(!inputAllowed())return;
+  if(!inputAllowed()||isMobilePortraitGuardActive()){ hover=null; canvas.style.cursor='default'; return; }
   if(e.pointerType==='mouse'&&(e.buttons&1)===0&&narrowPointerState.gesture?.pointerId===e.pointerId) {
     handleNarrowBoardPointerCancel(narrowPointerState,{pointerId:e.pointerId});
   }
@@ -2308,7 +2533,7 @@ canvas.addEventListener('pointercancel',e=>{
 });
 canvas.addEventListener('pointerup',e=>{
   if(!(e.button===0||e.pointerType==='touch')) return;
-  if(!inputAllowed()) {
+  if(!inputAllowed()||isMobilePortraitGuardActive()) {
     handleNarrowBoardPointerCancel(narrowPointerState,{pointerId:e.pointerId});
     return;
   }
@@ -2327,7 +2552,21 @@ canvas.addEventListener('pointerup',e=>{
   fire(endHit);
 });
 canvas.addEventListener('wheel',e=>{
-  if(!inputAllowed()||hitCoordSpace!=='viewport'||dialog?.kind!=='journal'||!lastNarrowBoardLayout) return;
+  if(!inputAllowed()||isMobilePortraitGuardActive()) return;
+  if(dialog?.kind==='recent-clue-full') {
+    const bounds=useViewportOverlayFor(dialog)?activeViewportBounds():SCENE;
+    const lay=v04RecentClueModalLayout(bounds,dialog.text??'',{
+      scrollY:dialog.scrollY??0,
+      measure:typeof r?.measure==='function'?r.measure:null,
+    });
+    if(lay.maxScroll>0) {
+      e.preventDefault();
+      const nextY=Math.max(0,Math.min(lay.maxScroll,(dialog.scrollY??0)+e.deltaY));
+      if(nextY!==(dialog.scrollY??0)) { dialog={...dialog,scrollY:nextY}; queue(); }
+    }
+    return;
+  }
+  if(hitCoordSpace!=='viewport'||dialog?.kind!=='journal'||!lastNarrowBoardLayout) return;
   const pt=r.toViewport(e);
   if(!pt) return;
   let zone=null;
@@ -2340,13 +2579,27 @@ canvas.addEventListener('wheel',e=>{
 },{passive:false});
 window.addEventListener('keydown',e=>{
   if(!inputAllowed())return;
+  if(isMobilePortraitGuardActive()) { e.preventDefault(); return; }
   const k=e.key.toLowerCase();
-  if(k==='h'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+  const blockBgShortcuts=dialog?.kind==='v04-scene'||dialog?.kind==='recent-clue-full';
+  if(!blockBgShortcuts&&k==='h'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
     hudHidden=!hudHidden; hits=[]; clearFocus(); canvas.style.cursor='default'; queue();
-  } else if(k==='m'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey)openMenu();
-  else if(k==='g'&&last?.isV03&&last.phase==='explore'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey) {
+  } else if(!blockBgShortcuts&&k==='m'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey)openMenu();
+  else if(!blockBgShortcuts&&k==='g'&&last?.isV03&&last.phase==='explore'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey) {
     if(dialog?.kind==='expanded-map') change(null);
     else if(!dialog) change({kind:'expanded-map'});
+  }
+  else if(dialog?.kind==='recent-clue-full'&&(e.key==='ArrowDown'||e.key==='ArrowUp'||e.key==='PageDown'||e.key==='PageUp')) {
+    e.preventDefault();
+    const bounds=useViewportOverlayFor(dialog)?activeViewportBounds():SCENE;
+    const lay=v04RecentClueModalLayout(bounds,dialog.text??'',{
+      scrollY:dialog.scrollY??0,
+      measure:typeof r?.measure==='function'?r.measure:null,
+    });
+    const step=e.key.startsWith('Page')?160:64;
+    const delta=e.key.endsWith('Down')?step:-step;
+    const nextY=Math.max(0,Math.min(lay.maxScroll,(dialog.scrollY??0)+delta));
+    if(nextY!==(dialog.scrollY??0)) { dialog={...dialog,scrollY:nextY}; queue(); }
   }
   else if(dialog?.kind==='journal'&&lastNarrowBoardLayout&&(e.key==='ArrowDown'||e.key==='ArrowUp'||e.key==='PageDown'||e.key==='PageUp')) {
     e.preventDefault();

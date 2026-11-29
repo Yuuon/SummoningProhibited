@@ -308,29 +308,58 @@ export function createRenderer(canvas, {width=1440,height=810,onInvalidate=()=>{
     return Math.min(lines.length,maxLines)*lh;
   }
   function uploadImage(record) {
-    if(lost||!record.image.naturalWidth)return;
-    let source=record.image;
-    // SVGs with a viewBox but no intrinsic width are valid as HTML images;
-    // some WebGL implementations reject them as direct uploads.
-    if(record.svg) {
-      const w=record.sourceWidth||source.naturalWidth, h=record.sourceHeight||source.naturalHeight;
-      const raster=bitmap(w,h), draw=raster.getContext('2d');
-      draw.imageSmoothingEnabled=false; draw.drawImage(source,0,0,w,h);
-      source=raster;
+    if(lost)return;
+    if(!record.image.naturalWidth) { record.status='error'; record.texture=null; return; }
+    try {
+      let source=record.image;
+      // SVGs with a viewBox but no intrinsic width are valid as HTML images;
+      // some WebGL implementations reject them as direct uploads.
+      if(record.svg) {
+        const w=record.sourceWidth||source.naturalWidth, h=record.sourceHeight||source.naturalHeight;
+        const raster=bitmap(w,h), draw=raster.getContext('2d');
+        draw.imageSmoothingEnabled=false; draw.drawImage(source,0,0,w,h);
+        source=raster;
+      }
+      record.texture=texture(gl.NEAREST);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
+      record.status='loaded';
+    } catch {
+      record.texture=null;
+      record.status='error';
     }
-    record.texture=texture(gl.NEAREST);
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
   }
-  function image(src,x,y,w,h,{fit:mode='stretch',alpha=1,sourceWidth,sourceHeight}={}) {
+  function ensureImageRecord(src,{sourceWidth,sourceHeight}={}) {
+    if(!src||typeof src!=='string') return null;
     let record=images.get(src);
     if(!record) {
-      const bitmap=new Image();
-      record={image:bitmap,texture:null,svg:/\.svg(?:$|[?#])/i.test(src)||src.startsWith('data:image/svg+xml'),sourceWidth,sourceHeight};
+      const img=new Image();
+      record={
+        image:img,
+        texture:null,
+        status:'loading',
+        svg:/\.svg(?:$|[?#])/i.test(src)||src.startsWith('data:image/svg+xml'),
+        sourceWidth,
+        sourceHeight,
+      };
       images.set(src,record);
-      bitmap.onload=()=>{uploadImage(record);onInvalidate();};
-      bitmap.src=src;
+      img.onload=()=>{uploadImage(record);onInvalidate();};
+      img.onerror=()=>{record.texture=null;record.status='error';onInvalidate();};
+      img.src=src;
     }
-    if(!record.texture)return false;
+    return record;
+  }
+  function preloadImage(src,{sourceWidth,sourceHeight}={}) {
+    const record=ensureImageRecord(src,{sourceWidth,sourceHeight});
+    return record?record.status:'error';
+  }
+  function getImageStatus(src) {
+    if(!src||typeof src!=='string') return 'error';
+    const record=images.get(src);
+    return record?record.status:'idle';
+  }
+  function image(src,x,y,w,h,{fit:mode='stretch',alpha=1,sourceWidth,sourceHeight}={}) {
+    const record=ensureImageRecord(src,{sourceWidth,sourceHeight});
+    if(!record||!record.texture)return false;
     const iw=record.sourceWidth||record.image.naturalWidth, ih=record.sourceHeight||record.image.naturalHeight;
     let uv=[0,0,1,1];
     if(mode==='contain') {
@@ -392,7 +421,7 @@ export function createRenderer(canvas, {width=1440,height=810,onInvalidate=()=>{
   }
   function end() { flush(); clearClip(); }
   return {
-    gl,width,height,begin,end,rect,outline,line,circle,ring,text,measure,image,
+    gl,width,height,begin,end,rect,outline,line,circle,ring,text,measure,image,preloadImage,getImageStatus,
     toLogical,toViewport,logicalToViewportCss,setProjection,pushClip,popClip,getViewport,getProjection,
     get lost(){return lost;},
   };

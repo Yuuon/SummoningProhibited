@@ -8,6 +8,20 @@ import investigationFixtures from './fixtures/v04-investigation.json' with { typ
 import {
   isNarrowViewport,
   NARROW_MIN_HIT_SIZE,
+  HUD_LEFT_PORTRAIT,
+  HUD_RIGHT_RAIL_X,
+  BUBBLE_TRANSITION_MS,
+  registerFullBodyPortrait,
+  unregisterFullBodyPortrait,
+  resetFullBodyPortraits,
+  selectVisibleBeatIndices,
+  paginateBubbleText,
+  drawSpeechBubble,
+  drawThoughtBubble,
+  isMobilePortraitRotateBlocked,
+  drawMobilePortraitRotateOverlay,
+  v04RecentClueModalLayout,
+  drawV04RecentClueModal,
   createNarrowBoardPointerState,
   invalidateNarrowBoardPointer,
   handleNarrowBoardPointerDown,
@@ -43,8 +57,8 @@ import {
   createV04DesireRunForProfile,
 } from '../dist/v04-route.mjs';
 import { buildV03Command } from '../dist/v03-adapter.mjs';
-import { SCENE, SAFE_SCENE, drawHud } from '../dist/hud-gl.mjs';
-import { drawScene } from '../dist/scene-gl.mjs';
+import { SCENE, SAFE_SCENE, drawHud, computeRecentClueLayout, resolveSuitcaseSelectedCaption } from '../dist/hud-gl.mjs';
+import { drawScene, hotspots, renderedSceneObjects } from '../dist/scene-gl.mjs';
 import { v04SettlementLayout, drawV04SettlementModal } from '../dist/v04-ui.mjs';
 import { overlayBounds, mainMenuButton } from '../dist/ui-logic.mjs';
 import { overlaps, inside } from '../dist/v03-layout.mjs';
@@ -189,25 +203,26 @@ test('all 3 S0 contract fixtures render cleanly with exact read-only board cards
   }
 });
 
-test('all 3 S0 fixture scenes map to correct presentation styles (portrait-dialogue, thought, mixed) and stay clamped inside canvas', () => {
+test('all 3 S0 fixture scenes map to correct presentation styles (scene-NPC witch/hero by default, thought, and portrait-dialogue only with registered full-body asset) and stay clamped inside canvas', () => {
   const byId = new Map(investigationFixtures.samples.map(s => [s.id, s]));
 
-  // 1. claim-only -> ask-witch: 3 speech beats from witch (left investigator dimmed, right witch lit)
+  // 1. claim-only -> ask-witch: witch has NO official full-body asset yet, so uses scene-NPC mode by default
   {
     const sample = byId.get('claim-only');
     const player = createScenePlayer(sample.scene, { nowMs: 1000, typewriter: true });
     assert.ok(player);
     const snap = getSceneBeatSnapshot(player, 1000);
     assert.equal(snap.beatCount, 3);
-    assert.equal(snap.presentationStyle, 'portrait-dialogue');
+    assert.equal(snap.presentationStyle, 'overhead-speech');
     assert.equal(snap.speakerDimming.left, true, 'investigator dimmed while witch speaks');
-    assert.equal(snap.speakerDimming.right, false, 'witch highlighted while speaking');
+    assert.equal(snap.rightPortraitStatus, 'none', 'no fake full-body portrait for witch by default');
     const layout = sceneOverlayLayout(SCENE, snap);
     assert.equal(layout.clampedInsideCanvas, true);
-    assert.ok(layout.leftPortraitRect && layout.rightPortraitRect);
+    assert.equal(layout.respectsRightRail, true);
+    assert.ok(layout.leftPortraitRect && layout.rightPortraitRect === null);
   }
 
-  // 2. ledger-open -> read-ledger: 3 thought beats from investigator (distinct thought style, thought dots, no right portrait)
+  // 2. ledger-open -> read-ledger: 3 thought beats from investigator (distinct thought style, thought dots, bubbles ABOVE left portrait)
   {
     const sample = byId.get('ledger-open');
     const player = createScenePlayer(sample.scene, { nowMs: 1000, typewriter: false });
@@ -218,20 +233,20 @@ test('all 3 S0 fixture scenes map to correct presentation styles (portrait-dialo
     assert.equal(snap.visibleText, '总栏写着三两。');
     const layout = sceneOverlayLayout(SCENE, snap);
     assert.equal(layout.clampedInsideCanvas, true);
+    assert.equal(layout.respectsRightRail, true);
     assert.equal(layout.thoughtDots.length, 3);
     assert.equal(layout.rightPortraitRect, null);
   }
 
-  // 3. seal-and-contract -> show-contract: beat 0 hero speech (portrait-dialogue), beat 1 investigator thought (left lit, right dimmed)
+  // 3. seal-and-contract -> show-contract: beat 0 hero speech (scene-NPC default), beat 1 investigator thought (left lit, history retained)
   {
     const sample = byId.get('seal-and-contract');
     let player = createScenePlayer(sample.scene, { nowMs: 1000, typewriter: false });
     const snap0 = getSceneBeatSnapshot(player, 1000);
     assert.equal(snap0.beat.speakerId, 'hero');
     assert.equal(snap0.beat.speakerLabel, '外来者');
-    assert.equal(snap0.presentationStyle, 'portrait-dialogue');
+    assert.equal(snap0.presentationStyle, 'overhead-speech');
     assert.equal(snap0.speakerDimming.left, true);
-    assert.equal(snap0.speakerDimming.right, false);
 
     const step1 = advanceScenePlayer(player, 1300, { typewriter: false });
     assert.equal(step1.status, 'next-beat');
@@ -240,9 +255,10 @@ test('all 3 S0 fixture scenes map to correct presentation styles (portrait-dialo
     assert.equal(snap1.beat.mode, 'thought');
     assert.equal(snap1.presentationStyle, 'thought');
     assert.equal(snap1.speakerDimming.left, false, 'investigator highlighted during thought');
-    assert.equal(snap1.speakerDimming.right, true, 'hero dimmed during investigator thought');
     const layout1 = sceneOverlayLayout(SCENE, snap1);
     assert.equal(layout1.clampedInsideCanvas, true);
+    assert.equal(layout1.respectsRightRail, true);
+    assert.equal(layout1.bubbles.length, 2, 'beat 0 retained as read history + beat 1 current');
   }
 });
 
@@ -1177,32 +1193,41 @@ test('S2 clinic-first reverse identity flow, board target selection (desktop + n
   assert.deepEqual(vmConfirmed.v03Identity.verifiedSources, ['missing-archive', 'clinic-rescue']);
   assert.equal(vmConfirmed.investigation.board.leads.filter(l => l.lane === 'identity').length, 0);
 
-  // 7. Settlement multi-speaker beats switch portrait between hero (勇者) & witch (魔女), and weigher uses overhead-speech
+  // 7. Strict NPC anchoring: ask-weigher MUST NOT fall back via actionId to prop `scale`; anchors ONLY to character `weigher`!
   step('show-contract');
   step('lodging-clinic');
   step('clinic-market');
   const weigherRes = step('ask-weigher');
-  const weigherAnchor = findSpeakerAnchor(
-    [{ id: 'scale', label: '公秤与值秤员', x: 640, y: 480, w: 74, h: 82, actions: ['ask-weigher'] }],
+  const scaleOnlyAnchor = findSpeakerAnchor(
+    [{ id: 'scale', label: '公秤与值秤员', kind: 'scale', x: 640, y: 480, w: 74, h: 82, actions: ['ask-weigher'] }],
     weigherRes.scene.beats[0],
     'ask-weigher'
   );
-  assert.equal(weigherAnchor?.hotspotId, 'scale', 'ask-weigher anchors above public scale hotspot');
+  assert.equal(scaleOnlyAnchor, null, 'ask-weigher MUST NOT fall back to prop `scale`');
+  const weigherCharAnchor = findSpeakerAnchor(
+    [
+      { id: 'scale', label: '公秤与值秤员', kind: 'scale', x: 640, y: 480, w: 74, h: 82, actions: ['ask-weigher'] },
+      { id: 'weigher', label: '公秤员', kind: 'clerk', dialogue: true, x: 740, y: 460, w: 78, h: 116, actions: [] },
+    ],
+    weigherRes.scene.beats[0],
+    'ask-weigher'
+  );
+  assert.equal(weigherCharAnchor?.hotspotId, 'weigher', 'ask-weigher anchors strictly to unique scene character weigher');
 
   const invRes = step('invite-parties');
   const invPlayer = createScenePlayer(invRes.scene, { nowMs: 0, typewriter: false });
-  assert.equal(getSceneBeatSnapshot(invPlayer, 0).counterpartId, 'hero');
+  assert.equal(getSceneBeatSnapshot(invPlayer, 0).counterpartId, null, 'no fake full-body portrait without official asset');
   const invBeat1 = advanceScenePlayer(invPlayer, 300, { typewriter: false }).player;
-  assert.equal(getSceneBeatSnapshot(invBeat1, 300).counterpartId, 'witch', 'invite-parties beat 1 switches right portrait to witch');
+  assert.equal(getSceneBeatSnapshot(invBeat1, 300).beat.speakerId, 'witch');
 
-  // Test settle-one beats + settlement rewatch layout
+  // Test settle-one beats + settlement rewatch layout (without fake portraits, all speakers use scene-NPC mode cleanly)
   const s1Res = step('settle-one');
   assert.equal(s1Res.scene.beats.length, 8);
   let sp = createScenePlayer(s1Res.scene, { nowMs: 0, typewriter: false, afterSceneDialog: { kind: 'complete' } });
   const observed = [];
   for (let i = 0; i < 8; i++) {
     const snap = getSceneBeatSnapshot(sp, i * 300);
-    observed.push({ speakerId: snap.beat.speakerId, speakerLabel: snap.beat.speakerLabel, style: snap.presentationStyle, counterpartId: snap.counterpartId });
+    observed.push({ speakerId: snap.beat.speakerId, speakerLabel: snap.beat.speakerLabel, style: snap.presentationStyle, counterpartId: snap.counterpartId, visibleCount: snap.visibleBeatSelection.visibleIndices.length });
     const adv = advanceScenePlayer(sp, (i + 1) * 300, { typewriter: false });
     if (i < 7) {
       assert.equal(adv.status, 'next-beat');
@@ -1213,14 +1238,15 @@ test('S2 clinic-first reverse identity flow, board target selection (desktop + n
     }
   }
   assert.equal(observed[0].speakerId, 'hero');
-  assert.equal(observed[0].counterpartId, 'hero');
+  assert.equal(observed[0].style, 'overhead-speech');
   assert.equal(observed[1].speakerId, 'weigher');
   assert.equal(observed[1].style, 'overhead-speech');
   assert.equal(observed[2].speakerId, 'witch');
-  assert.equal(observed[2].counterpartId, 'witch', 'settlement witch beat switches right portrait to witch');
+  assert.equal(observed[2].style, 'overhead-speech');
   assert.equal(observed[4].speakerId, 'weigher');
   assert.equal(observed[4].style, 'overhead-speech');
   assert.equal(observed[7].speakerId, 'hero');
+  assert.ok(observed.every(o => o.visibleCount >= 1 && o.visibleCount <= 3), 'global visible messages never exceed 3');
 
   // Settlement modal with canReplayScene: true renders non-overlapping replay button
   const vmSettled = adaptV04DesireView(v03View(st));
@@ -1501,7 +1527,8 @@ test('settlement scene playback (initial + post-reload active rewatch) masks com
       assert.equal(overlaps(l.bubbleRect, anchor.protectedBounds), false, `${fc.name} bubble avoids protected stage region in 844x390`);
       assert.ok(l.feedbackRect && !overlaps(l.feedbackRect, anchor.protectedBounds), `${fc.name} feedback avoids protected stage region in 844x390`);
       assert.equal(overlaps(l.bubbleRect, l.feedbackRect), false, `${fc.name} feedback disjoint from bubble`);
-      assert.ok(l.tail && ['left', 'right'].includes(l.tail.dir), `${fc.name} uses horizontal side partition tail in 844x390`);
+      assert.ok(l.tail && ['down', 'up', 'left', 'right'].includes(l.tail.dir), `${fc.name} renders valid non-overlapping tail in 844x390`);
+      assert.equal(l.respectsRightRail, true, `${fc.name} stays strictly left of right function rail x=1120`);
       assert.equal(pointInside(l.tail.tipX, l.tail.tipY, l.bubbleRect), false, `${fc.name} tail tip outside bubble`);
       assert.equal(pointInside(l.tail.tipX, l.tail.tipY, l.feedbackRect), false, `${fc.name} tail tip outside feedback`);
       for (const h of rec.hits.filter(x => !x.hidden)) {
@@ -1565,7 +1592,7 @@ test('S3 I06 camera scenes (shoot-ledger, shoot-contract, show-ledger-photo) and
   const sceneCases = [
     { name: 'shoot-ledger', scene: ledgerShotRes.scene, expectStyle: 'thought', expectFeedback: '耗时 1 · 用纸 1 张 · 余 4 张' },
     { name: 'shoot-contract', scene: contractShotRes.scene, expectStyle: 'thought', expectFeedback: '耗时 1 · 用纸 1 张 · 余 3 张' },
-    { name: 'show-ledger-photo', scene: showPhotoRes.scene, expectStyle: 'portrait-dialogue', expectFeedback: null },
+    { name: 'show-ledger-photo', scene: showPhotoRes.scene, expectStyle: 'overhead-speech', expectFeedback: null },
   ];
   const viewports = [
     { name: '1440x810', bounds: SCENE, narrow: false },
@@ -1843,4 +1870,693 @@ test('S4 data-driven scene.backdrop renders case-declared text & anchors without
     'omitted terminal backdrop hotspots match on initial & cold rewatch (no pre-action leakage)'
   );
   assert.equal(bareInitial.authoredHotspots.some(h => h.id === 'calibration-scale' || h.id === 'reweigher'), false);
+});
+
+test('landscape dialogue bubbles: global max 3 visible messages, retention priority (甲1乙1乙2乙3 -> 甲1乙2乙3), zero 4th bubble at any frame, upward drift + fade, and reducedMotion independence from typewriter', () => {
+  const scene = {
+    version: 1,
+    revision: 21,
+    actionId: 'alt-chat',
+    beats: [
+      { mode: 'speech', speakerId: 'a', speakerLabel: '甲', text: '甲一：账页上的手印对不上。' },
+      { mode: 'speech', speakerId: 'b', speakerLabel: '乙', text: '乙一：那是我亲手记的账。' },
+      { mode: 'speech', speakerId: 'b', speakerLabel: '乙', text: '乙二：银子当场点给过他一两。' },
+      { mode: 'speech', speakerId: 'b', speakerLabel: '乙', text: '乙三：剩下二两开的是辛七兑票。' },
+      { mode: 'speech', speakerId: 'a', speakerLabel: '甲', text: '甲二：可本地印鉴簿查不到辛七。' },
+      { mode: 'speech', speakerId: 'b', speakerLabel: '乙', text: '乙四：那是行会外埠的票号。' },
+    ],
+    feedback: [],
+  };
+
+  // 1. Verify exact retention rule: 甲1 乙1 乙2 乙3 -> beat 3 retains [甲1 (0), 乙2 (2), 乙3 (3)] and evicts 乙1 (1) BEFORE spawn!
+  const sel3 = selectVisibleBeatIndices(scene.beats, 3);
+  assert.deepEqual(sel3.visibleIndices, [0, 2, 3], '甲1乙1乙2乙3 retains 甲1, 乙2, 乙3');
+  assert.deepEqual(sel3.evictedIndices, [1], '乙1 evicted before 乙3 spawns');
+
+  // 2. Verify >= 4 alternations never exceed 3 bubbles at ANY intermediate timestamp (0%, 25%, 50%, 75%, 100%)
+  let player = createScenePlayer(scene, { nowMs: 1000, typewriter: true });
+  for (let bi = 0; bi < scene.beats.length; bi++) {
+    const t0 = player.beatStartedAt;
+    for (const frac of [0, 0.25, 0.5, 0.75, 1]) {
+      const now = t0 + Math.round(BUBBLE_TRANSITION_MS * frac);
+      const snap = getSceneBeatSnapshot(player, now, { typewriter: true, reducedMotion: false, sceneBounds: SCENE });
+      const lay = sceneOverlayLayout(SCENE, snap, { reducedMotion: false });
+      assert.ok(lay.bubbles.length >= 1 && lay.bubbles.length <= 3, `beat ${bi} frac ${frac}: <= 3 bubbles, got ${lay.bubbles.length}`);
+      assert.equal(lay.zeroBubbleOverlap, true, `beat ${bi} frac ${frac}: zero pairwise bubble overlap`);
+      assert.equal(lay.respectsRightRail, true, `beat ${bi} frac ${frac}: all bubbles stay left of x=${HUD_RIGHT_RAIL_X}`);
+      assert.equal(lay.clampedInsideCanvas, true, `beat ${bi} frac ${frac}: clamped inside stageSafe`);
+      for (const b of lay.bubbles) {
+        assert.ok(b.rect.x + b.rect.w <= HUD_RIGHT_RAIL_X, `beat ${bi} bubble stays left of actual right rail x=1120`);
+      }
+      // At beat 3, verify exact retained speakers & upward drift/fade on history bubbles!
+      if (bi === 3 && lay.bubbles.length === 3) {
+        assert.deepEqual(lay.bubbles.map(b => b.beatIndex), [0, 2, 3]);
+        const histOld = lay.bubbles[0];
+        const histNew = lay.bubbles[1];
+        assert.equal(histOld.speakerLabel, '甲');
+        assert.equal(histNew.speakerLabel, '乙');
+        if (frac === 0.5) {
+          assert.ok(histNew.alpha < 1 && histNew.alpha > 0.7, 'mid-transition history bubble fades smoothly');
+          assert.ok(histOld.alpha < histNew.alpha, 'older history bubble fades further than newer');
+          assert.ok(histNew.rect.y <= histNew.fromRect.y && histNew.rect.y >= histNew.targetRect.y, 'mid-transition history bubble drifts upward');
+        }
+      }
+    }
+
+    // Reduced motion cancels displacement while keeping typewriter independent!
+    const rmSnap = getSceneBeatSnapshot(player, t0 + 60, { typewriter: true, reducedMotion: true, sceneBounds: SCENE });
+    const rmLay = sceneOverlayLayout(SCENE, rmSnap, { reducedMotion: true });
+    assert.equal(rmSnap.fullyRevealed, false, 'reducedMotion=true keeps typewriter=true independent (still typing at +60ms)');
+    for (const b of rmLay.bubbles) {
+      assert.equal(b.rect.y, b.targetRect.y, 'reducedMotion=true cancels vertical drift displacement');
+      assert.equal(b.fromRect.y, b.targetRect.y, 'reducedMotion=true has zero start displacement');
+    }
+
+    // Advance beat cleanly (complete line -> next beat)
+    const c1 = advanceScenePlayer(player, t0 + 300, { typewriter: true, sceneBounds: SCENE });
+    if (c1.status === 'completed-line') {
+      const c2 = advanceScenePlayer(c1.player, t0 + 500, { typewriter: true, sceneBounds: SCENE });
+      if (bi < scene.beats.length - 1) {
+        assert.equal(c2.status, 'next-beat');
+        player = c2.player;
+      } else {
+        assert.equal(c2.status, 'finished');
+      }
+    } else if (c1.status === 'next-beat') {
+      player = c1.player;
+    }
+  }
+});
+
+test('white pixel 9-slice explicit speech/thought interfaces, full-text pre-layout zero-jump typing, and long-sentence pagination (reveal page -> next page -> next beat)', () => {
+  const longText = '这是一段刻意构造的超长对白句子，用来验证当前长句在白底像素九宫气泡中按全文预先分行分页，并且打字机逐字显现时气泡尺寸与已出现字符位置绝不会跳动，点击第一次先显示本页全文，点击第二次翻到下一页，最后再进入下一拍。';
+  const scene = {
+    version: 1,
+    revision: 31,
+    actionId: 'long-beat',
+    beats: [
+      { mode: 'speech', speakerId: 'investigator', speakerLabel: '调查员', text: longText },
+      { mode: 'thought', speakerId: 'investigator', speakerLabel: '调查员', text: '记下要点，再查下一处。' },
+    ],
+    feedback: [],
+  };
+
+  // Pre-layout invariance: bubble width & height MUST stay 100% identical from char 1 to end of page!
+  const p0 = createScenePlayer(scene, { nowMs: 0, typewriter: true });
+  const snapStart = getSceneBeatSnapshot(p0, 0, { typewriter: true, sceneBounds: SCENE });
+  const snapMid = getSceneBeatSnapshot(p0, 300, { typewriter: true, sceneBounds: SCENE });
+  const snapEnd = getSceneBeatSnapshot(p0, 10000, { typewriter: true, sceneBounds: SCENE });
+  assert.ok(snapStart.pageCount >= 2, `long text splits into >=2 pages, got ${snapStart.pageCount}`);
+  assert.equal(snapStart.pageIndex, 0);
+  assert.equal(snapStart.fullyRevealed, false);
+  const layStart = sceneOverlayLayout(SCENE, snapStart);
+  const layMid = sceneOverlayLayout(SCENE, snapMid);
+  const layEnd = sceneOverlayLayout(SCENE, snapEnd);
+  assert.deepEqual(layStart.bubbleRect, layMid.bubbleRect, 'bubble rect never jumps mid-typing');
+  assert.deepEqual(layMid.bubbleRect, layEnd.bubbleRect, 'bubble rect never jumps at page end');
+  assert.ok(layStart.bubbleRect.y + layStart.bubbleRect.h <= layStart.leftHeadRect.y + 4 || layStart.bubbleRect.y < layStart.leftHeadRect.y + 40, 'protagonist bubble stays ABOVE');
+
+  // Pagination click sequence: reveal page 1 -> turn to page 2 -> reveal page 2 -> next beat
+  const s1 = advanceScenePlayer(p0, 200, { typewriter: true, sceneBounds: SCENE });
+  assert.equal(s1.status, 'completed-line');
+  assert.equal(s1.player.pageIndex, 0);
+  const s2 = advanceScenePlayer(s1.player, 400, { typewriter: true, sceneBounds: SCENE });
+  assert.equal(s2.status, 'next-page');
+  assert.equal(s2.player.beatIndex, 0);
+  assert.equal(s2.player.pageIndex, 1);
+  const s3 = advanceScenePlayer(s2.player, 600, { typewriter: true, sceneBounds: SCENE });
+  assert.equal(s3.status, 'completed-line');
+  const s4 = advanceScenePlayer(s3.player, 800, { typewriter: true, sceneBounds: SCENE });
+  assert.equal(s4.status, 'next-beat');
+  assert.equal(s4.player.beatIndex, 1);
+  assert.equal(s4.player.pageIndex, 0);
+
+  // Explicit interfaces render crisp white 9-slice boxes + pixel tail / pixel thought dots
+  const recSpeech = makeRecorder();
+  drawSpeechBubble(recSpeech.r, {
+    rect: { x: 200, y: 80, w: 320, h: 96 },
+    speakerLabel: '调查员',
+    visibleLines: ['白底像素九宫测试'],
+    tail: { dir: 'down', baseX: 280, baseY: 176, tipX: 270, tipY: 192, halfWidth: 8 },
+    alpha: 1,
+    isCurrent: true,
+    pageIndex: 0,
+    pageCount: 1,
+  });
+  assert.ok(recSpeech.rects.some(rc => rc.color === '#fcfbf7'), 'speech bubble draws crisp white 9-slice fill');
+  assert.ok(recSpeech.rects.some(rc => rc.y >= 176 && rc.y <= 194), 'speech bubble draws stepped pixel tail');
+
+  const recThought = makeRecorder();
+  drawThoughtBubble(recThought.r, {
+    rect: { x: 200, y: 80, w: 320, h: 96 },
+    speakerLabel: '调查员',
+    visibleLines: ['白底思考气泡测试'],
+    thoughtDots: [{ x: 250, y: 184, r: 6 }, { x: 242, y: 196, r: 4 }, { x: 236, y: 206, r: 3 }],
+    alpha: 1,
+    isCurrent: true,
+    pageIndex: 0,
+    pageCount: 1,
+  });
+  assert.ok(recThought.rects.some(rc => rc.color === '#f4fbfc'), 'thought bubble draws crisp white-ice 9-slice fill');
+  assert.ok(recThought.rects.some(rc => rc.y >= 180), 'thought bubble draws pixel dot chain');
+});
+
+test('configurable full-body portrait registry: rejects busts, aligns loaded right portrait by eyeLine/baseline inside x=1120 with bubble BELOW, never infers from future beats, handles loading & error states', () => {
+  resetFullBodyPortraits();
+  try {
+    // Rejects non-full-body or half-body bust aspect ratios
+    assert.equal(registerFullBodyPortrait('qa-bust', { src: 'data:image/svg+xml,<svg/>', sourceWidth: 100, sourceHeight: 100, isFullBody: true }), null);
+    assert.equal(registerFullBodyPortrait('qa-flag', { src: 'data:image/svg+xml,<svg/>', sourceWidth: 100, sourceHeight: 240, isFullBody: false }), null);
+
+    // Register QA-only synthetic full-body asset
+    const qaAsset = registerFullBodyPortrait('qa-vip', {
+      src: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="100" height="246"/>',
+      sourceWidth: 100,
+      sourceHeight: 246,
+      eyeLineRatio: 36 / 246,
+      baselineRatio: 1.0,
+      isFullBody: true,
+    });
+    assert.ok(qaAsset && qaAsset.isFullBody);
+
+    const scene = {
+      version: 1,
+      revision: 41,
+      actionId: 'qa-vip-dialogue',
+      beats: [
+        { mode: 'thought', speakerId: 'investigator', speakerLabel: '调查员', text: '先确认现场，对方尚未开口。' },
+        { mode: 'speech', speakerId: 'qa-vip', speakerLabel: '测试要人', text: '我站在右侧功能栏内侧与你平视对谈。' },
+      ],
+      feedback: [],
+    };
+
+    // Beat 0: investigator ONLY -> MUST NOT peek ahead to Beat 1 to show qa-vip portrait!
+    const p0 = createScenePlayer(scene, { nowMs: 0, typewriter: false });
+    const snap0 = getSceneBeatSnapshot(p0, 0, { typewriter: false, sceneBounds: SCENE });
+    assert.equal(snap0.counterpartId, null, 'MUST NOT infer right full-body portrait from future beat 1');
+    assert.equal(snap0.rightPortraitStatus, 'none');
+
+    // Beat 1 with status='loaded': aligned eyeLineY & baselineY, strictly left of x=1120, bubble BELOW face!
+    const p1 = advanceScenePlayer(p0, 300, { typewriter: false, sceneBounds: SCENE }).player;
+    const snapLoaded = getSceneBeatSnapshot(p1, 300, {
+      typewriter: false,
+      sceneBounds: SCENE,
+      portraitStatuses: { 'qa-vip': 'loaded' },
+    });
+    assert.equal(snapLoaded.presentationStyle, 'portrait-dialogue');
+    assert.equal(snapLoaded.rightPortraitStatus, 'loaded');
+    const layLoaded = sceneOverlayLayout(SCENE, snapLoaded);
+    assert.ok(layLoaded.rightPortraitRect, 'loaded right full-body portrait positioned');
+    assert.ok(layLoaded.rightPortraitRect.x + layLoaded.rightPortraitRect.w <= HUD_RIGHT_RAIL_X, 'right portrait stays strictly inside x=1120 right rail');
+    const leftEyeY = Math.round(layLoaded.leftPortraitRect.y + layLoaded.leftPortraitRect.h * HUD_LEFT_PORTRAIT.eyeLineRatio);
+    const leftBaseY = Math.round(layLoaded.leftPortraitRect.y + layLoaded.leftPortraitRect.h * HUD_LEFT_PORTRAIT.baselineRatio);
+    assert.ok(Math.abs(layLoaded.rightPortraitRect.eyeLineY - leftEyeY) <= 2, 'right full-body portrait eyeLine aligns with left protagonist');
+    assert.ok(Math.abs(layLoaded.rightPortraitRect.baselineY - leftBaseY) <= 2, 'right full-body portrait baseline aligns with left protagonist');
+    assert.ok(layLoaded.bubbleRect.y >= layLoaded.rightFaceRect.y + layLoaded.rightFaceRect.h, 'important NPC bubble sits BELOW upper portrait/face');
+    assert.ok(layLoaded.bubbleRect.w < 500, 'uses compact comic bubble, NOT old giant full-width VN chat box');
+
+    // Beat 1 with status='loading': explicit loading state, draws loading badge, zero fake bust
+    const snapLoading = getSceneBeatSnapshot(p1, 300, {
+      typewriter: false,
+      sceneBounds: SCENE,
+      portraitStatuses: { 'qa-vip': 'loading' },
+    });
+    assert.equal(snapLoading.rightPortraitStatus, 'loading');
+    const recLoading = makeRecorder();
+    drawV04SceneOverlay(recLoading.r, p1, SCENE, {}, recLoading.hit, 300, {
+      typewriter: false,
+      portraitStatuses: { 'qa-vip': 'loading' },
+    });
+    assert.ok(recLoading.texts.some(t => t.value.includes('加载中')), 'explicit loading indicator drawn');
+
+    // Beat 1 with status='error': explicit error state, degrades cleanly to scene NPC mode without broken portrait
+    const snapError = getSceneBeatSnapshot(p1, 300, {
+      typewriter: false,
+      sceneBounds: SCENE,
+      portraitStatuses: { 'qa-vip': 'error' },
+    });
+    assert.equal(snapError.rightPortraitStatus, 'error');
+    assert.equal(snapError.presentationStyle, 'overhead-speech');
+    const layError = sceneOverlayLayout(SCENE, snapError);
+    assert.equal(layError.rightPortraitRect, null, 'failed full-body asset does not draw broken portrait box');
+  } finally {
+    resetFullBodyPortraits();
+  }
+});
+
+test('strict unique NPC anchoring rejects fuzzy names, duplicate names, and prop fallbacks (renders tailless with speaker name)', () => {
+  const worldWithPropAndDup = [
+    { id: 'contract', label: '勇者手中的原契', kind: 'folder', x: 760, y: 500, w: 74, h: 82, actions: ['show-contract'] },
+    { id: 'scale', label: '公秤与值秤员', kind: 'scale', x: 640, y: 500, w: 74, h: 82, actions: ['ask-weigher'] },
+    { id: 'guard-a', label: '值班卫兵', kind: 'clerk', dialogue: true, x: 420, y: 460, w: 78, h: 116, actions: [] },
+    { id: 'guard-b', label: '值班卫兵', kind: 'clerk', dialogue: true, x: 560, y: 460, w: 78, h: 116, actions: [] },
+  ];
+  // Fuzzy name + actionId pointing to prop -> MUST return null!
+  assert.equal(
+    findSpeakerAnchor(worldWithPropAndDup, { mode: 'speech', speakerId: 'hero', speakerLabel: '勇者', text: '看原契。' }, 'show-contract'),
+    null,
+    'must not fuzzy-match prop label or fall back via actionId to folder prop'
+  );
+  assert.equal(
+    findSpeakerAnchor(worldWithPropAndDup, { mode: 'speech', speakerId: 'weigher', speakerLabel: '值秤员', text: '秤平了。' }, 'ask-weigher'),
+    null,
+    'must not fall back to scale prop'
+  );
+  // Duplicate character label -> ambiguous -> MUST return null!
+  assert.equal(
+    findSpeakerAnchor(worldWithPropAndDup, { mode: 'speech', speakerId: 'unknown-guard', speakerLabel: '值班卫兵', text: '站住。' }, null),
+    null,
+    'ambiguous duplicate character labels must return null'
+  );
+  // Rendering unanchored beat keeps speakerLabel with NO tail
+  const unanchoredScene = {
+    version: 1,
+    revision: 51,
+    actionId: 'show-contract',
+    beats: [{ mode: 'speech', speakerId: 'hero', speakerLabel: '勇者', text: '契在我手里。' }],
+    feedback: [],
+  };
+  const rec = makeRecorder();
+  const drawn = drawV04SceneOverlay(rec.r, createScenePlayer(unanchoredScene, { nowMs: 0, typewriter: false }), SCENE, {}, rec.hit, 0, {
+    worldHotspots: worldWithPropAndDup,
+    typewriter: false,
+  });
+  assert.equal(drawn.layout.tail, null, 'unanchored speaker renders NO tail');
+  assert.ok(rec.texts.some(t => t.value === '勇者'), 'unanchored speaker still renders speaker name');
+});
+
+test('recent clue box grows bottom-up (3 lines desktop / 2 lines mobile landscape), unified rect for draw/avoid/hit, hidden with zero text/hits during playback, and suitcase footer stays blank unless valid item selected', () => {
+  const shortText = '已翻看柜上付款账页。';
+  const twoLineText = '第一行：已记录账页总栏三两，现银栏一两旁有手印，兑票栏二两票号辛七，原页留柜。\n第二行：柜员指出持票人住在后巷落脚处。';
+  const longOverflowText = '第一段：账上总栏三两，现银栏一两旁有收讫手印，兑票栏二两记着票号辛七。\n第二段：本地承兑印鉴簿没有对应行会印鉴，二两兑票在本地兑不到现银。\n第三段：本人展开原契确认约定三两，并在柜前或影像前指认手印与票号。\n第四段：最终前往集市公秤当面称银交契。';
+
+  // Desktop bottom-up growth (1 -> 2 -> 3 lines, same bottom anchor y+h = 794)
+  const d1 = computeRecentClueLayout(shortText, { isMobileLandscape: false });
+  const d2 = computeRecentClueLayout(twoLineText, { isMobileLandscape: false });
+  const d3 = computeRecentClueLayout(longOverflowText, { isMobileLandscape: false });
+  assert.equal(d1.lineCount, 1);
+  assert.equal(d1.overflow, false);
+  assert.ok(d2.lineCount >= 2 && d2.rect.h > d1.rect.h);
+  assert.equal(d3.lineCount, 3);
+  assert.equal(d3.overflow, true);
+  assert.equal(d1.rect.y + d1.rect.h, d2.rect.y + d2.rect.h, 'grows upward from fixed bottom');
+  assert.equal(d2.rect.y + d2.rect.h, d3.rect.y + d3.rect.h, 'grows upward from fixed bottom');
+
+  // Mobile landscape caps at 2 lines, flags overflow, and scales to real CSS px (>=14 CSS px text, >=44 CSS px touch hit)
+  const mobileScale = 390 / 810;
+  const m2 = computeRecentClueLayout(longOverflowText, { isMobileLandscape: true, viewportCssScale: mobileScale });
+  assert.equal(m2.maxLines, 2);
+  assert.equal(m2.lineCount, 2);
+  assert.equal(m2.overflow, true);
+  assert.ok(m2.cssFontSize >= 14, `mobile landscape body CSS font >= 14px (got ${m2.cssFontSize})`);
+  assert.ok(m2.cssBadgeFontSize >= 14, `mobile landscape badge CSS font >= 14px (got ${m2.cssBadgeFontSize})`);
+  assert.ok(m2.cssHeight >= 44, `mobile landscape recent clue expand hit >= 44 CSS px (got ${m2.cssHeight})`);
+
+  // Unified rect: drawHud registers hud:recent-clue on the EXACT SAME rect when overflowing
+  const recHud = makeRecorder();
+  const hudRes = drawHud(recHud.r, { isV03: true, isV04: true, title: '欲望', notice: longOverflowText, v03Box: { width: 3, height: 3, items: [] } }, {}, recHud.hit);
+  const clueHit = recHud.hits.find(h => h.id === 'hud:recent-clue');
+  assert.ok(clueHit && hudRes.recentClue);
+  assert.deepEqual({ x: clueHit.x, y: clueHit.y, w: clueHit.w, h: clueHit.h }, hudRes.recentClue.rect, 'single rect shared by draw, avoid, and hit');
+
+  // Suppressed during scene playback: ZERO clue text and ZERO focusable entry!
+  const recHidden = makeRecorder();
+  const hudHiddenRes = drawHud(
+    recHidden.r,
+    { isV03: true, isV04: true, title: '欲望', notice: longOverflowText, v03Box: { width: 3, height: 3, items: [] } },
+    { suppressRecentClue: true, sceneOverlayOwnsLeftPortrait: true },
+    recHidden.hit
+  );
+  assert.equal(hudHiddenRes.recentClue, null);
+  assert.equal(recHidden.hits.some(h => h.id === 'hud:recent-clue'), false);
+  assert.equal(recHidden.texts.some(t => t.value.includes('查看全文') || t.value.includes('第一段')), false);
+
+  // Recent clue full-text modal renders cleanly on desktop & 844x390 with >= 44px touch buttons
+  for (const vp of [SCENE, { x: 0, y: 0, w: 844, h: 390 }]) {
+    const recM = makeRecorder();
+    recM.r.pushClip = () => {};
+    recM.r.popClip = () => {};
+    const mLay = drawV04RecentClueModal(recM.r, vp, longOverflowText, {}, recM.hit, { scrollY: 0 });
+    assert.ok(inside(mLay.panel, vp));
+    assert.equal(recM.hits[0].id, 'recent-clue-modal:backdrop');
+    if (vp.w === 844) {
+      for (const h of recM.hits.filter(x => !x.hidden)) {
+        assert.ok(h.w >= 44 && h.h >= 44, `844x390 full-text modal control ${h.id} >= 44x44`);
+      }
+    }
+  }
+
+  // Suitcase footer: completely blank when empty / unselected / stale selection; shows name + actual state ONLY when valid item selected
+  const emptyBoxView = { isV03: true, isV04: true, v03Box: { width: 3, height: 3, items: [] }, actions: [] };
+  const camItem = { id: 'cam-1', name: '即时相机', width: 1, height: 1, usesLeft: 4, maxUses: 5 };
+  const filledBoxView = {
+    isV03: true,
+    isV04: true,
+    v03Box: { width: 3, height: 3, items: [camItem] },
+    actions: [{ id: 'shoot-ledger', v03Type: 'use', itemId: 'cam-1', disabled: false }],
+  };
+  assert.equal(resolveSuitcaseSelectedCaption(emptyBoxView, null), null, 'empty box -> blank');
+  assert.equal(resolveSuitcaseSelectedCaption(emptyBoxView, 'cam-1'), null, 'stale selection in empty box -> blank');
+  assert.equal(resolveSuitcaseSelectedCaption(filledBoxView, null), null, 'unselected/cancelled -> blank');
+  assert.equal(resolveSuitcaseSelectedCaption(filledBoxView, 'deleted-item'), null, 'invalid selection -> blank');
+  const validCap = resolveSuitcaseSelectedCaption(filledBoxView, 'cam-1');
+  assert.ok(validCap && validCap.text.includes('即时相机') && validCap.text.includes('4/5'), 'valid selected item shows name + actual state');
+
+  // Verify drawHud draws zero placeholder text in suitcase footer when nothing selected
+  const recBlankBag = makeRecorder();
+  drawHud(recBlankBag.r, filledBoxView, { selectedItem: null }, recBlankBag.hit);
+  const bagTexts = recBlankBag.texts.map(t => t.value).join('\n');
+  assert.equal(bagTexts.includes('选择道具后'), false);
+  assert.equal(bagTexts.includes('空手出勤中'), false);
+  assert.equal(bagTexts.includes('点物件选用'), false);
+  assert.equal(bagTexts.includes('已占'), false);
+  // Header use button still preserved!
+  assert.ok(recBlankBag.hits.some(h => h.id === 'v03:use-picker'), 'suitcase use button preserved');
+});
+
+test('mobile portrait rotate guard blocks ONLY mobile touch portrait during v04-scene, never desktop narrow window or landscape, and restores exact beat on rotate back', () => {
+  assert.equal(isMobilePortraitRotateBlocked({ w: 390, h: 844 }, { isTouchMobile: true, isV04Scene: true }), true);
+  assert.equal(isMobilePortraitRotateBlocked({ w: 844, h: 390 }, { isTouchMobile: true, isV04Scene: true }), false);
+  assert.equal(isMobilePortraitRotateBlocked({ w: 390, h: 844 }, { isTouchMobile: false, isV04Scene: true }), false, 'desktop small portrait window untouched');
+  assert.equal(isMobilePortraitRotateBlocked({ w: 390, h: 844 }, { isTouchMobile: true, isV04Scene: false }), false, 'non-scene / legacy explore untouched');
+
+  const rec = makeRecorder();
+  drawMobilePortraitRotateOverlay(rec.r, { x: 0, y: 0, w: 390, h: 844 }, { beatIndex: 2, beatCount: 5 }, rec.hit);
+  assert.equal(rec.hits.length, 1);
+  assert.equal(rec.hits[0].id, 'rotate-guard:backdrop');
+  assert.equal(rec.hits[0].hidden, true);
+  assert.ok(rec.texts.some(t => t.value.includes('横屏')));
+  assert.ok(rec.texts.some(t => t.value.includes('第 3 / 5 拍')));
+});
+
+test('Astra regression 1: bubble anchoring uses rendered characters (hidden with actions -> NO tail; visible with zero actions -> HAS tail)', () => {
+  const baseView = {
+    isV03: true,
+    isV04: true,
+    phase: 'explore',
+    area: { id: 'broker', name: '中介所' },
+  };
+  // Case A: clerk is hidden AFTER commit even though clerk still has an executable action
+  const hiddenClerkView = {
+    ...baseView,
+    authoredHotspots: [
+      { id: 'clerk', label: '柜员', kind: 'clerk', u: 0.56, v: 0.68, mode: 'hidden', actions: ['still-avail'] },
+    ],
+    actions: [{ id: 'still-avail', label: '隐藏动作', v03Type: 'interact', disabled: false }],
+  };
+  const activeA = hotspots(SAFE_SCENE, hiddenClerkView, null);
+  const renderedA = renderedSceneObjects(SAFE_SCENE, hiddenClerkView, null);
+  assert.equal(activeA.some(h => h.id === 'clerk'), true, 'hidden clerk with action is in interactive hotspots');
+  assert.equal(renderedA.some(h => h.id === 'clerk'), false, 'hidden clerk is NOT in renderedSceneObjects');
+  const recA = makeRecorder();
+  const drawnActiveA = drawScene(recA.r, SCENE, hiddenClerkView, null, 0, null, SAFE_SCENE);
+  assert.equal(drawnActiveA.renderedObjects.some(h => h.id === 'clerk'), false, 'drawScene.renderedObjects omits hidden clerk');
+  const clerkBeat = { mode: 'speech', speakerId: 'clerk', speakerLabel: '柜员', text: '我已离场，不应出现尖尾。' };
+  assert.equal(findSpeakerAnchor(renderedA, clerkBeat), null, 'hidden clerk has NO anchor from renderedSceneObjects');
+  assert.equal(findSpeakerAnchor(activeA, clerkBeat), null, 'hidden clerk is also rejected directly by isCharacterHotspot');
+
+  // Case B: clerk is visibly drawn on screen even though ALL clerk actions are completed (zero actions!)
+  const visibleNoActionView = {
+    ...baseView,
+    authoredHotspots: [
+      { id: 'clerk', label: '柜员', kind: 'clerk', u: 0.56, v: 0.68, mode: 'visible', actions: ['ask-clerk'] },
+    ],
+    actions: [],
+  };
+  const activeB = hotspots(SAFE_SCENE, visibleNoActionView, null);
+  const renderedB = renderedSceneObjects(SAFE_SCENE, visibleNoActionView, null);
+  assert.equal(activeB.some(h => h.id === 'clerk'), false, 'zero-action clerk is omitted from interactive hotspots');
+  assert.equal(renderedB.some(h => h.id === 'clerk' && h.rendered === true && h.isCharacter === true), true, 'visible zero-action clerk IS in renderedSceneObjects');
+  const recB = makeRecorder();
+  const drawnActiveB = drawScene(recB.r, SCENE, visibleNoActionView, null, 0, null, SAFE_SCENE);
+  assert.equal(drawnActiveB.renderedObjects.some(h => h.id === 'clerk'), true, 'drawScene.renderedObjects includes visible zero-action clerk');
+  const ancB = findSpeakerAnchor(renderedB, clerkBeat);
+  assert.equal(ancB?.hotspotId, 'clerk', 'visible zero-action clerk uniquely anchors speech tail');
+  const recOverlayB = makeRecorder();
+  const drawnOverlayB = drawV04SceneOverlay(
+    recOverlayB.r,
+    createScenePlayer({ version: 1, revision: 1, actionId: 'ask-clerk', beats: [clerkBeat], feedback: [] }, { nowMs: 0, typewriter: false }),
+    SCENE,
+    {},
+    recOverlayB.hit,
+    0,
+    { renderedObjects: drawnActiveB.renderedObjects, typewriter: false }
+  );
+  assert.ok(drawnOverlayB.layout.tail, 'visible zero-action clerk renders pointed speech tail');
+});
+
+test('Astra regressions 2 & 3: 844x390 qa-vip-talk beat 2 has zero collision across all frames (incl. tail & clerk) and 乙1->乙2 transitions continuously without teleport', () => {
+  const bounds844 = { x: 0, y: 0, w: 844, h: 390 };
+  const sc844 = Math.min(844 / 1440, 390 / 810);
+  const vw844 = Math.round(sc844 * 1440);
+  const vh844 = Math.round(sc844 * 810);
+  const ox844 = Math.floor((844 - vw844) / 2);
+  const oy844 = Math.floor((390 - vh844) / 2);
+  const proj = {
+    logicalToViewportCss: (lx, ly) => ({ x: ox844 + (lx / 1440) * vw844, y: oy844 + (ly / 810) * vh844 }),
+  };
+  const viewWithClerk = {
+    isV03: true,
+    isV04: true,
+    phase: 'explore',
+    area: { id: 'broker', name: '中介所' },
+    authoredHotspots: [
+      { id: 'clerk', label: '柜员', kind: 'clerk', u: 0.56, v: 0.68, mode: 'visible', actions: [] },
+    ],
+    actions: [],
+  };
+  const rendered = renderedSceneObjects(SAFE_SCENE, viewWithClerk, null);
+  const clerkProjRect = (() => {
+    const c = rendered[0];
+    const p1 = proj.logicalToViewportCss(c.x, c.y);
+    const p2 = proj.logicalToViewportCss(c.x + c.w, c.y + c.h);
+    return { x: Math.floor(p1.x), y: Math.floor(p1.y), w: Math.ceil(p2.x) - Math.floor(p1.x), h: Math.ceil(p2.y) - Math.floor(p1.y) };
+  })();
+
+  // Part 2: 844x390 qa-vip-talk beat 2 with synthetic full-body portrait
+  const qaReg = {
+    'qa-vip': {
+      speakerId: 'qa-vip',
+      src: 'qa://synth-vip.svg',
+      sourceWidth: 100,
+      sourceHeight: 246,
+      eyeLineRatio: 36 / 246,
+      baselineRatio: 1.0,
+      isFullBody: true,
+    },
+  };
+  const vipScene = {
+    version: 1,
+    revision: 2,
+    actionId: 'qa-vip-talk',
+    beats: [
+      { mode: 'thought', speakerId: 'investigator', speakerLabel: '调查员', text: '第一拍独自思考。' },
+      { mode: 'speech', speakerId: 'qa-vip', speakerLabel: '测试要人', text: '第二拍我才正式开口，此时右侧全身立绘才与左主角视线基线对位。' },
+    ],
+    feedback: [],
+  };
+  let pVip = createScenePlayer(vipScene, { nowMs: 0, typewriter: false });
+  const rMock = { logicalToViewportCss: proj.logicalToViewportCss };
+  const adv = advanceScenePlayer(pVip, 1000, {
+    typewriter: false,
+    sceneBounds: bounds844,
+    r: rMock,
+    portraitRegistry: qaReg,
+    portraitStatuses: { 'qa://synth-vip.svg': 'loaded' },
+    renderedObjects: rendered,
+  });
+  assert.equal(adv.status, 'next-beat');
+  pVip = adv.player;
+
+  for (const dt of [0, 70, 140, 210, 320]) {
+    const snap = getSceneBeatSnapshot(pVip, 1000 + dt, {
+      typewriter: false,
+      sceneBounds: bounds844,
+      r: rMock,
+      portraitRegistry: qaReg,
+      portraitStatuses: { 'qa://synth-vip.svg': 'loaded' },
+      renderedObjects: rendered,
+    });
+    const lay = sceneOverlayLayout(bounds844, snap, { renderedObjects: rendered, r: rMock });
+    assert.equal(lay.zeroBubbleOverlap, true, `vip beat 2 dt=${dt}ms zeroBubbleOverlap`);
+    assert.equal(lay.respectsRightRail, true, `vip beat 2 dt=${dt}ms respectsRightRail`);
+    for (const b of lay.bubbles) {
+      assert.equal(overlaps(b.rect, clerkProjRect), false, `vip beat 2 dt=${dt}ms bubble avoids clerk`);
+      if (b.tailBounds) {
+        assert.equal(overlaps(b.tailBounds, clerkProjRect), false, `vip beat 2 dt=${dt}ms tail avoids clerk`);
+        assert.equal(overlaps(b.tailBounds, lay.controlsRect), false, `vip beat 2 dt=${dt}ms tail avoids controls`);
+      }
+    }
+  }
+
+  // Part 3: 844x390 柜员 乙1 -> 乙2 continuous per-message transition (zero teleport!)
+  const clerkChat = {
+    version: 1,
+    revision: 3,
+    actionId: 'qa-alt-chat',
+    beats: [
+      { mode: 'speech', speakerId: 'investigator', speakerLabel: '调查员', text: '甲一：先问柜员。' },
+      { mode: 'speech', speakerId: 'clerk', speakerLabel: '柜员', text: '乙一：那张兑票我早上刚见过。' },
+      { mode: 'speech', speakerId: 'clerk', speakerLabel: '柜员', text: '乙二：票号写的是辛七，面额二两。' },
+    ],
+    feedback: [],
+  };
+  let pChat = createScenePlayer(clerkChat, { nowMs: 0, typewriter: false });
+  pChat = advanceScenePlayer(pChat, 500, { typewriter: false, sceneBounds: bounds844, r: rMock, renderedObjects: rendered }).player;
+  // Render beat 1 settled at t=1 (nowMs=1000)
+  const rec1 = makeRecorder();
+  rec1.r.logicalToViewportCss = proj.logicalToViewportCss;
+  const drawn1 = drawV04SceneOverlay(rec1.r, pChat, bounds844, {}, rec1.hit, 1000, { renderedObjects: rendered, typewriter: false });
+  const b1Before = drawn1.layout.bubbles.find(b => b.beatIndex === 1);
+  assert.ok(b1Before, 'beat 1 current bubble present');
+
+  // Advance beat 1 -> beat 2 at nowMs=1500
+  const adv2 = advanceScenePlayer(pChat, 1500, { typewriter: false, sceneBounds: bounds844, r: rMock, renderedObjects: rendered });
+  assert.equal(adv2.status, 'next-beat');
+  pChat = adv2.player;
+
+  const snapStart = getSceneBeatSnapshot(pChat, 1500, { typewriter: false, sceneBounds: bounds844, r: rMock, renderedObjects: rendered });
+  const layStart = sceneOverlayLayout(bounds844, snapStart, { renderedObjects: rendered, r: rMock });
+  const b1Start = layStart.bubbles.find(b => b.messageId === b1Before.messageId);
+  assert.ok(b1Start, 'same messageId retained at t=0');
+  assert.ok(
+    Math.hypot(b1Start.rect.x - b1Before.rect.x, b1Start.rect.y - b1Before.rect.y) <= 6,
+    `乙1 starts continuously without teleport (before=${b1Before.rect.x},${b1Before.rect.y} start=${b1Start.rect.x},${b1Start.rect.y})`
+  );
+  assert.equal(b1Start.alpha, b1Before.alpha, '乙1 alpha starts continuously without jump');
+  assert.equal(layStart.zeroBubbleOverlap, true, 't=0 has zero overlap');
+
+  const snapMid = getSceneBeatSnapshot(pChat, 1620, { typewriter: false, sceneBounds: bounds844, r: rMock, renderedObjects: rendered });
+  const layMid = sceneOverlayLayout(bounds844, snapMid, { renderedObjects: rendered, r: rMock });
+  const b1Mid = layMid.bubbles.find(b => b.messageId === b1Before.messageId);
+  assert.ok(b1Mid.alpha < b1Start.alpha && b1Mid.alpha > b1Mid.endAlpha, `mid alpha smoothly fades (${b1Mid.alpha})`);
+  assert.equal(layMid.zeroBubbleOverlap, true, 'mid frame has zero overlap');
+
+  const snapEnd = getSceneBeatSnapshot(pChat, 1900, { typewriter: false, sceneBounds: bounds844, r: rMock, renderedObjects: rendered });
+  const layEnd = sceneOverlayLayout(bounds844, snapEnd, { renderedObjects: rendered, r: rMock });
+  const b1End = layEnd.bubbles.find(b => b.messageId === b1Before.messageId);
+  assert.deepEqual(b1End.rect, b1End.targetRect, 'end frame arrives at targetRect');
+  assert.equal(b1End.alpha, b1End.endAlpha, 'end frame arrives at endAlpha');
+  assert.equal(layEnd.zeroBubbleOverlap, true, 'end frame has zero overlap');
+});
+
+test('Astra P2 regressions: unified maxLinesPerPage full-text page-by-page reconstruction, 6-beat 844x390 slow & rapid cuts preserving latest history + mandatory tails', () => {
+  // 1. Unified maxLinesPerPage pagination reproduces exact full text page-by-page with zero lost/duplicated chars
+  const longText =
+    '这是一段用于检验分页器统一读取 maxLinesPerPage 且逐页拼接还原完整正文的长句，涵盖中文、标点、数字 123 与英文 token，在 1 行、2 行、3 行降级时都不得丢失任何字符。';
+  for (const ml of [1, 2, 3]) {
+    const p = paginateBubbleText(longText, { maxWidth: 160, fontSize: 16, maxLinesPerPage: ml });
+    assert.ok(p.pageCount >= 2, `maxLinesPerPage=${ml} splits longText into >=2 pages`);
+    for (const page of p.pages) {
+      assert.ok(page.lines.length >= 1 && page.lines.length <= ml, `page line count <= maxLinesPerPage=${ml}`);
+    }
+    const reconstructed = p.pages.flatMap(pg => pg.lines).join('').replace(/\s+/g, '');
+    assert.equal(reconstructed, longText.replace(/\s+/g, ''), `maxLinesPerPage=${ml} preserves 100% of full text`);
+  }
+
+  // 2. Full 6-beat qa-alt-chat on 844x390 (both slow settled cuts and rapid mid-transition cuts)
+  const bounds844 = { x: 0, y: 0, w: 844, h: 390 };
+  const sc844 = Math.min(844 / 1440, 390 / 810);
+  const vw844 = Math.round(sc844 * 1440);
+  const vh844 = Math.round(sc844 * 810);
+  const ox844 = Math.floor((844 - vw844) / 2);
+  const oy844 = Math.floor((390 - vh844) / 2);
+  const rMock = {
+    logicalToViewportCss: (lx, ly) => ({ x: ox844 + (lx / 1440) * vw844, y: oy844 + (ly / 810) * vh844 }),
+  };
+  const viewWithClerk = {
+    isV03: true,
+    isV04: true,
+    phase: 'explore',
+    area: { id: 'broker', name: '中介所' },
+    authoredHotspots: [{ id: 'clerk', label: '柜员', kind: 'clerk', u: 0.56, v: 0.68, mode: 'visible', actions: ['qa-alt-chat'] }],
+    actions: [{ id: 'qa-alt-chat', v03Type: 'interact', disabled: false }],
+  };
+  const rendered = renderedSceneObjects(SAFE_SCENE, viewWithClerk, null);
+  const sixBeatScene = {
+    version: 1,
+    revision: 1,
+    actionId: 'qa-alt-chat',
+    beats: [
+      { mode: 'speech', speakerId: 'investigator', speakerLabel: '调查员', text: longText },
+      { mode: 'speech', speakerId: 'clerk', speakerLabel: '柜员', text: '乙一：那张兑票我早上刚见过。' },
+      { mode: 'speech', speakerId: 'clerk', speakerLabel: '柜员', text: '乙二：票号写的是辛七，面额二两。' },
+      { mode: 'speech', speakerId: 'clerk', speakerLabel: '柜员', text: '乙三：对方问完价就往后巷去了。' },
+      { mode: 'thought', speakerId: 'investigator', speakerLabel: '调查员', text: '甲二：把时间线对上，先留存柜员证词。' },
+      { mode: 'speech', speakerId: 'clerk', speakerLabel: '柜员', text: '乙四：账页还摊在柜上，随时可以查。' },
+    ],
+    feedback: ['已核对柜台口供（只读演出反馈）'],
+  };
+
+  for (const [modeName, stepMs] of [['slow-settled', 1000], ['rapid-midtransition', 110]]) {
+    let p = createScenePlayer(sixBeatScene, { nowMs: 0, typewriter: false });
+    let now = 0;
+    let prevCur = null;
+    for (let b = 0; b < 6; b++) {
+      const collectedPages = [];
+      while (p.beatIndex === b) {
+        const snap0 = getSceneBeatSnapshot(p, now, { typewriter: false, sceneBounds: bounds844, r: rMock, renderedObjects: rendered });
+        const lay0 = sceneOverlayLayout(bounds844, snap0, { renderedObjects: rendered, r: rMock });
+        const snapMid = getSceneBeatSnapshot(p, now + 110, { typewriter: false, sceneBounds: bounds844, r: rMock, renderedObjects: rendered });
+        const layMid = sceneOverlayLayout(bounds844, snapMid, { renderedObjects: rendered, r: rMock });
+        const snapEnd = getSceneBeatSnapshot(p, now + 350, { typewriter: false, sceneBounds: bounds844, r: rMock, renderedObjects: rendered });
+        const layEnd = sceneOverlayLayout(bounds844, snapEnd, { renderedObjects: rendered, r: rMock });
+
+        collectedPages.push(snap0.pageLines.join(''));
+        for (const [tag, lay] of [['t0', lay0], ['mid', layMid], ['end', layEnd]]) {
+          assert.equal(lay.zeroBubbleOverlap, true, `${modeName} beat ${b} ${tag} zeroBubbleOverlap`);
+          assert.equal(lay.respectsRightRail, true, `${modeName} beat ${b} ${tag} respectsRightRail`);
+          for (const bub of lay.bubbles) {
+            assert.ok(bub.rect.x >= lay.leftFrameX, `${modeName} beat ${b} ${tag} bubble inside real HUD leftFrameX`);
+          }
+          const curB = lay.bubbles.find(x => x.role === 'current');
+          if (sixBeatScene.beats[b].mode === 'thought') {
+            assert.ok(curB.thoughtDots.length > 0, `${modeName} beat ${b} ${tag} thought dots present`);
+          } else {
+            assert.ok(curB.tail, `${modeName} beat ${b} ${tag} anchored speaker MUST have visible tail`);
+          }
+        }
+
+        if (snap0.pageIndex === 0 && prevCur) {
+          const ret0 = lay0.bubbles.find(x => x.messageId === prevCur.messageId);
+          assert.ok(ret0, `${modeName} beat ${b} immediately-preceding message ${prevCur.messageId} MUST NOT vanish at t=0`);
+          assert.ok(
+            Math.hypot(ret0.rect.x - prevCur.rect.x, ret0.rect.y - prevCur.rect.y) <= 10,
+            `${modeName} beat ${b} previous message transitions continuously without teleport`
+          );
+          assert.ok(Math.abs(ret0.alpha - prevCur.alpha) <= 0.02, `${modeName} beat ${b} previous alpha continuous`);
+          if (b >= 2) {
+            assert.equal(ret0.compressed, false, `${modeName} beat ${b} previous short line keeps full uncompressed text`);
+            assert.equal(ret0.visibleText.replace(/\s+/g, ''), sixBeatScene.beats[b - 1].text.replace(/\s+/g, ''));
+          }
+        }
+
+        const snapAtCut = modeName === 'rapid-midtransition' ? layMid : layEnd;
+        p.lastRenderedBubbles = {
+          beatIndex: b,
+          map: Object.fromEntries(
+            snapAtCut.bubbles.map(x => [x.beatIndex, { messageId: x.messageId, beatIndex: x.beatIndex, rect: x.rect, alpha: x.alpha }])
+          ),
+        };
+        if (snap0.isLastPage) {
+          prevCur = snapAtCut.bubbles.find(x => x.role === 'current');
+        }
+        now += stepMs;
+        const adv = advanceScenePlayer(p, now, {
+          typewriter: false,
+          sceneBounds: bounds844,
+          r: rMock,
+          renderedObjects: rendered,
+          minIntervalMs: 80,
+        });
+        if (adv.status === 'finished') break;
+        p = adv.player;
+      }
+      assert.equal(
+        collectedPages.join('').replace(/\s+/g, ''),
+        sixBeatScene.beats[b].text.replace(/\s+/g, ''),
+        `${modeName} beat ${b} page-by-page full text preserved verbatim`
+      );
+    }
+  }
 });

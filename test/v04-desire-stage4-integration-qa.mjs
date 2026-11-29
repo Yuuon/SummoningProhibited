@@ -493,7 +493,13 @@ async function run() {
     await tab.waitUntil('window.__uiHitDebug?.().dialogKind === "confirm"', 6000, 'v0.4 ask-clerk confirm');
     await tab.clickHit('confirm-ok');
     await tab.waitUntil('window.__uiHitDebug?.().revision === 2 && window.__uiHitDebug?.().inputReady === true', 8000, 'v0.4 desire rev 2');
-    if ((await tab.dbg()).dialogKind === 'result') await tab.clickHit('result-back');
+    const postAskKind = (await tab.dbg()).dialogKind;
+    if (postAskKind === 'result') await tab.clickHit('result-back');
+    else if (postAskKind === 'v04-scene') {
+      await sleep(100);
+      await tab.clickHit('scene-play:skip');
+      await tab.waitUntil('window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true', 6000, 'v0.4 desire scene skipped');
+    }
 
     const afterV04 = await tab.dumpAll();
     assert.notEqual(afterV04[KEYS.v04Desire], beforeV04[KEYS.v04Desire], 'v0.4 desire slot updated');
