@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import legacy from './fixtures/desire-s1-saves.json' with {type:'json'};
 import {
   createV04DesireRun as start, v04DesireView as view, v04DesireDispatch as dispatch, loadV04DesireSave as load,
-} from '../dist/v04-desire.mjs';
+} from './v04-desire-investigation-v2.mjs';
 import {adaptV04DesireView} from '../dist/v04-route.mjs';
 import {replay, inspectHero, verifyIdentity, convene, optimal} from './v04-desire-routes.mjs';
 

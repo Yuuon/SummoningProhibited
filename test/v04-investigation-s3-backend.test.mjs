@@ -2,10 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import legacy from './fixtures/desire-investigation-legacy-s3.json' with {type:'json'};
 import {createV04DesireRun as start, v04DesireView as view, v04DesireDispatch as dispatch,
-  loadV04DesireSave as load, v04DesireReview as review} from '../dist/v04-desire.mjs';
+  loadV04DesireSave as load, v04DesireReview as review, investigationEngine as engine} from './v04-desire-investigation-v2.mjs';
 import {buildV03Command} from '../dist/v03-adapter.mjs';
 import {createV03SlotCoordinator} from '../dist/v03-storage.mjs';
-import {loadV04DesireEngine} from '../dist/v04-route.mjs';
 import {createScenePlayer, advanceScenePlayer, skipScenePlayer, extractSceneFromCommitResult} from '../dist/v04-investigation-ui.mjs';
 import {replay, verifyIdentity, convene} from './v04-desire-routes.mjs';
 
@@ -93,7 +92,6 @@ test('最后一时两种取景均拒绝，本人核账耗尽；没有成功短�
 test('实际槽位拍账页：失败重试、双击、主动跳过、重看和重载只写入一次', async () => {
   const before = play(['equip-camera','market-broker','read-ledger'],start());
   const raw = JSON.stringify(before);
-  const {engine} = await loadV04DesireEngine();
   const saveKey = engine.v03SaveKeyForProfile(before.profile);
   const values = new Map([[saveKey,raw]]);
   let fail = true, writes = 0;

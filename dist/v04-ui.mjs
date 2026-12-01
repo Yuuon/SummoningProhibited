@@ -90,7 +90,13 @@ function modalButton(r, b, ui, hit, id, label, { chosen = false, quiet = false, 
  */
 export function v04SettlementLayout(
   sceneBounds,
-  { transitionActions = [], handoverSteps = null, notes = [], canReplayScene = false } = {}
+  {
+    transitionActions = [],
+    handoverSteps = null,
+    notes = [],
+    canReplayScene = false,
+    canReplayExchange = false,
+  } = {}
 ) {
   const hasHandover = Array.isArray(handoverSteps) && handoverSteps.length > 0;
   const hasNotes = Array.isArray(notes) && notes.length > 0;
@@ -163,8 +169,28 @@ export function v04SettlementLayout(
       tx += bw + btnGap;
     }
   }
-  const replaySceneBtn =
-    canReplayScene && tx + 172 <= x + w - 392 ? rr(tx, footerY, 172, 44) : null;
+  let replayExchangeBtn = null;
+  let replaySceneBtn = null;
+  if (canReplayExchange && canReplayScene) {
+    if (tx + 156 <= x + w - 392) {
+      replayExchangeBtn = rr(tx, footerY, 156, 44);
+      tx += 156 + btnGap;
+    }
+    if (tx + 156 <= x + w - 392) {
+      replaySceneBtn = rr(tx, footerY, 156, 44);
+      tx += 156 + btnGap;
+    }
+  } else if (canReplayExchange) {
+    if (tx + 172 <= x + w - 392) {
+      replayExchangeBtn = rr(tx, footerY, 172, 44);
+      tx += 172 + btnGap;
+    }
+  } else if (canReplayScene) {
+    if (tx + 172 <= x + w - 392) {
+      replaySceneBtn = rr(tx, footerY, 172, 44);
+      tx += 172 + btnGap;
+    }
+  }
   const restartBtn = rr(x + w - 384, footerY, 184, 44);
   const returnHomeBtn = rr(x + w - 186, footerY, 186, 44);
 
@@ -180,6 +206,7 @@ export function v04SettlementLayout(
     timeBox,
     timeBar,
     transitionButtons,
+    replayExchangeBtn,
     replaySceneBtn,
     restartBtn,
     returnHomeBtn,
@@ -195,7 +222,7 @@ export function drawV04SettlementModal(
   sceneBounds,
   ui = {},
   hit,
-  { canReplayScene = false } = {}
+  { canReplayScene = false, canReplayExchange = false } = {}
 ) {
   r.rect(0, 0, sceneBounds.w, sceneBounds.h, '#0d0b12', 0.78);
   const s = viewModel.settlement;
@@ -208,6 +235,7 @@ export function drawV04SettlementModal(
     handoverSteps,
     notes,
     canReplayScene: !!canReplayScene,
+    canReplayExchange: !!canReplayExchange,
   });
 
   panelFrame(
@@ -444,8 +472,27 @@ export function drawV04SettlementModal(
       props: { actionId: item.action.id },
     });
   }
+  if (layout.replayExchangeBtn) {
+    modalButton(
+      r,
+      layout.replayExchangeBtn,
+      ui,
+      hit,
+      'v04:settlement-replay-exchange',
+      '重看交割',
+      { quiet: true }
+    );
+  }
   if (layout.replaySceneBtn) {
-    modalButton(r, layout.replaySceneBtn, ui, hit, 'v04:settlement-replay', '重看现场', { quiet: true });
+    modalButton(
+      r,
+      layout.replaySceneBtn,
+      ui,
+      hit,
+      'v04:settlement-replay',
+      layout.replayExchangeBtn ? '重看送还' : '重看现场',
+      { quiet: true }
+    );
   }
   modalButton(r, layout.restartBtn, ui, hit, 'v03:restart', '再次试玩', { quiet: false });
   modalButton(r, layout.returnHomeBtn, ui, hit, 'v03:finish-home', '返回主菜单', { quiet: true });
@@ -673,6 +720,469 @@ export function drawV04Journal(r, a, d, viewModel, { button, para, sRect, oRect,
     : '';
   const summaryText = `累计耗时 ${viewModel.elapsed} 时${viewModel.parTime != null ? ' · 基准 parTime ' + viewModel.parTime + ' 时' : ''}${viewModel.timeLimit != null ? ' · 预算 ' + viewModel.timeLimit + ' 时' : ''}${camText}`;
   para(summaryText, x, a.y + 436, w, 15, COLORS.brass);
+}
+
+function measureCardWidth(str, fontSize, weight = 600, measure = null) {
+  if (typeof measure === 'function') {
+    return measure(String(str ?? ''), { size: fontSize, weight });
+  }
+  let w = 0;
+  for (const ch of String(str ?? '')) {
+    w += ch.codePointAt(0) > 0x2e7f ? fontSize : fontSize * 0.58;
+  }
+  return w;
+}
+
+function wrapCardLines(text, maxWidth, fontSize, weight = 600, measure = null) {
+  const raw = String(text ?? '').trim();
+  if (!raw) return [];
+  const maxW = Math.max(40, maxWidth);
+  const lines = [];
+  for (const para of raw.split('\n')) {
+    const trimmed = para.trim();
+    if (!trimmed) continue;
+    let cur = '';
+    const tokens =
+      trimmed.match(
+        /[\p{Script=Han}\u3000-\u303f\uff00-\uffef]|[^\s\p{Script=Han}\u3000-\u303f\uff00-\uffef]+|\s+/gu
+      ) || [trimmed];
+    for (const tok of tokens) {
+      const next = cur + tok;
+      if (cur && measureCardWidth(next, fontSize, weight, measure) > maxW) {
+        lines.push(cur.trimEnd());
+        cur = tok.trimStart();
+      } else {
+        cur = next;
+      }
+      if (cur && measureCardWidth(cur, fontSize, weight, measure) > maxW) {
+        const big = cur;
+        cur = '';
+        for (const ch of big) {
+          if (cur && measureCardWidth(cur + ch, fontSize, weight, measure) > maxW) {
+            lines.push(cur.trimEnd());
+            cur = '';
+          }
+          cur += ch;
+        }
+      }
+    }
+    if (cur.trim()) lines.push(cur.trimEnd());
+  }
+  return lines;
+}
+
+function expandHitRectInside(btnRect, containerRect, cssScale, minCssPx = 40) {
+  if (!btnRect || !containerRect) return null;
+  const scale = Number.isFinite(cssScale) && cssScale > 0 ? cssScale : 1;
+  let minLogical = Math.ceil(minCssPx / scale);
+  if (minLogical * scale < minCssPx) minLogical += 1;
+  const hitW = Math.min(containerRect.w, Math.max(btnRect.w, minLogical));
+  const hitH = Math.min(containerRect.h, Math.max(btnRect.h, minLogical));
+  const idealX = Math.floor(btnRect.x + (btnRect.w - hitW) / 2);
+  const idealY = Math.floor(btnRect.y + (btnRect.h - hitH) / 2);
+  const hitX = Math.max(containerRect.x, Math.min(containerRect.x + containerRect.w - hitW, idealX));
+  const hitY = Math.max(containerRect.y, Math.min(containerRect.y + containerRect.h - hitH, idealY));
+  return rr(hitX, hitY, hitW, hitH);
+}
+
+function rectCssSize(rc, cssScale) {
+  return rc
+    ? {
+        w: Number((rc.w * cssScale).toFixed(2)),
+        h: Number((rc.h * cssScale).toFixed(2)),
+      }
+    : null;
+}
+
+/**
+ * Pure non-overlapping geometry for the compact WebGL field confrontation status card.
+ * Positioned in the top-center band strictly clear of:
+ * - left HUD header/portrait (x <= 312)
+ * - right HUD rail (x >= 1120)
+ * - all authored scene hotspots (top y >= 337) & bottom recent-clue bar.
+ * Scales typography, wrapping, and touch targets from real canvas `viewportCssScale` on narrow/mobile landscape
+ * so key text stays >= 12 CSS px and interactive buttons stay >= 40 CSS px while preserving normal desktop layout.
+ * Returns null when `confrontation` is absent or not visible on the live scene.
+ */
+export function v04ConfrontationCardLayout(
+  confrontation,
+  { canReplayExchange = false, isMobileLandscape = false, viewportCssScale = null, measure = null } = {}
+) {
+  if (!confrontation || !confrontation.visibleInScene) return null;
+
+  const cssScale =
+    Number.isFinite(viewportCssScale) && viewportCssScale > 0
+      ? viewportCssScale
+      : isMobileLandscape
+      ? 390 / 810
+      : 1;
+  const scaledMode = Boolean(isMobileLandscape || cssScale < 0.78);
+  const hasReplayBtn = Boolean(
+    canReplayExchange && confrontation.hasExchange && confrontation.exchangeRevision != null
+  );
+  const tagText = String(confrontation.statusTag || '对质');
+  const pillText = String(confrontation.statusPill || '').trim();
+  const titleText = String(confrontation.headline || '').trim();
+  const replayLabel = '重看交割';
+
+  if (!scaledMode) {
+    const x = 336;
+    const w = 756;
+    const y = 14;
+    const h = 80;
+    const rect = rr(x, y, w, h);
+
+    const badgeW = Math.min(116, Math.max(58, [...tagText].length * 13 + 20));
+    const badgeRect = rr(rect.x + 12, rect.y + 7, badgeW, 22);
+
+    let rightEdge = rect.x + rect.w - 10;
+    let replayExchangeBtn = null;
+    if (hasReplayBtn) {
+      const bw = 88;
+      replayExchangeBtn = rr(rightEdge - bw, rect.y + 6, bw, 24);
+      rightEdge -= bw + 8;
+    }
+
+    let pillRect = null;
+    if (pillText) {
+      const pillW = Math.min(210, Math.max(128, [...pillText].length * 12 + 22));
+      pillRect = rr(rightEdge - pillW, rect.y + 7, pillW, 22);
+      rightEdge -= pillW + 8;
+    }
+
+    const titleX = badgeRect.x + badgeRect.w + 10;
+    const titleRect = rr(titleX, rect.y + 9, Math.max(80, rightEdge - titleX), 18);
+    const dividerY = rect.y + 34;
+    const summaryRect = rr(rect.x + 12, rect.y + 39, rect.w - 24, 17);
+    const guidanceRect = rr(rect.x + 12, rect.y + 58, rect.w - 24, 17);
+
+    const fontSizes = { badge: 12, title: 14, pill: 11, button: 12, summary: 13, guidance: 12 };
+    const cssFontSizes = Object.fromEntries(
+      Object.entries(fontSizes).map(([k, v]) => [k, Number((v * cssScale).toFixed(2))])
+    );
+    const replayExchangeHitRect = expandHitRectInside(replayExchangeBtn, rect, cssScale, 40);
+    const replayHitCssSize = rectCssSize(replayExchangeHitRect, cssScale);
+    const replayBtnVisualCssSize = rectCssSize(replayExchangeBtn, cssScale);
+    return {
+      rect,
+      badgeRect,
+      titleRect,
+      pillRect,
+      replayExchangeBtn,
+      replayExchangeHitRect,
+      dividerY,
+      summaryRect,
+      guidanceRect,
+      isMobileLandscape: false,
+      scaledMode: false,
+      cssScale,
+      fontSizes,
+      cssFontSizes,
+      minCssFontSize: Math.min(...Object.values(cssFontSizes)),
+      summaryLineHeight: 17,
+      guidanceLineHeight: 17,
+      summaryMaxLines: 1,
+      guidanceMaxLines: 1,
+      replayBtnVisualCssSize,
+      replayHitCssSize,
+      replayBtnCssSize: replayHitCssSize,
+    };
+  }
+
+  // Scaled / mobile landscape mode: compute logical sizes from real canvas cssScale
+  const x = 318;
+  const w = 790;
+  const y = 14;
+  const padX = 14;
+  const padY = 10;
+  const gap = 10;
+  const innerW = w - padX * 2;
+  const maxCardBottom = 324; // Strictly clear of all scene hotspots (highest top y ~337)
+
+  const badgeSize = Math.max(12, Math.ceil(12 / cssScale));
+  const pillSize = Math.max(11, Math.ceil(12 / cssScale));
+  const titleSize = Math.max(14, Math.ceil(12.5 / cssScale));
+  const btnSize = Math.max(12, Math.ceil(12 / cssScale));
+  const summarySize = Math.max(13, Math.ceil(12 / cssScale));
+  const guidanceSize = Math.max(12, Math.ceil(12 / cssScale));
+
+  const minTouchLogical = Math.ceil(42 / cssScale);
+  let replayExchangeBtn = null;
+  if (hasReplayBtn) {
+    const btnW = Math.min(
+      240,
+      Math.max(minTouchLogical, Math.ceil(measureCardWidth(replayLabel, btnSize, 700, measure) + 28))
+    );
+    const btnH = minTouchLogical;
+    replayExchangeBtn = rr(x + w - padX - btnW, y + padY, btnW, btnH);
+  }
+
+  const topRowW = replayExchangeBtn ? replayExchangeBtn.x - (x + padX) - 12 : innerW;
+  const badgeH = Math.max(24, Math.ceil(badgeSize * 1.44));
+  const badgeW = Math.min(
+    Math.floor(topRowW * 0.36),
+    Math.max(68, Math.ceil(measureCardWidth(tagText, badgeSize, 740, measure) + 24))
+  );
+  const pillH = badgeH;
+  const pillW = pillText
+    ? Math.min(
+        Math.max(80, topRowW - badgeW - gap),
+        Math.ceil(measureCardWidth(pillText, pillSize, 700, measure) + 24)
+      )
+    : 0;
+  const titleLineH = Math.ceil(titleSize * 1.32);
+  const titleEstW = titleText ? Math.ceil(measureCardWidth(titleText, titleSize, 700, measure)) : 0;
+  const singleRowTitleAvail = topRowW - badgeW - gap - (pillW ? pillW + gap : 0);
+  const useSingleHeaderRow = !replayExchangeBtn && singleRowTitleAvail >= Math.max(180, titleEstW + 8);
+
+  const badgeRect = rr(x + padX, y + padY, badgeW, badgeH);
+  let pillRect = null;
+  let titleRect;
+  let headerBottom;
+  if (useSingleHeaderRow) {
+    if (pillW) {
+      pillRect = rr(x + padX + topRowW - pillW, y + padY, pillW, pillH);
+    }
+    titleRect = rr(
+      badgeRect.x + badgeRect.w + gap,
+      y + padY + Math.max(0, Math.floor((badgeH - titleLineH) / 2)),
+      singleRowTitleAvail,
+      titleLineH
+    );
+    headerBottom = badgeRect.y + badgeRect.h;
+  } else {
+    if (pillW) {
+      pillRect = rr(badgeRect.x + badgeRect.w + gap, y + padY, pillW, pillH);
+    }
+    titleRect = rr(x + padX, badgeRect.y + badgeRect.h + 6, topRowW, titleLineH);
+    headerBottom = titleRect.y + titleRect.h;
+  }
+
+  const topBlockBottom = replayExchangeBtn
+    ? Math.max(headerBottom, replayExchangeBtn.y + replayExchangeBtn.h)
+    : headerBottom;
+  const dividerY = topBlockBottom + 8;
+
+  const summaryLineHeight = Math.ceil(summarySize * 1.24);
+  const guidanceLineHeight = Math.ceil(guidanceSize * 1.24);
+  const rawSumLines = wrapCardLines(confrontation.summaryLine || '', innerW, summarySize, 600, measure);
+  const rawGuidLines = wrapCardLines(
+    confrontation.guidanceLine || '',
+    innerW,
+    guidanceSize,
+    confrontation.canReturn ? 680 : 560,
+    measure
+  );
+  let summaryMaxLines = Math.min(2, Math.max(1, rawSumLines.length));
+  let guidanceMaxLines = Math.min(2, Math.max(1, rawGuidLines.length));
+
+  const bodyBudget = maxCardBottom - (dividerY + 8) - padY;
+  while (
+    summaryMaxLines * summaryLineHeight + 6 + guidanceMaxLines * guidanceLineHeight > bodyBudget &&
+    (summaryMaxLines > 1 || guidanceMaxLines > 1)
+  ) {
+    if (summaryMaxLines >= guidanceMaxLines && summaryMaxLines > 1) summaryMaxLines -= 1;
+    else if (guidanceMaxLines > 1) guidanceMaxLines -= 1;
+  }
+
+  const summaryRect = rr(x + padX, dividerY + 8, innerW, summaryMaxLines * summaryLineHeight);
+  const guidanceRect = rr(
+    x + padX,
+    summaryRect.y + summaryRect.h + 6,
+    innerW,
+    guidanceMaxLines * guidanceLineHeight
+  );
+  const h = Math.min(maxCardBottom - y, guidanceRect.y + guidanceRect.h + padY - y);
+  const rect = rr(x, y, w, h);
+
+  const fontSizes = {
+    badge: badgeSize,
+    title: titleSize,
+    pill: pillSize,
+    button: btnSize,
+    summary: summarySize,
+    guidance: guidanceSize,
+  };
+  const cssFontSizes = Object.fromEntries(
+    Object.entries(fontSizes).map(([k, v]) => [k, Number((v * cssScale).toFixed(2))])
+  );
+
+  const replayExchangeHitRect = expandHitRectInside(replayExchangeBtn, rect, cssScale, 40);
+  const replayHitCssSize = rectCssSize(replayExchangeHitRect, cssScale);
+  const replayBtnVisualCssSize = rectCssSize(replayExchangeBtn, cssScale);
+
+  return {
+    rect,
+    badgeRect,
+    titleRect,
+    pillRect,
+    replayExchangeBtn,
+    replayExchangeHitRect,
+    dividerY,
+    summaryRect,
+    guidanceRect,
+    isMobileLandscape: Boolean(isMobileLandscape),
+    scaledMode: true,
+    cssScale,
+    fontSizes,
+    cssFontSizes,
+    minCssFontSize: Math.min(...Object.values(cssFontSizes)),
+    summaryLineHeight,
+    guidanceLineHeight,
+    summaryMaxLines,
+    guidanceMaxLines,
+    replayBtnVisualCssSize,
+    replayHitCssSize,
+    replayBtnCssSize: replayHitCssSize,
+  };
+}
+
+/**
+ * Draw the compact WebGL confrontation status card on the live exploration canvas.
+ * Strictly projects data-driven `viewModel.confrontation` fields:
+ * - During negotiation (`offered` / `agreed`): warns that exchange has NOT occurred and return is unavailable.
+ * - After exchange (`exchanged`): shows "可送还" ONLY when `confrontation.canReturn` is true, and never bypasses hotspot entry.
+ */
+export function drawV04ConfrontationCard(
+  r,
+  confrontation,
+  ui = {},
+  hit = null,
+  { canReplayExchange = false, isMobileLandscape = false, viewportCssScale = null } = {}
+) {
+  const layout = v04ConfrontationCardLayout(confrontation, {
+    canReplayExchange,
+    isMobileLandscape,
+    viewportCssScale,
+    measure: typeof r?.measure === 'function' ? r.measure : null,
+  });
+  if (!layout) return null;
+
+  const {
+    rect,
+    badgeRect,
+    titleRect,
+    pillRect,
+    replayExchangeBtn,
+    replayExchangeHitRect,
+    dividerY,
+    summaryRect,
+    guidanceRect,
+    fontSizes,
+    summaryLineHeight,
+    guidanceLineHeight,
+    summaryMaxLines,
+    guidanceMaxLines,
+  } = layout;
+  const isReadyReturn = Boolean(confrontation.canReturn);
+  const isExchanged = Boolean(confrontation.hasExchange);
+  const isPending = Boolean(confrontation.exchangePending ?? confrontation.silverAndContractPending);
+  const isAgreed = confrontation.phase === 'agreed';
+
+  const cardBg = isReadyReturn ? '#172324' : isExchanged ? '#1c202c' : '#1b1a26';
+  const cardBorder = isReadyReturn ? P.jade : isAgreed ? P.teal : P.brass;
+  const accentCol = isReadyReturn ? P.jade : isAgreed ? P.teal : P.amber;
+
+  r.rect(rect.x + 3, rect.y + 4, rect.w, rect.h, '#0d0b0f', 0.62);
+  fill(r, rect, cardBg, 0.94);
+  stroke(r, rect, cardBorder, 1.5, 0.96);
+  r.rect(rect.x + 1, rect.y + 1, 4, rect.h - 2, accentCol);
+
+  const badgeBg = isReadyReturn ? '#203c32' : isAgreed ? '#1f333a' : isExchanged ? '#2d2836' : '#3a2b24';
+  const badgeFg = isReadyReturn ? P.jade : isAgreed ? P.teal : isExchanged ? P.brass : P.amber;
+  fill(r, badgeRect, badgeBg);
+  stroke(r, badgeRect, badgeFg, 1);
+  f(
+    r,
+    confrontation.statusTag || '对质',
+    badgeRect.x + badgeRect.w / 2,
+    badgeRect.y + Math.max(2, Math.floor((badgeRect.h - fontSizes.badge * 1.32) / 2)),
+    {
+      size: fontSizes.badge,
+      weight: 740,
+      color: badgeFg,
+      align: 'center',
+      maxWidth: badgeRect.w - 8,
+      maxLines: 1,
+    }
+  );
+
+  f(r, confrontation.headline || '', titleRect.x, titleRect.y, {
+    size: fontSizes.title,
+    weight: 700,
+    color: P.pale,
+    maxWidth: titleRect.w,
+    maxLines: 1,
+  });
+
+  if (pillRect && confrontation.statusPill) {
+    const pillBg = isReadyReturn ? '#1c352d' : isPending ? '#3c2529' : '#33282c';
+    const pillBorder = isReadyReturn ? P.jade : isPending ? P.red : P.amber;
+    const pillFg = isReadyReturn ? P.jade : isPending ? '#f6c8bc' : P.amber;
+    fill(r, pillRect, pillBg);
+    stroke(r, pillRect, pillBorder, 1);
+    f(
+      r,
+      confrontation.statusPill,
+      pillRect.x + pillRect.w / 2,
+      pillRect.y + Math.max(2, Math.floor((pillRect.h - fontSizes.pill * 1.32) / 2)),
+      {
+        size: fontSizes.pill,
+        weight: 700,
+        color: pillFg,
+        align: 'center',
+        maxWidth: pillRect.w - 8,
+        maxLines: 1,
+      }
+    );
+  }
+
+  if (replayExchangeBtn) {
+    const id = 'v04:confrontation-replay-exchange';
+    const over = isHot(ui, id);
+    fill(r, replayExchangeBtn, over ? '#5a4338' : '#2a2a38');
+    stroke(r, replayExchangeBtn, over ? P.brass : '#8d7564', over ? 1.5 : 1);
+    f(
+      r,
+      '重看交割',
+      replayExchangeBtn.x + replayExchangeBtn.w / 2,
+      replayExchangeBtn.y + Math.max(3, Math.floor((replayExchangeBtn.h - fontSizes.button * 1.32) / 2)),
+      {
+        size: fontSizes.button,
+        weight: 700,
+        color: over ? '#fff1d7' : P.brass,
+        align: 'center',
+        maxWidth: replayExchangeBtn.w - 8,
+        maxLines: 1,
+      }
+    );
+    reg(hit, replayExchangeHitRect || replayExchangeBtn, id, '重看交割', 'confrontation-replay', {
+      revision: confrontation.exchangeRevision,
+    });
+  }
+
+  horizontal(r, rect.x + 10, dividerY, rect.w - 20, '#3e3a48');
+
+  f(r, confrontation.summaryLine || '', summaryRect.x, summaryRect.y, {
+    size: fontSizes.summary,
+    weight: 600,
+    color: P.pale,
+    maxWidth: summaryRect.w,
+    lineHeight: summaryLineHeight,
+    maxLines: summaryMaxLines,
+  });
+
+  const guidanceCol = isReadyReturn ? P.teal : isPending ? P.amber : P.note;
+  f(r, confrontation.guidanceLine || '', guidanceRect.x, guidanceRect.y, {
+    size: fontSizes.guidance,
+    weight: isReadyReturn ? 680 : 560,
+    color: guidanceCol,
+    maxWidth: guidanceRect.w,
+    lineHeight: guidanceLineHeight,
+    maxLines: guidanceMaxLines,
+  });
+
+  return layout;
 }
 
 /**

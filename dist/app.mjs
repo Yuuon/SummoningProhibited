@@ -57,6 +57,8 @@ import {
   v04SettlementLayout,
   v04ResultSectionsLayout,
   drawV04ReadOnlySections,
+  v04ConfrontationCardLayout,
+  drawV04ConfrontationCard,
 } from './v04-ui.mjs';
 import {
   isNarrowViewport,
@@ -124,7 +126,7 @@ const createContractRun=(seed=0)=>isV04DesireRoute
 let initial=null, homeMode=null, settings={reducedMotion:false,typewriter:true}, saveAvailable=true;
 let v03Engine=null, v03Slot=null, v03Status=isV03Route?'loading':'legacy', v03Error=null, v03HasVerifiedSave=false, v03Busy=false;
 const sessionScenes=new Map();
-let state=null, last=null, lastWorldHotspots=[], lastRenderedSceneObjects=[], lastRecentClueLayout=null;
+let state=null, last=null, lastWorldHotspots=[], lastRenderedSceneObjects=[], lastRecentClueLayout=null, lastConfrontationCardLayout=null;
 let hitCoordSpace='logical', lastNarrowBoardLayout=null;
 const narrowPointerState=createNarrowBoardPointerState();
 let item=null, hits=[], hover=null, keyboard=null,
@@ -978,6 +980,10 @@ function actionButtons(actions,a,y,idPrefix,run) {
 }
 function showJournal() {
   if(last?.isV04&&last?.investigation?.version===1) {
+    const boardModel=buildLiveBoardModel();
+    const initialSelectedCardId=boardModel
+      ? (boardModel.promptMode?null:defaultSelectedCardId(boardModel))
+      : defaultSelectedCardId(last.investigation.board);
     change({
       kind:'journal',
       boardMode:true,
@@ -986,7 +992,7 @@ function showJournal() {
       narrowSubView:'board',
       cardScrollY:0,
       detailScrollY:0,
-      selectedCardId:defaultSelectedCardId(last.investigation.board),
+      selectedCardId:initialSelectedCardId,
       selectedLinkId:null,
       expandedStacks:[],
       pageByLane:{},
@@ -1096,6 +1102,38 @@ function doHud(h) {
     }
     return;
   }
+  if(h.id==='v04:settlement-replay-exchange') {
+    const exchangeRev=last?.confrontation?.exchangeRevision??null;
+    if(last?.isV04&&last.phase==='complete'&&exchangeRev!=null) {
+      const revScene=resolveReviewableScene(exchangeRev);
+      if(revScene) {
+        change(createScenePlayer(revScene,{
+          nowMs:performance.now(),
+          typewriter:settings.typewriter,
+          isReplay:true,
+          returnDialog:{kind:'complete'},
+          afterSceneDialog:{kind:'complete'},
+        }));
+      }
+    }
+    return;
+  }
+  if(h.id==='v04:confrontation-replay-exchange') {
+    const exchangeRev=h.revision??last?.confrontation?.exchangeRevision??null;
+    if(last?.isV04&&last.phase==='explore'&&exchangeRev!=null) {
+      const revScene=resolveReviewableScene(exchangeRev);
+      if(revScene) {
+        change(createScenePlayer(revScene,{
+          nowMs:performance.now(),
+          typewriter:settings.typewriter,
+          isReplay:true,
+          returnDialog:null,
+          afterSceneDialog:null,
+        }));
+      }
+    }
+    return;
+  }
   if(h.id==='v03:restart') { reset(0,dialog); return; }
   if(h.id==='v03:finish-home') {
     if(last?.settlement?.isAwaitingTransition) {
@@ -1142,8 +1180,14 @@ function doHud(h) {
   else if(a.group==='navigate') selectFieldAction({label:a.label,description:a.detail},a,null);
 }
 function drawRadial(target) {
-  const radialCanvas=lastRecentClueLayout?.rect
-    ? {x:SCENE.x,y:SCENE.y,w:SCENE.w,h:Math.max(260,lastRecentClueLayout.rect.y-6)}
+  const topLimit=lastConfrontationCardLayout?.rect
+    ? lastConfrontationCardLayout.rect.y+lastConfrontationCardLayout.rect.h+6
+    : SCENE.y;
+  const bottomLimit=lastRecentClueLayout?.rect
+    ? lastRecentClueLayout.rect.y-6
+    : SCENE.y+SCENE.h;
+  const radialCanvas=(topLimit>SCENE.y||bottomLimit<SCENE.y+SCENE.h)
+    ? {x:SCENE.x,y:topLimit,w:SCENE.w,h:Math.max(260,bottomLimit-topLimit)}
     : SCENE;
   const layout=radialMenuLayout(target,target.actions,radialCanvas);
   if(!layout) { radialReasonText=null; return; }
@@ -1182,7 +1226,8 @@ function drawRadial(target) {
     sRect(b,disabled?(active?'#342c39':'#25212d'):active?'#6b4a3a':isTool?'#2a3f44':'#3a2934',.97);
     oRect(b,disabled?(active?'#a78e80':'#564751'):active?COLORS.brass:isTool?'#8eeadb':COLORS.line,active?2:1.5);
     r.rect(b.x+1,b.y+1,3,b.h-2,disabled?'#6d5c62':active?COLORS.brass:isTool?'#8eeadb':'#c69362');
-    const costText=action.cost>0?action.cost+' 时':'';
+    const isZeroCostReturn=action.cost===0&&last?.confrontation?.returnGate?.actionId===action.id;
+    const costText=action.cost>0?action.cost+' 时':isZeroCostReturn?'0 时':'';
     const baseSize=b.h<34?13:15;
     const costSize=Math.max(12,baseSize-2);
     const costOpts=tOptions(costSize,disabled?'#7f7175':COLORS.brass,650,{align:'right'});
@@ -1418,8 +1463,12 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
       onClose:()=>dismiss(),
       onLaneFilter:laneId=>{
         const nextCardId=(()=>{
-          if(!isNarrowViewport(overlayBoundsRect)||!boardModel||laneId==='all') return current.selectedCardId;
+          if(!boardModel||laneId==='all') return current.selectedCardId;
           const curCard=current.selectedCardId?boardModel.cardsById.get(current.selectedCardId):null;
+          if(boardModel.promptMode) {
+            return curCard&&curCard.lane===laneId?curCard.id:null;
+          }
+          if(!isNarrowViewport(overlayBoundsRect)) return current.selectedCardId;
           if(curCard&&curCard.lane===laneId) return curCard.id;
           const laneLead=boardModel.leadByLane.get(laneId);
           if(laneLead?.anchor?.cardId&&boardModel.cardsById.has(laneLead.anchor.cardId)) return laneLead.anchor.cardId;
@@ -1437,12 +1486,14 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
         });
       },
       onSelectCard:cardId=>{
-        const targetCard=boardModel?.cardsById?.get(cardId)??null;
+        const isPrompt=Boolean(boardModel?.promptMode);
+        const nextCardId=!cardId||(isPrompt&&cardId===current.selectedCardId)?null:cardId;
+        const targetCard=nextCardId?(boardModel?.cardsById?.get(nextCardId)??null):null;
         const narrow=isNarrowViewport(overlayBoundsRect);
         const switchedLane=narrow&&targetCard&&targetCard.lane!==(current.narrowLaneId||current.laneFilter);
         const nextDialog={
           ...current,
-          selectedCardId:cardId,
+          selectedCardId:nextCardId,
           selectedLinkId:null,
           narrowSubView:'board',
           detailScrollY:0,
@@ -1451,7 +1502,7 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
         };
         if(narrow&&boardModel&&targetCard) {
           const preview=v04BoardLayout(overlayBoundsRect,boardModel,nextDialog);
-          nextDialog.cardScrollY=computeScrollYToRevealCard(preview,cardId);
+          nextDialog.cardScrollY=computeScrollYToRevealCard(preview,nextCardId);
         }
         change(nextDialog);
       },
@@ -1650,7 +1701,10 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
   if((k==='complete'||k==='failed')&&last?.isV03&&last.settlement) {
     hits=[];
     const canReplayScene=k==='complete'&&last.phase==='complete'&&!!resolveReviewableScene(last.revision);
-    if(last.isV04) drawV04SettlementModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind,{canReplayScene});
+    const exchangeRev=last.confrontation?.exchangeRevision??null;
+    const canReplayExchange=
+      k==='complete'&&last.phase==='complete'&&exchangeRev!=null&&exchangeRev!==last.revision&&!!resolveReviewableScene(exchangeRev);
+    if(last.isV04) drawV04SettlementModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind,{canReplayScene,canReplayExchange});
     else drawV03SettlementModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind);
     return;
   }
@@ -1810,11 +1864,17 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
     r.text('耗时：'+costLabel,x+w-14,y+6,tOptions(16,COLORS.brass,700,{align:'right'}));
     r.text(toolLabel,x+14,y+34,tOptions(15,tools.length?'#8eeadb':COLORS.muted,600,{maxWidth:w-28,maxLines:1}));
     r.text(consumeLabel,x+14,y+60,tOptions(15,consumes.length||live?.v03Type==='discard'?'#efb6a8':COLORS.muted,600,{maxWidth:w-28,maxLines:1}));
+    const evArgIds=Array.isArray(live?.v03Args?.evidenceIds)?live.v03Args.evidenceIds:[];
+    const evArgNames=evArgIds.length
+      ? evArgIds.map(eid=>(last?.evidence??[]).find(e=>e.id===eid)?.title??eid)
+      : [];
     const defaultConfirmHint=live?.v03Type==='use'||live?.v03Type==='pairMatch'
       ? (consumes.length?'确认后使用该道具；取消不扣次数与时间。':'确认后使用该道具（不消耗次数）；取消不消耗时间。')
       : live?.v03Type==='discard'
       ? '确认后将移除该物件；取消保留原物，不消耗时间。'
-      : '确认后执行该行动；取消不消耗时间。';
+      : evArgNames.length
+      ? `持已核验记录（${evArgNames.join('、')}）向「${targetName}」提交确认；取消不消耗时间。`
+      : '确认后执行本项现场行动；取消不消耗时间。';
     const confirmText=current.error||live?.detail||obj?.description||defaultConfirmHint;
     const confirmSize=current.error||confirmText.length>62?15:17;
     r.text(
@@ -1913,6 +1973,7 @@ function paint(now) {
     const sceneActive=dialog?.kind==='v04-scene';
     const portraitGuard=isMobilePortraitGuardActive();
     lastRecentClueLayout=null;
+    lastConfrontationCardLayout=null;
     if(!hudHidden&&dialog?.kind!=='home') {
       const hudOut=drawHud(r,renderView,{
         ...ui,
@@ -1923,6 +1984,25 @@ function paint(now) {
         sceneOverlayOwnsLeftPortrait:sceneActive&&!portraitGuard,
       },activeRadialTarget?null:bind,now);
       lastRecentClueLayout=hudOut?.recentClue??null;
+      if(renderView?.confrontation?.visibleInScene&&!sceneActive) {
+        const canReplayExchange=Boolean(
+          renderView.confrontation.hasExchange &&
+          renderView.confrontation.exchangeRevision!=null &&
+          resolveReviewableScene(renderView.confrontation.exchangeRevision)
+        );
+        lastConfrontationCardLayout=drawV04ConfrontationCard(
+          r,
+          renderView.confrontation,
+          {...ui,hover:activeRadialTarget?null:(hover??keyboard),focus:keyboard},
+          activeRadialTarget||dialog?null:bind,
+          {
+            canReplayExchange,
+            isMobileLandscape,
+            viewportCssScale,
+            measure:typeof r?.measure==='function'?r.measure:null,
+          }
+        );
+      }
     }
     if(activeRadialTarget) {
       bind({x:0,y:0,w:W,h:H,id:'radial:dismiss',label:'关闭菜单',kind:'radial-dismiss',hidden:true,tabSkip:true,run:closeRadial});
@@ -2151,15 +2231,32 @@ if(typeof globalThis!=='undefined') {
             blockedFromCurrent:edge.blockedFromCurrent,infoOnlyFromCurrent:edge.infoOnlyFromCurrent,
           }))
         : null,
+      confrontation:last.confrontation??null,
       settlementColumns:last.settlement?.scoreColumns?.map(c=>({id:c.id,title:c.title,valueText:c.valueText,numericValue:c.numericValue??null}))??null,
       settlementOutcomeLines:last.settlement?.caseHeader?.outcomeLines??null,
       settlementNotes:last.settlement?.notes??[],
       handoverSteps:last.settlement?.handoverSteps??null,
       settlementTime:last.settlement?.timeComparison??null,
       canReplaySettlement:last.phase==='complete'&&!!resolveReviewableScene(last.revision),
+      canReplayExchange:Boolean(
+        last.confrontation?.exchangeRevision!=null &&
+        last.confrontation.exchangeRevision!==last.revision &&
+        resolveReviewableScene(last.confrontation.exchangeRevision)
+      ),
       settlementLayout:last.settlement
         ? (last.isV04
-          ? v04SettlementLayout(SCENE,{transitionActions:last.settlement.transitionActions,handoverSteps:last.settlement.handoverSteps,notes:last.settlement.notes,canReplayScene:last.phase==='complete'&&!!resolveReviewableScene(last.revision)})
+          ? v04SettlementLayout(SCENE,{
+              transitionActions:last.settlement.transitionActions,
+              handoverSteps:last.settlement.handoverSteps,
+              notes:last.settlement.notes,
+              canReplayScene:last.phase==='complete'&&!!resolveReviewableScene(last.revision),
+              canReplayExchange:Boolean(
+                last.phase==='complete' &&
+                last.confrontation?.exchangeRevision!=null &&
+                last.confrontation.exchangeRevision!==last.revision &&
+                resolveReviewableScene(last.confrontation.exchangeRevision)
+              ),
+            })
           : settlementLayout(SCENE,last.settlement.transitionActions,{reportsCount:last.reports?.length??0}))
         : null,
     }:{
@@ -2221,6 +2318,18 @@ if(typeof globalThis!=='undefined') {
             measure:typeof r?.measure==='function'?r.measure:null,
           }
         )
+      : null;
+    const activeConfrontationCard=last?.confrontation?.visibleInScene&&!hudHidden&&dialog?.kind!=='home'&&dialog?.kind!=='v04-scene'
+      ? v04ConfrontationCardLayout(last.confrontation,{
+          canReplayExchange:Boolean(
+            last.confrontation.hasExchange &&
+            last.confrontation.exchangeRevision!=null &&
+            resolveReviewableScene(last.confrontation.exchangeRevision)
+          ),
+          isMobileLandscape,
+          viewportCssScale,
+          measure:typeof r?.measure==='function'?r.measure:null,
+        })
       : null;
     const activeSuitcaseCaption=resolveSuitcaseSelectedCaption(last,item);
     const activeSettingsLayout=dialog?.kind==='settings'
@@ -2296,6 +2405,33 @@ if(typeof globalThis!=='undefined') {
         cssScale:viewportCssScale,
         overflow:false,
         text:null,
+      },
+      confrontationCard:activeConfrontationCard?{
+        visible:true,
+        rect:activeConfrontationCard.rect,
+        cssRect:logicalRectToCss(activeConfrontationCard.rect),
+        replayExchangeBtn:activeConfrontationCard.replayExchangeBtn,
+        phase:last.confrontation.phase,
+        statusTag:last.confrontation.statusTag,
+        statusPill:last.confrontation.statusPill,
+        headline:last.confrontation.headline,
+        summaryLine:last.confrontation.summaryLine,
+        guidanceLine:last.confrontation.guidanceLine,
+        canReturn:last.confrontation.canReturn,
+        silverAndContractPending:last.confrontation.silverAndContractPending,
+      }:{
+        visible:false,
+        rect:null,
+        cssRect:null,
+        replayExchangeBtn:null,
+        phase:last?.confrontation?.phase??null,
+        statusTag:null,
+        statusPill:null,
+        headline:null,
+        summaryLine:null,
+        guidanceLine:null,
+        canReturn:Boolean(last?.confrontation?.canReturn),
+        silverAndContractPending:Boolean(last?.confrontation?.silverAndContractPending),
       },
       canvasTouchAction:typeof getComputedStyle==='function'&&canvas?getComputedStyle(canvas).touchAction:null,
       renderProjection:proj,

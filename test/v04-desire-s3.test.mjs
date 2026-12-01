@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import s2 from './fixtures/desire-s2-saves.json' with {type:'json'};
 import {createV04DesireRun as start, v04DesireView as view, v04DesireDispatch as dispatch,
-  loadV04DesireSave as load} from '../dist/v04-desire.mjs';
+  loadV04DesireSave as load} from './v04-desire-investigation-v2.mjs';
 import {replay,routeRecord,convene,verifyIdentity} from './v04-desire-routes.mjs';
 
 const play = (ids,state) => replay(ids,state).state;

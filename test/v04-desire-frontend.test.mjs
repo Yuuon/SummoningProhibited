@@ -19,9 +19,14 @@ import {
   drawV04SettlementModal,
   v04JournalSectionsLayout,
   v04ResultSectionsLayout,
+  v04ConfrontationCardLayout,
+  drawV04ConfrontationCard,
 } from '../dist/v04-ui.mjs';
 import legacySaves from './fixtures/desire-s1-saves.json' with { type: 'json' };
 import s2Saves from './fixtures/desire-s2-saves.json' with { type: 'json' };
+import confrontationFixtures from './fixtures/v04-desire-confrontation.json' with { type: 'json' };
+import { investigationEngine } from './v04-desire-investigation-v2.mjs';
+import { firstRoute, play as playConfrontationRoute } from './v04-desire-confrontation-routes.mjs';
 import {
   V03_EXPEDITION_WARY_KEY,
   V03_EXPEDITION_INDECISIVE_KEY,
@@ -371,37 +376,56 @@ test('real dist/v04-desire.mjs dual entrance map, empty suitcase, non-leaking En
   const afterClerk = step('ask-clerk');
   const vmClerk = adaptV04DesireView(afterClerk);
   assert.equal(vmClerk.evidence.find(e => e.id === 'clerk-lead').isClaim, true);
-  assert.ok(vmClerk.regionGraph.nodes.some(n => n.id === 'lodging'));
+  assert.ok(vmClerk.regionGraph.nodes.some(n => n.id === 'clinic'));
+  assert.equal(vmClerk.regionGraph.nodes.some(n => n.id === 'lodging'), false);
+  assert.deepEqual(vmClerk.regionGraph.nodes.map(n => n.id), ['market', 'broker', 'witch', 'clinic']);
 
   const restored = engine.loadV03Save(JSON.stringify(state), 'self-interested');
   assert.deepEqual(restored, state, 'real save replay validates cleanly');
 
-  // Minimap & expanded map with all 5 nodes revealed
-  step('broker-lodging');
+  // Minimap & expanded map with all 4 v3 nodes revealed (and holder inspected in market)
+  step('broker-market');
   step('show-contract');
   step('compare-archive');
   const afterWrist = step('read-wrist');
   const vm4 = adaptV04DesireView(afterWrist);
-  assert.equal(vm4.regionGraph.nodes.length, 5);
-  const ml = minimapLayout(vm4.regionGraph, LAYOUT.map);
-  const el = expandedMapLayout(vm4.regionGraph, SCENE);
-  for (let i = 0; i < ml.nodes.length; i++) {
-    assert.ok(inside(ml.nodes[i].rect, ml.graphArea));
-    for (let j = i + 1; j < ml.nodes.length; j++) {
-      assert.ok(!overlaps(ml.nodes[i].rect, ml.nodes[j].rect));
+  assert.equal(vm4.regionGraph.nodes.length, 4);
+  for (const graph of [
+    vm4.regionGraph,
+    (() => {
+      let v2State = createV04DesireRunForProfile(investigationEngine, 0, 'self-interested');
+      for (const id of ['market-broker', 'ask-clerk', 'broker-lodging', 'show-contract', 'compare-archive', 'read-wrist']) {
+        const rv = investigationEngine.v03View(v2State);
+        const act = adaptV04DesireView(rv).actions.find(a => a.id === id);
+        assert.ok(act && !act.disabled, `expected enabled v2 action ${id}`);
+        const res = investigationEngine.v03Dispatch(v2State, buildV03Command(rv, act));
+        assert.equal(res.ok, true, `dispatch v2 ${id} succeeded`);
+        v2State = res.state;
+      }
+      const vmV2 = adaptV04DesireView(investigationEngine.v03View(v2State));
+      assert.equal(vmV2.regionGraph.nodes.length, 5);
+      return vmV2.regionGraph;
+    })(),
+  ]) {
+    const ml = minimapLayout(graph, LAYOUT.map);
+    const el = expandedMapLayout(graph, SCENE);
+    for (let i = 0; i < ml.nodes.length; i++) {
+      assert.ok(inside(ml.nodes[i].rect, ml.graphArea));
+      for (let j = i + 1; j < ml.nodes.length; j++) {
+        assert.ok(!overlaps(ml.nodes[i].rect, ml.nodes[j].rect));
+      }
     }
-  }
-  for (let i = 0; i < el.nodes.length; i++) {
-    assert.ok(inside(el.nodes[i].rect, el.graphArea));
-    for (let j = i + 1; j < el.nodes.length; j++) {
-      assert.ok(!overlaps(el.nodes[i].rect, el.nodes[j].rect));
+    for (let i = 0; i < el.nodes.length; i++) {
+      assert.ok(inside(el.nodes[i].rect, el.graphArea));
+      for (let j = i + 1; j < el.nodes.length; j++) {
+        assert.ok(!overlaps(el.nodes[i].rect, el.nodes[j].rect));
+      }
     }
   }
 });
 
 test('S2 dual-entry opening, witch claim vs fact, read-only ledger sections layout, Route B regular/complete, and S1 save continuation', async () => {
-  const { ok, engine } = await loadV04DesireEngine();
-  assert.equal(ok, true);
+  const engine = investigationEngine;
 
   // 1. Opening neutral 2-sentence clues, both 1-hour exits on scene hotspots and mesh minimap
   let state = createV04DesireRunForProfile(engine, 0, 'self-interested');
@@ -637,11 +661,18 @@ test('S2 market exit chips share exact draw & hit geometry across chip edges and
   assert.equal(pointInHotspot(witchRoad, { x: witchRoad.chip.x + witchRoad.chip.w + 2, y: witchMidY }), false, 'witch-road misses outside right chip edge');
   assert.equal(pointInHotspot(witchRoad, { x: witchRoad.chip.x + witchRoad.chip.w - 4, y: witchRoad.y + witchRoad.h - 6 }), false, 'witch-road misses empty street below chip wing');
 
-  // Even after clinic is revealed, all market hotspots (body + chip) remain pairwise disjoint
+  // Even after clinic and field holder are revealed, all market hotspots (body + chip) remain pairwise disjoint
   const allMarketState = { ...state, evidence: ['clerk-lead', 'wrist-tag'] };
   const allMarketSpots = hotspots(SAFE_SCENE, adaptV04DesireView(engine.v03View(allMarketState)), null);
-  assert.equal(allMarketSpots.length, 4);
+  assert.equal(allMarketSpots.length, 6);
+  assert.deepEqual(
+    allMarketSpots.map(s => s.id),
+    ['road', 'witch-road', 'clinic-road', 'scale', 'hero', 'contract']
+  );
   for (let i = 0; i < allMarketSpots.length; i++) {
+    for (const r of allMarketSpots[i].hitRects) {
+      assert.ok(inside(r, SAFE_SCENE), `v3 market ${allMarketSpots[i].id} inside SAFE_SCENE`);
+    }
     for (let j = i + 1; j < allMarketSpots.length; j++) {
       for (const ra of allMarketSpots[i].hitRects) {
         for (const rb of allMarketSpots[j].hitRects) {
@@ -653,11 +684,30 @@ test('S2 market exit chips share exact draw & hit geometry across chip edges and
       }
     }
   }
+
+  // Historical S2/v2 4-hotspot market layout also remains pairwise disjoint
+  const v2MarketState = {
+    ...createV04DesireRunForProfile(investigationEngine, 0, 'self-interested'),
+    evidence: ['clerk-lead', 'wrist-tag'],
+  };
+  const v2MarketSpots = hotspots(SAFE_SCENE, adaptV04DesireView(investigationEngine.v03View(v2MarketState)), null);
+  assert.equal(v2MarketSpots.length, 4);
+  for (let i = 0; i < v2MarketSpots.length; i++) {
+    for (let j = i + 1; j < v2MarketSpots.length; j++) {
+      for (const ra of v2MarketSpots[i].hitRects) {
+        for (const rb of v2MarketSpots[j].hitRects) {
+          assert.ok(
+            !overlaps(ra, rb),
+            `v2 market hitRects of ${v2MarketSpots[i].id} and ${v2MarketSpots[j].id} must not overlap`
+          );
+        }
+      }
+    }
+  }
 });
 
 test('S3 I06 optional equip, no frontend tool pre-inference, paper-only photos, matched B routes (25/22/23h), and S2 saves', async () => {
-  const { ok, engine } = await loadV04DesireEngine();
-  assert.equal(ok, true);
+  const engine = investigationEngine;
 
   // 1. Fresh opening: default empty-handed, kit hotspot visible & non-overlapping in SAFE_SCENE
   let state = createV04DesireRunForProfile(engine, 0, 'self-interested');
@@ -1220,4 +1270,359 @@ test('drawV04SettlementModal uses generic "现场步骤" header for custom/saved
   const missingSteps = renderSettlementTexts({ ...baseReport });
   assert.equal(missingSteps.texts.includes('现场步骤'), false);
   assert.equal(missingSteps.joined.includes('公秤当场见证交割顺序'), false);
+});
+
+test('v3 Desire confrontation fixtures & live firstRoute: agreed 2-tael has no exchange/return, exchanged has no report with field hero return hotspot, and report appears only after manual return', async () => {
+  const { ok, engine } = await loadV04DesireEngine();
+  assert.equal(ok, true);
+
+  const makeMockCanvas = () => {
+    const texts = [];
+    const hits = [];
+    const r = {
+      rect() {},
+      outline() {},
+      circle() {},
+      ring() {},
+      line() {},
+      image() {},
+      measure: s => String(s ?? '').length * 10,
+      text(v) { texts.push(String(v ?? '')); },
+    };
+    return { r, hit: h => hits.push(h), texts, hits };
+  };
+
+  assert.equal(confrontationFixtures.version, 1);
+  assert.equal(confrontationFixtures.samples.length, 3);
+  const byId = new Map(confrontationFixtures.samples.map(s => [s.id, s]));
+
+  // 1. ledger-open: unopened confrontation, both lane prompts present, no report
+  const ledgerSample = byId.get('ledger-open');
+  const vmLedger = adaptV04DesireView(ledgerSample.view);
+  assert.equal(vmLedger.phase, 'explore');
+  assert.equal(vmLedger.currentReport, null);
+  assert.equal(vmLedger.settlement, null);
+  assert.equal(vmLedger.confrontation?.phase, 'unopened');
+  assert.equal(vmLedger.confrontation?.offer, null);
+  assert.equal(vmLedger.confrontation?.exchange, null);
+  assert.equal(vmLedger.confrontation?.returnGate, null);
+  assert.equal(vmLedger.confrontation?.canReturn, false);
+  assert.equal(v04ConfrontationCardLayout(vmLedger.confrontation), null);
+  assert.equal(vmLedger.investigation?.board?.lanes?.length, 2);
+  for (const lane of vmLedger.investigation.board.lanes) {
+    assert.ok(lane.prompt?.question && lane.prompt?.hint, `ledger-open lane ${lane.id} preserves prompt`);
+  }
+
+  // 2. price-agreed: agreed 2-tael has NO exchange, NO returnGate, NO return-hero action, NO report
+  const agreedSample = byId.get('price-agreed');
+  const vmAgreed = adaptV04DesireView(agreedSample.view);
+  assert.equal(vmAgreed.phase, 'explore');
+  assert.equal(vmAgreed.currentReport, null);
+  assert.equal(vmAgreed.settlement, null);
+  assert.equal(vmAgreed.confrontation?.phase, 'agreed');
+  assert.equal(vmAgreed.confrontation?.offer?.id, 'settle-two');
+  assert.equal(vmAgreed.confrontation?.offer?.amount, 2);
+  assert.equal(vmAgreed.confrontation?.offer?.unit, '两');
+  assert.equal(vmAgreed.confrontation?.exchange, null);
+  assert.equal(vmAgreed.confrontation?.returnGate, null);
+  assert.equal(vmAgreed.confrontation?.hasExchange, false);
+  assert.equal(vmAgreed.confrontation?.canReturn, false);
+  assert.equal(vmAgreed.confrontation?.exchangePending, true);
+  assert.equal(vmAgreed.confrontation?.silverAndContractPending, true);
+  assert.equal(vmAgreed.actions.some(a => a.id === 'settle-two' && !a.disabled && a.requiresConfirmation), true);
+  assert.equal(vmAgreed.actions.find(a => a.id === 'return-hero'), undefined);
+  assert.equal(vmAgreed.actions.find(a => a.id === 'settle-one'), undefined);
+
+  const agreedSpots = hotspots(SAFE_SCENE, vmAgreed, null);
+  const agreedScale = agreedSpots.find(s => s.id === 'scale');
+  const agreedHero = agreedSpots.find(s => s.id === 'hero');
+  assert.ok(agreedScale && agreedScale.actions.some(a => a.id === 'settle-two' && !a.disabled));
+  assert.ok(agreedHero && agreedHero.label === '勇者');
+  assert.equal(agreedHero.chip?.label, '勇者');
+  assert.equal(agreedSpots.some(s => s.actions.some(a => a.id === 'return-hero')), false);
+
+  const agreedCardRec = makeMockCanvas();
+  const agreedCardLayout = drawV04ConfrontationCard(agreedCardRec.r, vmAgreed.confrontation, {}, agreedCardRec.hit);
+  assert.ok(agreedCardLayout && inside(agreedCardLayout.rect, SCENE));
+  assert.equal(agreedCardLayout.replayExchangeBtn, null);
+  assert.deepEqual(agreedCardRec.hits, [], 'agreed status card registers no return/replay bypass hit');
+  const agreedCardText = agreedCardRec.texts.join('\n');
+  assert.ok(agreedCardText.includes('已议定'));
+  assert.ok(agreedCardText.includes('尚未交割 · 不可送还'));
+  assert.ok(agreedCardText.includes('尚未当面交割'));
+  assert.ok(agreedCardText.includes('二两现银赎契'));
+  assert.ok(agreedCardText.includes('2两'));
+  for (const spot of agreedSpots) {
+    for (const rc of spot.hitRects) {
+      assert.equal(overlaps(agreedCardLayout.rect, rc), false, `agreed card avoids hotspot ${spot.id}`);
+    }
+  }
+
+  // 3. exchange-pending-return: exchanged has NO report yet; field hero character hotspot exposes enabled 0-cost return-hero
+  const exchangedSample = byId.get('exchange-pending-return');
+  const vmExchanged = adaptV04DesireView(exchangedSample.view);
+  assert.equal(vmExchanged.phase, 'explore');
+  assert.equal(vmExchanged.currentReport, null);
+  assert.equal(vmExchanged.settlement, null);
+  assert.equal(vmExchanged.confrontation?.phase, 'exchanged');
+  assert.equal(vmExchanged.confrontation?.hasExchange, true);
+  assert.equal(vmExchanged.confrontation?.exchange?.amount, 2);
+  assert.equal(vmExchanged.confrontation?.exchange?.consent, true);
+  assert.equal(vmExchanged.confrontation?.exchange?.revision, 22);
+  assert.equal(vmExchanged.confrontation?.exchange?.steps?.length, 5);
+  assert.equal(vmExchanged.confrontation?.returnGate?.enabled, true);
+  assert.equal(vmExchanged.confrontation?.returnGate?.cost, 0);
+  assert.equal(vmExchanged.confrontation?.returnGate?.targetId, 'hero');
+  assert.equal(vmExchanged.confrontation?.returnGate?.actionId, 'return-hero');
+  assert.equal(vmExchanged.confrontation?.canReturn, true);
+  assert.deepEqual(vmExchanged.actions.map(a => a.id), ['return-hero']);
+  const returnAct = vmExchanged.actions[0];
+  assert.equal(returnAct.v03Type, 'interact');
+  assert.equal(returnAct.entry, 'hotspot');
+  assert.equal(returnAct.target, 'hero');
+  assert.equal(returnAct.cost, 0);
+  assert.equal(returnAct.disabled, false);
+  assert.equal(returnAct.requiresConfirmation, true);
+  assert.deepEqual(returnAct.v03Args, { targetId: 'hero' });
+
+  const exchangedSpots = hotspots(SAFE_SCENE, vmExchanged, null);
+  assert.equal(exchangedSpots.length, 1);
+  const returnHeroSpot = exchangedSpots[0];
+  assert.equal(returnHeroSpot.id, 'hero');
+  assert.equal(returnHeroSpot.label, '勇者');
+  assert.equal(returnHeroSpot.dialogue, true);
+  assert.equal(returnHeroSpot.chip?.label, '勇者 · 可送还');
+  assert.deepEqual(returnHeroSpot.actions.map(a => a.id), ['return-hero']);
+  assert.equal(returnHeroSpot.actions[0].disabled, false);
+  assert.equal(returnHeroSpot.actions[0].cost, 0);
+  assert.equal(returnHeroSpot.actions[0].entry, 'hotspot');
+  for (const rc of returnHeroSpot.hitRects) {
+    assert.ok(inside(rc, SAFE_SCENE), 'pending-return hero hotspot inside SAFE_SCENE');
+  }
+
+  const exchangedCardRec = makeMockCanvas();
+  const exchangedCardLayout = drawV04ConfrontationCard(
+    exchangedCardRec.r,
+    vmExchanged.confrontation,
+    {},
+    exchangedCardRec.hit,
+    { canReplayExchange: true }
+  );
+  assert.ok(exchangedCardLayout && inside(exchangedCardLayout.rect, SCENE));
+  assert.ok(exchangedCardLayout.replayExchangeBtn);
+  assert.deepEqual(exchangedCardRec.hits.map(h => h.id), ['v04:confrontation-replay-exchange']);
+  assert.equal(exchangedCardRec.hits[0].revision, 22);
+  const exchangedCardText = exchangedCardRec.texts.join('\n');
+  assert.ok(exchangedCardText.includes('可送还'));
+  assert.ok(exchangedCardText.includes('交割已完成 · 可送还'));
+  assert.ok(exchangedCardText.includes(`「${returnHeroSpot.label}」`));
+  assert.ok(returnAct.label && exchangedCardText.includes(`「${returnAct.label}」`));
+  assert.ok(exchangedCardText.includes('（零耗时）'));
+  assert.ok(exchangedCardText.includes('重看交割'));
+  for (const rc of returnHeroSpot.hitRects) {
+    assert.equal(overlaps(exchangedCardLayout.rect, rc), false, 'exchanged status card avoids hero hotspot');
+  }
+
+  const exchangeNotice = synthesizeV04Notice(
+    vmAgreed,
+    exchangedSample.view,
+    vmAgreed.actions.find(a => a.id === 'settle-two')
+  );
+  assert.ok(exchangeNotice.includes('已当面完成交割（2两）'));
+  assert.ok(exchangeNotice.includes(returnHeroSpot.label) && exchangeNotice.includes('送还'));
+
+  // 4. Live v3 firstRoute progression: report appears ONLY after manual field return-hero
+  const { state: doneState, steps } = playConfrontationRoute(firstRoute);
+  const offerStep = steps.find(s => s.command.actionId === 'hear-offer');
+  const vmOffer = adaptV04DesireView(offerStep.view);
+  assert.equal(vmOffer.phase, 'explore');
+  assert.equal(vmOffer.currentReport, null);
+  assert.equal(vmOffer.settlement, null);
+  assert.equal(vmOffer.confrontation?.phase, 'offered');
+  assert.equal(vmOffer.confrontation?.offer?.amount, 1);
+  assert.equal(vmOffer.confrontation?.exchange, null);
+  assert.equal(vmOffer.confrontation?.returnGate, null);
+  assert.equal(vmOffer.actions.find(a => a.id === 'settle-two'), undefined);
+  assert.equal(vmOffer.actions.find(a => a.id === 'return-hero'), undefined);
+
+  const agreedStep = steps.find(s => s.command.actionId === 'agree-price');
+  const vmLiveAgreed = adaptV04DesireView(agreedStep.view);
+  assert.equal(vmLiveAgreed.phase, 'explore');
+  assert.equal(vmLiveAgreed.currentReport, null);
+  assert.equal(vmLiveAgreed.settlement, null);
+  assert.equal(vmLiveAgreed.confrontation?.phase, 'agreed');
+  assert.equal(vmLiveAgreed.confrontation?.offer?.amount, 2);
+  assert.equal(vmLiveAgreed.confrontation?.exchange, null);
+  assert.equal(vmLiveAgreed.confrontation?.returnGate, null);
+  assert.equal(vmLiveAgreed.actions.find(a => a.id === 'return-hero'), undefined);
+
+  const exchangedStep = steps.at(-2);
+  assert.equal(exchangedStep.command.actionId, 'settle-two');
+  const vmLiveExchanged = adaptV04DesireView(exchangedStep.view);
+  assert.equal(vmLiveExchanged.phase, 'explore');
+  assert.equal(vmLiveExchanged.currentReport, null);
+  assert.equal(vmLiveExchanged.settlement, null);
+  assert.equal(vmLiveExchanged.confrontation?.phase, 'exchanged');
+  assert.equal(vmLiveExchanged.confrontation?.canReturn, true);
+  assert.deepEqual(hotspots(SAFE_SCENE, vmLiveExchanged, null).map(s => s.id), ['hero']);
+
+  const returnedStep = steps.at(-1);
+  assert.equal(returnedStep.command.actionId, 'return-hero');
+  assert.equal(returnedStep.state.elapsed, exchangedStep.state.elapsed, 'manual return consumes 0 time');
+  const vmDone = adaptV04DesireView(returnedStep.view);
+  assert.equal(vmDone.phase, 'complete');
+  assert.ok(vmDone.currentReport, 'report exists only after manual return-hero');
+  assert.ok(vmDone.settlement, 'settlement model exists only after manual return-hero');
+  assert.equal(vmDone.confrontation?.phase, 'returned');
+  assert.equal(vmDone.confrontation?.canReturn, false);
+  assert.equal(vmDone.confrontation?.visibleInScene, false);
+  assert.equal(v04ConfrontationCardLayout(vmDone.confrontation), null);
+  assert.deepEqual(vmDone.actions, []);
+  assert.deepEqual(hotspots(SAFE_SCENE, vmDone, null), []);
+  assert.equal(vmDone.settlement.handoverSteps.length, 6);
+  assert.ok(vmDone.settlement.handoverSteps.at(-1).label.includes('当面送还'));
+  assert.equal(vmDone.settlement.scoreColumns.find(c => c.id === 'baseScore').valueText, '90');
+  assert.equal(vmDone.settlement.scoreColumns.find(c => c.id === 'timeAdjustment').valueText, '-14');
+  assert.equal(vmDone.settlement.scoreColumns.find(c => c.id === 'totalScore').valueText, '76');
+
+  // Exchange & return scenes remain independently reviewable by revision; settlement modal exposes both replay buttons
+  assert.equal(engine.v04Review(doneState, exchangedStep.state.revision)?.actionId, 'settle-two');
+  assert.equal(engine.v04Review(doneState, doneState.revision)?.actionId, 'return-hero');
+  const doneLayout = v04SettlementLayout(SCENE, {
+    handoverSteps: vmDone.settlement.handoverSteps,
+    notes: vmDone.settlement.notes,
+    canReplayExchange: true,
+    canReplayScene: true,
+  });
+  assert.ok(doneLayout.replayExchangeBtn && inside(doneLayout.replayExchangeBtn, doneLayout.panel));
+  assert.ok(doneLayout.replaySceneBtn && inside(doneLayout.replaySceneBtn, doneLayout.panel));
+  assert.equal(overlaps(doneLayout.replayExchangeBtn, doneLayout.replaySceneBtn), false);
+  assert.equal(overlaps(doneLayout.replaySceneBtn, doneLayout.restartBtn), false);
+  const doneModalRec = makeMockCanvas();
+  drawV04SettlementModal(doneModalRec.r, vmDone, SCENE, {}, doneModalRec.hit, {
+    canReplayExchange: true,
+    canReplayScene: true,
+  });
+  assert.equal(doneModalRec.hits.some(h => h.id === 'v04:settlement-replay-exchange'), true);
+  assert.equal(doneModalRec.hits.some(h => h.id === 'v04:settlement-replay'), true);
+  assert.ok(doneModalRec.texts.includes('重看交割'));
+  assert.ok(doneModalRec.texts.includes('重看送还'));
+
+  // 5. Live v3 migration of S2 active lodging save maps lodging -> market cleanly
+  const migratedS2 = engine.loadV03Save(JSON.stringify(s2Saves.active), 'self-interested');
+  assert.ok(migratedS2);
+  assert.equal(migratedS2.position, 'market');
+  assert.equal(migratedS2.elapsed, s2Saves.active.elapsed);
+  assert.equal(migratedS2.revision, s2Saves.active.revision);
+  assert.equal(migratedS2.confirmed, true);
+  const vmMigratedS2 = adaptV04DesireView(engine.v03View(migratedS2));
+  assert.equal(vmMigratedS2.position, 'market');
+  assert.equal(vmMigratedS2.confrontation?.phase, 'unopened');
+
+  // 6. Generic confrontation card negative case (unfamiliar object: key return) MUST NOT leak silver/contract copy
+  const keyAgreedView = {
+    contractVersion: '0.4',
+    revision: 8,
+    caseId: 'synthetic-key-return',
+    profile: 'self-interested',
+    title: '失匙案',
+    phase: 'explore',
+    position: 'vault',
+    region: { id: 'vault-map', nodes: [{ id: 'vault', label: '库房门厅', x: 0.4, y: 0.5, visited: true }], edges: [] },
+    hotspots: [
+      { id: 'desk', label: '交接桌', kind: 'ledger', u: 0.45, v: 0.6, mode: 'visible', actions: ['handover-key'] },
+      { id: 'keeper', label: '库房看守', kind: 'person', u: 0.65, v: 0.6, mode: 'visible', actions: [] },
+    ],
+    elapsed: 3,
+    parTime: 10,
+    timeLimit: 30,
+    box: { width: 3, height: 3, items: [] },
+    evidence: [],
+    identity: { confirmed: true, verifiedSources: ['roster'] },
+    actions: [
+      { id: 'handover-key', type: 'interact', target: 'desk', label: '当面归还铜钥匙', cost: 1, enabled: true, requiresConfirmation: true, args: {} },
+    ],
+    confrontation: {
+      version: 1,
+      phase: 'agreed',
+      dispute: { id: 'key-dispute', label: '铜钥匙归还' },
+      offer: { id: 'handover-key', label: '退还铜钥匙', detail: '双方当面清点齿纹后归还', amount: 1, unit: '把' },
+      exchange: null,
+      returnGate: null,
+    },
+    report: null,
+  };
+  const vmKeyAgreed = adaptV04DesireView(keyAgreedView);
+  assert.equal(vmKeyAgreed.confrontation?.canReturn, false);
+  assert.equal(vmKeyAgreed.confrontation?.exchangePending, true);
+  const keyAgreedRec = makeMockCanvas();
+  drawV04ConfrontationCard(keyAgreedRec.r, vmKeyAgreed.confrontation, {}, keyAgreedRec.hit);
+  const keyAgreedText = keyAgreedRec.texts.join('\n');
+  assert.ok(keyAgreedText.includes('已议定'));
+  assert.ok(keyAgreedText.includes('尚未交割 · 不可送还'));
+  assert.ok(keyAgreedText.includes('退还铜钥匙（1把）'));
+  for (const forbidden of ['银契', '现银', '赎契', '勇者']) {
+    assert.equal(keyAgreedText.includes(forbidden), false, `generic agreed card MUST NOT leak "${forbidden}"`);
+  }
+
+  const keyExchangedView = {
+    ...keyAgreedView,
+    revision: 9,
+    hotspots: [
+      { id: 'keeper', label: '库房看守', kind: 'person', u: 0.65, v: 0.6, mode: 'visible', actions: ['return-keeper'] },
+    ],
+    actions: [
+      {
+        id: 'return-keeper',
+        type: 'interact',
+        entry: 'hotspot',
+        target: 'keeper',
+        label: '当面送还看守',
+        cost: 0,
+        enabled: true,
+        requiresConfirmation: true,
+        args: { targetId: 'keeper' },
+      },
+    ],
+    confrontation: {
+      version: 1,
+      phase: 'exchanged',
+      dispute: { id: 'key-dispute', label: '铜钥匙归还' },
+      offer: { id: 'handover-key', label: '退还铜钥匙', detail: '双方当面清点齿纹后归还', amount: 1, unit: '把' },
+      exchange: {
+        offerId: 'handover-key',
+        recipientId: 'keeper',
+        contractHolderId: 'keeper',
+        consent: true,
+        elapsed: 4,
+        revision: 9,
+        amount: 1,
+        unit: '把',
+        steps: ['核对匙齿', '当面交还铜钥匙'],
+      },
+      returnGate: {
+        targetId: 'keeper',
+        position: 'vault',
+        actionId: 'return-keeper',
+        cost: 0,
+        enabled: true,
+        disabledReason: null,
+      },
+    },
+  };
+  const vmKeyExchanged = adaptV04DesireView(keyExchangedView);
+  assert.equal(vmKeyExchanged.confrontation?.canReturn, true);
+  const keyExchangedRec = makeMockCanvas();
+  drawV04ConfrontationCard(keyExchangedRec.r, vmKeyExchanged.confrontation, {}, keyExchangedRec.hit, {
+    canReplayExchange: true,
+  });
+  const keyExchangedText = keyExchangedRec.texts.join('\n');
+  assert.ok(keyExchangedText.includes('交割已完成 · 可送还'));
+  assert.ok(keyExchangedText.includes('「库房看守」'));
+  assert.ok(keyExchangedText.includes('「当面送还看守」'));
+  assert.ok(keyExchangedText.includes('核对匙齿 → 当面交还铜钥匙'));
+  assert.ok(keyExchangedText.includes('重看交割'));
+  for (const forbidden of ['银契', '现银', '赎契', '勇者']) {
+    assert.equal(keyExchangedText.includes(forbidden), false, `generic exchanged card MUST NOT leak "${forbidden}"`);
+  }
 });

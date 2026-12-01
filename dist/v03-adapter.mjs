@@ -1393,6 +1393,286 @@ export function buildV03Command(rawView, action, extraArgs = null) {
 }
 
 /**
+ * Project authored `view.confrontation` fields into a normalized frontend model
+ * strictly from snapshot data (zero hardcoded amounts, character names, case IDs, or action IDs).
+ * Returns null when `rawConfrontation` is absent (legacy cases / historical saves).
+ */
+export function normalizeConfrontation(
+  rawConfrontation,
+  { actions = [], hotspots = [], regionNodes = [], viewPhase = 'explore' } = {}
+) {
+  if (!rawConfrontation || typeof rawConfrontation !== 'object') return null;
+
+  const version = Number.isSafeInteger(rawConfrontation.version) ? rawConfrontation.version : 1;
+  const phase =
+    typeof rawConfrontation.phase === 'string' && rawConfrontation.phase
+      ? rawConfrontation.phase
+      : 'unopened';
+  const dispute =
+    rawConfrontation.dispute && typeof rawConfrontation.dispute === 'object'
+      ? {
+          id: String(rawConfrontation.dispute.id ?? ''),
+          label: String(rawConfrontation.dispute.label ?? rawConfrontation.dispute.id ?? '').trim(),
+        }
+      : null;
+
+  const authoredStr = val => (typeof val === 'string' && val.trim() ? val.trim() : '');
+  const offer =
+    rawConfrontation.offer && typeof rawConfrontation.offer === 'object'
+      ? (() => {
+          const amount =
+            rawConfrontation.offer.amount != null && Number.isFinite(Number(rawConfrontation.offer.amount))
+              ? Number(rawConfrontation.offer.amount)
+              : null;
+          const unit = typeof rawConfrontation.offer.unit === 'string' ? rawConfrontation.offer.unit : '';
+          const amountText = amount != null ? `${amount}${unit}` : '';
+          return {
+            id: String(rawConfrontation.offer.id ?? ''),
+            label: String(rawConfrontation.offer.label ?? rawConfrontation.offer.id ?? '').trim(),
+            detail: String(rawConfrontation.offer.detail ?? '').trim(),
+            statusText: authoredStr(rawConfrontation.offer.statusText),
+            amount,
+            unit,
+            amountText,
+          };
+        })()
+      : null;
+
+  const exchange =
+    rawConfrontation.exchange && typeof rawConfrontation.exchange === 'object'
+      ? (() => {
+          const amount =
+            rawConfrontation.exchange.amount != null &&
+            Number.isFinite(Number(rawConfrontation.exchange.amount))
+              ? Number(rawConfrontation.exchange.amount)
+              : null;
+          const unit =
+            typeof rawConfrontation.exchange.unit === 'string' ? rawConfrontation.exchange.unit : '';
+          const amountText = amount != null ? `${amount}${unit}` : '';
+          const steps = Array.isArray(rawConfrontation.exchange.steps)
+            ? rawConfrontation.exchange.steps
+                .filter(s => typeof s === 'string' && s.trim())
+                .map(s => s.trim())
+            : [];
+          return {
+            offerId: String(rawConfrontation.exchange.offerId ?? ''),
+            recipientId: String(rawConfrontation.exchange.recipientId ?? ''),
+            contractHolderId: String(rawConfrontation.exchange.contractHolderId ?? ''),
+            consent: rawConfrontation.exchange.consent === true,
+            elapsed: Number.isSafeInteger(rawConfrontation.exchange.elapsed)
+              ? rawConfrontation.exchange.elapsed
+              : null,
+            revision: Number.isSafeInteger(rawConfrontation.exchange.revision)
+              ? rawConfrontation.exchange.revision
+              : null,
+            amount,
+            unit,
+            amountText,
+            summary: authoredStr(rawConfrontation.exchange.summary),
+            statusText: authoredStr(rawConfrontation.exchange.statusText),
+            steps,
+          };
+        })()
+      : null;
+
+  const returnGate =
+    rawConfrontation.returnGate && typeof rawConfrontation.returnGate === 'object'
+      ? {
+          targetId: String(rawConfrontation.returnGate.targetId ?? ''),
+          position: String(rawConfrontation.returnGate.position ?? ''),
+          actionId: String(rawConfrontation.returnGate.actionId ?? ''),
+          cost: Number.isFinite(Number(rawConfrontation.returnGate.cost))
+            ? Number(rawConfrontation.returnGate.cost)
+            : 0,
+          enabled: rawConfrontation.returnGate.enabled === true,
+          disabledReason: reasonText(rawConfrontation.returnGate.disabledReason),
+          disabledCode: reasonCode(rawConfrontation.returnGate.disabledReason),
+        }
+      : null;
+
+  const isTerminal = viewPhase === 'complete' || viewPhase === 'failed';
+  const hasOffer = Boolean(offer);
+  const hasExchange = Boolean(exchange);
+  const hasReturnGate = Boolean(exchange && returnGate && !isTerminal);
+  const offerAction = offer?.id ? (actions.find(a => a.id === offer.id) ?? null) : null;
+  const offerActionReady = Boolean(offerAction && !offerAction.disabled);
+  const returnAction = returnGate?.actionId
+    ? (actions.find(a => a.id === returnGate.actionId) ?? null)
+    : null;
+  const returnTargetHotspot = returnGate?.targetId
+    ? (hotspots.find(h => h.id === returnGate.targetId) ?? null)
+    : null;
+  const returnPositionNode = returnGate?.position
+    ? (regionNodes.find(n => n.id === returnGate.position) ?? null)
+    : null;
+  const returnTargetLabel = returnTargetHotspot?.label || returnAction?.targetLabel || null;
+  const returnPositionLabel = returnPositionNode?.label || returnPositionNode?.shortName || null;
+  const returnActionLabel = returnAction?.label || null;
+  const returnActionCost = returnAction ? returnAction.cost : returnGate?.cost ?? 0;
+
+  // Return is ready ONLY after exchange succeeds, returnGate is enabled, AND the snapshot exposes the enabled action.
+  const canReturn = Boolean(
+    hasExchange &&
+      returnGate &&
+      returnGate.enabled &&
+      returnAction &&
+      !returnAction.disabled &&
+      !isTerminal
+  );
+  const exchangePending = Boolean(
+    !hasExchange && !isTerminal && (phase === 'offered' || phase === 'agreed' || hasOffer)
+  );
+  const silverAndContractPending = exchangePending;
+  const visibleInScene = Boolean(
+    !isTerminal && (phase !== 'unopened' || hasOffer || hasExchange || hasReturnGate)
+  );
+
+  const offerAmountSuffix =
+    offer?.amountText && offer.label && !offer.label.includes(offer.amountText)
+      ? `（${offer.amountText}）`
+      : '';
+  const offerTitle = offer ? `${offer.label || offer.amountText}${offerAmountSuffix}` : '';
+  const exchangeAmountText = exchange?.amountText || offer?.amountText || '';
+
+  let statusTag = authoredStr(rawConfrontation.statusTag) || '对质';
+  let statusPill = authoredStr(rawConfrontation.statusPill);
+  let headline = authoredStr(rawConfrontation.headline) || dispute?.label || '现场对质';
+  let summaryLine = authoredStr(rawConfrontation.summaryLine);
+  let guidanceLine = authoredStr(rawConfrontation.guidanceLine);
+
+  if (hasExchange) {
+    if (!authoredStr(rawConfrontation.statusTag)) {
+      statusTag = canReturn ? '可送还' : '已交割';
+    }
+    if (!statusPill) {
+      statusPill = exchange.statusText || (canReturn ? '交割已完成 · 可送还' : '交割已完成 · 暂不可送还');
+    }
+    if (!authoredStr(rawConfrontation.headline)) {
+      headline = dispute?.label
+        ? `${dispute.label} · 已交割`
+        : offerTitle
+        ? `已交割：${offerTitle}`
+        : '已完成当面交割';
+    }
+    if (!summaryLine) {
+      summaryLine = exchange.summary
+        ? exchange.summary
+        : exchange.steps.length
+        ? `现场步骤：${exchange.steps.join(' → ')}`
+        : `已当面完成交割${exchangeAmountText ? '（' + exchangeAmountText + '）' : ''}。`;
+    }
+    if (!guidanceLine) {
+      if (canReturn) {
+        const targetPart = returnTargetLabel ? `「${returnTargetLabel}」` : '现场当事人';
+        const actionPart = returnActionLabel ? `「${returnActionLabel}」` : '手动送还';
+        const costPart = returnActionCost === 0 ? '（零耗时）' : '';
+        guidanceLine = `可送还：请点击${targetPart}执行${actionPart}${costPart}，由本人现场确认。`;
+      } else if (returnGate?.disabledReason) {
+        const posPart = returnPositionLabel ? `（需在${returnPositionLabel}）` : '';
+        guidanceLine = `暂不可送还：${returnGate.disabledReason}${posPart}`;
+      } else if (hasReturnGate) {
+        const posPart = returnPositionLabel ? `「${returnPositionLabel}」` : '交割现场';
+        guidanceLine = `当面交割已完成，请前往${posPart}向已同意的本人手动确认送还。`;
+      } else {
+        guidanceLine = '本次当面交割已入档。';
+      }
+    }
+  } else if (exchangePending) {
+    const isAgreed = phase === 'agreed';
+    if (!authoredStr(rawConfrontation.statusTag)) {
+      statusTag = isAgreed ? '已议定' : '协商中';
+    }
+    if (!statusPill) {
+      statusPill = offer?.statusText || '尚未交割 · 不可送还';
+    }
+    if (!authoredStr(rawConfrontation.headline)) {
+      headline = dispute?.label ? `争点：${dispute.label}` : isAgreed ? '已议定条件' : '当前条件';
+    }
+    if (!summaryLine) {
+      const prefix = isAgreed ? '已议条件：' : '当前条件：';
+      summaryLine = offer
+        ? `${prefix}${offerTitle}${offer.detail ? ' — ' + offer.detail : ''}`
+        : isAgreed
+        ? '双方已达成意向，尚未当面交割。'
+        : '已听取当前条件，尚未当面交割。';
+    }
+    if (!guidanceLine) {
+      if (isAgreed) {
+        guidanceLine = offerActionReady
+          ? '仅达成协议，尚未当面交割，暂不可送还；完成现场交割后才可送还。'
+          : '已保留议定条件与原争点，尚未当面交割；返回现场召集后即可交割。';
+      } else {
+        guidanceLine = offerActionReady
+          ? '尚未当面交割，暂不可送还；可继续查证、续谈原争点，或按当前条件交割。'
+          : '已保留当前条件与原争点，尚未当面交割；查证完毕后返回现场可续谈。';
+      }
+    }
+  }
+
+  return {
+    version,
+    phase,
+    dispute,
+    offer,
+    exchange,
+    returnGate,
+    isTerminal,
+    hasOffer,
+    hasExchange,
+    hasReturnGate,
+    offerActionReady,
+    canReturn,
+    exchangePending,
+    silverAndContractPending,
+    visibleInScene,
+    exchangeRevision: exchange?.revision ?? null,
+    returnTargetLabel,
+    returnPositionLabel,
+    returnActionLabel,
+    returnActionCost,
+    statusTag,
+    statusPill,
+    headline,
+    summaryLine,
+    guidanceLine,
+  };
+}
+
+/**
+ * Resolve confirmation dialog copy strictly from error or explicit authored action/target copy,
+ * falling back ONLY to stage-neutral mechanics copy (never fabricates story facts).
+ */
+export function resolveActionConfirmText(action, { target = null, evidence = [], error = null } = {}) {
+  if (typeof error === 'string' && error.trim()) return error.trim();
+  const authored =
+    (typeof action?.confirmText === 'string' && action.confirmText.trim()) ||
+    (typeof action?.detail === 'string' && action.detail.trim()) ||
+    (typeof target?.description === 'string' && target.description.trim()) ||
+    '';
+  if (authored) return authored;
+
+  const consumes = Array.isArray(action?.meta?.consumes) ? action.meta.consumes : [];
+  const targetName = action?.meta?.target || target?.label || '现场';
+  const evArgIds = Array.isArray(action?.v03Args?.evidenceIds) ? action.v03Args.evidenceIds : [];
+  const evArgNames = evArgIds.length
+    ? evArgIds.map(eid => (evidence ?? []).find(e => e.id === eid)?.title ?? eid)
+    : [];
+
+  if (action?.v03Type === 'use' || action?.v03Type === 'pairMatch') {
+    return consumes.length
+      ? '确认后使用该道具；取消不扣次数与时间。'
+      : '确认后使用该道具（不消耗次数）；取消不消耗时间。';
+  }
+  if (action?.v03Type === 'discard') {
+    return '确认后将移除该物件；取消保留原物，不消耗时间。';
+  }
+  if (evArgNames.length) {
+    return `持已核验记录（${evArgNames.join('、')}）向「${targetName}」提交确认；取消不消耗时间。`;
+  }
+  return '确认后执行该行动；取消不消耗时间。';
+}
+
+/**
  * Adapt backend `v03View(state)` DTO into unified WebGL view model.
  */
 export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY, noticeOverride = null } = {}) {
@@ -1459,6 +1739,7 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
       id: a.id,
       v03Type: a.type,
       requiresConfirmation: a.requiresConfirmation === true,
+      entry: typeof a.entry === 'string' && a.entry ? a.entry : null,
       type: a.type,
       target: a.target ?? null,
       targetLabel,
@@ -1466,6 +1747,7 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
       toNodeId: matchedEdge?.to ?? null,
       label: a.label ?? a.id,
       cost: Number.isFinite(Number(a.cost)) ? Number(a.cost) : 0,
+      confirmText: typeof a.confirmText === 'string' && a.confirmText.trim() ? a.confirmText.trim() : null,
       detail: a.detail ?? a.description ?? (isTravel && destNode?.description ? destNode.description : ''),
       group: actionGroupFromV03(a),
       itemId: toolObj?.id ?? toolId,
@@ -1716,6 +1998,12 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
       verifiedSources,
       suspectId: rawIdentity?.suspectId ?? null,
     },
+    confrontation: normalizeConfrontation(rawView?.confrontation, {
+      actions: normalizedActions,
+      hotspots: authoredHotspots,
+      regionNodes: graphNodes,
+      viewPhase: phase,
+    }),
     settlement:
       phase === 'complete' || phase === 'failed' || rawView?.report
         ? buildSettlementModel(rawView, saveNamespace, {

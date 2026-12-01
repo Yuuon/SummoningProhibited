@@ -1,0 +1,2036 @@
+{
+  "version": 1,
+  "samples": [
+    {
+      "id": "ledger-open",
+      "view": {
+        "contractVersion": "0.4",
+        "revision": 4,
+        "caseId": "desire",
+        "configId": "desire-s2",
+        "profile": "self-interested",
+        "title": "欲望 · 利己",
+        "phase": "explore",
+        "position": "broker",
+        "description": "柜员守着询价窗口。付款账页摊在柜上，承兑用的印鉴簿就放在手边。",
+        "firstEntrance": "B",
+        "elapsed": 4,
+        "parTime": 15,
+        "timeLimit": 40,
+        "region": {
+          "id": "desire-market",
+          "nodes": [
+            {
+              "id": "market",
+              "label": "集市街口 · 公秤",
+              "shortLabel": "集市",
+              "x": 0.2,
+              "y": 0.25,
+              "visited": true,
+              "description": ""
+            },
+            {
+              "id": "broker",
+              "label": "中介所",
+              "x": 0.77,
+              "y": 0.25,
+              "visited": true,
+              "description": "柜员守着询价窗口。付款账页摊在柜上，承兑用的印鉴簿就放在手边。"
+            },
+            {
+              "id": "witch",
+              "label": "魔女住处",
+              "x": 0.49,
+              "y": 0.06,
+              "visited": true,
+              "description": ""
+            }
+          ],
+          "edges": [
+            {
+              "id": "market-broker",
+              "from": "market",
+              "to": "broker",
+              "cost": 1
+            },
+            {
+              "id": "broker-market",
+              "from": "broker",
+              "to": "market",
+              "cost": 1
+            },
+            {
+              "id": "market-witch",
+              "from": "market",
+              "to": "witch",
+              "cost": 1
+            },
+            {
+              "id": "witch-market",
+              "from": "witch",
+              "to": "market",
+              "cost": 1
+            },
+            {
+              "id": "witch-broker",
+              "from": "witch",
+              "to": "broker",
+              "cost": 1
+            },
+            {
+              "id": "broker-witch",
+              "from": "broker",
+              "to": "witch",
+              "cost": 1
+            }
+          ]
+        },
+        "hotspots": [
+          {
+            "id": "road",
+            "label": "中介所门口",
+            "kind": "door",
+            "u": 0.12,
+            "v": 0.54,
+            "mode": "visible",
+            "actions": [
+              "broker-market",
+              "broker-witch"
+            ]
+          },
+          {
+            "id": "clerk",
+            "label": "柜员",
+            "kind": "clerk",
+            "u": 0.4,
+            "v": 0.62,
+            "mode": "visible",
+            "actions": [
+              "trace-ticket",
+              "ask-clerk"
+            ]
+          },
+          {
+            "id": "ledger",
+            "label": "柜上付款账页",
+            "kind": "ledger",
+            "u": 0.62,
+            "v": 0.77,
+            "mode": "visible",
+            "actions": [
+              "read-ledger"
+            ]
+          },
+          {
+            "id": "register",
+            "label": "本地印鉴簿",
+            "kind": "book",
+            "u": 0.83,
+            "v": 0.64,
+            "mode": "visible",
+            "actions": [
+              "check-seal"
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "id": "trace-ticket",
+            "type": "interact",
+            "target": "clerk",
+            "label": "拿辛七票号追问柜员",
+            "detail": "报出账页上抄下的辛七号，请柜员回想谁拿这同一笔兑票问过价。",
+            "cost": 1,
+            "enabled": true,
+            "disabledReason": null,
+            "args": {}
+          },
+          {
+            "id": "ask-clerk",
+            "type": "interact",
+            "target": "clerk",
+            "label": "打听来问价的外来者",
+            "detail": "",
+            "cost": 1,
+            "enabled": true,
+            "disabledReason": null,
+            "args": {}
+          },
+          {
+            "id": "read-ledger",
+            "type": "interact",
+            "target": "ledger",
+            "label": "查阅账页与票号",
+            "detail": "",
+            "cost": 1,
+            "enabled": false,
+            "disabledReason": {
+              "code": "alreadyDone",
+              "text": "这项核查已记入案卷。"
+            },
+            "args": {}
+          },
+          {
+            "id": "check-seal",
+            "type": "interact",
+            "target": "register",
+            "label": "依票号核对承兑印鉴",
+            "detail": "",
+            "cost": 1,
+            "enabled": true,
+            "disabledReason": null,
+            "args": {}
+          },
+          {
+            "id": "broker-market",
+            "type": "travel",
+            "target": "broker-market",
+            "label": "前往集市街口 · 公秤",
+            "detail": "",
+            "cost": 1,
+            "enabled": true,
+            "disabledReason": null,
+            "args": {
+              "edgeId": "broker-market"
+            }
+          },
+          {
+            "id": "broker-witch",
+            "type": "travel",
+            "target": "broker-witch",
+            "label": "前往魔女住处",
+            "detail": "",
+            "cost": 1,
+            "enabled": true,
+            "disabledReason": null,
+            "args": {
+              "edgeId": "broker-witch"
+            }
+          }
+        ],
+        "evidence": [
+          {
+            "id": "witch-claim",
+            "derivedFrom": null,
+            "capabilities": [],
+            "kind": "claim",
+            "source": "witch",
+            "sourceLabel": "魔女当面陈述",
+            "label": "魔女所说的结清依据",
+            "text": "“账上三两都结清了。他要肯把那页签名还我，价钱还可以谈。”她指向中介所：“翻那天的付款账页，总栏就在那里。”"
+          },
+          {
+            "id": "ledger-read",
+            "derivedFrom": null,
+            "capabilities": [],
+            "kind": "fact",
+            "source": "payment-ledger",
+            "sourceLabel": "中介所付款账页",
+            "label": "同一张付款账页",
+            "sections": [
+              {
+                "label": "总栏",
+                "text": "列账三两。"
+              },
+              {
+                "label": "现银栏",
+                "text": "一两，旁有收讫手印。"
+              },
+              {
+                "label": "兑票栏",
+                "text": "二两，票号辛七。"
+              }
+            ],
+            "text": "总栏三两。现银栏一两旁留有收讫手印，另列二两兑票，票号辛七。已抄下票号，账页留柜。"
+          }
+        ],
+        "box": {
+          "width": 3,
+          "height": 3,
+          "items": []
+        },
+        "identity": {
+          "confirmed": false,
+          "suspectId": null,
+          "verifiedSources": []
+        },
+        "confrontation": {
+          "version": 1,
+          "phase": "unopened",
+          "dispute": {
+            "id": "account-redemption",
+            "label": "原契赎价与旧账差额"
+          },
+          "offer": null,
+          "exchange": null,
+          "returnGate": null
+        },
+        "investigation": {
+          "version": 1,
+          "board": {
+            "lanes": [
+              {
+                "id": "identity",
+                "label": "身份核实",
+                "prompt": {
+                  "question": "在哪里能找到询价人？",
+                  "hint": "到中介所问询价窗口的柜员。"
+                }
+              },
+              {
+                "id": "account",
+                "label": "旧账与交割",
+                "prompt": {
+                  "question": "辛七是谁拿来问过的？",
+                  "hint": "把辛七报给柜员，问问谁来询过价。"
+                }
+              }
+            ],
+            "cards": [
+              {
+                "id": "witch-claim",
+                "lane": "account",
+                "kind": "claim",
+                "title": "魔女的说法",
+                "summary": "她说账上三两已经结清，让我查付款账页。",
+                "source": "witch",
+                "sourceLabel": "魔女当面陈述",
+                "keywords": [
+                  "付款账页",
+                  "结清"
+                ],
+                "stackId": "witch",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "ledger-read",
+                "lane": "account",
+                "kind": "fact",
+                "title": "柜上的付款账页",
+                "summary": "总栏三两。现银栏一两旁有手印，兑票栏二两，票号辛七。",
+                "source": "payment-ledger",
+                "sourceLabel": "中介所付款账页",
+                "keywords": [
+                  "付款账页",
+                  "手印",
+                  "辛七"
+                ],
+                "stackId": "payment-ledger",
+                "derivedFrom": null,
+                "sections": [
+                  {
+                    "label": "总栏",
+                    "text": "列账三两。"
+                  },
+                  {
+                    "label": "现银栏",
+                    "text": "一两，旁有收讫手印。"
+                  },
+                  {
+                    "label": "兑票栏",
+                    "text": "二两，票号辛七。"
+                  }
+                ]
+              }
+            ],
+            "links": [
+              {
+                "id": "claim-page",
+                "from": {
+                  "cardId": "witch-claim",
+                  "keyword": "付款账页"
+                },
+                "to": {
+                  "cardId": "ledger-read",
+                  "keyword": "付款账页"
+                },
+                "label": "她指的是这一页"
+              }
+            ],
+            "leads": [
+              {
+                "id": "ask-number",
+                "lane": "account",
+                "anchor": {
+                  "cardId": "ledger-read",
+                  "keyword": "辛七"
+                },
+                "text": "把辛七报给柜员，问问谁来询过价。"
+              }
+            ]
+          }
+        },
+        "report": null
+      },
+      "scene": {
+        "version": 1,
+        "revision": 4,
+        "actionId": "read-ledger",
+        "beats": [
+          {
+            "mode": "thought",
+            "speakerId": "investigator",
+            "speakerLabel": "调查员",
+            "text": "总栏写着三两。"
+          },
+          {
+            "mode": "thought",
+            "speakerId": "investigator",
+            "speakerLabel": "调查员",
+            "text": "现银栏写一两，旁边有枚手印。"
+          },
+          {
+            "mode": "thought",
+            "speakerId": "investigator",
+            "speakerLabel": "调查员",
+            "text": "另有二两列在兑票栏，票号辛七。"
+          }
+        ],
+        "feedback": []
+      }
+    },
+    {
+      "id": "price-agreed",
+      "view": {
+        "contractVersion": "0.4",
+        "revision": 21,
+        "caseId": "desire",
+        "configId": "desire-s2",
+        "profile": "self-interested",
+        "title": "欲望 · 利己",
+        "phase": "explore",
+        "position": "market",
+        "description": "公秤员在秤旁，持契人带着原契，魔女带了现银。",
+        "firstEntrance": "B",
+        "elapsed": 21,
+        "parTime": 15,
+        "timeLimit": 40,
+        "region": {
+          "id": "desire-market",
+          "nodes": [
+            {
+              "id": "market",
+              "label": "集市街口 · 公秤",
+              "shortLabel": "集市",
+              "x": 0.2,
+              "y": 0.25,
+              "visited": true,
+              "description": "公秤员在秤旁，持契人带着原契，魔女带了现银。"
+            },
+            {
+              "id": "broker",
+              "label": "中介所",
+              "x": 0.77,
+              "y": 0.25,
+              "visited": true,
+              "description": ""
+            },
+            {
+              "id": "witch",
+              "label": "魔女住处",
+              "x": 0.49,
+              "y": 0.06,
+              "visited": true,
+              "description": ""
+            },
+            {
+              "id": "clinic",
+              "label": "集市医棚",
+              "x": 0.2,
+              "y": 0.78,
+              "visited": true,
+              "description": ""
+            }
+          ],
+          "edges": [
+            {
+              "id": "market-broker",
+              "from": "market",
+              "to": "broker",
+              "cost": 1
+            },
+            {
+              "id": "broker-market",
+              "from": "broker",
+              "to": "market",
+              "cost": 1
+            },
+            {
+              "id": "clinic-market",
+              "from": "clinic",
+              "to": "market",
+              "cost": 1
+            },
+            {
+              "id": "market-clinic",
+              "from": "market",
+              "to": "clinic",
+              "cost": 1
+            },
+            {
+              "id": "market-witch",
+              "from": "market",
+              "to": "witch",
+              "cost": 1
+            },
+            {
+              "id": "witch-market",
+              "from": "witch",
+              "to": "market",
+              "cost": 1
+            },
+            {
+              "id": "witch-broker",
+              "from": "witch",
+              "to": "broker",
+              "cost": 1
+            },
+            {
+              "id": "broker-witch",
+              "from": "broker",
+              "to": "witch",
+              "cost": 1
+            }
+          ]
+        },
+        "hotspots": [
+          {
+            "id": "road",
+            "label": "中介所方向",
+            "kind": "door",
+            "u": 0.22,
+            "v": 0.56,
+            "mode": "visible",
+            "actions": [
+              "market-broker"
+            ]
+          },
+          {
+            "id": "witch-road",
+            "label": "魔女住处方向",
+            "kind": "door",
+            "u": 0.78,
+            "v": 0.56,
+            "mode": "visible",
+            "actions": [
+              "market-witch"
+            ]
+          },
+          {
+            "id": "clinic-road",
+            "label": "医棚方向",
+            "kind": "door",
+            "u": 0.37,
+            "v": 0.49,
+            "mode": "visible",
+            "actions": [
+              "market-clinic"
+            ]
+          },
+          {
+            "id": "scale",
+            "label": "公秤与值秤员",
+            "kind": "scale",
+            "u": 0.53,
+            "v": 0.76,
+            "mode": "visible",
+            "actions": [
+              "ask-weigher",
+              "invite-parties",
+              "settle-two"
+            ]
+          },
+          {
+            "id": "hero",
+            "label": "勇者",
+            "kind": "worker",
+            "u": 0.81,
+            "v": 0.78,
+            "mode": "visible",
+            "actions": [
+              "compare-archive",
+              "read-wrist",
+              "confirm-identity"
+            ]
+          },
+          {
+            "id": "contract",
+            "label": "当事人手中的原契",
+            "kind": "folder",
+            "u": 0.57,
+            "v": 0.47,
+            "mode": "visible",
+            "actions": [
+              "show-contract"
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "id": "ask-weigher",
+            "type": "interact",
+            "target": "scale",
+            "label": "问公秤员能见证什么",
+            "detail": "",
+            "cost": 1,
+            "enabled": true,
+            "disabledReason": null,
+            "args": {}
+          },
+          {
+            "id": "invite-parties",
+            "type": "interact",
+            "target": "scale",
+            "label": "返回原争点 · 请双方回到公秤",
+            "detail": "请双方回到原来的秤前，继续上一次的赎契商谈。",
+            "cost": 1,
+            "enabled": false,
+            "disabledReason": {
+              "code": "alreadyHere",
+              "text": "双方都已到秤前。"
+            },
+            "args": {}
+          },
+          {
+            "id": "settle-two",
+            "type": "interact",
+            "target": "scale",
+            "label": "当面交割 · 另付二两",
+            "detail": "双方同意按已核旧账另付二两，由勇者在公秤亲自收银。",
+            "cost": 1,
+            "enabled": true,
+            "disabledReason": null,
+            "args": {},
+            "requiresConfirmation": true
+          },
+          {
+            "id": "show-contract",
+            "type": "interact",
+            "target": "contract",
+            "label": "请本人展开原契",
+            "detail": "",
+            "cost": 1,
+            "enabled": true,
+            "disabledReason": null,
+            "args": {}
+          },
+          {
+            "id": "compare-archive",
+            "type": "interact",
+            "target": "hero",
+            "label": "当面比对档案照与耳廓",
+            "detail": "",
+            "cost": 1,
+            "enabled": false,
+            "disabledReason": {
+              "code": "alreadyDone",
+              "text": "这项核查已记入案卷。"
+            },
+            "args": {}
+          },
+          {
+            "id": "read-wrist",
+            "type": "interact",
+            "target": "hero",
+            "label": "请本人出示腕签",
+            "detail": "",
+            "cost": 1,
+            "enabled": false,
+            "disabledReason": {
+              "code": "alreadyDone",
+              "text": "这项核查已记入案卷。"
+            },
+            "args": {}
+          },
+          {
+            "id": "confirm-identity",
+            "type": "interact",
+            "target": "hero",
+            "label": "持两处核验记录向本人确认",
+            "detail": "",
+            "cost": 1,
+            "enabled": false,
+            "disabledReason": {
+              "code": "alreadyDone",
+              "text": "这项核查已记入案卷。"
+            },
+            "args": {},
+            "entry": "hotspot",
+            "requiresConfirmation": true
+          },
+          {
+            "id": "market-broker",
+            "type": "travel",
+            "target": "market-broker",
+            "label": "前往中介所",
+            "detail": "",
+            "cost": 1,
+            "enabled": true,
+            "disabledReason": null,
+            "args": {
+              "edgeId": "market-broker"
+            }
+          },
+          {
+            "id": "market-clinic",
+            "type": "travel",
+            "target": "market-clinic",
+            "label": "前往集市医棚",
+            "detail": "",
+            "cost": 1,
+            "enabled": true,
+            "disabledReason": null,
+            "args": {
+              "edgeId": "market-clinic"
+            }
+          },
+          {
+            "id": "market-witch",
+            "type": "travel",
+            "target": "market-witch",
+            "label": "前往魔女住处",
+            "detail": "",
+            "cost": 1,
+            "enabled": true,
+            "disabledReason": null,
+            "args": {
+              "edgeId": "market-witch"
+            }
+          }
+        ],
+        "evidence": [
+          {
+            "id": "witch-claim",
+            "derivedFrom": null,
+            "capabilities": [],
+            "kind": "claim",
+            "source": "witch",
+            "sourceLabel": "魔女当面陈述",
+            "label": "魔女所说的结清依据",
+            "text": "“账上三两都结清了。他要肯把那页签名还我，价钱还可以谈。”她指向中介所：“翻那天的付款账页，总栏就在那里。”"
+          },
+          {
+            "id": "ledger-read",
+            "derivedFrom": null,
+            "capabilities": [],
+            "kind": "fact",
+            "source": "payment-ledger",
+            "sourceLabel": "中介所付款账页",
+            "label": "同一张付款账页",
+            "sections": [
+              {
+                "label": "总栏",
+                "text": "列账三两。"
+              },
+              {
+                "label": "现银栏",
+                "text": "一两，旁有收讫手印。"
+              },
+              {
+                "label": "兑票栏",
+                "text": "二两，票号辛七。"
+              }
+            ],
+            "text": "总栏三两。现银栏一两旁留有收讫手印，另列二两兑票，票号辛七。已抄下票号，账页留柜。"
+          },
+          {
+            "id": "clerk-lead",
+            "derivedFrom": null,
+            "capabilities": [],
+            "kind": "claim",
+            "source": "broker-clerk",
+            "sourceLabel": "中介所柜员",
+            "label": "询价人的去向",
+            "text": "“他拿着票问：今天能换多少现银？”柜员指向集市：“在公秤旁等着的就是他。”"
+          },
+          {
+            "id": "contract-terms",
+            "derivedFrom": null,
+            "capabilities": [],
+            "kind": "fact",
+            "source": "original-contract",
+            "sourceLabel": "勇者持有的签名原契",
+            "label": "原契约定三两",
+            "text": "勇者自己把原契展开。魔女签名上方写着报酬三两。他让你读完，又把它折回掌中。"
+          },
+          {
+            "id": "archive-match",
+            "derivedFrom": null,
+            "capabilities": [
+              "identity"
+            ],
+            "kind": "fact",
+            "source": "missing-archive",
+            "sourceLabel": "管理局失踪档案与当面辨貌",
+            "label": "面貌与左耳旧缺口相符",
+            "text": "对照失踪档案照片，眼前人的面貌和左耳上缘的旧缺口均相符。"
+          },
+          {
+            "id": "wrist-tag",
+            "derivedFrom": null,
+            "capabilities": [],
+            "kind": "fact",
+            "source": "clinic-rescue",
+            "sourceLabel": "本人腕上的医棚诊签",
+            "label": "腕签上的施救线索",
+            "text": "本人腕签记着初六、乙九、左臂灼伤，已与施救簿联合核。"
+          },
+          {
+            "id": "clinic-match",
+            "derivedFrom": null,
+            "capabilities": [
+              "identity"
+            ],
+            "kind": "fact",
+            "source": "clinic-rescue",
+            "sourceLabel": "医棚值班人亲历与双联诊签",
+            "label": "当日到场与施救记录核合",
+            "text": "值班人亲眼看见他从亮起的阵中跌出，亲手给他包扎左臂。施救簿所系诊签与本人腕签同记初六、乙九、左臂灼伤。"
+          },
+          {
+            "id": "receipt-verified",
+            "derivedFrom": null,
+            "capabilities": [],
+            "kind": "fact",
+            "source": "payment-ledger",
+            "sourceLabel": "柜上原账页，由勇者当面复核",
+            "label": "本人核实原先实收一两",
+            "text": "勇者在柜前指出自己的收讫手印，又对过辛七票号：“进袋的是一两银子。这一栏给我的是票。”"
+          },
+          {
+            "id": "seal-checked",
+            "derivedFrom": null,
+            "capabilities": [],
+            "kind": "fact",
+            "source": "seal-register",
+            "sourceLabel": "本地承兑印鉴簿",
+            "label": "辛七兑票在本地无法兑付",
+            "text": "依辛七票号逐项对印，本地承兑簿没有对应行会的印鉴登记。这张二两票在本地兑不到现银。"
+          },
+          {
+            "id": "price-agreed",
+            "derivedFrom": null,
+            "capabilities": [],
+            "kind": "fact",
+            "source": "parties-negotiation",
+            "sourceLabel": "公秤前双方当面议定",
+            "label": "双方同意按二两现银交割",
+            "text": "勇者请她补足原契所欠，魔女同意出二两赎签名，仍不认召唤责任。双方约在公秤称足，由勇者亲自收银。"
+          }
+        ],
+        "box": {
+          "width": 3,
+          "height": 3,
+          "items": []
+        },
+        "identity": {
+          "confirmed": true,
+          "suspectId": "hero",
+          "verifiedSources": [
+            "missing-archive",
+            "clinic-rescue"
+          ]
+        },
+        "confrontation": {
+          "version": 1,
+          "phase": "agreed",
+          "dispute": {
+            "id": "account-redemption",
+            "label": "原契赎价与旧账差额"
+          },
+          "offer": {
+            "id": "settle-two",
+            "label": "二两现银赎契",
+            "amount": 2,
+            "unit": "两",
+            "detail": "双方同意按已核旧账另付二两，由勇者在公秤亲自收银。"
+          },
+          "exchange": null,
+          "returnGate": null
+        },
+        "investigation": {
+          "version": 1,
+          "board": {
+            "lanes": [
+              {
+                "id": "identity",
+                "label": "身份核实",
+                "prompt": null
+              },
+              {
+                "id": "account",
+                "label": "旧账与交割",
+                "prompt": {
+                  "question": "怎样按双方议定的价交割？",
+                  "hint": "在公秤提交已议定的交割。"
+                }
+              }
+            ],
+            "cards": [
+              {
+                "id": "witch-claim",
+                "lane": "account",
+                "kind": "claim",
+                "title": "魔女的说法",
+                "summary": "她说账上三两已经结清，让我查付款账页。",
+                "source": "witch",
+                "sourceLabel": "魔女当面陈述",
+                "keywords": [
+                  "付款账页",
+                  "结清"
+                ],
+                "stackId": "witch",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "ledger-read",
+                "lane": "account",
+                "kind": "fact",
+                "title": "柜上的付款账页",
+                "summary": "总栏三两。现银栏一两旁有手印，兑票栏二两，票号辛七。",
+                "source": "payment-ledger",
+                "sourceLabel": "中介所付款账页",
+                "keywords": [
+                  "付款账页",
+                  "手印",
+                  "辛七"
+                ],
+                "stackId": "payment-ledger",
+                "derivedFrom": null,
+                "sections": [
+                  {
+                    "label": "总栏",
+                    "text": "列账三两。"
+                  },
+                  {
+                    "label": "现银栏",
+                    "text": "一两，旁有收讫手印。"
+                  },
+                  {
+                    "label": "兑票栏",
+                    "text": "二两，票号辛七。"
+                  }
+                ]
+              },
+              {
+                "id": "clerk-lead",
+                "lane": "identity",
+                "kind": "claim",
+                "title": "询价人的去向",
+                "summary": "柜员说拿票询价的人还在集市公秤旁。",
+                "source": "broker-clerk",
+                "sourceLabel": "中介所柜员",
+                "keywords": [
+                  "后巷",
+                  "询价"
+                ],
+                "stackId": "broker-clerk",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "contract-terms",
+                "lane": "account",
+                "kind": "fact",
+                "title": "手中的签名原契",
+                "summary": "本人展开原契，签名上方约定报酬三两。",
+                "source": "original-contract",
+                "sourceLabel": "勇者持有的签名原契",
+                "keywords": [
+                  "原契",
+                  "约款"
+                ],
+                "stackId": "original-contract",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "archive-match",
+                "lane": "identity",
+                "kind": "fact",
+                "title": "当面辨貌",
+                "summary": "面貌和左耳旧缺口与失踪档案照相符。",
+                "source": "missing-archive",
+                "sourceLabel": "管理局失踪档案与当面辨貌",
+                "keywords": [
+                  "辨貌",
+                  "身份"
+                ],
+                "stackId": "missing-archive",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "wrist-tag",
+                "lane": "identity",
+                "kind": "fact",
+                "title": "腕上的诊签",
+                "summary": "本人腕签记着初六、乙九、左臂灼伤。",
+                "source": "clinic-rescue",
+                "sourceLabel": "本人腕上的医棚诊签",
+                "keywords": [
+                  "乙九",
+                  "腕签"
+                ],
+                "stackId": "clinic-rescue",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "clinic-match",
+                "lane": "identity",
+                "kind": "fact",
+                "title": "医棚核合记录",
+                "summary": "当值者亲见到场并施救，两联的日期、编号与伤处相符。",
+                "source": "clinic-rescue",
+                "sourceLabel": "医棚值班人亲历与双联诊签",
+                "keywords": [
+                  "乙九",
+                  "身份"
+                ],
+                "stackId": "clinic-rescue",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "receipt-verified",
+                "lane": "account",
+                "kind": "fact",
+                "title": "本人核过收讫栏",
+                "summary": "本人认出手印和辛七票号，确认原先到手一两现银。",
+                "source": "payment-ledger",
+                "sourceLabel": "柜上原账页，由勇者当面复核",
+                "keywords": [
+                  "手印",
+                  "实收"
+                ],
+                "stackId": "payment-ledger",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "seal-checked",
+                "lane": "account",
+                "kind": "fact",
+                "title": "辛七的本地承兑记录",
+                "summary": "本地簿中没有对应印鉴，这张二两票在此兑不到现银。",
+                "source": "seal-register",
+                "sourceLabel": "本地承兑印鉴簿",
+                "keywords": [
+                  "辛七",
+                  "本地承兑"
+                ],
+                "stackId": "seal-register",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "price-agreed",
+                "lane": "account",
+                "kind": "fact",
+                "title": "公秤前双方议定的赎价",
+                "summary": "双方同意在公秤称足二两，由持契人亲自收银。",
+                "source": "parties-negotiation",
+                "sourceLabel": "公秤前双方当面议定",
+                "keywords": [
+                  "赎价",
+                  "公秤"
+                ],
+                "stackId": "parties-negotiation",
+                "derivedFrom": null,
+                "sections": []
+              }
+            ],
+            "links": [
+              {
+                "id": "claim-page",
+                "from": {
+                  "cardId": "witch-claim",
+                  "keyword": "付款账页"
+                },
+                "to": {
+                  "cardId": "ledger-read",
+                  "keyword": "付款账页"
+                },
+                "label": "她指的是这一页"
+              },
+              {
+                "id": "inquiry",
+                "from": {
+                  "cardId": "ledger-read",
+                  "keyword": "辛七"
+                },
+                "to": {
+                  "cardId": "clerk-lead",
+                  "keyword": "询价"
+                },
+                "label": "循票号问到去向"
+              },
+              {
+                "id": "redemption",
+                "from": {
+                  "cardId": "ledger-read",
+                  "keyword": "辛七"
+                },
+                "to": {
+                  "cardId": "seal-checked",
+                  "keyword": "辛七"
+                },
+                "label": "同号查本地承兑"
+              },
+              {
+                "id": "terms-page",
+                "from": {
+                  "cardId": "contract-terms",
+                  "keyword": "约款"
+                },
+                "to": {
+                  "cardId": "ledger-read",
+                  "keyword": "付款账页"
+                },
+                "label": "同笔约款与列账"
+              },
+              {
+                "id": "receipt",
+                "from": {
+                  "cardId": "ledger-read",
+                  "keyword": "手印"
+                },
+                "to": {
+                  "cardId": "receipt-verified",
+                  "keyword": "手印"
+                },
+                "label": "本人指认收讫栏"
+              },
+              {
+                "id": "balance",
+                "from": {
+                  "cardId": "contract-terms",
+                  "keyword": "约款"
+                },
+                "to": {
+                  "cardId": "receipt-verified",
+                  "keyword": "实收"
+                },
+                "label": "旧账短付二两"
+              },
+              {
+                "id": "disputed",
+                "from": {
+                  "cardId": "witch-claim",
+                  "keyword": "结清"
+                },
+                "to": {
+                  "cardId": "receipt-verified",
+                  "keyword": "实收"
+                },
+                "label": "“已结清”与核实的旧账冲突"
+              },
+              {
+                "id": "two-proofs",
+                "from": {
+                  "cardId": "archive-match",
+                  "keyword": "身份"
+                },
+                "to": {
+                  "cardId": "clinic-match",
+                  "keyword": "身份"
+                },
+                "label": "两处独立核验"
+              },
+              {
+                "id": "wrist-match",
+                "from": {
+                  "cardId": "wrist-tag",
+                  "keyword": "乙九"
+                },
+                "to": {
+                  "cardId": "clinic-match",
+                  "keyword": "乙九"
+                },
+                "label": "腕签与施救记录合核"
+              },
+              {
+                "id": "price-basis",
+                "from": {
+                  "cardId": "receipt-verified",
+                  "keyword": "实收"
+                },
+                "to": {
+                  "cardId": "price-agreed",
+                  "keyword": "赎价"
+                },
+                "label": "按已核旧账议价"
+              }
+            ],
+            "leads": [
+              {
+                "id": "pay-now",
+                "lane": "account",
+                "anchor": {
+                  "cardId": "price-agreed",
+                  "keyword": "公秤"
+                },
+                "text": "在公秤提交已议定的交割。"
+              }
+            ]
+          }
+        },
+        "report": null
+      },
+      "scene": {
+        "version": 1,
+        "revision": 21,
+        "actionId": "agree-price",
+        "beats": [
+          {
+            "mode": "thought",
+            "speakerId": "investigator",
+            "speakerLabel": "调查员",
+            "text": "原契约三两，他认过账页上的一两手印。辛七那张二两票，印鉴簿上查不到。"
+          },
+          {
+            "mode": "speech",
+            "speakerId": "hero",
+            "speakerLabel": "勇者",
+            "text": "手印是我的，银子只进袋一两。票在这儿兑不出来，我要余下二两现银。"
+          },
+          {
+            "mode": "speech",
+            "speakerId": "witch",
+            "speakerLabel": "魔女",
+            "text": "印鉴簿对不上，我出二两赎签名。召唤的事，我还是不认。"
+          },
+          {
+            "mode": "speech",
+            "speakerId": "hero",
+            "speakerLabel": "勇者",
+            "text": "那就二两。上公秤，称足了我亲自收。"
+          }
+        ],
+        "feedback": [],
+        "backdrop": {
+          "description": "公秤员在秤旁，持契人带着原契，魔女带了现银。",
+          "hotspots": [
+            {
+              "id": "scale",
+              "label": "公秤与值秤员",
+              "kind": "scale",
+              "u": 0.53,
+              "v": 0.76,
+              "mode": "visible"
+            },
+            {
+              "id": "weigher",
+              "label": "公秤员",
+              "kind": "clerk",
+              "u": 0.65,
+              "v": 0.75,
+              "mode": "visible",
+              "dialogue": true,
+              "portraitKind": "clerk"
+            },
+            {
+              "id": "hero",
+              "label": "勇者",
+              "kind": "worker",
+              "u": 0.81,
+              "v": 0.78,
+              "mode": "visible"
+            },
+            {
+              "id": "witch",
+              "label": "魔女",
+              "kind": "clerk",
+              "u": 0.85,
+              "v": 0.39,
+              "mode": "visible"
+            },
+            {
+              "id": "contract",
+              "label": "当事人手中的原契",
+              "kind": "folder",
+              "u": 0.57,
+              "v": 0.47,
+              "mode": "visible"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "exchange-pending-return",
+      "view": {
+        "contractVersion": "0.4",
+        "revision": 22,
+        "caseId": "desire",
+        "configId": "desire-s2",
+        "profile": "self-interested",
+        "title": "欲望 · 利己",
+        "phase": "explore",
+        "position": "market",
+        "description": "银钱和原契已经当面交清。勇者留在秤旁，等你来送还。",
+        "firstEntrance": "B",
+        "elapsed": 22,
+        "parTime": 15,
+        "timeLimit": 40,
+        "region": {
+          "id": "desire-market",
+          "nodes": [
+            {
+              "id": "market",
+              "label": "集市街口 · 公秤",
+              "shortLabel": "集市",
+              "x": 0.2,
+              "y": 0.25,
+              "visited": true,
+              "description": "银钱和原契已经当面交清。勇者留在秤旁，等你来送还。"
+            },
+            {
+              "id": "broker",
+              "label": "中介所",
+              "x": 0.77,
+              "y": 0.25,
+              "visited": true,
+              "description": ""
+            },
+            {
+              "id": "witch",
+              "label": "魔女住处",
+              "x": 0.49,
+              "y": 0.06,
+              "visited": true,
+              "description": ""
+            },
+            {
+              "id": "clinic",
+              "label": "集市医棚",
+              "x": 0.2,
+              "y": 0.78,
+              "visited": true,
+              "description": ""
+            }
+          ],
+          "edges": [
+            {
+              "id": "market-broker",
+              "from": "market",
+              "to": "broker",
+              "cost": 1
+            },
+            {
+              "id": "broker-market",
+              "from": "broker",
+              "to": "market",
+              "cost": 1
+            },
+            {
+              "id": "clinic-market",
+              "from": "clinic",
+              "to": "market",
+              "cost": 1
+            },
+            {
+              "id": "market-clinic",
+              "from": "market",
+              "to": "clinic",
+              "cost": 1
+            },
+            {
+              "id": "market-witch",
+              "from": "market",
+              "to": "witch",
+              "cost": 1
+            },
+            {
+              "id": "witch-market",
+              "from": "witch",
+              "to": "market",
+              "cost": 1
+            },
+            {
+              "id": "witch-broker",
+              "from": "witch",
+              "to": "broker",
+              "cost": 1
+            },
+            {
+              "id": "broker-witch",
+              "from": "broker",
+              "to": "witch",
+              "cost": 1
+            }
+          ]
+        },
+        "hotspots": [
+          {
+            "id": "hero",
+            "label": "勇者",
+            "kind": "worker",
+            "u": 0.81,
+            "v": 0.78,
+            "mode": "visible",
+            "actions": [
+              "return-hero"
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "id": "return-hero",
+            "type": "interact",
+            "target": "hero",
+            "label": "当面送还勇者",
+            "detail": "勇者已收足现银并自愿送还。",
+            "cost": 0,
+            "enabled": true,
+            "disabledReason": null,
+            "args": {
+              "targetId": "hero"
+            },
+            "entry": "hotspot",
+            "requiresConfirmation": true
+          }
+        ],
+        "evidence": [
+          {
+            "id": "witch-claim",
+            "derivedFrom": null,
+            "capabilities": [],
+            "kind": "claim",
+            "source": "witch",
+            "sourceLabel": "魔女当面陈述",
+            "label": "魔女所说的结清依据",
+            "text": "“账上三两都结清了。他要肯把那页签名还我，价钱还可以谈。”她指向中介所：“翻那天的付款账页，总栏就在那里。”"
+          },
+          {
+            "id": "ledger-read",
+            "derivedFrom": null,
+            "capabilities": [],
+            "kind": "fact",
+            "source": "payment-ledger",
+            "sourceLabel": "中介所付款账页",
+            "label": "同一张付款账页",
+            "sections": [
+              {
+                "label": "总栏",
+                "text": "列账三两。"
+              },
+              {
+                "label": "现银栏",
+                "text": "一两，旁有收讫手印。"
+              },
+              {
+                "label": "兑票栏",
+                "text": "二两，票号辛七。"
+              }
+            ],
+            "text": "总栏三两。现银栏一两旁留有收讫手印，另列二两兑票，票号辛七。已抄下票号，账页留柜。"
+          },
+          {
+            "id": "clerk-lead",
+            "derivedFrom": null,
+            "capabilities": [],
+            "kind": "claim",
+            "source": "broker-clerk",
+            "sourceLabel": "中介所柜员",
+            "label": "询价人的去向",
+            "text": "“他拿着票问：今天能换多少现银？”柜员指向集市：“在公秤旁等着的就是他。”"
+          },
+          {
+            "id": "contract-terms",
+            "derivedFrom": null,
+            "capabilities": [],
+            "kind": "fact",
+            "source": "original-contract",
+            "sourceLabel": "勇者持有的签名原契",
+            "label": "原契约定三两",
+            "text": "勇者自己把原契展开。魔女签名上方写着报酬三两。他让你读完，又把它折回掌中。"
+          },
+          {
+            "id": "archive-match",
+            "derivedFrom": null,
+            "capabilities": [
+              "identity"
+            ],
+            "kind": "fact",
+            "source": "missing-archive",
+            "sourceLabel": "管理局失踪档案与当面辨貌",
+            "label": "面貌与左耳旧缺口相符",
+            "text": "对照失踪档案照片，眼前人的面貌和左耳上缘的旧缺口均相符。"
+          },
+          {
+            "id": "wrist-tag",
+            "derivedFrom": null,
+            "capabilities": [],
+            "kind": "fact",
+            "source": "clinic-rescue",
+            "sourceLabel": "本人腕上的医棚诊签",
+            "label": "腕签上的施救线索",
+            "text": "本人腕签记着初六、乙九、左臂灼伤，已与施救簿联合核。"
+          },
+          {
+            "id": "clinic-match",
+            "derivedFrom": null,
+            "capabilities": [
+              "identity"
+            ],
+            "kind": "fact",
+            "source": "clinic-rescue",
+            "sourceLabel": "医棚值班人亲历与双联诊签",
+            "label": "当日到场与施救记录核合",
+            "text": "值班人亲眼看见他从亮起的阵中跌出，亲手给他包扎左臂。施救簿所系诊签与本人腕签同记初六、乙九、左臂灼伤。"
+          },
+          {
+            "id": "receipt-verified",
+            "derivedFrom": null,
+            "capabilities": [],
+            "kind": "fact",
+            "source": "payment-ledger",
+            "sourceLabel": "柜上原账页，由勇者当面复核",
+            "label": "本人核实原先实收一两",
+            "text": "勇者在柜前指出自己的收讫手印，又对过辛七票号：“进袋的是一两银子。这一栏给我的是票。”"
+          },
+          {
+            "id": "seal-checked",
+            "derivedFrom": null,
+            "capabilities": [],
+            "kind": "fact",
+            "source": "seal-register",
+            "sourceLabel": "本地承兑印鉴簿",
+            "label": "辛七兑票在本地无法兑付",
+            "text": "依辛七票号逐项对印，本地承兑簿没有对应行会的印鉴登记。这张二两票在本地兑不到现银。"
+          },
+          {
+            "id": "price-agreed",
+            "derivedFrom": null,
+            "capabilities": [],
+            "kind": "fact",
+            "source": "parties-negotiation",
+            "sourceLabel": "公秤前双方当面议定",
+            "label": "双方同意按二两现银交割",
+            "text": "勇者请她补足原契所欠，魔女同意出二两赎签名，仍不认召唤责任。双方约在公秤称足，由勇者亲自收银。"
+          },
+          {
+            "id": "scale-exchange",
+            "kind": "fact",
+            "source": "public-scale",
+            "sourceLabel": "公秤员当场见证",
+            "sections": [
+              {
+                "label": "本次称付",
+                "text": "现银二两上秤"
+              }
+            ],
+            "label": "当场称付与交契",
+            "text": "勇者展开原契 → 公秤员读约款 → 现银二两上秤 → 勇者先收银再交契 → 勇者同意送还",
+            "capabilities": []
+          }
+        ],
+        "box": {
+          "width": 3,
+          "height": 3,
+          "items": []
+        },
+        "identity": {
+          "confirmed": true,
+          "suspectId": "hero",
+          "verifiedSources": [
+            "missing-archive",
+            "clinic-rescue"
+          ]
+        },
+        "confrontation": {
+          "version": 1,
+          "phase": "exchanged",
+          "dispute": {
+            "id": "account-redemption",
+            "label": "原契赎价与旧账差额"
+          },
+          "offer": {
+            "id": "settle-two",
+            "label": "二两现银赎契",
+            "amount": 2,
+            "unit": "两",
+            "detail": "双方同意按已核旧账另付二两，由勇者在公秤亲自收银。"
+          },
+          "exchange": {
+            "offerId": "settle-two",
+            "recipientId": "hero",
+            "contractHolderId": "witch",
+            "consent": true,
+            "elapsed": 22,
+            "revision": 22,
+            "amount": 2,
+            "unit": "两",
+            "steps": [
+              "勇者展开原契",
+              "公秤员读约款",
+              "现银二两上秤",
+              "勇者先收银再交契",
+              "勇者同意送还"
+            ]
+          },
+          "returnGate": {
+            "targetId": "hero",
+            "position": "market",
+            "actionId": "return-hero",
+            "cost": 0,
+            "enabled": true,
+            "disabledReason": null
+          }
+        },
+        "investigation": {
+          "version": 1,
+          "board": {
+            "lanes": [
+              {
+                "id": "identity",
+                "label": "身份核实",
+                "prompt": null
+              },
+              {
+                "id": "account",
+                "label": "旧账与交割",
+                "prompt": {
+                  "question": "交割完成后怎么送还？",
+                  "hint": "在秤旁找已同意的本人，确认送还。"
+                }
+              }
+            ],
+            "cards": [
+              {
+                "id": "witch-claim",
+                "lane": "account",
+                "kind": "claim",
+                "title": "魔女的说法",
+                "summary": "她说账上三两已经结清，让我查付款账页。",
+                "source": "witch",
+                "sourceLabel": "魔女当面陈述",
+                "keywords": [
+                  "付款账页",
+                  "结清"
+                ],
+                "stackId": "witch",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "ledger-read",
+                "lane": "account",
+                "kind": "fact",
+                "title": "柜上的付款账页",
+                "summary": "总栏三两。现银栏一两旁有手印，兑票栏二两，票号辛七。",
+                "source": "payment-ledger",
+                "sourceLabel": "中介所付款账页",
+                "keywords": [
+                  "付款账页",
+                  "手印",
+                  "辛七"
+                ],
+                "stackId": "payment-ledger",
+                "derivedFrom": null,
+                "sections": [
+                  {
+                    "label": "总栏",
+                    "text": "列账三两。"
+                  },
+                  {
+                    "label": "现银栏",
+                    "text": "一两，旁有收讫手印。"
+                  },
+                  {
+                    "label": "兑票栏",
+                    "text": "二两，票号辛七。"
+                  }
+                ]
+              },
+              {
+                "id": "clerk-lead",
+                "lane": "identity",
+                "kind": "claim",
+                "title": "询价人的去向",
+                "summary": "柜员说拿票询价的人还在集市公秤旁。",
+                "source": "broker-clerk",
+                "sourceLabel": "中介所柜员",
+                "keywords": [
+                  "后巷",
+                  "询价"
+                ],
+                "stackId": "broker-clerk",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "contract-terms",
+                "lane": "account",
+                "kind": "fact",
+                "title": "手中的签名原契",
+                "summary": "本人展开原契，签名上方约定报酬三两。",
+                "source": "original-contract",
+                "sourceLabel": "勇者持有的签名原契",
+                "keywords": [
+                  "原契",
+                  "约款"
+                ],
+                "stackId": "original-contract",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "archive-match",
+                "lane": "identity",
+                "kind": "fact",
+                "title": "当面辨貌",
+                "summary": "面貌和左耳旧缺口与失踪档案照相符。",
+                "source": "missing-archive",
+                "sourceLabel": "管理局失踪档案与当面辨貌",
+                "keywords": [
+                  "辨貌",
+                  "身份"
+                ],
+                "stackId": "missing-archive",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "wrist-tag",
+                "lane": "identity",
+                "kind": "fact",
+                "title": "腕上的诊签",
+                "summary": "本人腕签记着初六、乙九、左臂灼伤。",
+                "source": "clinic-rescue",
+                "sourceLabel": "本人腕上的医棚诊签",
+                "keywords": [
+                  "乙九",
+                  "腕签"
+                ],
+                "stackId": "clinic-rescue",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "clinic-match",
+                "lane": "identity",
+                "kind": "fact",
+                "title": "医棚核合记录",
+                "summary": "当值者亲见到场并施救，两联的日期、编号与伤处相符。",
+                "source": "clinic-rescue",
+                "sourceLabel": "医棚值班人亲历与双联诊签",
+                "keywords": [
+                  "乙九",
+                  "身份"
+                ],
+                "stackId": "clinic-rescue",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "receipt-verified",
+                "lane": "account",
+                "kind": "fact",
+                "title": "本人核过收讫栏",
+                "summary": "本人认出手印和辛七票号，确认原先到手一两现银。",
+                "source": "payment-ledger",
+                "sourceLabel": "柜上原账页，由勇者当面复核",
+                "keywords": [
+                  "手印",
+                  "实收"
+                ],
+                "stackId": "payment-ledger",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "seal-checked",
+                "lane": "account",
+                "kind": "fact",
+                "title": "辛七的本地承兑记录",
+                "summary": "本地簿中没有对应印鉴，这张二两票在此兑不到现银。",
+                "source": "seal-register",
+                "sourceLabel": "本地承兑印鉴簿",
+                "keywords": [
+                  "辛七",
+                  "本地承兑"
+                ],
+                "stackId": "seal-register",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "price-agreed",
+                "lane": "account",
+                "kind": "fact",
+                "title": "公秤前双方议定的赎价",
+                "summary": "双方同意在公秤称足二两，由持契人亲自收银。",
+                "source": "parties-negotiation",
+                "sourceLabel": "公秤前双方当面议定",
+                "keywords": [
+                  "赎价",
+                  "公秤"
+                ],
+                "stackId": "parties-negotiation",
+                "derivedFrom": null,
+                "sections": []
+              },
+              {
+                "id": "scale-exchange",
+                "lane": "account",
+                "kind": "fact",
+                "title": "公秤交割记录",
+                "summary": "当场称足，持契人亲收后交契，并同意送还。",
+                "source": "public-scale",
+                "sourceLabel": "公秤员当场见证",
+                "keywords": [
+                  "当场",
+                  "公秤"
+                ],
+                "stackId": "public-scale",
+                "derivedFrom": null,
+                "sections": [
+                  {
+                    "label": "本次称付",
+                    "text": "现银二两上秤"
+                  }
+                ]
+              }
+            ],
+            "links": [
+              {
+                "id": "claim-page",
+                "from": {
+                  "cardId": "witch-claim",
+                  "keyword": "付款账页"
+                },
+                "to": {
+                  "cardId": "ledger-read",
+                  "keyword": "付款账页"
+                },
+                "label": "她指的是这一页"
+              },
+              {
+                "id": "inquiry",
+                "from": {
+                  "cardId": "ledger-read",
+                  "keyword": "辛七"
+                },
+                "to": {
+                  "cardId": "clerk-lead",
+                  "keyword": "询价"
+                },
+                "label": "循票号问到去向"
+              },
+              {
+                "id": "redemption",
+                "from": {
+                  "cardId": "ledger-read",
+                  "keyword": "辛七"
+                },
+                "to": {
+                  "cardId": "seal-checked",
+                  "keyword": "辛七"
+                },
+                "label": "同号查本地承兑"
+              },
+              {
+                "id": "terms-page",
+                "from": {
+                  "cardId": "contract-terms",
+                  "keyword": "约款"
+                },
+                "to": {
+                  "cardId": "ledger-read",
+                  "keyword": "付款账页"
+                },
+                "label": "同笔约款与列账"
+              },
+              {
+                "id": "receipt",
+                "from": {
+                  "cardId": "ledger-read",
+                  "keyword": "手印"
+                },
+                "to": {
+                  "cardId": "receipt-verified",
+                  "keyword": "手印"
+                },
+                "label": "本人指认收讫栏"
+              },
+              {
+                "id": "balance",
+                "from": {
+                  "cardId": "contract-terms",
+                  "keyword": "约款"
+                },
+                "to": {
+                  "cardId": "receipt-verified",
+                  "keyword": "实收"
+                },
+                "label": "旧账短付二两"
+              },
+              {
+                "id": "disputed",
+                "from": {
+                  "cardId": "witch-claim",
+                  "keyword": "结清"
+                },
+                "to": {
+                  "cardId": "receipt-verified",
+                  "keyword": "实收"
+                },
+                "label": "“已结清”与核实的旧账冲突"
+              },
+              {
+                "id": "two-proofs",
+                "from": {
+                  "cardId": "archive-match",
+                  "keyword": "身份"
+                },
+                "to": {
+                  "cardId": "clinic-match",
+                  "keyword": "身份"
+                },
+                "label": "两处独立核验"
+              },
+              {
+                "id": "wrist-match",
+                "from": {
+                  "cardId": "wrist-tag",
+                  "keyword": "乙九"
+                },
+                "to": {
+                  "cardId": "clinic-match",
+                  "keyword": "乙九"
+                },
+                "label": "腕签与施救记录合核"
+              },
+              {
+                "id": "price-basis",
+                "from": {
+                  "cardId": "receipt-verified",
+                  "keyword": "实收"
+                },
+                "to": {
+                  "cardId": "price-agreed",
+                  "keyword": "赎价"
+                },
+                "label": "按已核旧账议价"
+              }
+            ],
+            "leads": [
+              {
+                "id": "send-back",
+                "lane": "account",
+                "anchor": {
+                  "cardId": "scale-exchange",
+                  "keyword": "公秤"
+                },
+                "text": "在秤旁找已同意的本人，确认送还。"
+              }
+            ]
+          }
+        },
+        "report": null
+      },
+      "scene": {
+        "version": 1,
+        "revision": 22,
+        "actionId": "settle-two",
+        "beats": [
+          {
+            "mode": "speech",
+            "speakerId": "hero",
+            "speakerLabel": "勇者",
+            "text": "我把契展开了。"
+          },
+          {
+            "mode": "speech",
+            "speakerId": "weigher",
+            "speakerLabel": "公秤员",
+            "text": "契上写的报酬是三两。"
+          },
+          {
+            "mode": "speech",
+            "speakerId": "witch",
+            "speakerLabel": "魔女",
+            "text": "照谈好的价，这二两赎我的签名。"
+          },
+          {
+            "mode": "speech",
+            "speakerId": "weigher",
+            "speakerLabel": "公秤员",
+            "text": "现银二两，称足了。"
+          },
+          {
+            "mode": "speech",
+            "speakerId": "hero",
+            "speakerLabel": "勇者",
+            "text": "银子进袋了。"
+          },
+          {
+            "mode": "speech",
+            "speakerId": "hero",
+            "speakerLabel": "勇者",
+            "text": "原契还你。"
+          },
+          {
+            "mode": "speech",
+            "speakerId": "hero",
+            "speakerLabel": "勇者",
+            "text": "这回账清了。我跟你回去，怎么走？"
+          }
+        ],
+        "feedback": [],
+        "backdrop": {
+          "description": "公秤员在秤旁，持契人带着原契，魔女带了现银。",
+          "hotspots": [
+            {
+              "id": "scale",
+              "label": "公秤与值秤员",
+              "kind": "scale",
+              "u": 0.53,
+              "v": 0.76,
+              "mode": "visible"
+            },
+            {
+              "id": "weigher",
+              "label": "公秤员",
+              "kind": "clerk",
+              "u": 0.65,
+              "v": 0.75,
+              "mode": "visible",
+              "dialogue": true,
+              "portraitKind": "clerk"
+            },
+            {
+              "id": "hero",
+              "label": "勇者",
+              "kind": "worker",
+              "u": 0.81,
+              "v": 0.78,
+              "mode": "visible"
+            },
+            {
+              "id": "witch",
+              "label": "魔女",
+              "kind": "clerk",
+              "u": 0.85,
+              "v": 0.39,
+              "mode": "visible"
+            },
+            {
+              "id": "contract",
+              "label": "当事人手中的原契",
+              "kind": "folder",
+              "u": 0.57,
+              "v": 0.47,
+              "mode": "visible"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -4,8 +4,7 @@ import s1 from './fixtures/desire-s1-saves.json' with {type:'json'};
 import s2 from './fixtures/desire-s2-saves.json' with {type:'json'};
 import s3 from './fixtures/desire-investigation-legacy-s3.json' with {type:'json'};
 import {investigationBackdrops, investigationBeats} from '../dist/v04-desire-case.mjs';
-import {createV04DesireRun, v04DesireDispatch, v04DesireView} from '../dist/v04-desire.mjs';
-import {loadV04DesireEngine} from '../dist/v04-route.mjs';
+import {createV04DesireRun, v04DesireDispatch, v04DesireView, investigationEngine as engine} from './v04-desire-investigation-v2.mjs';
 import {buildV03Command} from '../dist/v03-adapter.mjs';
 import {regular, optimal, replay} from './v04-desire-routes.mjs';
 
@@ -19,7 +18,6 @@ function act(state,id) {
 }
 
 test('初问的补充热点不揭示医棚或双方，终局按初问 revision 可重建', async () => {
-  const {engine} = await loadV04DesireEngine();
   const asked = act(createV04DesireRun(),'ask-weigher');
   const {backdrop} = asked.scene;
   assert.deepEqual(Object.keys(backdrop).sort(),['description','hotspots']);
@@ -45,7 +43,6 @@ test('初问的补充热点不揭示医棚或双方，终局按初问 revision �
 });
 
 test('两档交割与邀约共用当时已公开的现场，冷读档可逐字段重建', async () => {
-  const {engine} = await loadV04DesireEngine();
   for (const path of [regular,optimal]) {
     const before = replay(path.slice(0,-2)).state;
     const invited = act(before,'invite-parties');
@@ -88,7 +85,6 @@ test('发言人、名牌和文字可换，现场只随案件声明', () => {
 });
 
 test('五份有效旧结案档自带交割步骤，逐档验证后原样提供报告', async () => {
-  const {engine} = await loadV04DesireEngine();
   for (const saved of [s1.one,s1.two,s2.one,s2.two,s3.complete]) {
     const silver = saved.report.endingId === 'settle-one' ? '一两' : '二两';
     assert.deepEqual(saved.report.handoverSteps,['勇者展开原契','公秤员读约款',`现银${silver}上秤`,'勇者先收银再交契','自愿送返']);

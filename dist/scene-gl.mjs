@@ -97,8 +97,18 @@ function singleTravelAction(view, actions) {
 function hotspotChip(obj, actions, view, cx, top, unit) {
   if (obj.mode === 'hidden') return null;
   const singleTravel = singleTravelAction(view, actions);
-  const label = singleTravel ? `${obj.label} · ${singleTravel.cost}时` : obj.label;
-  const maxUnits = singleTravel ? 172 : 135;
+  const returnGate = view?.confrontation?.canReturn ? view.confrontation.returnGate : null;
+  const isReturnReady = Boolean(
+    returnGate &&
+      returnGate.targetId === obj.id &&
+      actions.some(a => a.id === returnGate.actionId && !a.disabled)
+  );
+  const label = singleTravel
+    ? `${obj.label} · ${singleTravel.cost}时`
+    : isReturnReady
+    ? `${obj.label} · 可送还`
+    : obj.label;
+  const maxUnits = singleTravel || isReturnReady ? 172 : 135;
   const w = Math.min(maxUnits, Math.max(55, [...label].length * 14 + 14)) * unit;
   const h = 23 * unit;
   return {x:cx-w/2, y:top, w, h, label};

@@ -4,8 +4,8 @@ import {readFileSync} from 'node:fs';
 import legacy from './fixtures/desire-investigation-legacy-s3.json' with {type:'json'};
 import {investigationBackdrops} from '../dist/v04-desire-case.mjs';
 import {createV04DesireRun as start, v04DesireView as view, v04DesireDispatch as dispatch,
-  loadV04DesireSave as load, v04DesireReview as review} from '../dist/v04-desire.mjs';
-import {adaptV04DesireView, loadV04DesireEngine} from '../dist/v04-route.mjs';
+  loadV04DesireSave as load, v04DesireReview as review, investigationEngine as engine} from './v04-desire-investigation-v2.mjs';
+import {adaptV04DesireView} from '../dist/v04-route.mjs';
 import {buildV03Command} from '../dist/v03-adapter.mjs';
 import {createV03SlotCoordinator} from '../dist/v03-storage.mjs';
 import {findHero, regular, optimal, replay, convene} from './v04-desire-routes.mjs';
@@ -205,7 +205,6 @@ test('fd444eb 相机原档精确重放后升级；原始归档、截止步、错
 });
 
 test('公秤写档失败可重试；两档各只交割一次，重开报告和主动回看不写档', async () => {
-  const {engine} = await loadV04DesireEngine();
   for (const path of [regular,optimal]) {
     const before = play(path.slice(0,-1));
     const id = path.at(-1);

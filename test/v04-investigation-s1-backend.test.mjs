@@ -5,11 +5,10 @@ import legacyS1 from './fixtures/desire-s1-saves.json' with {type:'json'};
 import legacyS2 from './fixtures/desire-s2-saves.json' with {type:'json'};
 import {
   createV04DesireRun as start, loadV04DesireSave as load, v04DesireView as view,
-  v04DesireDispatch as dispatch, v04DesireReview as review,
-} from '../dist/v04-desire.mjs';
+  v04DesireDispatch as dispatch, v04DesireReview as review, investigationEngine as engine,
+} from './v04-desire-investigation-v2.mjs';
 import {buildV03Command} from '../dist/v03-adapter.mjs';
 import {createV03SlotCoordinator} from '../dist/v03-storage.mjs';
-import {loadV04DesireEngine} from '../dist/v04-route.mjs';
 import {regular, optimal} from './v04-desire-routes.mjs';
 
 const trail = ['market-witch','ask-witch','witch-broker','read-ledger','trace-ticket','check-seal',
@@ -185,7 +184,6 @@ test('交割卡只随已写报告出现，金额取本次见证；腕先仍须�
 
 test('取消、拒绝、写档失败及旧确认均无现场；同一预览只有一次写入可播放', async () => {
   const before = play(trail.slice(0,3));
-  const {engine} = await loadV04DesireEngine();
   const saveKey = engine.v03SaveKeyForProfile(before.profile);
   const sourceRawSave = JSON.stringify(before);
   const values = new Map([[saveKey,sourceRawSave]]);

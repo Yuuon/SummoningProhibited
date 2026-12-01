@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   createV04DesireRun as start, v04DesireView as view, v04DesireDispatch as dispatch,
   loadV04DesireSave as load, v04DesireSaveKeyForProfile as key,
-} from '../dist/v04-desire.mjs';
+} from './v04-desire-investigation-v2.mjs';
 import {
   loadV04DesireEngine, createV04DesireRunForProfile, adaptV04DesireView, resolveCaseRoute, synthesizeV04Notice,
 } from '../dist/v04-route.mjs';
@@ -44,12 +44,13 @@ function confirmQuote(s,id) {
   return reportState;
 }
 
-test('Neon loads the real S2 route, isolated save slot and equal-cost empty-handed entrances',async () => {
+test('Neon loads the current route, isolated save slot and equal-cost empty-handed entrances',async () => {
   const {ok,engine} = await loadV04DesireEngine();
   assert.ok(ok);
   assert.equal(engine.modulePath,'./v04-desire.mjs');
   const s = createV04DesireRunForProfile(engine,7);
-  assert.deepEqual(s,start(7));
+  assert.equal(s.investigationDataVersion,3);
+  assert.deepEqual(engine.loadV03Save(JSON.stringify(s)),s);
   const route = resolveCaseRoute(new URLSearchParams('desire=self-interested'),{});
   assert.equal(route.saveKey,'summoning-prototype-v04:desire:self-interested');
   assert.equal(key(s.profile),route.saveKey);

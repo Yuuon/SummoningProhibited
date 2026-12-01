@@ -24,14 +24,13 @@ test('Last issued sheet files the held contract and leaves the original-ledger r
     return result;
   }
   for (const id of ['equip-camera','market-broker','read-ledger','check-seal','trace-ticket',
-    'broker-lodging','show-contract','shoot-contract','compare-archive','read-wrist',
-    'lodging-clinic','check-clinic','clinic-lodging','confirm-identity','lodging-broker']) act(id);
+    'broker-market','show-contract','shoot-contract','compare-archive','read-wrist',
+    'market-clinic','check-clinic','clinic-market','confirm-identity','invite-parties','hear-offer','market-broker']) act(id);
   assert.equal(act('shoot-ledger',false).reason.code,'noUsesLeft');
   assert.deepEqual(api.v04DesireView(state).box.items.map(i => [i.itemId,i.usesLeft]),[['I06',0]]);
   assert.ok(!state.evidence.includes('photo-ledger'));
   assert.deepEqual(api.loadV04DesireSave(JSON.stringify(state)),state);
-  for (const id of ['verify-receipt','broker-lodging','agree-price','lodging-clinic','clinic-market',
-    'invite-parties','settle-two']) act(id);
+  for (const id of ['verify-receipt','broker-market','invite-parties','agree-price','settle-two','return-hero']) act(id);
   assert.equal(state.report.endingId,'settle-two');
   assert.deepEqual(state.report.notes,['已留存契文影像，可供复查']);
 });

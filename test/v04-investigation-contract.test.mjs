@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createV04DesireRun, loadV04DesireSave, v04DesireDispatch, v04DesireReview, v04DesireView} from '../dist/v04-desire.mjs';
+import {createV04DesireRun, loadV04DesireSave, v04DesireDispatch, v04DesireReview, v04DesireView} from './v04-desire-investigation-v2.mjs';
 import {evidence, interactions, edges} from '../dist/v04-desire-case.mjs';
 import {replay, findHero, regular, optimal} from './v04-desire-routes.mjs';
 

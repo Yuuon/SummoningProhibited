@@ -594,6 +594,46 @@ export function synthesizeV04Notice(prior, nextRaw, action, dispatchResult = nul
   ) {
     parts.push(nextRaw.description);
   }
+  const priorConf = prior?.rawV03?.confrontation ?? null;
+  const nextConf = nextRaw?.confrontation ?? null;
+  if (nextConf && typeof nextConf === 'object' && nextRaw?.phase !== 'failed' && nextRaw?.phase !== 'complete') {
+    if (!priorConf?.exchange && nextConf.exchange) {
+      const gate = nextConf.returnGate ?? null;
+      const liveReturnAct = gate?.actionId
+        ? (nextRaw?.actions ?? []).find(
+            a => a && a.id === gate.actionId && a.enabled !== false && a.disabled !== true
+          )
+        : null;
+      const amt =
+        nextConf.exchange.amount != null
+          ? `${nextConf.exchange.amount}${nextConf.exchange.unit ?? ''}`
+          : nextConf.offer?.label ?? '';
+      const readyHint =
+        gate?.enabled && liveReturnAct
+          ? `可送还：请点击现场目标执行「${liveReturnAct.label}」。`
+          : reasonText(gate?.disabledReason) || '';
+      const authoredSummary =
+        (typeof nextConf.exchange.summary === 'string' && nextConf.exchange.summary.trim()) ||
+        (typeof nextConf.summaryLine === 'string' && nextConf.summaryLine.trim()) ||
+        '';
+      const exchangeLead =
+        authoredSummary ||
+        `已当面完成交割${amt ? '（' + amt + '）' : ''}。`;
+      parts.push(`${exchangeLead}${readyHint}`);
+    } else if (
+      !nextConf.exchange &&
+      nextConf.offer &&
+      (nextConf.phase !== priorConf?.phase || nextConf.offer.id !== priorConf?.offer?.id)
+    ) {
+      const offer = nextConf.offer;
+      const offerLabel =
+        offer.label || (offer.amount != null ? `${offer.amount}${offer.unit ?? ''}` : '');
+      const stageText = nextConf.phase === 'agreed' ? '已议定条件' : '当前条件';
+      parts.push(
+        `${stageText}：${offerLabel}${offer.detail ? '（' + offer.detail + '）' : ''}。尚未完成交割，尚不可送还。`
+      );
+    }
+  }
   if (parts.length) return parts.join('\n');
   if (nextRaw?.position && nextRaw.position !== prior?.position) {
     const dest = (nextRaw.region?.nodes ?? []).find(n => n.id === nextRaw.position);

@@ -5,6 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import investigationFixtures from './fixtures/v04-investigation.json' with { type: 'json' };
+import confrontationFixtures from './fixtures/v04-desire-confrontation.json' with { type: 'json' };
+import { investigationEngine } from './v04-desire-investigation-v2.mjs';
+import { firstRoute, play as playConfrontationRoute } from './v04-desire-confrontation-routes.mjs';
 import {
   isNarrowViewport,
   NARROW_MIN_HIT_SIZE,
@@ -1058,11 +1061,9 @@ test('narrow Clue Board pointer gesture state machine strictly matches start poi
 });
 
 test('S2 clinic-first reverse identity flow, board target selection (desktop + narrow), multi-speaker settlement beats, settlement rewatch layout, and failed-run precedence', async () => {
-  const loaded = await loadV04DesireEngine();
-  assert.equal(loaded.ok, true);
-  const { v03View, v03Dispatch, v04Review } = loaded.engine;
+  const { v03View, v03Dispatch, v04Review } = investigationEngine;
 
-  let st = createV04DesireRunForProfile(loaded.engine, 0, 'self-interested');
+  let st = createV04DesireRunForProfile(investigationEngine, 0, 'self-interested');
   const step = id => {
     const raw = v03View(st);
     const vm = adaptV04DesireView(raw);
@@ -1272,9 +1273,7 @@ test('S2 clinic-first reverse identity flow, board target selection (desktop + n
 });
 
 test('settlement scene playback (initial + post-reload active rewatch) masks completed outcome/notice/report and keeps neutral scale + weigher anchors on both settle-one and settle-two', async () => {
-  const loaded = await loadV04DesireEngine();
-  assert.equal(loaded.ok, true);
-  const { v03View, v03Dispatch, v04Review } = loaded.engine;
+  const { v03View, v03Dispatch, v04Review } = investigationEngine;
 
   const LEAK_PATTERNS = [
     '当场称付与交契',
@@ -1292,7 +1291,7 @@ test('settlement scene playback (initial + post-reload active rewatch) masks com
   ];
 
   const runRoute = (steps, settleId) => {
-    let st = createV04DesireRunForProfile(loaded.engine, 0, 'self-interested');
+    let st = createV04DesireRunForProfile(investigationEngine, 0, 'self-interested');
     for (const id of steps) {
       const raw = v03View(st);
       const act = adaptV04DesireView(raw).actions.find(a => a.id === id);
@@ -1539,11 +1538,9 @@ test('settlement scene playback (initial + post-reload active rewatch) masks com
 });
 
 test('S3 I06 camera scenes (shoot-ledger, shoot-contract, show-ledger-photo) and Clue Board historical photo replay render cleanly across desktop, 390x844, and 844x390 with zero clipping/overlap', async () => {
-  const loaded = await loadV04DesireEngine();
-  assert.equal(loaded.ok, true);
-  const { v03View, v03Dispatch, v04Review } = loaded.engine;
+  const { v03View, v03Dispatch, v04Review } = investigationEngine;
 
-  let st = createV04DesireRunForProfile(loaded.engine, 0, 'self-interested');
+  let st = createV04DesireRunForProfile(investigationEngine, 0, 'self-interested');
   const step = id => {
     const raw = v03View(st);
     const vm = adaptV04DesireView(raw);
@@ -2558,5 +2555,275 @@ test('Astra P2 regressions: unified maxLinesPerPage full-text page-by-page recon
         `${modeName} beat ${b} page-by-page full text preserved verbatim`
       );
     }
+  }
+});
+
+test('v3 prompt-driven Clue Board (3 confrontation fixtures + live field-identify) has two prompt areas, zero default links, zero in-board identity/settlement interaction, and separate exchange/return scenes', async () => {
+  const loaded = await loadV04DesireEngine();
+  assert.equal(loaded.ok, true);
+
+  assert.equal(confrontationFixtures.version, 1);
+  assert.equal(confrontationFixtures.samples.length, 3);
+  const byId = new Map(confrontationFixtures.samples.map(s => [s.id, s]));
+
+  const assertNoBoardSubmissionHits = (hits, label) => {
+    assert.equal(
+      hits.some(h => h.id.startsWith('board:id-')),
+      false,
+      `${label}: Clue Board must not register board:id-* identity submission hits`
+    );
+    assert.equal(
+      hits.some(h => /confirm-identity|settle-|return-hero|agree-price|v04:settlement/.test(h.id)),
+      false,
+      `${label}: Clue Board must not register settlement/return/identity actions`
+    );
+  };
+
+  // 1. ledger-open: two active prompt areas, zero default links, zero identity/settlement controls
+  {
+    const sample = byId.get('ledger-open');
+    const vm = adaptV04DesireView(sample.view);
+    const model = buildInvestigationBoardModel(vm.investigation, {
+      position: vm.position,
+      areaName: vm.area?.name,
+      elapsed: vm.elapsed,
+      actions: vm.actions,
+      hotspots: vm.authoredHotspots,
+      v03Identity: vm.v03Identity,
+    });
+    assert.ok(model);
+    assert.equal(model.promptMode, true);
+    assert.deepEqual(model.identifyActions, []);
+    assert.equal(model.links.length, 1);
+
+    const rec = makeRecorder();
+    const layout = drawV04InvestigationBoard(rec.r, model, SCENE, {}, rec.hit, { laneFilter: 'all' });
+    assert.equal(layout.promptMode, true);
+    assert.equal(layout.laneLayouts.length, 2);
+    const [idLane, accLane] = layout.laneLayouts;
+    assert.equal(idLane.prompt?.question, '在哪里能找到询价人？');
+    assert.equal(idLane.prompt?.hint, '到中介所问询价窗口的柜员。');
+    assert.equal(accLane.prompt?.question, '辛七是谁拿来问过的？');
+    assert.equal(accLane.prompt?.hint, '把辛七报给柜员，问问谁来询过价。');
+    assert.ok(idLane.promptRect && inside(idLane.promptRect, idLane.rect));
+    assert.ok(accLane.promptRect && inside(accLane.promptRect, accLane.rect));
+    assert.equal(overlaps(idLane.promptRect, accLane.promptRect), false);
+    for (const cb of accLane.cardBoxes) {
+      assert.equal(overlaps(accLane.promptRect, cb.rect), false);
+    }
+
+    // Default wireless view: no selected card, no link lines, no board-link hits
+    assert.equal(layout.selectedCard, null);
+    assert.equal(layout.linkGeoms.length, 0);
+    assert.equal(layout.activeLocalLinks.length, 0);
+    assert.equal(rec.lines.length, 0);
+    assert.equal(rec.hits.some(h => h.kind === 'board-link'), false);
+
+    // Strictly read-only: no identity submission box or settlement controls
+    assert.equal(layout.identityBox, null);
+    assert.deepEqual(layout.identifyTargetButtons, []);
+    assert.equal(layout.identifySubmitBtn, null);
+    assertNoBoardSubmissionHits(rec.hits, 'ledger-open default');
+
+    const allText = rec.texts.map(t => t.value).join('\n');
+    assert.ok(allText.includes('在哪里能找到询价人？'));
+    assert.ok(allText.includes('到中介所问询价窗口的柜员。'));
+    assert.ok(allText.includes('辛七是谁拿来问过的？'));
+    assert.ok(allText.includes('把辛七报给柜员，问问谁来询过价。'));
+    assert.equal(allText.includes('身份核实提交'), false);
+    assert.equal(allText.includes('印鉴'), false);
+    assert.equal(allText.includes('欠二两'), false);
+    assert.equal(allText.includes('短付二两'), false);
+
+    // Selecting a keyword card reveals only its existing local links and read-only ledger sections
+    const recSel = makeRecorder();
+    const layoutSel = drawV04InvestigationBoard(recSel.r, model, SCENE, {}, recSel.hit, {
+      laneFilter: 'all',
+      selectedCardId: 'ledger-read',
+    });
+    assert.equal(layoutSel.linkGeoms.length, 1);
+    assert.equal(layoutSel.linkGeoms[0].link.id, 'claim-page');
+    assert.ok(recSel.lines.length > 0);
+    assert.equal(layoutSel.detailSectionRects.length, 3);
+    assert.deepEqual(layoutSel.detailSectionRects.map(s => s.section.label), ['总栏', '现银栏', '兑票栏']);
+    assert.equal(layoutSel.identityBox, null);
+    assertNoBoardSubmissionHits(recSel.hits, 'ledger-open selected');
+  }
+
+  // 2. Live v3 pre-identity state: confirm-identity lives ONLY on field hero hotspot; Clue Board keeps 2 prompts, 0 default links, 0 identity controls
+  {
+    const preIdStep = playConfrontationRoute(firstRoute.slice(0, firstRoute.indexOf('confirm-identity'))).steps.at(-1);
+    const vmPre = adaptV04DesireView(preIdStep.view);
+    const confirmAct = vmPre.actions.find(a => a.id === 'confirm-identity');
+    assert.ok(confirmAct && !confirmAct.disabled);
+    assert.equal(confirmAct.entry, 'hotspot');
+    assert.equal(confirmAct.v03Type, 'interact');
+    assert.equal(confirmAct.target, 'hero');
+    const heroSpot = hotspots(SAFE_SCENE, vmPre, null).find(s => s.id === 'hero');
+    assert.ok(heroSpot && heroSpot.actions.some(a => a.id === 'confirm-identity' && !a.disabled));
+
+    const preModel = buildInvestigationBoardModel(vmPre.investigation, {
+      position: vmPre.position,
+      areaName: vmPre.area?.name,
+      elapsed: vmPre.elapsed,
+      actions: vmPre.actions,
+      hotspots: vmPre.authoredHotspots,
+      v03Identity: vmPre.v03Identity,
+    });
+    assert.equal(preModel.promptMode, true);
+    assert.deepEqual(preModel.identifyActions, [], 'v3 Clue Board never binds field confirm-identity into board');
+    assert.ok(preModel.links.length >= 2);
+
+    const recPre = makeRecorder();
+    const layoutPre = drawV04InvestigationBoard(recPre.r, preModel, SCENE, {}, recPre.hit, { laneFilter: 'all' });
+    assert.equal(layoutPre.laneLayouts.length, 2);
+    assert.ok(layoutPre.laneLayouts[0].promptRect && layoutPre.laneLayouts[0].prompt?.question === '两处核验齐了，怎样确认本人？');
+    assert.ok(layoutPre.laneLayouts[1].promptRect && layoutPre.laneLayouts[1].prompt?.question === '谁能带原契到秤前？');
+    assert.equal(layoutPre.selectedCard, null);
+    assert.equal(layoutPre.linkGeoms.length, 0);
+    assert.equal(recPre.lines.length, 0);
+    assert.equal(layoutPre.identityBox, null);
+    assert.equal(layoutPre.identifySubmitBtn, null);
+    assertNoBoardSubmissionHits(recPre.hits, 'live pre-identity');
+  }
+
+  // 3. price-agreed: agreed 2-tael has no exchange/return/report; board stays wireless & read-only; agree-price scene renders cleanly
+  {
+    const sample = byId.get('price-agreed');
+    const vm = adaptV04DesireView(sample.view);
+    assert.equal(vm.phase, 'explore');
+    assert.equal(vm.currentReport, null);
+    assert.equal(vm.settlement, null);
+    assert.equal(vm.confrontation?.phase, 'agreed');
+    assert.equal(vm.confrontation?.exchange, null);
+    assert.equal(vm.confrontation?.returnGate, null);
+    assert.equal(vm.confrontation?.canReturn, false);
+
+    const model = buildInvestigationBoardModel(vm.investigation, {
+      position: vm.position,
+      areaName: vm.area?.name,
+      elapsed: vm.elapsed,
+      actions: vm.actions,
+      hotspots: vm.authoredHotspots,
+      v03Identity: vm.v03Identity,
+    });
+    assert.equal(model.promptMode, true);
+    assert.equal(model.links.length, 10);
+
+    const rec = makeRecorder();
+    const layout = drawV04InvestigationBoard(rec.r, model, SCENE, {}, rec.hit, { laneFilter: 'all' });
+    assert.equal(layout.laneLayouts[0].prompt, null);
+    assert.equal(layout.laneLayouts[0].promptRect, null);
+    assert.equal(layout.laneLayouts[1].prompt?.question, '怎样按双方议定的价交割？');
+    assert.equal(layout.laneLayouts[1].prompt?.hint, '在公秤提交已议定的交割。');
+    assert.ok(layout.laneLayouts[1].promptRect && inside(layout.laneLayouts[1].promptRect, layout.laneLayouts[1].rect));
+    assert.equal(layout.selectedCard, null);
+    assert.equal(layout.linkGeoms.length, 0, 'even with 10 data links, default view renders zero links');
+    assert.equal(rec.lines.length, 0);
+    assert.equal(layout.identityBox, null);
+    assertNoBoardSubmissionHits(rec.hits, 'price-agreed');
+    assert.equal(overlaps(layout.detailMainBox, layout.detailLinksBox), false);
+    const allText = rec.texts.map(t => t.value).join('\n');
+    assert.ok(allText.includes('已查清'));
+    assert.ok(allText.includes('怎样按双方议定的价交割？'));
+    assert.equal(allText.includes('身份核实提交'), false);
+
+    const agreePlayer = createScenePlayer(sample.scene, { nowMs: 0, typewriter: false });
+    assert.deepEqual(sample.scene.beats.map(b => b.speakerId), ['investigator', 'hero', 'witch', 'hero']);
+    assert.ok(sample.scene.beats[2].text.includes('我还是不认'));
+    const recScene = makeRecorder();
+    const drawnAgree = drawV04SceneOverlay(recScene.r, agreePlayer, SCENE, {}, recScene.hit, 0, { typewriter: false });
+    assert.equal(drawnAgree.layout.clampedInsideCanvas, true);
+  }
+
+  // 4. exchange-pending-return: exchanged has no report yet, hero hotspot has 0-cost return-hero, board stays read-only, settle-two scene masks notice & anchors weigher
+  {
+    const sample = byId.get('exchange-pending-return');
+    const vm = adaptV04DesireView(sample.view);
+    assert.equal(vm.phase, 'explore');
+    assert.equal(vm.currentReport, null);
+    assert.equal(vm.settlement, null);
+    assert.equal(vm.confrontation?.phase, 'exchanged');
+    assert.equal(vm.confrontation?.canReturn, true);
+
+    const fieldSpots = hotspots(SAFE_SCENE, vm, null);
+    assert.equal(fieldSpots.length, 1);
+    assert.equal(fieldSpots[0].id, 'hero');
+    assert.equal(fieldSpots[0].chip?.label, '勇者 · 可送还');
+    assert.deepEqual(fieldSpots[0].actions.map(a => a.id), ['return-hero']);
+    assert.equal(fieldSpots[0].actions[0].disabled, false);
+    assert.equal(fieldSpots[0].actions[0].cost, 0);
+
+    const model = buildInvestigationBoardModel(vm.investigation, {
+      position: vm.position,
+      areaName: vm.area?.name,
+      elapsed: vm.elapsed,
+      actions: vm.actions,
+      hotspots: vm.authoredHotspots,
+      v03Identity: vm.v03Identity,
+    });
+    const rec = makeRecorder();
+    const layout = drawV04InvestigationBoard(rec.r, model, SCENE, {}, rec.hit, { laneFilter: 'all' });
+    assert.equal(layout.laneLayouts[0].prompt, null);
+    assert.equal(layout.laneLayouts[1].prompt?.question, '交割完成后怎么送还？');
+    assert.equal(layout.laneLayouts[1].prompt?.hint, '在秤旁找已同意的本人，确认送还。');
+    assert.equal(layout.selectedCard, null);
+    assert.equal(layout.linkGeoms.length, 0);
+    assert.equal(rec.lines.length, 0);
+    assert.equal(layout.identityBox, null);
+    assertNoBoardSubmissionHits(rec.hits, 'exchange-pending-return');
+
+    const exchPlayer = createScenePlayer(sample.scene, { nowMs: 0, typewriter: false });
+    const backdrop = buildPlaybackBackdropView(vm, exchPlayer);
+    assert.equal(backdrop.phase, 'explore');
+    assert.equal(backdrop.notice, null);
+    assert.equal(backdrop.currentReport, null);
+    assert.equal(backdrop.settlement, null);
+    const recWorld = makeRecorder();
+    const world = drawScene(recWorld.r, SCENE, backdrop, null, 0, null, SAFE_SCENE, {});
+    assert.ok(world.some(h => h.id === 'weigher') && world.some(h => h.id === 'scale') && world.some(h => h.id === 'hero'));
+    for (const wIdx of [1, 3]) {
+      const snap = getSceneBeatSnapshot({ ...exchPlayer, beatIndex: wIdx }, 0, { typewriter: false });
+      assert.equal(snap.beat.speakerId, 'weigher');
+      assert.equal(findSpeakerAnchor(world, snap.beat, 'settle-two')?.hotspotId, 'weigher');
+    }
+  }
+
+  // 5. Live v3 manual return-hero produces report, masks terminal outcome during playback, and keeps exchange/return independently reviewable
+  {
+    const fullRun = playConfrontationRoute(firstRoute);
+    const exchangedStep = fullRun.steps.at(-2);
+    const returnedStep = fullRun.steps.at(-1);
+    assert.equal(exchangedStep.command.actionId, 'settle-two');
+    assert.equal(exchangedStep.view.report, null);
+    assert.equal(returnedStep.command.actionId, 'return-hero');
+    assert.equal(returnedStep.state.elapsed, exchangedStep.state.elapsed);
+    assert.ok(returnedStep.view.report, 'report appears only after manual return-hero');
+
+    const vmReturned = adaptV04DesireView(returnedStep.view);
+    assert.equal(vmReturned.phase, 'complete');
+    assert.ok(vmReturned.currentReport && vmReturned.settlement);
+    assert.equal(returnedStep.scene.actionId, 'return-hero');
+    assert.deepEqual(returnedStep.scene.beats.map(b => b.speakerId), ['investigator', 'hero']);
+
+    const retPlayer = createScenePlayer(returnedStep.scene, {
+      nowMs: 0,
+      typewriter: false,
+      afterSceneDialog: { kind: 'complete' },
+    });
+    const retBackdrop = buildPlaybackBackdropView(vmReturned, retPlayer, { priorBackdrop: null });
+    assert.equal(retBackdrop.phase, 'explore');
+    assert.equal(retBackdrop.notice, null);
+    assert.equal(retBackdrop.currentReport, null);
+    assert.equal(retBackdrop.settlement, null);
+
+    const a1 = advanceScenePlayer(retPlayer, 300, { typewriter: false });
+    assert.equal(a1.status, 'next-beat');
+    const a2 = advanceScenePlayer(a1.player, 600, { typewriter: false });
+    assert.equal(a2.status, 'finished');
+    assert.deepEqual(a2.nextDialog, { kind: 'complete' });
+
+    assert.equal(loaded.engine.v04Review(fullRun.state, exchangedStep.state.revision)?.actionId, 'settle-two');
+    assert.equal(loaded.engine.v04Review(fullRun.state, returnedStep.state.revision)?.actionId, 'return-hero');
   }
 });

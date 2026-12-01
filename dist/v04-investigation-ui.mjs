@@ -506,6 +506,14 @@ function drawBtn(r, b, ui, hit, id, label, { chosen = false, quiet = false, disa
 // 1. Contract Normalizers (Read-Only, Strictly Version-Gated, Zero Inference)
 // ============================================================================
 
+function normalizeLanePrompt(rawPrompt) {
+  if (!rawPrompt || typeof rawPrompt !== 'object' || Array.isArray(rawPrompt)) return null;
+  const question = typeof rawPrompt.question === 'string' ? rawPrompt.question.trim() : '';
+  const hint = typeof rawPrompt.hint === 'string' ? rawPrompt.hint.trim() : '';
+  if (!question && !hint) return null;
+  return Object.freeze({ question, hint });
+}
+
 export function normalizeInvestigationV1(rawInvestigation) {
   if (!rawInvestigation || typeof rawInvestigation !== 'object') return null;
   if (rawInvestigation.version !== 1) return null;
@@ -515,12 +523,17 @@ export function normalizeInvestigationV1(rawInvestigation) {
 
   const lanes = rawBoard.lanes
     .filter(l => l && typeof l === 'object' && typeof l.id === 'string' && l.id.trim())
-    .map(l =>
-      Object.freeze({
+    .map(l => {
+      const hasPromptField = Object.prototype.hasOwnProperty.call(l, 'prompt') && l.prompt !== undefined;
+      const normalized = {
         id: l.id.trim(),
         label: String(l.label ?? l.id).trim(),
-      })
-    );
+      };
+      if (hasPromptField) {
+        normalized.prompt = normalizeLanePrompt(l.prompt);
+      }
+      return Object.freeze(normalized);
+    });
   if (!lanes.length) return null;
 
   const laneIds = new Set(lanes.map(l => l.id));
@@ -4148,8 +4161,17 @@ export function drawV04RecentClueModal(r, bounds, text, ui = {}, hit, { scrollY 
 // 4. Clue Board Model, Pure Layout & WebGL Renderer
 // ============================================================================
 
+export function isPromptDrivenBoard(board) {
+  return Boolean(
+    board &&
+      Array.isArray(board.lanes) &&
+      board.lanes.some(l => l && typeof l === 'object' && Object.prototype.hasOwnProperty.call(l, 'prompt'))
+  );
+}
+
 export function defaultSelectedCardId(board) {
   if (!board) return null;
+  if (isPromptDrivenBoard(board)) return null;
   if (Array.isArray(board.leads) && board.leads.length > 0) {
     const lastLead = board.leads[board.leads.length - 1];
     if (lastLead?.anchor?.cardId) return lastLead.anchor.cardId;
@@ -4160,6 +4182,64 @@ export function defaultSelectedCardId(board) {
   return null;
 }
 
+export function createInitialBoardDialogState(investigation) {
+  const board = investigation?.board ?? null;
+  return {
+    kind: 'journal',
+    boardMode: true,
+    laneFilter: 'all',
+    narrowLaneId: null,
+    narrowSubView: 'board',
+    cardScrollY: 0,
+    detailScrollY: 0,
+    selectedCardId: defaultSelectedCardId(board),
+    selectedLinkId: null,
+    expandedStacks: [],
+    pageByLane: {},
+    selectedIdentifyId: null,
+  };
+}
+
+const PROMPT_BOARD_REPRESENTATIVE_LIMIT = 3;
+
+function partitionLaneStacks(stacks, laneLead, linkCountByCard, maxCount = PROMPT_BOARD_REPRESENTATIVE_LIMIT) {
+  if (!Array.isArray(stacks) || stacks.length <= maxCount) {
+    return { primaryStacks: Array.isArray(stacks) ? [...stacks] : [], extraStacks: [] };
+  }
+  const scored = stacks.map((stack, idx) => {
+    const isLeadAnchor = Boolean(
+      laneLead?.anchor?.cardId && stack.cards.some(c => c.id === laneLead.anchor.cardId)
+    );
+    const isLatest = idx === stacks.length - 1;
+    const linkDegree = stack.cards.reduce((acc, c) => acc + (linkCountByCard.get(c.id) ?? 0), 0);
+    const stackBonus =
+      (stack.cards.length > 1 ? 30 : 0) + (stack.cards.some(c => c.sections.length > 0) ? 25 : 0);
+    const recency = (idx / Math.max(1, stacks.length)) * 10;
+    const score =
+      (isLeadAnchor ? 1000 : 0) +
+      (isLatest ? 120 : 0) +
+      Math.min(linkDegree, 8) * 15 +
+      stackBonus +
+      recency;
+    return { idx, score };
+  });
+  scored.sort((a, b) => b.score - a.score || b.idx - a.idx);
+  const picked = new Set(scored.slice(0, maxCount).map(s => s.idx));
+  return {
+    primaryStacks: stacks.filter((_, idx) => picked.has(idx)),
+    extraStacks: stacks.filter((_, idx) => !picked.has(idx)),
+  };
+}
+
+function isLaneMoreExpanded(laneId, expandedSet, uiState = {}) {
+  if (expandedSet.has(`more:${laneId}`)) return true;
+  const extra = uiState.expandedMoreLanes ?? uiState.expandedLanes;
+  if (Array.isArray(extra)) return extra.includes(laneId);
+  if (extra instanceof Set) return extra.has(laneId);
+  if (extra && typeof extra === 'object') return Boolean(extra[laneId]);
+  return false;
+}
+
 /**
  * Build a strictly read-only Clue Board view model from `investigation` (v1) + runtime context.
  * Works identically on the 3 S0 fixtures (`test/fixtures/v04-investigation.json`) AND live engine views.
@@ -4168,6 +4248,14 @@ export function buildInvestigationBoardModel(rawInvestigation, runtime = {}) {
   const inv = normalizeInvestigationV1(rawInvestigation);
   if (!inv) return null;
   const board = inv.board;
+
+  const promptMode = board.lanes.some(l => Object.prototype.hasOwnProperty.call(l, 'prompt'));
+  const promptByLane = new Map();
+  for (const lane of board.lanes) {
+    if (lane.prompt) {
+      promptByLane.set(lane.id, lane.prompt);
+    }
+  }
 
   const cardsById = new Map(board.cards.map(c => [c.id, c]));
   const stacksByLane = new Map();
@@ -4201,37 +4289,53 @@ export function buildInvestigationBoardModel(rawInvestigation, runtime = {}) {
     }
   }
 
+  const linkCountByCard = new Map();
+  for (const lk of board.links) {
+    linkCountByCard.set(lk.from.cardId, (linkCountByCard.get(lk.from.cardId) ?? 0) + 1);
+    linkCountByCard.set(lk.to.cardId, (linkCountByCard.get(lk.to.cardId) ?? 0) + 1);
+  }
+
+  const lanePartitionByLane = new Map();
+  for (const lane of board.lanes) {
+    const laneStacks = stacksByLane.get(lane.id) ?? [];
+    lanePartitionByLane.set(
+      lane.id,
+      partitionLaneStacks(laneStacks, leadByLane.get(lane.id) ?? null, linkCountByCard, PROMPT_BOARD_REPRESENTATIVE_LIMIT)
+    );
+  }
+
   // Unique sources strictly deduplicated by `card.source`
   const uniqueSources = new Set(board.cards.map(c => c.source));
   const factCount = board.cards.filter(c => c.kind === 'fact').length;
   const claimCount = board.cards.filter(c => c.kind === 'claim').length;
 
-  // Bind ONLY real public `identify` actions from runtime `view.actions` (and same-view `hotspots` when provided)
+  // Bind ONLY real public `identify` actions from runtime `view.actions` (disabled in prompt-driven read-only mode)
   const runtimeHotspots = Array.isArray(runtime.hotspots) ? runtime.hotspots : null;
-  const identifyActions = Array.isArray(runtime.actions)
-    ? runtime.actions
-        .filter(a => a && (a.v03Type === 'identify' || a.type === 'identify'))
-        .map(a => {
-          const spot = runtimeHotspots
-            ? runtimeHotspots.find(
-                h =>
-                  h &&
-                  ((Array.isArray(h.actions) &&
-                    h.actions.some(act => (typeof act === 'string' ? act === a.id : act?.id === a.id))) ||
-                    (a.target && h.id === a.target))
-              ) ?? null
-            : null;
-          if (runtimeHotspots && !spot) return null;
-          const targetHotspotLabel =
-            spot?.label || a.targetHotspotLabel || a.targetLabel || a.meta?.target || a.label;
-          return {
-            ...a,
-            targetHotspotId: spot?.id ?? a.target ?? null,
-            targetHotspotLabel,
-          };
-        })
-        .filter(Boolean)
-    : [];
+  const identifyActions =
+    !promptMode && Array.isArray(runtime.actions)
+      ? runtime.actions
+          .filter(a => a && (a.v03Type === 'identify' || a.type === 'identify'))
+          .map(a => {
+            const spot = runtimeHotspots
+              ? runtimeHotspots.find(
+                  h =>
+                    h &&
+                    ((Array.isArray(h.actions) &&
+                      h.actions.some(act => (typeof act === 'string' ? act === a.id : act?.id === a.id))) ||
+                      (a.target && h.id === a.target))
+                ) ?? null
+              : null;
+            if (runtimeHotspots && !spot) return null;
+            const targetHotspotLabel =
+              spot?.label || a.targetHotspotLabel || a.targetLabel || a.meta?.target || a.label;
+            return {
+              ...a,
+              targetHotspotId: spot?.id ?? a.target ?? null,
+              targetHotspotLabel,
+            };
+          })
+          .filter(Boolean)
+      : [];
 
   const identityConfirmed = !!(runtime.v03Identity?.confirmed ?? runtime.identity?.confirmed);
   const verifiedSources = Array.isArray(runtime.v03Identity?.verifiedSources)
@@ -4248,13 +4352,16 @@ export function buildInvestigationBoardModel(rawInvestigation, runtime = {}) {
 
   return {
     version: 1,
+    promptMode,
     lanes: board.lanes,
     cards: board.cards,
     cardsById,
     stacksByLane,
+    lanePartitionByLane,
     links: board.links,
     leads: board.leads,
     leadByLane,
+    promptByLane,
     uniqueSourceCount: uniqueSources.size,
     factCount,
     claimCount,
@@ -4316,6 +4423,7 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
   if (isNarrowViewport(sceneBounds)) {
     return v04NarrowBoardLayout(sceneBounds, boardModel, uiState);
   }
+  const isPromptMode = Boolean(boardModel.promptMode);
   const panel = rr(
     sceneBounds.x + 36,
     sceneBounds.y + 24,
@@ -4358,6 +4466,15 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
     }
   }
 
+  // Selected card (promptMode defaults to null/wireless; legacy mode falls back to defaultSelectedCardId)
+  const selectedCardId =
+    uiState.selectedCardId && boardModel.cardsById.has(uiState.selectedCardId)
+      ? uiState.selectedCardId
+      : isPromptMode
+      ? null
+      : defaultSelectedCardId(boardModel);
+  const selectedCard = selectedCardId ? boardModel.cardsById.get(selectedCardId) ?? null : null;
+
   // Swimlanes area
   const lanesTop = panel.y + 72;
   const lanesH = 488;
@@ -4377,10 +4494,10 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
       ? innerW
       : Math.floor((innerW - gutterW * (visibleLanes.length - 1)) / Math.max(1, visibleLanes.length));
 
-  const linkedEndpoints = new Set();
+  const allLinkedEndpoints = new Set();
   for (const lk of boardModel.links) {
-    linkedEndpoints.add(`${lk.from.cardId}::${lk.from.keyword}`);
-    linkedEndpoints.add(`${lk.to.cardId}::${lk.to.keyword}`);
+    allLinkedEndpoints.add(`${lk.from.cardId}::${lk.from.keyword}`);
+    allLinkedEndpoints.add(`${lk.to.cardId}::${lk.to.keyword}`);
   }
   const leadAnchors = new Set(boardModel.leads.map(ld => `${ld.anchor.cardId}::${ld.anchor.keyword}`));
 
@@ -4390,12 +4507,38 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
     const laneHeaderRect = rr(lx + 1, lanesTop + 1, laneW - 2, 34);
 
     const lead = boardModel.leadByLane.get(lane.id) ?? null;
-    const leadRect = lead ? rr(lx + 10, lanesTop + 40, laneW - 20, 44) : null;
+    const prompt = isPromptMode ? boardModel.promptByLane?.get(lane.id) ?? null : null;
+    const promptRect = isPromptMode && prompt ? rr(lx + 10, lanesTop + 40, laneW - 20, 66) : null;
+    const leadRect = isPromptMode
+      ? lead && promptRect
+        ? promptRect
+        : null
+      : lead
+      ? rr(lx + 10, lanesTop + 40, laneW - 20, 44)
+      : null;
 
     const stacks = boardModel.stacksByLane.get(lane.id) ?? [];
-    const entries = buildLaneVisibleEntries(stacks, expandedSet);
+    const partition = isPromptMode
+      ? boardModel.lanePartitionByLane?.get(lane.id) ?? { primaryStacks: stacks, extraStacks: [] }
+      : { primaryStacks: stacks, extraStacks: [] };
+    const extraStacks = partition.extraStacks ?? [];
+    const extraCardCount = extraStacks.reduce((acc, s) => acc + s.cards.length, 0);
+    const moreExpanded =
+      isPromptMode && extraStacks.length > 0 && isLaneMoreExpanded(lane.id, expandedSet, uiState);
+    const activeStacks = isPromptMode && !moreExpanded ? partition.primaryStacks : stacks;
+    const entries = buildLaneVisibleEntries(activeStacks, expandedSet);
 
-    const cols = visibleLanes.length === 1 ? 3 : 2;
+    const moreToggleRect =
+      isPromptMode && extraStacks.length > 0
+        ? rr(lx + 10, lanesTop + lanesH - 40, laneW - 20, 32)
+        : null;
+
+    const cols =
+      visibleLanes.length === 1
+        ? 3
+        : isPromptMode && moreExpanded && entries.length > 4
+        ? 3
+        : 2;
     const rows = 2;
     const perPage = cols * rows;
     const totalPages = Math.max(1, Math.ceil(entries.length / perPage));
@@ -4405,11 +4548,19 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
     const prevPageBtn = totalPages > 1 ? rr(lx + laneW - 114, lanesTop + 5, 50, 24) : null;
     const nextPageBtn = totalPages > 1 ? rr(lx + laneW - 58, lanesTop + 5, 50, 24) : null;
 
-    const gridTop = leadRect ? leadRect.y + leadRect.h + 10 : lanesTop + 44;
-    const gridH = lanesTop + lanesH - gridTop - 10;
-    const padX = 10;
-    const gapX = 12;
-    const gapY = 12;
+    const gridTop = isPromptMode
+      ? promptRect
+        ? promptRect.y + promptRect.h + 10
+        : lanesTop + 44
+      : leadRect
+      ? leadRect.y + leadRect.h + 10
+      : lanesTop + 44;
+    const gridBottom = moreToggleRect ? moreToggleRect.y - 8 : lanesTop + lanesH - 10;
+    const gridH = Math.max(120, gridBottom - gridTop);
+    const compactCols = cols === 3 && visibleLanes.length > 1;
+    const padX = compactCols ? 8 : 10;
+    const gapX = compactCols ? 8 : 12;
+    const gapY = isPromptMode ? 10 : 12;
     const cardW = Math.floor((laneW - padX * 2 - gapX * (cols - 1)) / cols);
     const cardH = Math.floor((gridH - gapY * (rows - 1)) / rows);
 
@@ -4421,9 +4572,12 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
       const cy = gridTop + row * (cardH + gapY);
       const rect = rr(cx, cy, cardW, cardH);
 
+      const isCompactCard = cardW < 230;
       const stackToggleRect =
         entry.isStackCollapsed || entry.isStackExpandedMember
-          ? rr(rect.x + rect.w - 86, rect.y + 8, 78, 22)
+          ? isCompactCard
+            ? rr(rect.x + rect.w - 66, rect.y + 7, 58, 20)
+            : rr(rect.x + rect.w - 86, rect.y + 8, 78, 22)
           : null;
 
       // Collect keywords (if collapsed stack, merge unique keywords of members so links still anchor cleanly)
@@ -4439,28 +4593,31 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
       }
 
       const keywordRects = [];
-      let kx = rect.x + 12;
-      let ky = rect.y + rect.h - 56;
-      const kwH = 22;
+      const kwPadX = isCompactCard ? 10 : 12;
+      let kx = rect.x + kwPadX;
+      const kwH = isCompactCard ? 20 : 22;
+      const kwFont = isCompactCard ? 10.5 : 12;
+      let ky = rect.h < 168 ? rect.y + rect.h - (kwH * 2 + 10) : rect.y + rect.h - 56;
       for (const kw of kwList) {
-        const kwW = chipWidth(kw, 12, 16, 44, rect.w - 24);
-        if (kx + kwW > rect.x + rect.w - 10) {
-          kx = rect.x + 12;
-          ky += kwH + 6;
+        const kwW = chipWidth(kw, kwFont, isCompactCard ? 12 : 16, isCompactCard ? 36 : 44, rect.w - kwPadX * 2);
+        if (kx + kwW > rect.x + rect.w - (kwPadX - 2)) {
+          kx = rect.x + kwPadX;
+          ky += kwH + 5;
         }
-        if (ky + kwH <= rect.y + rect.h - 6) {
+        if (ky + kwH <= rect.y + rect.h - 4) {
           const kRect = rr(kx, ky, kwW, kwH);
-          const isLinked = entry.memberCards.some(mc => linkedEndpoints.has(`${mc.id}::${kw}`));
+          const hasKnownLink = entry.memberCards.some(mc => allLinkedEndpoints.has(`${mc.id}::${kw}`));
           const isLeadAnchor = entry.memberCards.some(mc => leadAnchors.has(`${mc.id}::${kw}`));
           keywordRects.push({
             keyword: kw,
             rect: kRect,
             cx: Math.round(kRect.x + kRect.w / 2),
             cy: Math.round(kRect.y + kRect.h / 2),
-            isLinked,
+            hasKnownLink,
+            isLinked: isPromptMode ? false : hasKnownLink,
             isLeadAnchor,
           });
-          kx += kwW + 6;
+          kx += kwW + 5;
         }
       }
 
@@ -4471,6 +4628,7 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
         stackToggleRect,
         keywordRects,
         laneId: lane.id,
+        compact: isCompactCard,
       };
       cardBoxes.push(boxObj);
       for (const mc of entry.memberCards) {
@@ -4485,8 +4643,16 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
       lane,
       rect: laneRect,
       headerRect: laneHeaderRect,
+      prompt,
+      promptRect,
       lead,
       leadRect,
+      moreToggleRect,
+      moreExpanded,
+      primaryStackCount: partition.primaryStacks.length,
+      extraStackCount: extraStacks.length,
+      extraCardCount,
+      extraPreviewTitles: extraStacks.map(s => (s.cards.find(c => !c.derivedFrom) ?? s.cards[0])?.title).filter(Boolean),
       cardBoxes,
       page,
       totalPages,
@@ -4497,15 +4663,49 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
     });
   });
 
-  // Link geometries strictly from boardModel.links
+  // In promptMode: default wireless; show ONLY existing local links & labels of the selected keyword evidence card
+  let activeSelectedCardIds = new Set();
+  let activeLocalLinks = [];
+  if (isPromptMode && selectedCard) {
+    const selectedGeom = cardGeomById.get(selectedCard.id) ?? null;
+    if (selectedGeom?.entry?.isStackCollapsed) {
+      const membersWithKw = selectedGeom.entry.memberCards.filter(mc => mc.keywords.length > 0);
+      if (membersWithKw.length > 0) {
+        activeSelectedCardIds = new Set(selectedGeom.entry.memberCards.map(mc => mc.id));
+      }
+    } else if (selectedCard.keywords.length > 0) {
+      activeSelectedCardIds = new Set([selectedCard.id]);
+    }
+    if (activeSelectedCardIds.size > 0) {
+      activeLocalLinks = boardModel.links.filter(
+        lk => activeSelectedCardIds.has(lk.from.cardId) || activeSelectedCardIds.has(lk.to.cardId)
+      );
+      const activeEndpoints = new Set();
+      for (const lk of activeLocalLinks) {
+        activeEndpoints.add(`${lk.from.cardId}::${lk.from.keyword}`);
+        activeEndpoints.add(`${lk.to.cardId}::${lk.to.keyword}`);
+      }
+      for (const ll of laneLayouts) {
+        for (const cb of ll.cardBoxes) {
+          for (const kw of cb.keywordRects) {
+            kw.isLinked = cb.entry.memberCards.some(mc => activeEndpoints.has(`${mc.id}::${kw.keyword}`));
+          }
+        }
+      }
+    }
+  }
+
+  // Link geometries strictly from boardModel.links (local-only in promptMode, full in legacy mode)
   const linkGeoms = [];
   const usedLabelRects = [];
   const gutterCenterX = visibleLanes.length === 2 ? Math.round(innerX + laneW + gutterW / 2) : null;
+  const linksForCanvas = isPromptMode ? activeLocalLinks : boardModel.links;
 
-  boardModel.links.forEach((link, idx) => {
+  linksForCanvas.forEach((link, idx) => {
     const fromGeom = cardGeomById.get(link.from.cardId);
     const toGeom = cardGeomById.get(link.to.cardId);
     if (!fromGeom || !toGeom) return;
+    if (isPromptMode && fromGeom.entry.entryId === toGeom.entry.entryId) return;
 
     const fromKw =
       fromGeom.keywordRects.find(k => k.keyword === link.from.keyword) ??
@@ -4559,61 +4759,94 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
     });
   });
 
-  // Bottom strip: Selected Card Detail (left) + Identity Submission (right)
+  // Bottom strip: full-width Detail + Local Links in promptMode; Detail (left) + Identity Submission (right) in legacy mode
   const bottomY = lanesTop + lanesH + 10;
   const bottomH = panel.y + panel.h - bottomY - 14;
   const identityW = 438;
   const bottomGap = 12;
-  const detailW = innerW - identityW - bottomGap;
+  const detailW = isPromptMode ? innerW : innerW - identityW - bottomGap;
   const detailBox = rr(innerX, bottomY, detailW, bottomH);
-  const identityBox = rr(detailBox.x + detailBox.w + bottomGap, bottomY, identityW, bottomH);
+  const identityBox = isPromptMode ? null : rr(detailBox.x + detailBox.w + bottomGap, bottomY, identityW, bottomH);
 
-  // Selected card
-  const selectedCardId =
-    uiState.selectedCardId && boardModel.cardsById.has(uiState.selectedCardId)
-      ? uiState.selectedCardId
-      : defaultSelectedCardId(boardModel);
-  const selectedCard = selectedCardId ? boardModel.cardsById.get(selectedCardId) ?? null : null;
+  let detailMainBox = detailBox;
+  let detailLinksBox = null;
+  let clearSelectionBtn = null;
+  let detailLinkRows = [];
+  if (isPromptMode) {
+    const linksColW = clamp(Math.floor(detailBox.w * 0.31), 340, 420);
+    detailMainBox = rr(detailBox.x, detailBox.y, detailBox.w - linksColW - 12, detailBox.h);
+    detailLinksBox = rr(detailMainBox.x + detailMainBox.w + 12, detailBox.y, linksColW, detailBox.h);
+    if (selectedCard) {
+      clearSelectionBtn = rr(detailLinksBox.x + detailLinksBox.w - 94, detailLinksBox.y + 8, 84, 24);
+      const maxVisibleRows = activeLocalLinks.length >= 4 ? 4 : 3;
+      const rowH = maxVisibleRows === 4 ? 30 : 38;
+      const rowGap = maxVisibleRows === 4 ? 4 : 6;
+      const startY = detailLinksBox.y + 38;
+      detailLinkRows = activeLocalLinks.slice(0, maxVisibleRows).map((lk, idx) => {
+        const fromInSel = activeSelectedCardIds.has(lk.from.cardId);
+        const toInSel = activeSelectedCardIds.has(lk.to.cardId);
+        const otherId = fromInSel && !toInSel ? lk.to.cardId : !fromInSel && toInSel ? lk.from.cardId : lk.from.cardId === selectedCard.id ? lk.to.cardId : lk.from.cardId;
+        const otherCard = boardModel.cardsById.get(otherId) ?? null;
+        const otherGeom = cardGeomById.get(otherId) ?? null;
+        const selGeom = cardGeomById.get(selectedCard.id) ?? null;
+        const otherInSameStack = Boolean(otherGeom && selGeom && otherGeom.entry.entryId === selGeom.entry.entryId);
+        const otherHiddenInMore = !otherGeom;
+        return {
+          link: lk,
+          otherCardId: otherId,
+          otherTitle: otherCard?.title ?? otherId,
+          otherLane: otherCard?.lane ?? null,
+          crossLane: Boolean(otherCard && otherCard.lane !== selectedCard.lane),
+          otherInSameStack,
+          otherHiddenInMore,
+          kwPair: `#${lk.from.keyword} ↔ #${lk.to.keyword}`,
+          rect: rr(detailLinksBox.x + 10, startY + idx * (rowH + rowGap), detailLinksBox.w - 20, rowH),
+        };
+      });
+    }
+  }
 
-  // DerivedFrom jump button inside detailBox (only if derivedFrom refers to an existing card)
+  // DerivedFrom jump button inside detailMainBox (only if derivedFrom refers to an existing card)
   const origCard =
     selectedCard?.derivedFrom && boardModel.cardsById.has(selectedCard.derivedFrom)
       ? boardModel.cardsById.get(selectedCard.derivedFrom)
       : null;
   const derivedJumpBtn = origCard
-    ? rr(detailBox.x + detailBox.w - 194, detailBox.y + 10, 182, 26)
+    ? rr(detailMainBox.x + detailMainBox.w - 194, detailMainBox.y + 10, 182, 26)
     : null;
 
-  // Optional read-only sections inside detailBox
+  // Optional read-only sections inside detailMainBox
   let detailSectionRects = [];
   if (selectedCard?.sections?.length) {
     const secCount = selectedCard.sections.length;
     const secGap = 8;
-    const secW = Math.floor((detailBox.w - 28 - secGap * (secCount - 1)) / secCount);
-    const secY = detailBox.y + 66;
-    const secH = Math.min(72, detailBox.h - 76);
+    const secW = Math.floor((detailMainBox.w - 28 - secGap * (secCount - 1)) / secCount);
+    const secY = detailMainBox.y + 66;
+    const secH = Math.min(72, detailMainBox.h - 76);
     detailSectionRects = selectedCard.sections.map((section, idx) => ({
       section,
-      rect: rr(detailBox.x + 14 + idx * (secW + secGap), secY, secW, secH),
+      rect: rr(detailMainBox.x + 14 + idx * (secW + secGap), secY, secW, secH),
     }));
   }
 
-  // Identity submission controls inside identityBox (bound strictly to real public `identify` actions)
-  const idActions = boardModel.identifyActions;
-  const selectedIdentify = uiState.selectedIdentifyId
-    ? idActions.find(a => a.id === uiState.selectedIdentifyId) ?? null
-    : null;
-  const activeIdentify =
-    selectedIdentify ??
-    idActions.find(a => !a.disabled) ??
-    idActions[0] ??
-    null;
+  // Identity submission controls inside identityBox (strictly omitted in promptMode)
+  const idActions = isPromptMode ? [] : boardModel.identifyActions;
+  const selectedIdentify =
+    !isPromptMode && uiState.selectedIdentifyId
+      ? idActions.find(a => a.id === uiState.selectedIdentifyId) ?? null
+      : null;
+  const activeIdentify = isPromptMode
+    ? null
+    : selectedIdentify ??
+      idActions.find(a => !a.disabled) ??
+      idActions[0] ??
+      null;
   const canSubmitIdentify = Boolean(
-    !boardModel.identityConfirmed && selectedIdentify && !selectedIdentify.disabled
+    !isPromptMode && !boardModel.identityConfirmed && selectedIdentify && !selectedIdentify.disabled
   );
 
   const identifyTargetButtons = [];
-  if (!boardModel.identityConfirmed && idActions.length > 0) {
+  if (!isPromptMode && identityBox && !boardModel.identityConfirmed && idActions.length > 0) {
     const bw = Math.floor((identityBox.w - 28 - (idActions.length - 1) * 8) / idActions.length);
     idActions.forEach((act, idx) => {
       identifyTargetButtons.push({
@@ -4623,13 +4856,14 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
     });
   }
   const identifySubmitBtn =
-    !boardModel.identityConfirmed && activeIdentify
+    !isPromptMode && identityBox && !boardModel.identityConfirmed && activeIdentify
       ? rr(identityBox.x + 14, identityBox.y + identityBox.h - 42, identityBox.w - 28, 32)
       : null;
 
   return {
     mode: 'desktop',
     orientation: 'landscape',
+    promptMode: isPromptMode,
     panel,
     headerRect,
     closeBtn,
@@ -4637,7 +4871,12 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
     filterButtons,
     laneLayouts,
     linkGeoms,
+    activeLocalLinks,
     detailBox,
+    detailMainBox,
+    detailLinksBox,
+    detailLinkRows,
+    clearSelectionBtn,
     selectedCard,
     origCard,
     derivedJumpBtn,
@@ -4730,6 +4969,7 @@ export function drawV04InvestigationBoard(
 
   const selectedId = layout.selectedCard?.id ?? null;
   const highlightedLinkId = uiState.selectedLinkId ?? null;
+  const isPromptMode = Boolean(layout.promptMode);
 
   // Draw Swimlanes & Cards
   for (const ll of layout.laneLayouts) {
@@ -4743,7 +4983,23 @@ export function drawV04InvestigationBoard(
       color: ll.lane.id === 'identity' ? P.jade : P.brass,
       weight: 740,
     });
-    f(r, `${ll.totalCardCount} 卡 / ${ll.totalStackCount} 源`, ll.headerRect.x + ll.headerRect.w - (ll.totalPages > 1 ? 124 : 14), ll.headerRect.y + 9, {
+    if (isPromptMode && !ll.prompt) {
+      const labelW = Math.ceil(textUnits(ll.lane.label) * 15);
+      const solvedPill = rr(ll.headerRect.x + 30 + labelW, ll.headerRect.y + 6, 56, 22);
+      fill(r, solvedPill, '#1d322c');
+      stroke(r, solvedPill, P.jade, 1);
+      f(r, '已查清', solvedPill.x + solvedPill.w / 2, solvedPill.y + 3, {
+        size: 11,
+        color: P.jade,
+        weight: 720,
+        align: 'center',
+      });
+    }
+    const countLabel =
+      isPromptMode && ll.extraStackCount > 0 && !ll.moreExpanded
+        ? `首屏 ${ll.primaryStackCount} / 共 ${ll.totalStackCount} 源`
+        : `${ll.totalCardCount} 卡 / ${ll.totalStackCount} 源`;
+    f(r, countLabel, ll.headerRect.x + ll.headerRect.w - (ll.totalPages > 1 ? 124 : 14), ll.headerRect.y + 9, {
       size: 12,
       color: P.muted,
       align: 'right',
@@ -4764,8 +5020,78 @@ export function drawV04InvestigationBoard(
       });
     }
 
-    // Highlighted Lead Banner (ONLY from backend `board.leads`)
-    if (ll.lead && ll.leadRect) {
+    // Prompt Banner (new promptMode: question + executable hint; solved lanes omit prompt)
+    if (isPromptMode && ll.prompt && ll.promptRect) {
+      const pr = ll.promptRect;
+      const anchorCardId = ll.lead?.anchor?.cardId ?? null;
+      const anchorSelected = Boolean(anchorCardId && selectedId === anchorCardId);
+      const promptBtnId = ll.lead ? `board:lead:${ll.lead.id}` : `board:prompt:${ll.lane.id}`;
+      const over = Boolean(anchorCardId) && isHot(ui, promptBtnId);
+      fill(r, pr, over || anchorSelected ? '#2a303e' : '#202431');
+      stroke(r, pr, over || anchorSelected ? P.brass : '#c9985e', over || anchorSelected ? 2 : 1.3);
+      r.rect(pr.x + 1, pr.y + 1, 5, pr.h - 2, ll.lane.id === 'identity' ? P.jade : P.brass);
+
+      const qPill = rr(pr.x + 12, pr.y + 8, 62, 22);
+      fill(r, qPill, '#3a2d24');
+      stroke(r, qPill, P.brass, 1);
+      f(r, '当前问题', qPill.x + qPill.w / 2, qPill.y + 3, {
+        size: 11,
+        color: P.brass,
+        weight: 720,
+        align: 'center',
+      });
+      const qTextX = qPill.x + qPill.w + 8;
+      f(r, ll.prompt.question || ll.lane.label, qTextX, pr.y + 9, {
+        size: 14,
+        color: P.pale,
+        weight: 720,
+        maxWidth: pr.x + pr.w - qTextX - 10,
+        maxLines: 1,
+      });
+
+      const hPill = rr(pr.x + 12, pr.y + 36, 62, 22);
+      fill(r, hPill, '#1d3238');
+      stroke(r, hPill, P.teal, 1);
+      f(r, '行动提示', hPill.x + hPill.w / 2, hPill.y + 3, {
+        size: 11,
+        color: P.teal,
+        weight: 720,
+        align: 'center',
+      });
+      let hintTextX = hPill.x + hPill.w + 8;
+      if (ll.lead?.anchor?.keyword) {
+        const kwText = `#${ll.lead.anchor.keyword}`;
+        const kwW = chipWidth(kwText, 11, 12, 42, 96);
+        const kwPill = rr(hintTextX, pr.y + 36, kwW, 22);
+        fill(r, kwPill, '#2c2536');
+        stroke(r, kwPill, P.brass, 1);
+        f(r, kwText, kwPill.x + kwPill.w / 2, kwPill.y + 3, {
+          size: 11,
+          color: P.brass,
+          weight: 700,
+          align: 'center',
+        });
+        hintTextX = kwPill.x + kwPill.w + 8;
+      }
+      f(r, ll.prompt.hint || ll.lead?.text || '', hintTextX, pr.y + 38, {
+        size: 13,
+        color: P.note,
+        weight: 600,
+        maxWidth: pr.x + pr.w - hintTextX - 10,
+        maxLines: 1,
+      });
+
+      if (anchorCardId) {
+        hit?.({
+          ...pr,
+          id: promptBtnId,
+          label: ll.prompt.hint || ll.prompt.question,
+          kind: 'board-lead',
+          run: () => callbacks.onSelectCard?.(anchorSelected ? null : anchorCardId),
+        });
+      }
+    } else if (!isPromptMode && ll.lead && ll.leadRect) {
+      // Legacy Highlighted Lead Banner (ONLY from backend `board.leads`)
       const lr = ll.leadRect;
       const leadBtnId = `board:lead:${ll.lead.id}`;
       const over = isHot(ui, leadBtnId);
@@ -4802,7 +5128,7 @@ export function drawV04InvestigationBoard(
     }
 
     if (!ll.cardBoxes.length) {
-      f(r, '此泳道暂无线索卡。前往现场调查后自动收录。', ll.rect.x + ll.rect.w / 2, ll.rect.y + 170, {
+      f(r, '此泳道暂无线索卡。前往现场调查后自动收录。', ll.rect.x + ll.rect.w / 2, ll.rect.y + 190, {
         size: 14,
         color: P.muted,
         align: 'center',
@@ -4813,7 +5139,7 @@ export function drawV04InvestigationBoard(
 
     // Draw each Card / Stack Box
     for (const cb of ll.cardBoxes) {
-      const { entry, card, rect: cr } = cb;
+      const { entry, card, rect: cr, compact } = cb;
       const isSelected = entry.memberCards.some(mc => mc.id === selectedId);
       const cardBtnId = `board:card:${card.id}`;
       const over = isHot(ui, cardBtnId);
@@ -4838,22 +5164,22 @@ export function drawV04InvestigationBoard(
         label: card.title,
         kind: 'board-card',
         cardId: card.id,
-        run: () => callbacks.onSelectCard?.(card.id),
+        run: () => callbacks.onSelectCard?.(isPromptMode && isSelected ? null : card.id),
       });
 
       // Row 1: Kind badge + Source label
       const kindLabel = card.kind === 'claim' ? '说法' : '事实';
-      const kb = rr(cr.x + 10, cr.y + 9, 42, 20);
+      const kb = compact ? rr(cr.x + 8, cr.y + 8, 36, 19) : rr(cr.x + 10, cr.y + 9, 42, 20);
       fill(r, kb, card.kind === 'claim' ? '#3a2926' : '#1b3138');
       stroke(r, kb, accentColor, 1);
-      f(r, kindLabel, kb.x + kb.w / 2, kb.y + 2, { size: 11, color: accentColor, weight: 720, align: 'center' });
+      f(r, kindLabel, kb.x + kb.w / 2, kb.y + 2, { size: compact ? 10.5 : 11, color: accentColor, weight: 720, align: 'center' });
 
-      const srcMaxW = (cb.stackToggleRect ? cb.stackToggleRect.x : cr.x + cr.w - 8) - (kb.x + kb.w + 8);
-      f(r, card.sourceLabel, kb.x + kb.w + 8, cr.y + 11, {
-        size: 11,
+      const srcMaxW = (cb.stackToggleRect ? cb.stackToggleRect.x - 4 : cr.x + cr.w - 8) - (kb.x + kb.w + 6);
+      f(r, card.sourceLabel, kb.x + kb.w + 6, compact ? cr.y + 10 : cr.y + 11, {
+        size: compact ? 10.5 : 11,
         color: P.brass,
         weight: 600,
-        maxWidth: Math.max(40, srcMaxW),
+        maxWidth: Math.max(32, srcMaxW),
         maxLines: 1,
       });
 
@@ -4861,69 +5187,116 @@ export function drawV04InvestigationBoard(
       if (cb.stackToggleRect) {
         const stId = `board:stack:${entry.stack.key}`;
         const stLabel = entry.isStackCollapsed
-          ? `同源 ×${entry.stackTotal}`
+          ? compact
+            ? `同源×${entry.stackTotal}`
+            : `同源 ×${entry.stackTotal}`
+          : compact
+          ? `收起`
           : `收起 ${entry.stackIndex + 1}/${entry.stackTotal}`;
         drawBtn(r, cb.stackToggleRect, ui, hit, stId, stLabel, {
           chosen: entry.isStackExpandedMember,
           accent: 'teal',
-          size: 11,
+          size: compact ? 10 : 11,
           run: () => callbacks.onToggleStack?.(entry.stack.key),
         });
       }
 
       // Row 2: Card Title
-      f(r, card.title, cr.x + 12, cr.y + 34, {
-        size: 15,
+      f(r, card.title, cr.x + (compact ? 10 : 12), compact ? cr.y + 31 : cr.y + 34, {
+        size: compact ? 13 : 15,
         color: P.pale,
         weight: 740,
-        maxWidth: cr.w - 24,
+        maxWidth: cr.w - (compact ? 20 : 24),
         maxLines: 1,
       });
 
       // Row 3: Summary
-      f(r, card.summary, cr.x + 12, cr.y + 58, {
-        size: 12,
+      const summaryLines = cr.h < 168 || compact ? 2 : 3;
+      f(r, card.summary, cr.x + (compact ? 10 : 12), compact ? cr.y + 51 : cr.y + 56, {
+        size: compact ? 11 : 12,
         color: P.note,
-        maxWidth: cr.w - 24,
-        lineHeight: 17,
-        maxLines: 3,
+        maxWidth: cr.w - (compact ? 20 : 24),
+        lineHeight: compact ? 15 : 16,
+        maxLines: summaryLines,
       });
 
       // Row 4: Keyword Chips (link endpoints)
       for (const kw of cb.keywordRects) {
-        const kBg = kw.isLeadAnchor ? '#3a3022' : kw.isLinked ? '#1f363c' : '#252333';
-        const kBr = kw.isLeadAnchor ? P.brass : kw.isLinked ? P.teal : '#5d5364';
-        const kFg = kw.isLeadAnchor ? P.brass : kw.isLinked ? P.teal : P.note;
+        const activeLinkKw = kw.isLinked;
+        const subtleLinkKw = isPromptMode && !selectedId && kw.hasKnownLink;
+        const kBg = activeLinkKw
+          ? '#1f3b40'
+          : kw.isLeadAnchor
+          ? '#3a3022'
+          : subtleLinkKw
+          ? '#232836'
+          : '#252333';
+        const kBr = activeLinkKw
+          ? P.teal
+          : kw.isLeadAnchor
+          ? P.brass
+          : subtleLinkKw
+          ? '#6f7e8a'
+          : '#5d5364';
+        const kFg = activeLinkKw ? P.teal : kw.isLeadAnchor ? P.brass : P.note;
         fill(r, kw.rect, kBg);
-        stroke(r, kw.rect, kBr, kw.isLinked || kw.isLeadAnchor ? 1.4 : 1);
-        f(r, kw.keyword, kw.rect.x + kw.rect.w / 2, kw.rect.y + 3, {
-          size: 11,
+        stroke(r, kw.rect, kBr, activeLinkKw || kw.isLeadAnchor ? 1.4 : 1);
+        f(r, kw.keyword, kw.rect.x + kw.rect.w / 2, kw.rect.y + (compact ? 2 : 3), {
+          size: compact ? 10 : 11,
           color: kFg,
-          weight: kw.isLinked || kw.isLeadAnchor ? 700 : 540,
+          weight: activeLinkKw || kw.isLeadAnchor ? 700 : 540,
           align: 'center',
         });
       }
 
-      // Small metadata hint at bottom-right if card has read-only sections or derivedFrom
-      if (card.sections.length > 0 || card.derivedFrom) {
+      // Small metadata hint at bottom-right if card has read-only sections or derivedFrom (skip if 2nd keyword row fills bottom)
+      const bottomRowOccupied = cb.keywordRects.some(
+        kw => kw.rect.y + kw.rect.h > cr.y + cr.h - 26 && kw.rect.x + kw.rect.w > cr.x + cr.w - 72
+      );
+      if (!bottomRowOccupied && (card.sections.length > 0 || card.derivedFrom)) {
         const tag = card.derivedFrom ? '影像派生' : `同页 ${card.sections.length} 栏`;
-        f(r, tag, cr.x + cr.w - 10, cr.y + cr.h - 20, {
+        f(r, tag, cr.x + cr.w - 10, cr.y + cr.h - 19, {
           size: 10,
           color: card.derivedFrom ? P.teal : P.muted,
           align: 'right',
         });
       }
     }
+
+    // Collapsible "更多材料" bar in promptMode when lane has additional stacks beyond representative cards
+    if (isPromptMode && ll.moreToggleRect) {
+      const moreId = `board:more:${ll.lane.id}`;
+      const previewStr =
+        !ll.moreExpanded && ll.extraPreviewTitles.length
+          ? `：${ll.extraPreviewTitles.slice(0, 2).join('、')}${ll.extraPreviewTitles.length > 2 ? ' 等' : ''}`
+          : '';
+      const moreLabel = ll.moreExpanded
+        ? `收起更多材料（回到首屏 ${ll.primaryStackCount} 张代表卡） ▴`
+        : `更多材料（+${ll.extraCardCount} 张${previewStr}） ▾`;
+      drawBtn(r, ll.moreToggleRect, ui, hit, moreId, moreLabel, {
+        chosen: ll.moreExpanded,
+        quiet: !ll.moreExpanded,
+        accent: ll.moreExpanded ? 'teal' : null,
+        size: 12,
+        run: () => {
+          if (typeof callbacks.onToggleMore === 'function') {
+            callbacks.onToggleMore(ll.lane.id);
+          } else {
+            callbacks.onToggleStack?.(`more:${ll.lane.id}`);
+          }
+        },
+      });
+    }
   }
 
-  // Draw Relationship Links & Label Pills ON TOP of lanes (strictly from `board.links`)
+  // Draw Relationship Links & Label Pills ON TOP of lanes (strictly from `board.links`; local-only on selection in promptMode)
   for (const lg of layout.linkGeoms) {
     const lk = lg.link;
     const touchesSelected =
       selectedId && (lk.from.cardId === selectedId || lk.to.cardId === selectedId);
     const isFocused = highlightedLinkId === lk.id || isHot(ui, `board:link:${lk.id}`);
-    const strong = isFocused || touchesSelected;
-    const lineColor = strong ? P.brass : lg.crossLane ? P.teal : '#b59373';
+    const strong = isPromptMode || isFocused || touchesSelected;
+    const lineColor = isFocused ? P.brass : lg.crossLane ? P.teal : strong ? P.brass : '#b59373';
     const lineAlpha = strong ? 0.96 : 0.62;
     const thick = strong ? 2.4 : 1.6;
 
@@ -4958,8 +5331,8 @@ export function drawV04InvestigationBoard(
     });
   }
 
-  // Bottom Left: Selected Card Detail Box
-  const db = layout.detailBox;
+  // Bottom Strip: Full-width Read-Only Detail + Local Links (promptMode) OR Detail + Identity Submission (legacy)
+  const db = isPromptMode ? layout.detailMainBox : layout.detailBox;
   fill(r, db, '#1a1925');
   stroke(r, db, '#5c4b4e', 1.4);
   if (layout.selectedCard) {
@@ -5048,24 +5421,33 @@ export function drawV04InvestigationBoard(
         lineHeight: 20,
         maxLines: 2,
       });
-      const relatedLinks = boardModel.links.filter(
-        lk => lk.from.cardId === sc.id || lk.to.cardId === sc.id
-      );
-      if (relatedLinks.length > 0) {
-        const relStr = relatedLinks
-          .map(lk => {
-            const otherId = lk.from.cardId === sc.id ? lk.to.cardId : lk.from.cardId;
-            const otherTitle = boardModel.cardsById.get(otherId)?.title ?? otherId;
-            return `「${lk.label}」→ ${otherTitle}`;
-          })
-          .join(' ｜ ');
-        f(r, `已连关系：${relStr}`, db.x + 14, db.y + db.h - 42, {
-          size: 12,
-          color: P.teal,
-          maxWidth: db.w - 28,
-          lineHeight: 16,
-          maxLines: 2,
-        });
+      if (!isPromptMode) {
+        const relatedLinks = boardModel.links.filter(
+          lk => lk.from.cardId === sc.id || lk.to.cardId === sc.id
+        );
+        if (relatedLinks.length > 0) {
+          const relStr = relatedLinks
+            .map(lk => {
+              const otherId = lk.from.cardId === sc.id ? lk.to.cardId : lk.from.cardId;
+              const otherTitle = boardModel.cardsById.get(otherId)?.title ?? otherId;
+              return `「${lk.label}」→ ${otherTitle}`;
+            })
+            .join(' ｜ ');
+          f(r, `已连关系：${relStr}`, db.x + 14, db.y + db.h - 42, {
+            size: 12,
+            color: P.teal,
+            maxWidth: db.w - 28,
+            lineHeight: 16,
+            maxLines: 2,
+          });
+        } else if (sc.derivedFrom) {
+          f(r, '说明：影像仅供复查纸面内容，不替代原件，也不增加独立来源。', db.x + 14, db.y + db.h - 28, {
+            size: 12,
+            color: P.muted,
+            maxWidth: db.w - 28,
+            maxLines: 1,
+          });
+        }
       } else if (sc.derivedFrom) {
         f(r, '说明：影像仅供复查纸面内容，不替代原件，也不增加独立来源。', db.x + 14, db.y + db.h - 28, {
           size: 12,
@@ -5075,6 +5457,40 @@ export function drawV04InvestigationBoard(
         });
       }
     }
+  } else if (isPromptMode) {
+    r.rect(db.x + 1, db.y + 1, 5, db.h - 2, P.brass);
+    f(r, '只读线索板 · 默认视图（未选卡，暂不连线）', db.x + 18, db.y + 18, {
+      size: 16,
+      color: P.pale,
+      weight: 720,
+      maxWidth: db.w - 36,
+      maxLines: 1,
+    });
+    f(
+      r,
+      '点选任意含关键词的证据卡可展开该卡详情及其现存局部联系与标签；再次点击同一张卡即可取消选择回到默认。',
+      db.x + 18,
+      db.y + 52,
+      {
+        size: 13,
+        color: P.note,
+        maxWidth: db.w - 36,
+        lineHeight: 20,
+        maxLines: 2,
+      }
+    );
+    f(
+      r,
+      '案卷内仅作只读查阅与整理，不提供身份提交；身份核实与现场确认请回到场景人物热点中操作。',
+      db.x + 18,
+      db.y + db.h - 32,
+      {
+        size: 12,
+        color: P.muted,
+        maxWidth: db.w - 36,
+        maxLines: 1,
+      }
+    );
   } else {
     f(r, '点击上方任意线索卡查看来源、摘要、同页分栏与关联关系。', db.x + 18, db.y + 68, {
       size: 14,
@@ -5083,93 +5499,223 @@ export function drawV04InvestigationBoard(
     });
   }
 
-  // Bottom Right: Identity Submission Box (STRICTLY bound to real public `identify` actions)
-  const ib = layout.identityBox;
-  fill(r, ib, '#1a1b27');
-  stroke(r, ib, boardModel.identityConfirmed ? P.jade : '#6d5753', 1.4);
-  r.rect(ib.x + 1, ib.y + 1, ib.w - 2, 3, boardModel.identityConfirmed ? P.jade : P.brass);
-  f(r, '身份核实提交', ib.x + 14, ib.y + 10, { size: 15, color: P.brass, weight: 740 });
-  f(r, boardModel.identityConfirmed ? '已确认' : '现场门槛', ib.x + ib.w - 14, ib.y + 11, {
-    size: 12,
-    color: boardModel.identityConfirmed ? P.jade : P.note,
-    weight: 700,
-    align: 'right',
-  });
-
-  const sourcesList =
-    boardModel.verifiedSourceLabels?.length
-      ? boardModel.verifiedSourceLabels
-      : boardModel.verifiedSources;
-  const sourcesText = sourcesList.length ? sourcesList.join('、') : '暂无';
-  f(r, `已核独立来源（${boardModel.verifiedSources.length}）：${sourcesText}`, ib.x + 14, ib.y + 34, {
-    size: 12,
-    color: boardModel.identityConfirmed ? P.jade : P.pale,
-    maxWidth: ib.w - 28,
-    maxLines: 1,
-  });
-
-  if (boardModel.identityConfirmed) {
-    f(r, '已完成两处独立核验并当面确认身份，可继续后续调查。', ib.x + 14, ib.y + 66, {
-      size: 13,
-      color: P.note,
-      maxWidth: ib.w - 28,
-      lineHeight: 19,
-      maxLines: 3,
-    });
-  } else if (layout.activeIdentify) {
-    const selectedAct = layout.selectedIdentify;
-    const act = selectedAct ?? layout.activeIdentify;
-    for (const tb of layout.identifyTargetButtons) {
-      const isChosen = selectedAct?.id === tb.action.id;
-      const targetName = tb.action.targetHotspotLabel || tb.action.label;
-      const btnText = isChosen ? `已选对象：${targetName}` : `选择对象：${targetName}`;
-      drawBtn(r, tb.rect, ui, hit, `board:id-select:${tb.action.id}`, btnText, {
-        chosen: isChosen,
-        quiet: !isChosen,
-        accent: isChosen ? 'teal' : null,
+  // Bottom Right in promptMode: Read-Only Local Links Panel (NO in-board identity submission)
+  if (isPromptMode && layout.detailLinksBox) {
+    const lb = layout.detailLinksBox;
+    fill(r, lb, '#1a1b27');
+    stroke(r, lb, layout.selectedCard ? '#5d7a82' : '#53474d', 1.4);
+    r.rect(lb.x + 1, lb.y + 1, lb.w - 2, 3, layout.selectedCard ? P.teal : P.dim);
+    f(
+      r,
+      layout.selectedCard ? `局部联系（${layout.activeLocalLinks.length}）` : '局部联系与查阅说明',
+      lb.x + 12,
+      lb.y + 10,
+      {
+        size: 14,
+        color: layout.selectedCard ? P.teal : P.brass,
+        weight: 740,
+        maxWidth: lb.w - (layout.clearSelectionBtn ? 116 : 24),
+        maxLines: 1,
+      }
+    );
+    if (layout.clearSelectionBtn && layout.selectedCard) {
+      drawBtn(r, layout.clearSelectionBtn, ui, hit, 'board:clear-selection', '取消选择', {
+        quiet: true,
+        size: 11,
+        run: () => callbacks.onSelectCard?.(null),
+      });
+    }
+    if (!layout.selectedCard) {
+      const idStatus = boardModel.identityConfirmed
+        ? '身份状态：已于现场确认（只读记录）'
+        : `已核独立来源：${boardModel.verifiedSources.length} 处（现场热点提交）`;
+      f(r, idStatus, lb.x + 12, lb.y + 44, {
         size: 12,
-        run: () => callbacks.onSelectIdentify?.(tb.action.id),
+        color: boardModel.identityConfirmed ? P.jade : P.note,
+        weight: 600,
+        maxWidth: lb.w - 24,
+        maxLines: 1,
       });
+      f(
+        r,
+        '当前处于默认无线视图。选中任意含关键词的证据卡后，仅显示与该卡相关的现存联系与标签。',
+        lb.x + 12,
+        lb.y + 74,
+        {
+          size: 12,
+          color: P.muted,
+          maxWidth: lb.w - 24,
+          lineHeight: 18,
+          maxLines: 4,
+        }
+      );
+    } else if (layout.detailLinkRows.length > 0) {
+      for (const row of layout.detailLinkRows) {
+        const rb = row.rect;
+        const rowId = `board:detail-link:${row.link.id}`;
+        const over = isHot(ui, rowId) || highlightedLinkId === row.link.id;
+        fill(r, rb, over ? '#2b2839' : '#1e2230');
+        stroke(r, rb, over ? P.brass : row.crossLane ? P.teal : '#756157', over ? 1.6 : 1);
+        r.rect(rb.x + 1, rb.y + 1, 3, rb.h - 2, row.crossLane ? P.teal : P.brass);
+        const suffix = row.otherHiddenInMore
+          ? '（更多材料）'
+          : row.otherInSameStack
+          ? '（同源叠卡）'
+          : '';
+        if (rb.h <= 32) {
+          f(r, `「${row.link.label}」→ ${row.otherTitle}${suffix}`, rb.x + 10, rb.y + 7, {
+            size: 11.5,
+            color: P.pale,
+            weight: 640,
+            maxWidth: rb.w - 16,
+            maxLines: 1,
+          });
+        } else {
+          f(r, `「${row.link.label}」→ ${row.otherTitle}${suffix}`, rb.x + 10, rb.y + 4, {
+            size: 12,
+            color: P.pale,
+            weight: 680,
+            maxWidth: rb.w - 16,
+            maxLines: 1,
+          });
+          f(r, row.kwPair, rb.x + 10, rb.y + 20, {
+            size: 10.5,
+            color: row.crossLane ? P.teal : P.muted,
+            maxWidth: rb.w - 16,
+            maxLines: 1,
+          });
+        }
+        hit?.({
+          ...rb,
+          id: rowId,
+          label: row.link.label,
+          kind: 'board-link',
+          linkId: row.link.id,
+          run: () => callbacks.onSelectLink?.(row.link, row.otherCardId, row.otherLane),
+        });
+      }
+      if (layout.activeLocalLinks.length > layout.detailLinkRows.length) {
+        f(
+          r,
+          `另有 ${layout.activeLocalLinks.length - layout.detailLinkRows.length} 条联系已在画布显示`,
+          lb.x + 12,
+          lb.y + lb.h - 18,
+          {
+            size: 10.5,
+            color: P.muted,
+            maxWidth: lb.w - 24,
+            maxLines: 1,
+          }
+        );
+      }
+    } else {
+      f(
+        r,
+        layout.selectedCard.keywords.length
+          ? '此关键词卡暂无现存局部联系。再点一次该卡可返回默认视图。'
+          : '此卡不含关键词锚点，无局部联系。再点一次该卡可返回默认视图。',
+        lb.x + 12,
+        lb.y + 52,
+        {
+          size: 12,
+          color: P.muted,
+          maxWidth: lb.w - 24,
+          lineHeight: 19,
+          maxLines: 3,
+        }
+      );
     }
-    const hintY = layout.identifyTargetButtons.length ? ib.y + 90 : ib.y + 62;
-    const evIds = Array.isArray(act.v03Args?.evidenceIds) ? act.v03Args.evidenceIds : [];
-    const evNames = evIds.map(eid => boardModel.cardsById.get(eid)?.title ?? eid);
-    const statusText = act.disabled
-      ? act.disabledReason || '暂不满足身份提交条件。'
-      : !selectedAct
-      ? '请先在上方选中确认对象（本地操作不耗时），再提交两处核验。'
-      : evNames.length
-      ? `拟提交核验：${evNames.join('、')}（二次确认后耗时 ${act.cost || 1} 时）`
-      : act.detail || '将在二次确认后提交当前公开的身份核验动作。';
-    f(r, statusText, ib.x + 14, hintY, {
+  }
+
+  // Bottom Right (legacy mode ONLY): Identity Submission Box (STRICTLY bound to real public `identify` actions)
+  if (!isPromptMode && layout.identityBox) {
+    const ib = layout.identityBox;
+    fill(r, ib, '#1a1b27');
+    stroke(r, ib, boardModel.identityConfirmed ? P.jade : '#6d5753', 1.4);
+    r.rect(ib.x + 1, ib.y + 1, ib.w - 2, 3, boardModel.identityConfirmed ? P.jade : P.brass);
+    f(r, '身份核实提交', ib.x + 14, ib.y + 10, { size: 15, color: P.brass, weight: 740 });
+    f(r, boardModel.identityConfirmed ? '已确认' : '现场门槛', ib.x + ib.w - 14, ib.y + 11, {
       size: 12,
-      color: act.disabled ? P.red : !selectedAct ? P.amber : P.note,
-      maxWidth: ib.w - 28,
-      lineHeight: 16,
-      maxLines: 2,
+      color: boardModel.identityConfirmed ? P.jade : P.note,
+      weight: 700,
+      align: 'right',
     });
-    if (layout.identifySubmitBtn) {
-      const btnLabel = act.cost > 0 ? `${act.label} · ${act.cost} 时` : act.label;
-      drawBtn(r, layout.identifySubmitBtn, ui, hit, `board:id-submit:${act.id}`, btnLabel, {
-        disabled: !layout.canSubmitIdentify,
-        chosen: !!layout.canSubmitIdentify,
+
+    const sourcesList =
+      boardModel.verifiedSourceLabels?.length
+        ? boardModel.verifiedSourceLabels
+        : boardModel.verifiedSources;
+    const sourcesText = sourcesList.length ? sourcesList.join('、') : '暂无';
+    f(r, `已核独立来源（${boardModel.verifiedSources.length}）：${sourcesText}`, ib.x + 14, ib.y + 34, {
+      size: 12,
+      color: boardModel.identityConfirmed ? P.jade : P.pale,
+      maxWidth: ib.w - 28,
+      maxLines: 1,
+    });
+
+    if (boardModel.identityConfirmed) {
+      f(r, '已完成两处独立核验并当面确认身份，可继续后续调查。', ib.x + 14, ib.y + 66, {
         size: 13,
-        run: () => selectedAct && !selectedAct.disabled && callbacks.onIdentifySubmit?.(selectedAct),
+        color: P.note,
+        maxWidth: ib.w - 28,
+        lineHeight: 19,
+        maxLines: 3,
+      });
+    } else if (layout.activeIdentify) {
+      const selectedAct = layout.selectedIdentify;
+      const act = selectedAct ?? layout.activeIdentify;
+      for (const tb of layout.identifyTargetButtons) {
+        const isChosen = selectedAct?.id === tb.action.id;
+        const targetName = tb.action.targetHotspotLabel || tb.action.label;
+        const btnText = isChosen ? `已选对象：${targetName}` : `选择对象：${targetName}`;
+        drawBtn(r, tb.rect, ui, hit, `board:id-select:${tb.action.id}`, btnText, {
+          chosen: isChosen,
+          quiet: !isChosen,
+          accent: isChosen ? 'teal' : null,
+          size: 12,
+          run: () => callbacks.onSelectIdentify?.(tb.action.id),
+        });
+      }
+      const hintY = layout.identifyTargetButtons.length ? ib.y + 90 : ib.y + 62;
+      const evIds = Array.isArray(act.v03Args?.evidenceIds) ? act.v03Args.evidenceIds : [];
+      const evNames = evIds.map(eid => boardModel.cardsById.get(eid)?.title ?? eid);
+      const statusText = act.disabled
+        ? act.disabledReason || '暂不满足身份提交条件。'
+        : !selectedAct
+        ? '请先在上方选中确认对象（本地操作不耗时），再提交两处核验。'
+        : evNames.length
+        ? `拟提交核验：${evNames.join('、')}（二次确认后耗时 ${act.cost || 1} 时）`
+        : act.detail || '将在二次确认后提交当前公开的身份核验动作。';
+      f(r, statusText, ib.x + 14, hintY, {
+        size: 12,
+        color: act.disabled ? P.red : !selectedAct ? P.amber : P.note,
+        maxWidth: ib.w - 28,
+        lineHeight: 16,
+        maxLines: 2,
+      });
+      if (layout.identifySubmitBtn) {
+        const btnLabel = act.cost > 0 ? `${act.label} · ${act.cost} 时` : act.label;
+        drawBtn(r, layout.identifySubmitBtn, ui, hit, `board:id-submit:${act.id}`, btnLabel, {
+          disabled: !layout.canSubmitIdentify,
+          chosen: !!layout.canSubmitIdentify,
+          size: 13,
+          run: () => selectedAct && !selectedAct.disabled && callbacks.onIdentifySubmit?.(selectedAct),
+        });
+      }
+    } else {
+      const idLead = boardModel.leadByLane.get('identity');
+      const remoteMsg =
+        idLead?.id === 'submit-identity'
+          ? `${idLead.text} 当前地点不在本人处，不可跨地点提交。`
+          : '当前地点无可用的公开身份提交动作。请前往对应地点当面核实后再提交（支持随时阅读线索板，不可跨地点提交）。';
+      f(r, remoteMsg, ib.x + 14, ib.y + 64, {
+        size: 12,
+        color: P.muted,
+        maxWidth: ib.w - 28,
+        lineHeight: 18,
+        maxLines: 4,
       });
     }
-  } else {
-    const idLead = boardModel.leadByLane.get('identity');
-    const remoteMsg =
-      idLead?.id === 'submit-identity'
-        ? `${idLead.text} 当前地点不在本人处，不可跨地点提交。`
-        : '当前地点无可用的公开身份提交动作。请前往对应地点当面核实后再提交（支持随时阅读线索板，不可跨地点提交）。';
-    f(r, remoteMsg, ib.x + 14, ib.y + 64, {
-      size: 12,
-      color: P.muted,
-      maxWidth: ib.w - 28,
-      lineHeight: 18,
-      maxLines: 4,
-    });
   }
 
   return layout;
@@ -5196,16 +5742,47 @@ export function resolveNarrowLaneId(boardModel, uiState = {}) {
   if (selCard && lanes.some(l => l.id === selCard.lane)) return selCard.lane;
   const withLead = lanes.find(l => boardModel.leadByLane.has(l.id));
   if (withLead) return withLead.id;
+  const withPrompt = lanes.find(l => boardModel.promptByLane?.has(l.id));
+  if (withPrompt) return withPrompt.id;
   const withCards = lanes.find(l => (boardModel.stacksByLane.get(l.id)?.length ?? 0) > 0);
   return (withCards ?? lanes[0]).id;
+}
+
+function computeNarrowPromptBox(x, y, w, prompt, lead) {
+  const qText = String(prompt?.question || '').trim();
+  const hText = String(prompt?.hint || lead?.text || '').trim();
+  const kwText = lead?.anchor?.keyword ? `#${lead.anchor.keyword}` : '';
+  const pillW = 46;
+  const kwW = kwText ? chipWidth(kwText, 14, 14, 52, 112) : 0;
+  const qMaxW = Math.max(110, w - 10 - pillW - 8 - (kwW ? kwW + 8 : 0) - 10);
+  const hMaxW = Math.max(120, w - 10 - pillW - 8 - 10);
+  const qLines = qText ? clamp(estimateWrappedLines(qText, 16, qMaxW), 1, 2) : 0;
+  const hLines = hText ? clamp(estimateWrappedLines(hText, 16, hMaxW), 1, 2) : 0;
+  const qRowH = qLines > 0 ? Math.max(24, qLines * 21) : 0;
+  const hRowH = hLines > 0 ? Math.max(24, hLines * 21) : 0;
+  const rowGap = qRowH > 0 && hRowH > 0 ? 5 : 0;
+  const h = Math.max(44, 7 + qRowH + rowGap + hRowH + 7);
+  return {
+    rect: rr(x, y, w, h),
+    qText,
+    hText,
+    kwText,
+    pillW,
+    kwW,
+    qMaxW,
+    hMaxW,
+    qRowH,
+    hRowH,
+    rowGap,
+  };
 }
 
 /**
  * Pure non-overlapping narrow-screen geometry for the v0.4 Clue Board rendered
  * in 1:1 CSS-pixel WebGL orthographic projection (fills 100% of actual viewport).
- * - Portrait (`w < h`, e.g. 390×844): Header + Single-Lane Tabs + 16px Lead + Scrollable Card List + Scrollable Detail/Sections/Relations + Bottom Touch Bar.
- * - Landscape (`w >= h`, e.g. 844×390): Header w/ Single-Lane Tabs + Left (Lead + Scrollable Cards) / Right (Scrollable Detail/Sections/Relations or Identity) + Bottom Touch Bar.
- * - All body text >= 14 CSS px, key leads/titles >= 16 CSS px, interactive controls >= 44 CSS px tall with zero overlap.
+ * - Portrait (`w < h`, e.g. 390×844): Header + Single-Lane Tabs + 16px Prompt/Lead + Scrollable Card List + Scrollable Detail/Sections/Relations + Bottom Touch Bar.
+ * - Landscape (`w >= h`, e.g. 844×390): Header w/ Single-Lane Tabs + Left (Prompt/Lead + Scrollable Cards) / Right (Scrollable Detail/Sections/Relations or Identity) + Bottom Touch Bar.
+ * - All body text >= 14 CSS px, key leads/prompts/titles >= 16 CSS px, interactive controls >= 44 CSS px tall with zero overlap.
  */
 export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
   const vw = Math.max(320, Math.round(sceneBounds.w));
@@ -5216,6 +5793,7 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
   const panel = rr(ox, oy, vw, vh);
   const padX = portrait ? 8 : 10;
   const innerW = vw - padX * 2;
+  const isPromptMode = Boolean(boardModel.promptMode);
 
   const activeLaneId = resolveNarrowLaneId(boardModel, uiState);
   const activeLane = boardModel.lanes.find(l => l.id === activeLaneId) ?? boardModel.lanes[0] ?? null;
@@ -5229,12 +5807,12 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
       : []
   );
 
-  // Selected card: prefer explicit selection if valid, else active lane's lead anchor, else first card in active lane, else global default
+  // Selected card: promptMode keeps explicit selection only (no auto-preselect); legacy mode falls back to lane lead/first card
   let selectedCardId =
     uiState.selectedCardId && boardModel.cardsById.has(uiState.selectedCardId)
       ? uiState.selectedCardId
       : null;
-  if (!selectedCardId && activeLane) {
+  if (!selectedCardId && !isPromptMode && activeLane) {
     const laneLead = boardModel.leadByLane.get(activeLane.id);
     if (laneLead?.anchor?.cardId && boardModel.cardsById.has(laneLead.anchor.cardId)) {
       selectedCardId = laneLead.anchor.cardId;
@@ -5290,7 +5868,9 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
         lane,
         id: lane.id,
         label: `${lane.label} (${cnt})`,
-        hasLead: boardModel.leadByLane.has(lane.id),
+        hasLead: isPromptMode
+          ? Boolean(boardModel.promptByLane?.has(lane.id) || boardModel.leadByLane.has(lane.id))
+          : boardModel.leadByLane.has(lane.id),
         rect: rr(ox + padX + idx * (tabW + tabGap), tabY, tabW, 44),
       };
     });
@@ -5308,7 +5888,9 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
         lane,
         id: lane.id,
         label: `${lane.label} (${cnt})`,
-        hasLead: boardModel.leadByLane.has(lane.id),
+        hasLead: isPromptMode
+          ? Boolean(boardModel.promptByLane?.has(lane.id) || boardModel.leadByLane.has(lane.id))
+          : boardModel.leadByLane.has(lane.id),
         rect: rr(tabsStartX + idx * (tabW + tabGap), oy + 3, tabW, 44),
       };
     });
@@ -5322,8 +5904,11 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
   const stacks = activeLane ? boardModel.stacksByLane.get(activeLane.id) ?? [] : [];
   const entries = buildLaneVisibleEntries(stacks, expandedSet);
   const activeLead = activeLane ? boardModel.leadByLane.get(activeLane.id) ?? null : null;
+  const activePrompt = isPromptMode && activeLane ? boardModel.promptByLane?.get(activeLane.id) ?? null : null;
 
   // Compute Column / Region Boxes
+  let promptBox = null;
+  let promptRect = null;
   let leadRect = null;
   let cardPanelRect = null;
   let cardHeaderRect = null;
@@ -5335,11 +5920,18 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
 
   if (portrait) {
     let cursorY = bodyTop;
-    if (activeLead && activeSubView === 'board') {
-      const leadLines = clamp(estimateWrappedLines(activeLead.text, 16, innerW - 24), 1, 2);
-      const leadH = 34 + leadLines * 22 + 10;
-      leadRect = rr(ox + padX, cursorY, innerW, leadH);
-      cursorY += leadH + 6;
+    if (activeSubView === 'board') {
+      if (isPromptMode && activePrompt) {
+        promptBox = computeNarrowPromptBox(ox + padX, cursorY, innerW, activePrompt, activeLead);
+        promptRect = promptBox.rect;
+        leadRect = activeLead && promptRect ? promptRect : null;
+        cursorY += promptRect.h + 6;
+      } else if (!isPromptMode && activeLead) {
+        const leadLines = clamp(estimateWrappedLines(activeLead.text, 16, innerW - 24), 1, 2);
+        const leadH = 34 + leadLines * 22 + 10;
+        leadRect = rr(ox + padX, cursorY, innerW, leadH);
+        cursorY += leadH + 6;
+      }
     }
     const remH = Math.max(180, bodyBottom - cursorY);
     if (activeSubView === 'identity') {
@@ -5374,7 +5966,12 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
     const rightX = leftX + leftW + colGap;
 
     let leftY = bodyTop;
-    if (activeLead) {
+    if (isPromptMode && activePrompt) {
+      promptBox = computeNarrowPromptBox(leftX, leftY, leftW, activePrompt, activeLead);
+      promptRect = promptBox.rect;
+      leadRect = activeLead && promptRect ? promptRect : null;
+      leftY += promptRect.h + 6;
+    } else if (!isPromptMode && activeLead) {
       const leadLines = clamp(estimateWrappedLines(activeLead.text, 16, leftW - 24), 1, 2);
       const leadH = 32 + leadLines * 21 + 8;
       leadRect = rr(leftX, leftY, leftW, leadH);
@@ -5663,6 +6260,7 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
   return {
     mode: 'narrow',
     orientation: portrait ? 'portrait' : 'landscape',
+    promptMode: isPromptMode,
     panel,
     headerRect,
     footerRect,
@@ -5670,6 +6268,9 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
     activeLane,
     activeSubView,
     laneTabs,
+    prompt: activePrompt,
+    promptRect,
+    promptBox,
     lead: activeLead,
     leadRect,
     cardPanelRect,
@@ -5708,7 +6309,7 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
     // Compatibility mirrors for desktop consumers
     filterButtons: laneTabs,
     laneLayouts: activeLane
-      ? [{ lane: activeLane, rect: cardPanelRect ?? panel, lead: activeLead, leadRect, cardBoxes }]
+      ? [{ lane: activeLane, rect: cardPanelRect ?? panel, prompt: activePrompt, promptRect, lead: activeLead, leadRect, cardBoxes }]
       : [],
     linkGeoms: [],
     detailBox: detailPanelRect,
@@ -5788,8 +6389,84 @@ export function drawV04NarrowInvestigationBoard(
     }
   }
 
-  // Active Lane Lead Banner (16 CSS px key hint!)
-  if (layout.lead && layout.leadRect) {
+  // Active Lane Prompt Banner (promptMode: draws question + hint even without anchor card; binds hit ONLY when anchored)
+  if (layout.promptMode && layout.prompt && layout.promptRect && layout.promptBox) {
+    const pr = layout.promptRect;
+    const pb = layout.promptBox;
+    const anchorCardId =
+      layout.lead?.anchor?.cardId && boardModel.cardsById.has(layout.lead.anchor.cardId)
+        ? layout.lead.anchor.cardId
+        : null;
+    const leadBtnId = anchorCardId && layout.lead ? `board:lead:${layout.lead.id}` : `board:prompt:${layout.activeLaneId}`;
+    const over = Boolean(anchorCardId) && isHot(ui, leadBtnId);
+    fill(r, pr, over ? '#2d323e' : '#202431');
+    stroke(r, pr, over ? P.brass : '#c9985e', over ? 2 : 1.4);
+    r.rect(pr.x + 1, pr.y + 1, 5, pr.h - 2, layout.activeLaneId === 'identity' ? P.jade : P.brass);
+
+    let rowY = pr.y + 7;
+    if (pb.qText) {
+      const qPill = rr(pr.x + 10, rowY, pb.pillW, 22);
+      fill(r, qPill, '#3a2d24');
+      stroke(r, qPill, P.brass, 1);
+      f(r, '问题', qPill.x + qPill.w / 2, qPill.y + 2, {
+        size: 14,
+        color: P.brass,
+        weight: 720,
+        align: 'center',
+      });
+      if (pb.kwText && pb.kwW > 0) {
+        const kwPill = rr(pr.x + pr.w - 10 - pb.kwW, rowY, pb.kwW, 22);
+        fill(r, kwPill, '#1d3238');
+        stroke(r, kwPill, P.teal, 1);
+        f(r, pb.kwText, kwPill.x + kwPill.w / 2, kwPill.y + 2, {
+          size: 14,
+          color: P.teal,
+          weight: 700,
+          align: 'center',
+        });
+      }
+      f(r, pb.qText, qPill.x + qPill.w + 8, rowY + 1, {
+        size: 16,
+        color: P.pale,
+        weight: 720,
+        maxWidth: pb.qMaxW,
+        lineHeight: 21,
+        maxLines: 2,
+      });
+      rowY += pb.qRowH + pb.rowGap;
+    }
+
+    if (pb.hText) {
+      const hPill = rr(pr.x + 10, rowY, pb.pillW, 22);
+      fill(r, hPill, '#1d3238');
+      stroke(r, hPill, P.teal, 1);
+      f(r, '提示', hPill.x + hPill.w / 2, hPill.y + 2, {
+        size: 14,
+        color: P.teal,
+        weight: 720,
+        align: 'center',
+      });
+      f(r, pb.hText, hPill.x + hPill.w + 8, rowY + 1, {
+        size: 16,
+        color: P.note,
+        weight: 620,
+        maxWidth: pb.hMaxW,
+        lineHeight: 21,
+        maxLines: 2,
+      });
+    }
+
+    if (anchorCardId && layout.lead) {
+      hit?.({
+        ...pr,
+        id: leadBtnId,
+        label: pb.hText || pb.qText,
+        kind: 'board-lead',
+        run: () => callbacks.onSelectCard?.(anchorCardId),
+      });
+    }
+  } else if (!layout.promptMode && layout.lead && layout.leadRect) {
+    // Legacy Active Lane Lead Banner (16 CSS px key hint!)
     const lr = layout.leadRect;
     const leadBtnId = `board:lead:${layout.lead.id}`;
     const over = isHot(ui, leadBtnId);
@@ -5888,7 +6565,7 @@ export function drawV04NarrowInvestigationBoard(
             label: card.title,
             kind: 'board-card',
             cardId: card.id,
-            run: () => callbacks.onSelectCard?.(card.id),
+            run: () => callbacks.onSelectCard?.(layout.promptMode && isSelected ? null : card.id),
           });
         }
 
@@ -6156,12 +6833,20 @@ export function drawV04NarrowInvestigationBoard(
         r.rect(trackX, thumbY, 3, thumbH, P.teal, 0.9);
       }
     } else {
-      f(r, '点击上方线索卡查看来源、摘要、分栏与关键词关联。', dvp.x + 4, dvp.y + 18, {
-        size: 15,
-        color: P.muted,
-        maxWidth: dvp.w - 8,
-        lineHeight: 22,
-      });
+      f(
+        r,
+        portrait
+          ? '点击上方线索卡查看来源、摘要、分栏与关键词关联。'
+          : '点击左侧线索卡查看来源、摘要、分栏与关键词关联。',
+        dvp.x + 4,
+        dvp.y + 18,
+        {
+          size: 15,
+          color: P.muted,
+          maxWidth: dvp.w - 8,
+          lineHeight: 22,
+        }
+      );
     }
   }
 

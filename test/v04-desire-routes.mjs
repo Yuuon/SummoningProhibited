@@ -1,5 +1,5 @@
 import {pathToFileURL} from 'node:url';
-import {createV04DesireRun, v04DesireDispatch, v04DesireView} from '../dist/v04-desire.mjs';
+import {createV04DesireRun, v04DesireDispatch, v04DesireView} from './v04-desire-investigation-v2.mjs';
 import {adaptV04DesireView} from '../dist/v04-route.mjs';
 import {buildV03Command} from '../dist/v03-adapter.mjs';
 
