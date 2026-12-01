@@ -1,0 +1,131 @@
+// Each case owns its local rules. Only confirmed transitions move the inventory and ledger.
+export function campaignEngine(packs, engines, config, sameJSON) {
+  if (!packs.length || new Set(packs.map(p=>p.configId)).size !== packs.length || !config.id)
+    throw new TypeError('Invalid campaign configuration');
+  for (const pack of packs) {
+    for (const item of pack.inventory.items) {
+      if (item.origin === 'bureau') continue;
+      const points = config.exchangePoints[item.itemId];
+      if (item.origin !== 'world' || !Number.isSafeInteger(points) || points < 0)
+        throw new TypeError('Invalid exchange value: '+item.itemId);
+    }
+  }
+
+  function adopt(local) {
+    return {...local,campaign:{id:config.id,caseIndex:0,firstCase:null,reports:[],
+      lastTransition:null,supplyPoints:0,finished:false}};
+  }
+
+  function choices(s) {
+    if (!s.report || s.phase !== 'complete' || s.campaign.finished) return [];
+    return s.campaign.caseIndex+1 < packs.length ? ['direct','resupply'] : ['finalReturn'];
+  }
+
+  function preview(s,mode) {
+    const keep=[], refills=[], exchange=[];
+    for (const item of s.items) {
+      const {instanceId,itemId,label,x,y,rotation,usesLeft,maxUses}=item;
+      if (mode === 'direct' || item.origin === 'bureau') {
+        keep.push({instanceId,itemId,label,x,y,rotation,usesLeft,maxUses});
+        if (mode !== 'direct' && maxUses !== null) refills.push({instanceId,label,from:usesLeft,to:maxUses});
+      } else {
+        exchange.push({instanceId,itemId,label,points:config.exchangePoints[itemId]});
+      }
+    }
+    return {mode,actionId:'transition-'+mode,label:config.modes[mode],
+      targetLabel:mode==='finalReturn'?config.home:packs[s.campaign.caseIndex+1].title,
+      keep,refills,exchange,supplyPoints:exchange.reduce((sum,row)=>sum+row.points,0)};
+  }
+
+  function filed(s,view) {
+    return {...view.report,caseIndex:s.campaign.caseIndex,evidence:view.evidence};
+  }
+
+  function v03View(s) {
+    const c=s.campaign;
+    const view=engines[c.caseIndex].v03View(s);
+    const options=choices(s).map(mode=>preview(s,mode));
+    const reports=structuredClone(c.reports);
+    if (s.report && !c.finished) reports.push(filed(s,view));
+    return {...view,caseIndex:c.caseIndex,totalCaseCount:packs.length,supplyPoints:c.supplyPoints,
+      campaignStatus:c.finished?'finished':s.phase==='failed'?'failed':s.report?'awaitingTransition':'active',
+      hotspots:options.length?[...view.hotspots,{...config.settlementHotspot,actions:options.map(p=>p.actionId)}]:view.hotspots,
+      reports,lastTransition:structuredClone(c.lastTransition),transitionPreview:s.report?options:null,
+      actions:[...view.actions,...options.map(p=>({id:p.actionId,type:'transition',target:p.mode,label:p.label,
+        targetLabel:p.targetLabel,cost:0,enabled:true,disabledReason:null,args:{mode:p.mode}}))]};
+  }
+
+  function transition(s,mode) {
+    const c=s.campaign;
+    const manifest=preview(s,mode);
+    const kept=new Set(manifest.keep.map(row=>row.instanceId));
+    const refills=new Map(manifest.refills.map(row=>[row.instanceId,row.to]));
+    const items=s.items.filter(item=>kept.has(item.instanceId)).map(item=>({
+      ...item,usesLeft:refills.get(item.instanceId)??item.usesLeft
+    }));
+    const finished=mode==='finalReturn';
+    const caseIndex=c.caseIndex+(finished?0:1);
+    const {campaign,...local}=s;
+    const next=finished?{...local}:engines[caseIndex].createV03Run(s.seed);
+    const camera=packs[caseIndex].camera;
+    // No starter kit on entry. Synchronize the photo action's legacy charge mirror.
+    delete next.cameraUsesLeft;
+    const heldCamera=items.find(i=>i.instanceId===camera?.instanceId);
+    if (heldCamera) next.cameraUsesLeft=heldCamera.usesLeft;
+    const claimed=new Set([...s.taken,...s.items.map(i=>i.instanceId)]);
+    const taken=finished?s.taken:[...claimed];
+    const report=filed(s,engines[c.caseIndex].v03View(s));
+    const state={...next,items,taken,revision:s.revision+1,history:[...s.history,{mode}],
+      campaign:{...c,caseIndex,finished,firstCase:c.firstCase??local,
+        supplyPoints:c.supplyPoints+manifest.supplyPoints,lastTransition:manifest,reports:[...c.reports,report]}};
+    const original=packs[caseIndex].original;
+    if (finished && original && !kept.has(original.item.instanceId))
+      state.evidence=state.evidence.filter(id=>id!==original.heldEvidence);
+    return structuredClone(state);
+  }
+
+  function v03Dispatch(s,command) {
+    const reject=(code,text)=>({ok:false,state:s,view:v03View(s),reason:{code,text}});
+    if (command?.revision !== s.revision) return reject('staleRevision','请刷新当前操作。');
+    let state;
+    if (command.type==='transition') {
+      const mode=command.args?.mode;
+      if (!choices(s).includes(mode) || command.actionId!=='transition-'+mode)
+        return reject('unavailable','当前流程没有这项转场。');
+      if (Object.keys(command.args).length!==1) return reject('invalidArgs','转场仅接受所选方式。');
+      state=transition(s,mode);
+    } else {
+      const result=engines[s.campaign.caseIndex].v03Dispatch(s,command);
+      if (!result.ok) return {...result,view:v03View(s)};
+      state=result.state;
+    }
+    return {ok:true,state,view:v03View(state),reason:null};
+  }
+
+  // Positive local action costs, bounded zero-cost discards, and one transition per case.
+  const eventLimit=packs.reduce((n,p)=>n+p.timeLimit+p.inventory.discardable.length+1,0);
+  function loadV03Save(raw) {
+    try {
+      const candidate=typeof raw==='string'?JSON.parse(raw):raw;
+      const {campaign:c,...local}=candidate;
+      if (c.id!==config.id || !Array.isArray(local.history) || local.history.length!==local.revision ||
+          local.revision>eventLimit) return null;
+      // Only the original case snapshot passes through the historical single-case loader.
+      // All later events replay in the outer revision domain, including both returns.
+      const first=engines[0].loadV03Save(c.firstCase??local);
+      if (!first || (c.firstCase && (!first.report || first.revision>=local.revision))) return null;
+      let s=adopt(first);
+      for (const entry of local.history.slice(first.revision)) {
+        const view=v03View(s);
+        const id=entry?.mode?'transition-'+entry.mode:entry?.id??entry;
+        const a=view.actions.find(action=>action.id===id && action.enabled);
+        if (!a) return null;
+        const result=v03Dispatch(s,{revision:s.revision,type:a.type,actionId:id,args:entry?.args??a.args});
+        if (!result.ok) return null;
+        s=result.state;
+      }
+      return sameJSON(s,candidate)?s:null;
+    } catch { return null; }
+  }
+  return {adopt,createV03Run:(seed=0)=>adopt(engines[0].createV03Run(seed)),v03View,v03Dispatch,loadV03Save};
+}

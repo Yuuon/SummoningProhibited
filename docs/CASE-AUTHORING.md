@@ -20,3 +20,46 @@
 | 消耗战斗资源的场景 | 消耗哪种资源、确认窗口如何提示、扣除时点、资源不足分支、额外收益及无需战斗资源的路线 | 单次确认只扣一次；取消、无资源和重复点击不扣；低资源仍能推进必要调查 |
 
 先验证选择有没有改变玩家能问谁、去哪查、能保住哪件资源，而不只是改结局文案。对每条主路，留至少一条可核实的备选证据路；让代价形成取舍，而不是所有高收益挤在同一选项。集团案可另做「逐个救回／解决源头」对照，结案硬门槛仍未定。本草案中的标记、陷阱及战斗资源消耗不是当前数据操作；不识别的字段应报错，而不是静默放行。
+
+## v0.3 征战 · 阶段三作者契约
+
+阶段三用 `dist/v03-stage3.json` 叠加到各性格已发布的阶段二案包。节点、评分配置、拍摄对象和性格动作沿用原包。状态的 `inventoryVersion:1` 标记真实箱子格式；案件 configId、存档槽和评分报表沿用原编号。
+
+| 声明 | 编写与校验 |
+| --- | --- |
+| items、initial、discardable | 每个现场实例给独立 instanceId、itemId、名称、来源、原始矩形宽高、rotatable 和 maxUses。initial 列出开局实物，discardable 列出可舍弃实例。相机与回执定义复用阶段二数据。有限次数从 maxUses 起，非消耗品使用 null。 |
+| pickup、discard | pickup 绑定地点、热点与唯一现场实例。确认后记录已拾取，舍弃或用尽后维持已拾状态。拾取前检查完整 3×3 布局。舍弃集合、保留和新件的落位、耗时及 revision 一起提交。discard 只处理当前持有的一件，耗时 0。 |
+| tools、targets、use | 实例声明 protocol 和 removeWhenEmpty。use 绑定实例、目标 ID、位置、费用以及成功后的行动效果。目标处于同一地点并匹配该协议才能装载案包。成功一次扣一次。I02 用尽移出箱子，I06 用尽保留相机。 |
+| endpoints、pairMatch | 端点声明唯一 id、公开名称、协议和专属接触事实 contact。接触事实必须为非派生 fact。每个配对动作声明两个不同合格端点、取样工具、耗时与证据 grant。View 从案卷过滤未接触的端点；已有全部端点后可任选顺序，确认成功才耗材。 |
+| identityRule | proof 白名单只允许非派生 fact。sourceGroups 的各组须全部满足，每组有一个已核实来源即可。本案为 `[["M"],["R","S"]]`，View 开关和提交的证据子集均复核。 |
+| 持有与案卷 | 回执的 heldEvidence 只在实物入箱后生效，舍弃即撤掉这条持有标记。读过的号码日期、照片、已经完成的火漆核验各自保留。拿取签柜与现场核对运粮联据同样分别执行。 |
+
+节点大纲「节点详细」「道具节点关系表」规定回执在驿站、签柜在货棚、木楔用于匹配运粮车、取样两端为遗址和粮仓实物。试走将木楔放在验货处、取样片放在阵石旁、空杯盒放在驿站，使玩家可在对应现场选择携带。T04 的 initial 为空，测试通过实际拾取形成杯盒＋回执。通常新局的 initial 仍包含 1×1 五次相机。
+
+前端逐字段与 JSON mock 见工作树 `artifacts/stage3/interface.md`。用 `node --test test/*.test.mjs` 运行回归，`node test/v03-stage3-routes.mjs` 输出与 `test/fixtures/trace-stage3.json` 可逐条比较的公开命令、修订、时间、布局、证据增减及来源。读旧档先按原规则验证完整历史，再迁移原始布局和次数；已迁移历史的动作成本仍按旧规则核验。
+
+## v0.3 阶段四 · 连关与调查片段
+
+`dist/v03-stage4.json` 的 `cases` 决定案件顺序。首项为当前性格的《征战》，后续案包放在 `casePacks`，各案使用稳定的 caseId、configId 和自己的计时、计分配置。生产试玩目前共两案。离线作者夹具也可使用 `createV03Campaign([packA, packB, ...], config)`。实例 ID 在全程指同一物件，相同物品的不同实物须用不同实例 ID。开局由第一案 initial 发放，过关以确认清单里的实物及格位进入下一案。
+
+Z07 的选项取决于当前位置在案件序列中的顺序。中间结案可直行或途中回补，末案结案可收官回程。兑换价格按 itemId 声明，每个仍持有的 world 实例单独计价。试走用 I01/I02/I04 各 1 点，I03/I05 各 2 点。bureau 实例保留，有次数上限的逐件补满。局内补给余额与各案 report 分列。联调字段、命令和取消行为见 `artifacts/stage4/interface.md`。
+
+G01 采用公共 region、hotspots 与 actions。签柜属于无次数上限的 use 工具，target 与工具协议同为 paired-batch。两处台账均需当地目击人核对。两路汇合于 same-batch，此后实查机械表与复测口，询问值班员的顾虑，再取得本人确认。调查片段可省略 identityRule，结案动作须显式声明 requires。该片段无认人动作。暂定每步耗时 1、预算 16、parTime 7、最优起分 90、其他起分 70、每单位调整 2 分。持柜实走 7，双账实走 13，两者均以 file-handoff 最优档结案。第一案继续使用原配置。
+
+存档保存全程 revision 和事件序列。首次转场冻结首案原始快照，读档先按首案规则校验这段历史，再按顺序重放转场和各案动作，比较整份重建结果并拒绝篡改。事件上限为各案预算、可舍弃实例数及每案一次转场之和。照片的来源、纸面能力与案卷随原报告冻结。下一案从空案卷和未确认状态开始。失败沿用本案的耗尽和道具操作临界规则，截止时保留此前已确认的报告及补给余额。
+
+阶段一存档保留原引擎。阶段二先核验旧历史再迁移实物，已结束的旧阶段二流程保留原终态。阶段三活动或结案存档通过原 loader 核验后进入连关。已从阶段二迁移的存档保有 legacyRevision 以重放旧动作成本。
+
+`node --test test/*.test.mjs` 运行 T01–T11 与既有回归。T06/T07 在同一结案分支检查相机、回执、签柜和归档照片；双案小预算夹具在第 4、5、9、10 个事件及调查途中反序列化。T10 只在测试案包启用 fillWith，装样写入原杯实例 contents 并继续占原有 2×2。无杯可查残渣并向保管人追查来源。Clock 与 Ferry 的实走隔离检查沿用生产动作与解法。
+
+## 通用路由选择与跨案件存档接入（v0.3 Stage4 + v0.4 Desire）
+
+前端统一通过 `dist/v04-route.mjs` 的 `resolveCaseRoute` 解析同一路径（`/`）下的查询参数，并在 `dist/app.mjs` 绑定对应视图适配、后端引擎与存档命名空间：
+
+- **有效单一 selector**：
+  - 裸 URL（零参数）：保留原型 0.1 旧玩法（`summoning-prototype-v01`）。
+  - `?reform=justice|wary`：v0.2《改革》（`summoning-prototype-v01:reform:<profile>`）。
+  - `?expedition=wary|indecisive`：v0.3《征战》Stage4 连关（`summoning-prototype-v03:expedition:<profile>`，`dist/v03-engine.mjs` + `adaptV03View`）。
+  - `?desire=self-interested`：v0.4《欲望》S3 利己线（`summoning-prototype-v04:desire:self-interested`，`dist/v04-desire.mjs` + `adaptV04DesireView`）。
+- **歧义与未知参数 fail closed**：多种 selector 同现或任意 selector 重复出现（按 `URLSearchParams.getAll` 计数 > 1）、以及未知 selector 键或未知值均返回 `mode: 'unknown'`、`unknownRouteParam: true`、`saveKey: null`、`homeKey: null`，界面停在主菜单提示错误且不写入任何默认存档键。
+- **共用 Web Locks 存档协调**：v0.3 与 v0.4 均通过 `dist/v03-storage.mjs` 的 `createV03SlotCoordinator` 按当前选定 `SAVE_KEY` / `HOME_KEY` 申请独占锁（`v03-slot:${saveKey}`）并做提交前磁盘快照与 revision 校验；检测到其他标签页推进时显式拒绝陈旧写入并恢复最新进度；环境不支持 Web Locks 时保守进入只读模式，禁止绕过覆盖。

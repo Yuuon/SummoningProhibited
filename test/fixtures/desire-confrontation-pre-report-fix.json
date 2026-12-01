@@ -1,0 +1,311 @@
+{
+  "quick": {
+    "inventoryVersion": 1,
+    "items": [],
+    "taken": [],
+    "version": "v04-desire-s3",
+    "configId": "desire-s2",
+    "caseId": "desire",
+    "profile": "self-interested",
+    "seed": 0,
+    "revision": 17,
+    "elapsed": 16,
+    "phase": "complete",
+    "position": "market",
+    "visited": [
+      "market",
+      "witch",
+      "broker",
+      "clinic"
+    ],
+    "firstEntrance": "B",
+    "evidence": [
+      "witch-claim",
+      "ledger-read",
+      "clerk-lead",
+      "contract-terms",
+      "archive-match",
+      "wrist-tag",
+      "clinic-match"
+    ],
+    "confirmed": true,
+    "escort": false,
+    "attendance": {
+      "weigher": true,
+      "hero": true,
+      "witch": true
+    },
+    "contractHolder": "witch",
+    "silverReceived": 1,
+    "returned": true,
+    "report": {
+      "caseId": "desire",
+      "profile": "self-interested",
+      "endingId": "settle-one",
+      "endingLabel": "一两赎契",
+      "outcome": {
+        "speaker": "勇者",
+        "quote": "好，我跟你走。",
+        "result": "公秤员见证本次称付现银一两。勇者收足后亲手交契，自愿送返。双方约定余款就此了结。魔女赎回签名，仍拒认召唤责任。"
+      },
+      "handoverSteps": [
+        "勇者展开原契",
+        "公秤员读约款",
+        "现银一两上秤",
+        "勇者先收银再交契",
+        "勇者同意送还",
+        "调查员经本人同意，当面送还"
+      ],
+      "witness": {
+        "source": "public-scale",
+        "amount": 1,
+        "scope": [
+          "当场展开的契文",
+          "本次银重",
+          "当场收付"
+        ]
+      },
+      "breakdown": {
+        "policy": "v04-base-time",
+        "configId": "desire-s2",
+        "solution": "当面交割 · 另付一两",
+        "baseTier": "other",
+        "baseScore": 70,
+        "elapsed": 16,
+        "parTime": 15,
+        "timeAdjustment": -2,
+        "total": 68
+      }
+    },
+    "history": [
+      "market-witch",
+      "ask-witch",
+      "witch-broker",
+      "read-ledger",
+      "trace-ticket",
+      "broker-market",
+      "show-contract",
+      "compare-archive",
+      "read-wrist",
+      "market-clinic",
+      "check-clinic",
+      "clinic-market",
+      "confirm-identity",
+      "invite-parties",
+      "hear-offer",
+      "settle-one",
+      "return-hero"
+    ],
+    "investigationDataVersion": 3,
+    "confrontation": {
+      "offerId": "settle-one",
+      "exchange": {
+        "offerId": "settle-one",
+        "recipientId": "hero",
+        "contractHolderId": "witch",
+        "consent": true,
+        "elapsed": 16,
+        "revision": 16
+      }
+    }
+  },
+  "pending": {
+    "inventoryVersion": 1,
+    "items": [],
+    "taken": [],
+    "version": "v04-desire-s3",
+    "configId": "desire-s2",
+    "caseId": "desire",
+    "profile": "self-interested",
+    "seed": 0,
+    "revision": 22,
+    "elapsed": 22,
+    "phase": "explore",
+    "position": "market",
+    "visited": [
+      "market",
+      "witch",
+      "broker",
+      "clinic"
+    ],
+    "firstEntrance": "B",
+    "evidence": [
+      "witch-claim",
+      "ledger-read",
+      "clerk-lead",
+      "contract-terms",
+      "archive-match",
+      "wrist-tag",
+      "clinic-match",
+      "receipt-verified",
+      "seal-checked",
+      "price-agreed"
+    ],
+    "confirmed": true,
+    "escort": false,
+    "attendance": {
+      "weigher": true,
+      "hero": true,
+      "witch": true
+    },
+    "contractHolder": "witch",
+    "silverReceived": 2,
+    "returned": false,
+    "report": null,
+    "history": [
+      "market-witch",
+      "ask-witch",
+      "witch-broker",
+      "read-ledger",
+      "trace-ticket",
+      "broker-market",
+      "show-contract",
+      "compare-archive",
+      "read-wrist",
+      "market-clinic",
+      "check-clinic",
+      "clinic-market",
+      "confirm-identity",
+      "invite-parties",
+      "hear-offer",
+      "market-broker",
+      "verify-receipt",
+      "check-seal",
+      "broker-market",
+      "invite-parties",
+      "agree-price",
+      "settle-two"
+    ],
+    "investigationDataVersion": 3,
+    "confrontation": {
+      "offerId": "settle-two",
+      "exchange": {
+        "offerId": "settle-two",
+        "recipientId": "hero",
+        "contractHolderId": "witch",
+        "consent": true,
+        "elapsed": 22,
+        "revision": 22
+      }
+    }
+  },
+  "full": {
+    "inventoryVersion": 1,
+    "items": [],
+    "taken": [],
+    "version": "v04-desire-s3",
+    "configId": "desire-s2",
+    "caseId": "desire",
+    "profile": "self-interested",
+    "seed": 0,
+    "revision": 23,
+    "elapsed": 22,
+    "phase": "complete",
+    "position": "market",
+    "visited": [
+      "market",
+      "witch",
+      "broker",
+      "clinic"
+    ],
+    "firstEntrance": "B",
+    "evidence": [
+      "witch-claim",
+      "ledger-read",
+      "clerk-lead",
+      "contract-terms",
+      "archive-match",
+      "wrist-tag",
+      "clinic-match",
+      "receipt-verified",
+      "seal-checked",
+      "price-agreed"
+    ],
+    "confirmed": true,
+    "escort": false,
+    "attendance": {
+      "weigher": true,
+      "hero": true,
+      "witch": true
+    },
+    "contractHolder": "witch",
+    "silverReceived": 2,
+    "returned": true,
+    "report": {
+      "caseId": "desire",
+      "profile": "self-interested",
+      "endingId": "settle-two",
+      "endingLabel": "二两赎契",
+      "outcome": {
+        "speaker": "勇者",
+        "quote": "好，我跟你走。",
+        "result": "公秤员见证本次称付现银二两。勇者收足后亲手交契，自愿送返。原账页经本人复核，原先实收一两，本次另收二两，合计现银三两。据原契、本人核过的账页及本地印鉴簿，旧账短付二两。魔女赎回签名，仍拒认召唤责任。"
+      },
+      "handoverSteps": [
+        "勇者展开原契",
+        "公秤员读约款",
+        "现银二两上秤",
+        "勇者先收银再交契",
+        "勇者同意送还",
+        "调查员经本人同意，当面送还"
+      ],
+      "witness": {
+        "source": "public-scale",
+        "amount": 2,
+        "scope": [
+          "当场展开的契文",
+          "本次银重",
+          "当场收付"
+        ]
+      },
+      "breakdown": {
+        "policy": "v04-base-time",
+        "configId": "desire-s2",
+        "solution": "当面交割 · 另付二两",
+        "baseTier": "optimal",
+        "baseScore": 90,
+        "elapsed": 22,
+        "parTime": 15,
+        "timeAdjustment": -14,
+        "total": 76
+      }
+    },
+    "history": [
+      "market-witch",
+      "ask-witch",
+      "witch-broker",
+      "read-ledger",
+      "trace-ticket",
+      "broker-market",
+      "show-contract",
+      "compare-archive",
+      "read-wrist",
+      "market-clinic",
+      "check-clinic",
+      "clinic-market",
+      "confirm-identity",
+      "invite-parties",
+      "hear-offer",
+      "market-broker",
+      "verify-receipt",
+      "check-seal",
+      "broker-market",
+      "invite-parties",
+      "agree-price",
+      "settle-two",
+      "return-hero"
+    ],
+    "investigationDataVersion": 3,
+    "confrontation": {
+      "offerId": "settle-two",
+      "exchange": {
+        "offerId": "settle-two",
+        "recipientId": "hero",
+        "contractHolderId": "witch",
+        "consent": true,
+        "elapsed": 22,
+        "revision": 22
+      }
+    }
+  }
+}

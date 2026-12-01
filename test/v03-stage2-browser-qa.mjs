@@ -317,7 +317,7 @@ async function run() {
     };
     const dbg = () => evalJs('window.__uiHitDebug?.()');
     const hitById = async id => {
-      await waitUntil('!!window.__uiHitDebug && window.__uiHitDebug().inputReady === true', 6000, 'inputReady before ' + id);
+      await waitUntil(`window.__uiHitDebug?.().inputReady && window.__uiHitDebug().hits.some(h => h.id === ${JSON.stringify(id)})`, 6000, 'rendered hit ' + id);
       const d = await dbg();
       const h = d?.hits?.find(x => x.id === id);
       assert.ok(h, `expected hit '${id}', found: ${(d?.hits || []).map(x => x.id).join(', ')}`);
@@ -353,25 +353,29 @@ async function run() {
 
     const doRadialAction = async (hotspotId, actionId) => {
       await clickHit('scene:' + hotspotId);
+      await waitUntil(`window.__uiHitDebug?.().radialTarget === ${JSON.stringify(hotspotId)}`, 4000, `radial opened on ${hotspotId}`);
       let d = await dbg();
-      assert.equal(d.radialTarget, hotspotId, `radial opened on ${hotspotId}`);
+      assert.equal(d.radialTarget, hotspotId);
+      const nextRevision = d.revision + 1;
       await clickHit('radial:' + actionId);
-      d = await dbg();
-      assert.equal(d.dialogKind, 'confirm', `confirm opened for ${actionId}`);
-      await clickHit('confirm-ok');
+      if (['identify', 'personal-confirm', 'choose-return', 'wary-neutral', 'wary-private'].includes(actionId)) {
+        assert.equal((await dbg()).dialogKind, 'confirm', actionId);
+        await clickHit('confirm-ok');
+      }
+      await waitUntil('window.__uiHitDebug?.().inputReady && window.__uiHitDebug().revision === ' + nextRevision, 6000, 'committed ' + actionId);
       d = await dbg();
       if (d.dialogKind === 'result') {
         await clickHit('result-back');
+        await waitUntil(`window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().inputReady === true`, 4000, `result closed for ${actionId}`);
       }
       return dbg();
     };
 
     const travelViaMinimap = async destNodeId => {
       await clickHit('map:node:' + destNodeId);
-      let d = await dbg();
-      assert.equal(d.dialogKind, 'confirm', `minimap click on ${destNodeId} opens confirm`);
-      await clickHit('confirm-ok');
-      d = await dbg();
+      await waitUntil('window.__uiHitDebug?.().inputReady && window.__uiHitDebug().position === ' + JSON.stringify(destNodeId), 6000, 'arrived at ' + destNodeId);
+      const d = await dbg();
+      assert.equal(d.dialogKind, null);
       assert.equal(d.position, destNodeId, `arrived at ${destNodeId}`);
       return d;
     };
@@ -534,6 +538,7 @@ async function run() {
 
     // 5. ROUTE B: Indecisive × Freight Road empty-handed (Optimal ending + 2 trait cues + Z06B退场 + 勇者自述)
     await clickHit('v03:restart');
+    await waitUntil('window.__uiHitDebug?.().v03Busy === false && window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().position === "Z01" && window.__uiHitDebug?.().elapsed === 0 && window.__uiHitDebug?.().inputReady === true', 6000, 'restarted indecisive freight');
     d = await dbg();
     assert.equal(d.position, 'Z01');
     assert.equal(d.elapsed, 0);
@@ -673,20 +678,70 @@ async function run() {
     d = await doRadialAction('Z05-1', 'choose-return'); // Z06B hero self-statement & return
     assert.equal(d.phase, 'complete');
     assert.equal(d.dialogKind, 'complete');
+    assert.equal(d.campaignStatus, 'awaitingTransition', 'Stage 4 starting Z07 settles into awaitingTransition before G01');
+    assert.equal(d.caseIndex, 0, 'Z07 settlement stays on Case 1 prior to transition');
+    assert.equal(d.identityConfirmed, true, 'Z07 settlement preserves confirmed identity');
     assert.equal(d.cameraUsesLeft, 5, 'Indecisive × Freight empty-handed kept camera 5/5');
+    assert.equal(d.cameraMaxUses, 5);
     assert.equal(d.settlementColumns[1].numericValue, 90);
     assert.ok(d.settlementOutcomeLines.some(l => l.includes('勇者：')), 'Optimal settlement displays hero self-statement');
     assert.ok(d.settlementOutcomeLines.some(l => l.includes('两人留在门外')), 'Optimal settlement displays concrete result');
+    const indZ07Revision = d.revision;
+    const indZ07Elapsed = d.elapsed;
+    const indZ07VerifiedSources = d.verifiedSources;
+    const indZ07EvidenceSummary = d.evidenceSummary;
+    const indZ07BoxSlots = d.boxSlots;
     const indFreightSave = await evalJs(`JSON.parse(localStorage.getItem(${JSON.stringify(IND_KEY)}))`);
     assert.equal(indFreightSave.firstEntrance, 'freight');
     assert.ok(indFreightSave.evidence.includes('guard-cue') && indFreightSave.evidence.includes('medic-cue'));
     assert.ok(indFreightSave.evidence.includes('both-stepped-out'));
     await shot('stage2-03-indecisive-optimal-settlement');
 
-    // Save indecisive to home so we can verify wary never touches indecisive slot
+    // Stage 4 starting Z07 awaitingTransition: finish-home saves & returns (`saved`, not `idle`; finalReturn->idle is covered by Stage 4 QA),
+    // shows same-slot continue button across reload, restores exact identity/camera/evidence, and allows clean switch to wary without cross-slot bleed
+    const finishHomeBtn = await clickHit('v03:finish-home');
+    assert.equal(finishHomeBtn.label, '存返主菜单', 'Z07 awaitingTransition finish-home displays save-and-return copy');
+    await waitUntil('window.__uiHitDebug?.().dialogKind === "home" && window.__uiHitDebug?.().inputReady === true', 8000, 'indecisive Z07 awaitingTransition saved to home');
+    assert.equal(await evalJs(`localStorage.getItem(${JSON.stringify(IND_HOME_KEY)})`), 'saved', 'Z07 awaitingTransition finish-home writes saved marker');
+    const indZ07ContinueImmediate = await hitById('home-expedition-indecisive');
+    assert.ok(indZ07ContinueImmediate.label.includes('继续征战'), `expected same-slot continue button on home, got: ${indZ07ContinueImmediate.label}`);
+
+    await evalJs('window.__qaZ07PreReload = true');
+    await cdp.send('Page.reload', { ignoreCache: true });
+    await waitUntil('window.__qaZ07PreReload !== true && window.__uiHitDebug?.().v03Status === "ready" && window.__uiHitDebug?.().dialogKind === "home" && window.__uiHitDebug?.().inputReady === true', 8000, 'reloaded home with saved Z07 awaitingTransition');
+    assert.equal(await evalJs(`localStorage.getItem(${JSON.stringify(IND_HOME_KEY)})`), 'saved', 'saved marker persists across reload at Z07 awaitingTransition');
+    const indZ07ContinueReloaded = await hitById('home-expedition-indecisive');
+    assert.ok(indZ07ContinueReloaded.label.includes('继续征战'), `expected same-slot continue button after reload, got: ${indZ07ContinueReloaded.label}`);
+    await click(...center(indZ07ContinueReloaded));
+    await waitUntil('window.__uiHitDebug?.().v03Status === "ready" && window.__uiHitDebug?.().dialogKind === "complete" && window.__uiHitDebug?.().inputReady === true', 8000, 'resumed indecisive Z07 awaitingTransition');
+
+    d = await dbg();
+    assert.equal(d.profile, 'indecisive', 'resumed Z07 keeps indecisive profile');
+    assert.equal(d.phase, 'complete', 'resumed Z07 stays on complete settlement');
+    assert.equal(d.campaignStatus, 'awaitingTransition', 'resumed Z07 remains awaitingTransition');
+    assert.equal(d.caseIndex, 0, 'resumed Z07 stays on Case 1');
+    assert.equal(d.revision, indZ07Revision, 'resumed Z07 revision unchanged');
+    assert.equal(d.elapsed, indZ07Elapsed, 'resumed Z07 elapsed unchanged');
+    assert.equal(d.identityConfirmed, true, 'resumed Z07 preserves confirmed identity');
+    assert.deepEqual(d.verifiedSources, indZ07VerifiedSources, 'resumed Z07 preserves verified identity sources');
+    assert.equal(d.cameraUsesLeft, 5, 'resumed Z07 preserves camera 5/5');
+    assert.equal(d.cameraMaxUses, 5, 'resumed Z07 preserves camera maxUses 5');
+    assert.deepEqual(d.boxSlots, indZ07BoxSlots, 'resumed Z07 preserves suitcase camera/items');
+    assert.deepEqual(d.evidenceSummary, indZ07EvidenceSummary, 'resumed Z07 preserves evidence summary');
+    assert.equal(d.settlementColumns[1].numericValue, 90, 'resumed Z07 preserves optimal score');
+    assert.ok(d.settlementOutcomeLines.some(l => l.includes('勇者：')), 'resumed Z07 preserves hero self-statement');
+    assert.ok(d.settlementOutcomeLines.some(l => l.includes('两人留在门外')), 'resumed Z07 preserves concrete result');
+    assert.equal(await evalJs(`localStorage.getItem(${JSON.stringify(IND_HOME_KEY)})`), null, 'continuing saved Z07 clears :home marker while active');
+    const indZ07ResumedSave = await evalJs(`JSON.parse(localStorage.getItem(${JSON.stringify(IND_KEY)}))`);
+    assert.deepEqual(indZ07ResumedSave.evidence, indFreightSave.evidence, 'resumed Z07 preserves exact evidence list');
+    assert.deepEqual(indZ07ResumedSave, indFreightSave, 'resumed Z07 save payload unchanged');
+
+    // Return to home again from resumed Z07 awaitingTransition, snapshot saved indecisive slot, then switch to wary
     await clickHit('v03:finish-home');
-    assert.equal(await evalJs(`localStorage.getItem(${JSON.stringify(IND_HOME_KEY)})`), 'idle');
+    await waitUntil('window.__uiHitDebug?.().dialogKind === "home" && window.__uiHitDebug?.().inputReady === true', 8000, 'returned to home after Z07 resume');
+    assert.equal(await evalJs(`localStorage.getItem(${JSON.stringify(IND_HOME_KEY)})`), 'saved', 'returning to home after Z07 resume writes saved');
     const indSnapshot = await evalJs(`({save: localStorage.getItem(${JSON.stringify(IND_KEY)}), home: localStorage.getItem(${JSON.stringify(IND_HOME_KEY)})})`);
+    assert.equal(indSnapshot.home, 'saved');
 
     // 6. Switch to Wary (fresh Stage 2 run) via Home button -> verify Camera UX (cancel / success / duplicate / photo vs original / photo cannot verify seal / courier fallback)
     await clickHit('home-expedition-wary');
@@ -803,6 +858,7 @@ async function run() {
 
     // 7. ROUTE C & D: Wary × Main Gate empty-handed & Wary × Freight Road empty-handed (camera 5/5 untouched)
     await clickHit('v03:restart');
+    await waitUntil('window.__uiHitDebug?.().v03Busy === false && window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().position === "Z01" && window.__uiHitDebug?.().elapsed === 0 && window.__uiHitDebug?.().inputReady === true', 6000, 'restarted wary gate');
     await doRadialAction('Z01-1', 'read-receipt');
     await travelViaMinimap('Z02A');
     await doRadialAction('Z02A-0', 'sign-gate');
@@ -821,6 +877,7 @@ async function run() {
     assert.equal(waryGateSave.elapsed, 13);
 
     await clickHit('v03:restart');
+    await waitUntil('window.__uiHitDebug?.().v03Busy === false && window.__uiHitDebug?.().dialogKind === null && window.__uiHitDebug?.().position === "Z01" && window.__uiHitDebug?.().elapsed === 0 && window.__uiHitDebug?.().inputReady === true', 6000, 'restarted wary gate');
     await doRadialAction('Z01-1', 'read-receipt');
     await travelViaMinimap('Z02B');
     await travelViaMinimap('Z03');
@@ -865,6 +922,7 @@ async function run() {
   * Indecisive × Gate normal (elapsed=${indGateSave.elapsed}, hero quote+result rendered) & Indecisive × Freight optimal (elapsed=${indFreightSave.elapsed}, 2 trait cues + Z06B step-out + hero self-statement rendered)
 - T08 verified: wary original/seal does not unlock indecisive Z06B optimal
 - P2 Z06B post-step-out verified via real Canvas fillText + live frame + reload/resume: "谁说了算" before ask-both-to-leave; granary scene & expanded map switch to "门外" without "谁说了算" immediately and after reload/resume; both concerns remain readable in Journal before hero self-statement optimal completion
+- Stage 4 Z07 awaitingTransition finish-home verified: writes :home="saved", shows same-slot continue button across reload, restores exact identity/camera/evidence, and switches cleanly to wary without cross-slot contamination
 - Camera & T03 verified: picker + radial cancel deducts 0 uses/0 time; capture 5->4; duplicate blocked; Journal distinguishes Photo vs Original with source & same-source dedup; photo cannot verify seal; courier fallback completes optimal
 - All 6 legacy keys + indecisive/wary namespaces strictly isolated; zero console/page errors.`
     );

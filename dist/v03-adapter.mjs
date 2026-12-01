@@ -232,7 +232,7 @@ function extractHotspots(rawView, currentNode) {
 
 function normalizeBox(rawBox) {
   if (!rawBox || typeof rawBox !== 'object') {
-    return { width: 3, height: 3, items: [] };
+    return { width: 3, height: 3, items: [], usedCells: 0, freeCells: 9 };
   }
   const width = Number.isSafeInteger(rawBox.width) && rawBox.width > 0 ? rawBox.width : 3;
   const height = Number.isSafeInteger(rawBox.height) && rawBox.height > 0 ? rawBox.height : 3;
@@ -241,19 +241,27 @@ function normalizeBox(rawBox) {
         const rotation = it?.rotation === 90 ? 90 : 0;
         const baseW = Number.isSafeInteger(it?.width) && it.width > 0 ? it.width : 1;
         const baseH = Number.isSafeInteger(it?.height) && it.height > 0 ? it.height : 1;
+        const spanW = rotation === 90 ? baseH : baseW;
+        const spanH = rotation === 90 ? baseW : baseH;
         const usesLeft = it?.usesLeft ?? it?.remainingUses ?? it?.charges ?? it?.shotsLeft ?? null;
         const maxUses = it?.maxUses ?? it?.capacity ?? it?.maxCharges ?? it?.maxShots ?? null;
+        const instanceId = String(it?.instanceId ?? it?.id ?? it?.itemId ?? '');
+        const itemId = String(it?.itemId ?? it?.id ?? '');
+        const label = String(it?.label ?? it?.name ?? it?.itemId ?? '物件');
         return {
-          instanceId: String(it?.instanceId ?? it?.id ?? it?.itemId ?? ''),
-          itemId: String(it?.itemId ?? it?.id ?? ''),
-          id: String(it?.instanceId ?? it?.itemId ?? it?.id ?? ''),
-          name: String(it?.label ?? it?.name ?? it?.itemId ?? '物件'),
+          instanceId,
+          itemId,
+          id: instanceId || itemId,
+          label,
+          name: label,
           detail: String(it?.detail ?? it?.description ?? ''),
           origin: it?.origin ?? null,
           x: Number.isSafeInteger(it?.x) ? it.x : null,
           y: Number.isSafeInteger(it?.y) ? it.y : null,
-          width: rotation === 90 ? baseH : baseW,
-          height: rotation === 90 ? baseW : baseH,
+          baseWidth: baseW,
+          baseHeight: baseH,
+          width: spanW,
+          height: spanH,
           rotation,
           rotatable: !!it?.rotatable,
           usesLeft: usesLeft != null && Number.isFinite(Number(usesLeft)) ? Number(usesLeft) : null,
@@ -262,7 +270,405 @@ function normalizeBox(rawBox) {
         };
       })
     : [];
-  return { width, height, items };
+  const totalCells = width * height;
+  const usedCells = Math.min(
+    totalCells,
+    items.reduce((sum, it) => sum + (it.width || 1) * (it.height || 1), 0)
+  );
+  return { width, height, items, usedCells, freeCells: Math.max(0, totalCells - usedCells) };
+}
+
+function normalizePlacementsList(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter(p => p && typeof p === 'object' && typeof p.instanceId === 'string' && p.instanceId)
+    .map(p => ({
+      instanceId: p.instanceId,
+      x: Number.isSafeInteger(p.x) ? p.x : 0,
+      y: Number.isSafeInteger(p.y) ? p.y : 0,
+      rotation: p.rotation === 90 ? 90 : 0,
+      ...(Number.isSafeInteger(p.width) && p.width > 0 ? { width: p.width } : {}),
+      ...(Number.isSafeInteger(p.height) && p.height > 0 ? { height: p.height } : {}),
+      ...(typeof p.label === 'string' && p.label ? { label: p.label } : {}),
+      ...(typeof p.itemId === 'string' && p.itemId ? { itemId: p.itemId } : {}),
+    }));
+}
+
+function normalizePickupPreview(action, box) {
+  const raw = action?.pickupPreview;
+  if (!raw || typeof raw !== 'object') return null;
+  const byInstance = new Map((box?.items ?? []).map(it => [it.instanceId, it]));
+  const fits = !!raw.fits;
+  const placements = normalizePlacementsList(raw.placements);
+  const incomingRaw = raw.item ?? action?.item ?? null;
+  const incomingInstanceId = String(
+    incomingRaw?.instanceId ?? action?.args?.instanceId ?? action?.target ?? ''
+  );
+  const incomingBaseW =
+    Number.isSafeInteger(incomingRaw?.width) && incomingRaw.width > 0
+      ? incomingRaw.width
+      : Number.isSafeInteger(action?.width) && action.width > 0
+      ? action.width
+      : null;
+  const incomingBaseH =
+    Number.isSafeInteger(incomingRaw?.height) && incomingRaw.height > 0
+      ? incomingRaw.height
+      : Number.isSafeInteger(action?.height) && action.height > 0
+      ? action.height
+      : null;
+  const incomingItem = {
+    instanceId: incomingInstanceId,
+    itemId: String(incomingRaw?.itemId ?? action?.itemId ?? ''),
+    label: String(
+      incomingRaw?.label ??
+        incomingRaw?.name ??
+        action?.targetLabel ??
+        action?.label ??
+        incomingInstanceId ??
+        '新物件'
+    ),
+    baseWidth: incomingBaseW,
+    baseHeight: incomingBaseH,
+    rotatable: !!(incomingRaw?.rotatable ?? action?.rotatable),
+    usesLeft: incomingRaw?.usesLeft ?? null,
+    maxUses: incomingRaw?.maxUses ?? null,
+    origin: incomingRaw?.origin ?? 'world',
+  };
+
+  const discardOptions = Array.isArray(raw.discardOptions)
+    ? raw.discardOptions
+        .filter(opt => opt && typeof opt === 'object' && Array.isArray(opt.instanceIds))
+        .map((opt, index) => {
+          const instanceIds = opt.instanceIds.filter(id => typeof id === 'string' && id);
+          const items = instanceIds.map(id => {
+            const found = byInstance.get(id);
+            return found
+              ? {
+                  instanceId: found.instanceId,
+                  itemId: found.itemId,
+                  label: found.name,
+                  width: found.width,
+                  height: found.height,
+                  baseWidth: found.baseWidth,
+                  baseHeight: found.baseHeight,
+                  usesLeft: found.usesLeft,
+                  maxUses: found.maxUses,
+                }
+              : { instanceId: id, itemId: '', label: id, width: 1, height: 1, baseWidth: 1, baseHeight: 1, usesLeft: null, maxUses: null };
+          });
+          const summary = items.map(it => `${it.label}（${it.width}×${it.height}）`).join(' + ');
+          return {
+            index,
+            instanceIds,
+            items,
+            summary,
+            placements: normalizePlacementsList(opt.placements),
+          };
+        })
+    : [];
+
+  return {
+    fits,
+    placements,
+    discardOptions,
+    incomingInstanceId,
+    incomingItem,
+  };
+}
+
+function normalizePairOptionList(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map(entry => {
+      if (!entry) return null;
+      if (typeof entry === 'object') {
+        const id = String(entry.id ?? entry.targetId ?? '');
+        if (!id) return null;
+        const disabled = entry.enabled === false || entry.disabled === true;
+        return {
+          id,
+          label: String(entry.label ?? entry.name ?? id),
+          description: String(entry.description ?? entry.detail ?? ''),
+          enabled: !disabled,
+          disabled,
+          disabledReason: reasonText(entry.disabledReason),
+        };
+      }
+      const id = String(entry);
+      return { id, label: id, description: '', enabled: true, disabled: false, disabledReason: null };
+    })
+    .filter(Boolean);
+}
+
+function normalizePairOptions(action, rawView) {
+  const raw =
+    action?.pairOptions ??
+    (rawView?.pairOptions && typeof rawView.pairOptions === 'object'
+      ? rawView.pairOptions[action?.id] ?? (action?.type === 'pairMatch' ? rawView.pairOptions : null)
+      : null);
+  if (!raw || typeof raw !== 'object') return null;
+  if (!Array.isArray(raw.first) && !Array.isArray(raw.second)) return null;
+  return {
+    first: normalizePairOptionList(raw.first),
+    second: normalizePairOptionList(raw.second),
+  };
+}
+
+/**
+ * Resolve concrete 3x3 preview tiles from a placement list against current box items + incoming pickup item.
+ */
+export function resolvePreviewGridItems(box, action, placements = []) {
+  const byInstance = new Map((box?.items ?? []).map(it => [it.instanceId, it]));
+  const preview = action?.pickupPreview ?? null;
+  const incoming = preview?.incomingItem ?? null;
+  return (placements ?? []).map(p => {
+    const existing = byInstance.get(p.instanceId) ?? null;
+    const rotation = p.rotation === 90 ? 90 : 0;
+    if (existing) {
+      const baseW = existing.baseWidth ?? existing.width ?? 1;
+      const baseH = existing.baseHeight ?? existing.height ?? 1;
+      return {
+        instanceId: existing.instanceId,
+        itemId: existing.itemId,
+        label: existing.name,
+        origin: existing.origin,
+        x: p.x,
+        y: p.y,
+        baseWidth: baseW,
+        baseHeight: baseH,
+        width: rotation === 90 ? baseH : baseW,
+        height: rotation === 90 ? baseW : baseH,
+        rotation,
+        rotatable: existing.rotatable,
+        usesLeft: existing.usesLeft,
+        maxUses: existing.maxUses,
+        isNew: false,
+        moved: existing.x !== p.x || existing.y !== p.y,
+        rotated: existing.rotation !== rotation,
+      };
+    }
+    const baseW = p.width ?? incoming?.baseWidth ?? 1;
+    const baseH = p.height ?? incoming?.baseHeight ?? 1;
+    return {
+      instanceId: p.instanceId,
+      itemId: p.itemId ?? incoming?.itemId ?? '',
+      label: p.label ?? incoming?.label ?? action?.targetLabel ?? action?.label ?? p.instanceId,
+      origin: incoming?.origin ?? 'world',
+      x: p.x,
+      y: p.y,
+      baseWidth: baseW,
+      baseHeight: baseH,
+      width: rotation === 90 ? baseH : baseW,
+      height: rotation === 90 ? baseW : baseH,
+      rotation,
+      rotatable: !!incoming?.rotatable,
+      usesLeft: incoming?.usesLeft ?? null,
+      maxUses: incoming?.maxUses ?? null,
+      isNew: true,
+      moved: false,
+      rotated: false,
+    };
+  });
+}
+
+/**
+ * Build atomic command args for a Stage 3 `pickup` action.
+ */
+export function buildPickupCommandArgs(action, selectedDiscardIndex = null, customPlacements = null) {
+  const preview = action?.pickupPreview ?? null;
+  const instanceId = action?.v03Args?.instanceId ?? preview?.incomingInstanceId ?? action?.target ?? null;
+  const args = {};
+  if (instanceId) args.instanceId = instanceId;
+  if (preview && !preview.fits) {
+    const opt =
+      selectedDiscardIndex != null && preview.discardOptions?.[selectedDiscardIndex]
+        ? preview.discardOptions[selectedDiscardIndex]
+        : null;
+    if (opt) {
+      args.discardInstanceIds = [...opt.instanceIds];
+      const pl = customPlacements ?? opt.placements;
+      if (Array.isArray(pl) && pl.length > 0) {
+        args.placements = pl.map(({ instanceId: id, x, y, rotation }) => ({
+          instanceId: id,
+          x,
+          y,
+          rotation: rotation === 90 ? 90 : 0,
+        }));
+      }
+    }
+  } else if (Array.isArray(customPlacements) && customPlacements.length > 0) {
+    args.placements = customPlacements.map(({ instanceId: id, x, y, rotation }) => ({
+      instanceId: id,
+      x,
+      y,
+      rotation: rotation === 90 ? 90 : 0,
+    }));
+  }
+  return args;
+}
+
+/**
+ * Build command args for a Stage 3 `pairMatch` action.
+ */
+export function buildPairMatchCommandArgs(action, firstTargetId, secondTargetId) {
+  const instanceId = action?.v03Args?.instanceId ?? action?.itemId ?? null;
+  return {
+    ...(instanceId ? { instanceId } : {}),
+    firstTargetId,
+    secondTargetId,
+  };
+}
+
+/**
+ * Pure deterministic layout candidate generator for optional zero-cost `rearrange` modal.
+ * Only used when backend explicitly exposes a `rearrange` action.
+ */
+export function computeRearrangeCandidates(box) {
+  const items = box?.items ?? [];
+  const bw = box?.width || 3;
+  const bh = box?.height || 3;
+  if (!items.length) return [];
+
+  const fitsMask = (item, x, y, rot) => {
+    if (rot !== 0 && !(rot === 90 && item.rotatable)) return 0;
+    const w = rot === 90 ? item.baseHeight ?? item.width : item.baseWidth ?? item.width;
+    const h = rot === 90 ? item.baseWidth ?? item.height : item.baseHeight ?? item.height;
+    if (x < 0 || y < 0 || x + w > bw || y + h > bh) return 0;
+    let m = 0;
+    for (let r = y; r < y + h; r++) {
+      for (let c = x; c < x + w; c++) m |= 1 << (r * bw + c);
+    }
+    return m;
+  };
+
+  const currentKey = items
+    .map(it => `${it.instanceId}@${it.x},${it.y},${it.rotation}`)
+    .sort()
+    .join('|');
+  const seen = new Set([currentKey]);
+  const results = [];
+
+  const packWithPref = (ordered, preferRotated, scanReversed, label) => {
+    const placed = [];
+    let found = null;
+    const xs = scanReversed ? [2, 1, 0].filter(v => v < bw) : [0, 1, 2].filter(v => v < bw);
+    const ys = scanReversed ? [2, 1, 0].filter(v => v < bh) : [0, 1, 2].filter(v => v < bh);
+    const dfs = (idx, occ) => {
+      if (found) return;
+      if (idx === ordered.length) {
+        found = placed.slice();
+        return;
+      }
+      const it = ordered[idx];
+      const rots = it.rotatable
+        ? preferRotated
+          ? [it.rotation === 90 ? 0 : 90, it.rotation]
+          : [it.rotation, it.rotation === 90 ? 0 : 90]
+        : [0];
+      for (const rot of rots) {
+        for (const y of ys) {
+          for (const x of xs) {
+            const m = fitsMask(it, x, y, rot);
+            if (!m || (occ & m)) continue;
+            placed.push({ instanceId: it.instanceId, x, y, rotation: rot });
+            dfs(idx + 1, occ | m);
+            placed.pop();
+            if (found) return;
+          }
+        }
+      }
+    };
+    dfs(0, 0);
+    if (!found) return;
+    const key = found
+      .map(p => `${p.instanceId}@${p.x},${p.y},${p.rotation}`)
+      .sort()
+      .join('|');
+    if (seen.has(key)) return;
+    seen.add(key);
+    results.push({ label, placements: found });
+  };
+
+  const sorted = [...items].sort((a, b) => (b.width * b.height) - (a.width * a.height) || a.instanceId.localeCompare(b.instanceId));
+  if (items.some(it => it.rotatable)) {
+    packWithPref(sorted, true, false, '旋转可转物件并紧凑排布');
+    packWithPref(sorted, true, true, '旋转可转物件并靠右下排布');
+  }
+  packWithPref(sorted, false, false, '向左上紧凑整理');
+  packWithPref(sorted, false, true, '向右下紧凑整理');
+  packWithPref([...sorted].reverse(), false, false, '调整物件次序排布');
+  return results;
+}
+
+/**
+ * Find a valid 3x3 placement array where the incoming rotatable pickup item uses the opposite 0°/90° rotation.
+ * Returns null if no valid layout exists with that flipped rotation.
+ */
+export function findAlternatePickupRotation(box, action, currentPlacements = [], discardInstanceIds = []) {
+  const incoming = action?.pickupPreview?.incomingItem;
+  if (!incoming?.rotatable || !incoming.instanceId) return null;
+  const curEntry = (currentPlacements ?? []).find(p => p.instanceId === incoming.instanceId);
+  if (!curEntry) return null;
+  const targetRot = curEntry.rotation === 90 ? 0 : 90;
+  const bw = box?.width || 3;
+  const bh = box?.height || 3;
+  const dropSet = new Set(discardInstanceIds ?? []);
+  const kept = (box?.items ?? [])
+    .filter(it => !dropSet.has(it.instanceId))
+    .map(it => ({
+      instanceId: it.instanceId,
+      baseWidth: it.baseWidth ?? it.width ?? 1,
+      baseHeight: it.baseHeight ?? it.height ?? 1,
+      rotatable: !!it.rotatable,
+      fixedRotation: null,
+    }));
+  const all = [
+    {
+      instanceId: incoming.instanceId,
+      baseWidth: incoming.baseWidth ?? 1,
+      baseHeight: incoming.baseHeight ?? 1,
+      rotatable: true,
+      fixedRotation: targetRot,
+    },
+    ...kept,
+  ].sort((a, b) => (b.baseWidth * b.baseHeight) - (a.baseWidth * a.baseHeight) || a.instanceId.localeCompare(b.instanceId));
+
+  const maskOf = (it, x, y, rot) => {
+    const w = rot === 90 ? it.baseHeight : it.baseWidth;
+    const h = rot === 90 ? it.baseWidth : it.baseHeight;
+    if (x < 0 || y < 0 || x + w > bw || y + h > bh) return 0;
+    let m = 0;
+    for (let r = y; r < y + h; r++) {
+      for (let c = x; c < x + w; c++) m |= 1 << (r * bw + c);
+    }
+    return m;
+  };
+
+  const placed = [];
+  let found = null;
+  const dfs = (idx, occ) => {
+    if (found) return;
+    if (idx === all.length) {
+      found = placed.slice();
+      return;
+    }
+    const it = all[idx];
+    const rots = it.fixedRotation != null ? [it.fixedRotation] : it.rotatable ? [0, 90] : [0];
+    for (let y = 0; y < bh; y++) {
+      for (let x = 0; x < bw; x++) {
+        for (const rot of rots) {
+          const m = maskOf(it, x, y, rot);
+          if (!m || (occ & m)) continue;
+          placed.push({ instanceId: it.instanceId, x, y, rotation: rot });
+          dfs(idx + 1, occ | m);
+          placed.pop();
+          if (found) return;
+        }
+      }
+    }
+  };
+  dfs(0, 0);
+  return found;
 }
 
 const CAPABILITY_LABELS = Object.freeze({
@@ -319,6 +725,16 @@ function normalizeUseTargets(action) {
   });
 }
 
+function actionMatchesBoxItem(act, boxItem, queryId) {
+  const actInstanceId = act?.v03Args?.instanceId ?? act?.instanceId ?? null;
+  if (actInstanceId && boxItem?.instanceId) {
+    return actInstanceId === boxItem.instanceId;
+  }
+  const matchIds = new Set([queryId, boxItem?.id, boxItem?.instanceId, boxItem?.itemId].filter(Boolean));
+  const actItemIds = [act.itemId, act.rawItemId, actInstanceId, act.v03Args?.itemId].filter(Boolean);
+  return actItemIds.some(id => matchIds.has(id));
+}
+
 /**
  * Expand all `use` target choices for a specific box item at the current location.
  * Works identically for per-target `use` actions and parameterized `use` actions.
@@ -328,12 +744,10 @@ export function getUseActionsForItem(viewModel, itemId) {
   const boxItem = (viewModel.v03Box?.items ?? []).find(
     it => it.id === itemId || it.instanceId === itemId || it.itemId === itemId
   );
-  const matchIds = new Set([itemId, boxItem?.id, boxItem?.instanceId, boxItem?.itemId].filter(Boolean));
   const out = [];
   for (const act of viewModel.actions ?? []) {
     if (act.v03Type !== 'use') continue;
-    const actItemIds = [act.itemId, act.rawItemId, act.v03Args?.instanceId, act.v03Args?.itemId].filter(Boolean);
-    if (!actItemIds.some(id => matchIds.has(id))) continue;
+    if (!actionMatchesBoxItem(act, boxItem, itemId)) continue;
     if (Array.isArray(act.useTargets) && act.useTargets.length > 0) {
       for (const t of act.useTargets) {
         const disabled = act.disabled || t.disabled;
@@ -367,10 +781,54 @@ export function getUseActionsForItem(viewModel, itemId) {
   return out;
 }
 
+/**
+ * Return all `pairMatch` actions available (or inspectable when disabled) for a specific box item.
+ */
+export function getPairMatchActionsForItem(viewModel, itemId = null) {
+  if (!viewModel) return [];
+  const boxItem = itemId
+    ? (viewModel.v03Box?.items ?? []).find(
+        it => it.id === itemId || it.instanceId === itemId || it.itemId === itemId
+      )
+    : null;
+  return (viewModel.actions ?? []).filter(act => {
+    if (act.v03Type !== 'pairMatch') return false;
+    if (!itemId) return true;
+    return actionMatchesBoxItem(act, boxItem, itemId);
+  });
+}
+
+/**
+ * Return the independent `discard` action matching a specific box item instance, if exposed.
+ */
+export function getDiscardActionForItem(viewModel, itemId) {
+  if (!viewModel || !itemId) return null;
+  const boxItem = (viewModel.v03Box?.items ?? []).find(
+    it => it.id === itemId || it.instanceId === itemId || it.itemId === itemId
+  );
+  return (
+    (viewModel.actions ?? []).find(act => {
+      if (act.v03Type !== 'discard') return false;
+      const targetInst = act.v03Args?.instanceId ?? act.target ?? act.itemId ?? null;
+      if (boxItem?.instanceId && targetInst) return targetInst === boxItem.instanceId;
+      return actionMatchesBoxItem(act, boxItem, itemId);
+    }) ?? null
+  );
+}
+
+/**
+ * Return all zero-cost `rearrange` actions exposed by the backend view.
+ */
+export function getRearrangeActions(viewModel) {
+  if (!viewModel) return [];
+  return (viewModel.actions ?? []).filter(act => act.v03Type === 'rearrange');
+}
+
 function actionGroupFromV03(a) {
   if (a.group) return a.group;
   if (a.type === 'travel') return 'navigate';
-  if (a.type === 'use' || a.type === 'pairMatch') return 'item';
+  if (a.type === 'use' || a.type === 'pairMatch' || a.type === 'discard') return 'item';
+  if (a.type === 'rearrange') return 'inventory';
   if (a.type === 'wait') return 'wait';
   if (a.type === 'transition') return 'resupply';
   return 'inspect';
@@ -388,7 +846,303 @@ function formatScoreNumber(value) {
   return String(Number(value));
 }
 
-function buildSettlementModel(rawView, saveNamespace) {
+function normalizeEvidenceList(rawList) {
+  const rawEvidence = Array.isArray(rawList) ? rawList : [];
+  const evLabelById = new Map(rawEvidence.map(ev => [ev.id, ev.label ?? ev.title ?? ev.id]));
+  const evBySource = new Map();
+  for (const ev of rawEvidence) {
+    if (!ev?.source) continue;
+    if (!evBySource.has(ev.source)) evBySource.set(ev.source, []);
+    evBySource.get(ev.source).push(ev);
+  }
+
+  const evidence = rawEvidence.map(ev => {
+    const capabilities = Array.isArray(ev.capabilities) ? ev.capabilities : [];
+    const mediaRaw = String(ev.media ?? ev.medium ?? ev.format ?? ev.role ?? '').toLowerCase();
+    const derivedFrom = ev.derivedFrom ?? ev.photoOf ?? ev.copiedFrom ?? null;
+    const isPhoto =
+      ev.isPhoto === true ||
+      ev.role === 'photo' ||
+      ev.kind === 'photo' ||
+      mediaRaw === 'photo' ||
+      Boolean(derivedFrom);
+    const hasSealInspect = capabilities.includes('seal.inspect');
+    const isTraitCue = ev.role === 'traitCue';
+    const isOriginal =
+      !isPhoto &&
+      (ev.isOriginal === true ||
+        mediaRaw === 'original' ||
+        hasSealInspect);
+
+    let mediaKind = 'fact';
+    let mediaBadge = '确定事实';
+    if (isPhoto) {
+      mediaKind = 'photo';
+      mediaBadge = '现场照片';
+    } else if (isOriginal) {
+      mediaKind = 'original';
+      mediaBadge = '原件';
+    } else if (isTraitCue) {
+      mediaKind = 'traitCue';
+      mediaBadge = '性格线索';
+    } else if (ev.kind === 'claim') {
+      mediaKind = 'claim';
+      mediaBadge = '人物说法';
+    }
+
+    const sameSourceGroup = ev.source ? evBySource.get(ev.source) ?? [ev] : [ev];
+    const sameSourcePeers = sameSourceGroup
+      .filter(other => other.id !== ev.id)
+      .map(other => other.label ?? other.title ?? other.id);
+    const derivedFromLabel =
+      ev.derivedFromLabel ??
+      (derivedFrom
+        ? evLabelById.get(derivedFrom) ?? `现场原件（${ev.sourceLabel ?? '现场物件'}）`
+        : null);
+    const capabilityLabels = capabilities.map(formatCapabilityLabel);
+    const cannotVerifySeal =
+      ev.canVerifySeal === false ||
+      ev.sealVerifiable === false ||
+      (isPhoto && !hasSealInspect);
+
+    let capabilityNote = ev.limitationText || ev.capabilityNote || '';
+    if (!capabilityNote) {
+      if (isPhoto) {
+        const capText = capabilityLabels.length ? `保留：${capabilityLabels.join('、')}；` : '';
+        capabilityNote = `${capText}照片不替代原件，不可核验火漆，也不增加独立来源。`;
+      } else if (hasSealInspect) {
+        capabilityNote = `原件持有（${capabilityLabels.join('、')}）。`;
+      } else if (isTraitCue) {
+        capabilityNote = '反映当事人行事特点，不计作身份核对来源。';
+      } else if (capabilityLabels.length) {
+        capabilityNote = `可证属性：${capabilityLabels.join('、')}`;
+      }
+    }
+
+    return {
+      id: ev.id,
+      title: ev.label ?? ev.title ?? ev.id,
+      label: ev.label ?? ev.title ?? ev.id,
+      text:
+        ev.text ??
+        ev.detail ??
+        (capabilityLabels.length ? `可证属性：${capabilityLabels.join('、')}` : ''),
+      kind: ev.kind ?? 'fact',
+      role: ev.role ?? null,
+      mediaKind,
+      mediaBadge,
+      isPhoto,
+      isOriginal,
+      isTraitCue,
+      cannotVerifySeal,
+      source: ev.source ?? null,
+      sourceLabel: ev.sourceLabel ?? ev.source ?? null,
+      sameSourceCount: sameSourceGroup.length,
+      sameSourcePeers,
+      derivedFrom,
+      derivedFromLabel,
+      capabilities,
+      capabilityLabels,
+      capabilityNote,
+    };
+  });
+
+  const summary = {
+    totalCount: evidence.length,
+    uniqueSourceCount: evBySource.size,
+    photoCount: evidence.filter(e => e.isPhoto).length,
+    originalCount: evidence.filter(e => e.isOriginal).length,
+    claimCount: evidence.filter(e => e.kind === 'claim').length,
+    traitCueCount: evidence.filter(e => e.isTraitCue).length,
+  };
+
+  return { evidence, summary };
+}
+
+function normalizeTransitionManifest(entry, box = null, matchedAction = null) {
+  if (!entry || typeof entry !== 'object') return null;
+  const boxByInst = new Map((box?.items ?? []).map(it => [it.instanceId, it]));
+  const mode = String(entry.mode ?? matchedAction?.v03Args?.mode ?? matchedAction?.target ?? '');
+  const actionId = String(entry.actionId ?? matchedAction?.id ?? (mode ? `transition-${mode}` : ''));
+  const label = String(entry.label ?? matchedAction?.label ?? mode ?? '转场');
+  const targetLabel = String(entry.targetLabel ?? matchedAction?.targetLabel ?? '');
+
+  const keep = Array.isArray(entry.keep)
+    ? entry.keep
+        .map(item => {
+          if (typeof item === 'string') {
+            const found = boxByInst.get(item);
+            return {
+              instanceId: item,
+              itemId: found?.itemId ?? '',
+              label: found?.name ?? item,
+              x: found?.x ?? null,
+              y: found?.y ?? null,
+              rotation: found?.rotation ?? 0,
+              usesLeft: found?.usesLeft ?? null,
+              maxUses: found?.maxUses ?? null,
+              width: found?.width ?? null,
+              height: found?.height ?? null,
+            };
+          }
+          if (!item || typeof item !== 'object') return null;
+          const instanceId = String(item.instanceId ?? item.id ?? '');
+          const found = boxByInst.get(instanceId);
+          return {
+            instanceId,
+            itemId: String(item.itemId ?? found?.itemId ?? ''),
+            label: String(item.label ?? item.name ?? found?.name ?? instanceId),
+            x: Number.isSafeInteger(item.x) ? item.x : found?.x ?? null,
+            y: Number.isSafeInteger(item.y) ? item.y : found?.y ?? null,
+            rotation: item.rotation === 90 ? 90 : 0,
+            usesLeft: item.usesLeft != null && Number.isFinite(Number(item.usesLeft)) ? Number(item.usesLeft) : null,
+            maxUses: item.maxUses != null && Number.isFinite(Number(item.maxUses)) ? Number(item.maxUses) : null,
+            width: found?.width ?? null,
+            height: found?.height ?? null,
+          };
+        })
+        .filter(Boolean)
+    : [];
+
+  const refills = Array.isArray(entry.refills)
+    ? entry.refills
+        .filter(rf => rf && typeof rf === 'object')
+        .map(rf => {
+          const instanceId = String(rf.instanceId ?? '');
+          const found = boxByInst.get(instanceId);
+          const from = Number.isFinite(Number(rf.from)) ? Number(rf.from) : 0;
+          const to = Number.isFinite(Number(rf.to)) ? Number(rf.to) : from;
+          return {
+            instanceId,
+            label: String(rf.label ?? found?.name ?? instanceId),
+            from,
+            to,
+            delta: to - from,
+            alreadyFull: from === to,
+          };
+        })
+    : [];
+
+  const exchange = Array.isArray(entry.exchange)
+    ? entry.exchange
+        .filter(ex => ex && typeof ex === 'object')
+        .map(ex => {
+          const instanceId = String(ex.instanceId ?? '');
+          const found = boxByInst.get(instanceId);
+          return {
+            instanceId,
+            itemId: String(ex.itemId ?? found?.itemId ?? ''),
+            label: String(ex.label ?? found?.name ?? instanceId),
+            points: Number.isFinite(Number(ex.points)) ? Number(ex.points) : 0,
+          };
+        })
+    : [];
+
+  const supplyPoints = Number.isFinite(Number(entry.supplyPoints))
+    ? Number(entry.supplyPoints)
+    : exchange.reduce((sum, row) => sum + row.points, 0);
+
+  return {
+    mode,
+    actionId,
+    label,
+    targetLabel,
+    cost: matchedAction?.cost ?? 0,
+    enabled: matchedAction ? !matchedAction.disabled : true,
+    disabled: matchedAction ? !!matchedAction.disabled : false,
+    disabledReason: matchedAction?.disabledReason ?? null,
+    keep,
+    refills,
+    exchange,
+    supplyPoints,
+    action: matchedAction ?? null,
+  };
+}
+
+function normalizeClosedReports(rawReports) {
+  if (!Array.isArray(rawReports)) return [];
+  return rawReports
+    .filter(rep => rep && typeof rep === 'object')
+    .map((rep, idx) => {
+      const { evidence, summary } = normalizeEvidenceList(rep.evidence);
+      const b = rep.breakdown ?? null;
+      return {
+        ...rep,
+        caseIndex: Number.isSafeInteger(rep.caseIndex) ? rep.caseIndex : idx,
+        caseTitle: rep.title || rep.caseTitle || rep.caseId || `第 ${idx + 1} 案`,
+        solutionLabel:
+          rep.solutionLabel ||
+          rep.endingLabel ||
+          b?.solutionLabel ||
+          b?.solution ||
+          rep.endingId ||
+          '已结案',
+        totalScore: b ? (b.total !== undefined ? b.total : b.totalScore ?? null) : null,
+        baseScore: b?.baseScore ?? null,
+        timeAdjustment: b?.timeAdjustment ?? null,
+        elapsed: b?.elapsed ?? null,
+        parTime: b?.parTime ?? null,
+        evidence,
+        evidenceSummary: summary,
+      };
+    });
+}
+
+export function getTransitionOption(viewModel, actionIdOrMode) {
+  const list = viewModel?.settlement?.transitionOptions ?? [];
+  if (!list.length) return null;
+  if (!actionIdOrMode) return list[0];
+  return (
+    list.find(o => o.actionId === actionIdOrMode || o.mode === actionIdOrMode) ??
+    null
+  );
+}
+
+/**
+ * Pure view-based predicate: true ONLY when the verified v0.3 view is explicitly
+ * awaiting its first inter-case transition (`campaignStatus === 'awaitingTransition'`,
+ * `caseIndex === 0`, no prior `lastTransition`, and at least one enabled transition action).
+ * Never inspects raw save shape or internal flags (`campaign`, `legacyRevision`, etc.).
+ */
+export function isV03AwaitingFirstTransitionRawView(rawView) {
+  if (!rawView || typeof rawView !== 'object') return false;
+  if (rawView.campaignStatus !== 'awaitingTransition') return false;
+  if (rawView.caseIndex !== 0) return false;
+  if (rawView.lastTransition != null) return false;
+  const actions = Array.isArray(rawView.actions) ? rawView.actions : [];
+  return actions.some(a => a && a.type === 'transition' && a.enabled !== false && a.disabled !== true);
+}
+
+export function isV03AwaitingFirstTransitionView(viewModel) {
+  if (!viewModel?.isV03) return false;
+  return (
+    isV03AwaitingFirstTransitionRawView(viewModel.rawV03) &&
+    Boolean(viewModel.settlement?.isAwaitingTransition) &&
+    (viewModel.settlement?.transitionOptions?.length ?? 0) > 0
+  );
+}
+
+/**
+ * Determines whether the current v0.3 slot's Home button should offer "继续征战" instead of "重新征战".
+ * - `homeMode === 'saved'` resumes as before.
+ * - `homeMode === 'idle'` resumes ONLY when a verified save is awaiting its first transition (e.g. a
+ *   published Stage 3 closed save loaded under Stage 4). Finished/abandoned/failed/Stage 1-2 closed
+ *   `idle` saves stay non-resumable and never have their `idle` marker changed to `saved`.
+ */
+export function canResumeV03FromHome(homeMode, viewModel, hasVerifiedSave = false) {
+  if (!hasVerifiedSave) return false;
+  if (homeMode === 'saved') return true;
+  if (homeMode === 'idle' && isV03AwaitingFirstTransitionView(viewModel)) {
+    return true;
+  }
+  return false;
+}
+
+function buildSettlementModel(
+  rawView,
+  saveNamespace,
+  { box = null, normalizedActions = [], normalizedReports = [], lastTransition = null, campaignStatus = null, caseIndex = 0, totalCaseCount = null, supplyPoints = null } = {}
+) {
   const report = rawView?.report ?? null;
   const b = report?.breakdown ?? null;
   const elapsed = b?.elapsed ?? rawView?.elapsed ?? 0;
@@ -443,13 +1197,49 @@ function buildSettlementModel(rawView, saveNamespace) {
     deltaLabel += ` · 剩余预算 ${remaining} 时`;
   }
 
-  const transitionActions = (rawView?.actions ?? [])
-    .filter(a => a.type === 'transition')
-    .map(a => ({
-      ...a,
-      disabled: a.enabled === false || a.disabled === true,
-      disabledReason: reasonText(a.disabledReason),
-    }));
+  const transitionActions = normalizedActions.filter(a => a.v03Type === 'transition');
+  const rawPreviews = Array.isArray(rawView?.transitionPreview) ? rawView.transitionPreview : [];
+  const transitionOptions = [];
+  const usedPreviewKeys = new Set();
+  for (const act of transitionActions) {
+    const mode = act.v03Args?.mode ?? act.target ?? '';
+    const rawPv =
+      rawPreviews.find(p => p && (p.actionId === act.id || (mode && p.mode === mode))) ?? null;
+    if (rawPv) usedPreviewKeys.add(rawPv);
+    const opt = normalizeTransitionManifest(
+      rawPv ?? {
+        mode,
+        actionId: act.id,
+        label: act.label,
+        targetLabel: act.targetLabel ?? '',
+        keep: [],
+        refills: [],
+        exchange: [],
+        supplyPoints: 0,
+      },
+      box,
+      act
+    );
+    if (opt) transitionOptions.push(opt);
+  }
+  for (const rawPv of rawPreviews) {
+    if (!rawPv || usedPreviewKeys.has(rawPv)) continue;
+    const opt = normalizeTransitionManifest(rawPv, box, null);
+    if (opt) transitionOptions.push(opt);
+  }
+
+  const resolvedCampaignStatus =
+    campaignStatus ??
+    (rawView?.phase === 'failed'
+      ? 'failed'
+      : transitionOptions.length > 0
+      ? 'awaitingTransition'
+      : 'finished');
+  const isAwaitingTransition =
+    resolvedCampaignStatus === 'awaitingTransition' ||
+    (rawView?.phase !== 'failed' && transitionActions.length > 0);
+  const isCampaignFinished =
+    resolvedCampaignStatus === 'finished' && !isAwaitingTransition;
 
   const outcomeLines = [];
   const rawOutcome = report?.outcome;
@@ -478,6 +1268,14 @@ function buildSettlementModel(rawView, saveNamespace) {
   return {
     report,
     breakdown: b,
+    caseIndex,
+    totalCaseCount,
+    campaignStatus: resolvedCampaignStatus,
+    isAwaitingTransition,
+    isCampaignFinished,
+    supplyPoints,
+    lastTransition,
+    reports: normalizedReports,
     entryContext: {
       entryLabel: `独立试玩入口 · v0.3${rawView?.profile ? ' · ' + rawView.profile : ''}`,
       saveNamespace,
@@ -488,6 +1286,10 @@ function buildSettlementModel(rawView, saveNamespace) {
       outcomeStatus:
         rawView?.phase === 'failed'
           ? '本轮中止'
+          : isCampaignFinished
+          ? '连关已收官'
+          : isAwaitingTransition
+          ? '结案待转场'
           : report?.endingLabel || report?.endingId || '已结案',
       summary: outcomeLines.join(' '),
       outcomeLines,
@@ -541,6 +1343,7 @@ function buildSettlementModel(rawView, saveNamespace) {
       comparisonState,
     },
     transitionPreview: Array.isArray(rawView?.transitionPreview) ? rawView.transitionPreview : null,
+    transitionOptions,
     transitionActions,
   };
 }
@@ -550,17 +1353,36 @@ function buildSettlementModel(rawView, saveNamespace) {
  */
 export function buildV03Command(rawView, action, extraArgs = null) {
   const type = action?.v03Type || action?.type || 'interact';
-  const args = {
-    ...(action?.v03Args && typeof action.v03Args === 'object' ? action.v03Args : {}),
+  const baseArgs =
+    action?.v03Args && typeof action.v03Args === 'object'
+      ? action.v03Args
+      : action?.args && typeof action.args === 'object'
+      ? action.args
+      : {};
+  const merged = {
+    ...baseArgs,
     ...(extraArgs && typeof extraArgs === 'object' ? extraArgs : {}),
   };
+  const args = {};
+  for (const [k, v] of Object.entries(merged)) {
+    if (v !== undefined) args[k] = v;
+  }
   if (type === 'travel' && !args.edgeId) {
     const edgeId = action?.edgeId || action?.target || null;
     if (edgeId) args.edgeId = edgeId;
   }
-  if (type === 'transition' && !args.mode) {
-    const mode = action?.mode || action?.target || null;
-    if (mode) args.mode = mode;
+  if (type === 'transition') {
+    const mode = args.mode || action?.mode || action?.target || null;
+    return {
+      type,
+      actionId: action.id ?? action.actionId,
+      revision: rawView?.revision ?? 0,
+      args: mode ? { mode } : {},
+    };
+  }
+  if ((type === 'pickup' || type === 'discard') && !args.instanceId) {
+    const inst = action?.pickupPreview?.incomingInstanceId || action?.target || null;
+    if (inst) args.instanceId = inst;
   }
   return {
     type,
@@ -568,6 +1390,286 @@ export function buildV03Command(rawView, action, extraArgs = null) {
     revision: rawView?.revision ?? 0,
     args,
   };
+}
+
+/**
+ * Project authored `view.confrontation` fields into a normalized frontend model
+ * strictly from snapshot data (zero hardcoded amounts, character names, case IDs, or action IDs).
+ * Returns null when `rawConfrontation` is absent (legacy cases / historical saves).
+ */
+export function normalizeConfrontation(
+  rawConfrontation,
+  { actions = [], hotspots = [], regionNodes = [], viewPhase = 'explore' } = {}
+) {
+  if (!rawConfrontation || typeof rawConfrontation !== 'object') return null;
+
+  const version = Number.isSafeInteger(rawConfrontation.version) ? rawConfrontation.version : 1;
+  const phase =
+    typeof rawConfrontation.phase === 'string' && rawConfrontation.phase
+      ? rawConfrontation.phase
+      : 'unopened';
+  const dispute =
+    rawConfrontation.dispute && typeof rawConfrontation.dispute === 'object'
+      ? {
+          id: String(rawConfrontation.dispute.id ?? ''),
+          label: String(rawConfrontation.dispute.label ?? rawConfrontation.dispute.id ?? '').trim(),
+        }
+      : null;
+
+  const authoredStr = val => (typeof val === 'string' && val.trim() ? val.trim() : '');
+  const offer =
+    rawConfrontation.offer && typeof rawConfrontation.offer === 'object'
+      ? (() => {
+          const amount =
+            rawConfrontation.offer.amount != null && Number.isFinite(Number(rawConfrontation.offer.amount))
+              ? Number(rawConfrontation.offer.amount)
+              : null;
+          const unit = typeof rawConfrontation.offer.unit === 'string' ? rawConfrontation.offer.unit : '';
+          const amountText = amount != null ? `${amount}${unit}` : '';
+          return {
+            id: String(rawConfrontation.offer.id ?? ''),
+            label: String(rawConfrontation.offer.label ?? rawConfrontation.offer.id ?? '').trim(),
+            detail: String(rawConfrontation.offer.detail ?? '').trim(),
+            statusText: authoredStr(rawConfrontation.offer.statusText),
+            amount,
+            unit,
+            amountText,
+          };
+        })()
+      : null;
+
+  const exchange =
+    rawConfrontation.exchange && typeof rawConfrontation.exchange === 'object'
+      ? (() => {
+          const amount =
+            rawConfrontation.exchange.amount != null &&
+            Number.isFinite(Number(rawConfrontation.exchange.amount))
+              ? Number(rawConfrontation.exchange.amount)
+              : null;
+          const unit =
+            typeof rawConfrontation.exchange.unit === 'string' ? rawConfrontation.exchange.unit : '';
+          const amountText = amount != null ? `${amount}${unit}` : '';
+          const steps = Array.isArray(rawConfrontation.exchange.steps)
+            ? rawConfrontation.exchange.steps
+                .filter(s => typeof s === 'string' && s.trim())
+                .map(s => s.trim())
+            : [];
+          return {
+            offerId: String(rawConfrontation.exchange.offerId ?? ''),
+            recipientId: String(rawConfrontation.exchange.recipientId ?? ''),
+            contractHolderId: String(rawConfrontation.exchange.contractHolderId ?? ''),
+            consent: rawConfrontation.exchange.consent === true,
+            elapsed: Number.isSafeInteger(rawConfrontation.exchange.elapsed)
+              ? rawConfrontation.exchange.elapsed
+              : null,
+            revision: Number.isSafeInteger(rawConfrontation.exchange.revision)
+              ? rawConfrontation.exchange.revision
+              : null,
+            amount,
+            unit,
+            amountText,
+            summary: authoredStr(rawConfrontation.exchange.summary),
+            statusText: authoredStr(rawConfrontation.exchange.statusText),
+            steps,
+          };
+        })()
+      : null;
+
+  const returnGate =
+    rawConfrontation.returnGate && typeof rawConfrontation.returnGate === 'object'
+      ? {
+          targetId: String(rawConfrontation.returnGate.targetId ?? ''),
+          position: String(rawConfrontation.returnGate.position ?? ''),
+          actionId: String(rawConfrontation.returnGate.actionId ?? ''),
+          cost: Number.isFinite(Number(rawConfrontation.returnGate.cost))
+            ? Number(rawConfrontation.returnGate.cost)
+            : 0,
+          enabled: rawConfrontation.returnGate.enabled === true,
+          disabledReason: reasonText(rawConfrontation.returnGate.disabledReason),
+          disabledCode: reasonCode(rawConfrontation.returnGate.disabledReason),
+        }
+      : null;
+
+  const isTerminal = viewPhase === 'complete' || viewPhase === 'failed';
+  const hasOffer = Boolean(offer);
+  const hasExchange = Boolean(exchange);
+  const hasReturnGate = Boolean(exchange && returnGate && !isTerminal);
+  const offerAction = offer?.id ? (actions.find(a => a.id === offer.id) ?? null) : null;
+  const offerActionReady = Boolean(offerAction && !offerAction.disabled);
+  const returnAction = returnGate?.actionId
+    ? (actions.find(a => a.id === returnGate.actionId) ?? null)
+    : null;
+  const returnTargetHotspot = returnGate?.targetId
+    ? (hotspots.find(h => h.id === returnGate.targetId) ?? null)
+    : null;
+  const returnPositionNode = returnGate?.position
+    ? (regionNodes.find(n => n.id === returnGate.position) ?? null)
+    : null;
+  const returnTargetLabel = returnTargetHotspot?.label || returnAction?.targetLabel || null;
+  const returnPositionLabel = returnPositionNode?.label || returnPositionNode?.shortName || null;
+  const returnActionLabel = returnAction?.label || null;
+  const returnActionCost = returnAction ? returnAction.cost : returnGate?.cost ?? 0;
+
+  // Return is ready ONLY after exchange succeeds, returnGate is enabled, AND the snapshot exposes the enabled action.
+  const canReturn = Boolean(
+    hasExchange &&
+      returnGate &&
+      returnGate.enabled &&
+      returnAction &&
+      !returnAction.disabled &&
+      !isTerminal
+  );
+  const exchangePending = Boolean(
+    !hasExchange && !isTerminal && (phase === 'offered' || phase === 'agreed' || hasOffer)
+  );
+  const silverAndContractPending = exchangePending;
+  const visibleInScene = Boolean(
+    !isTerminal && (phase !== 'unopened' || hasOffer || hasExchange || hasReturnGate)
+  );
+
+  const offerAmountSuffix =
+    offer?.amountText && offer.label && !offer.label.includes(offer.amountText)
+      ? `（${offer.amountText}）`
+      : '';
+  const offerTitle = offer ? `${offer.label || offer.amountText}${offerAmountSuffix}` : '';
+  const exchangeAmountText = exchange?.amountText || offer?.amountText || '';
+
+  let statusTag = authoredStr(rawConfrontation.statusTag) || '对质';
+  let statusPill = authoredStr(rawConfrontation.statusPill);
+  let headline = authoredStr(rawConfrontation.headline) || dispute?.label || '现场对质';
+  let summaryLine = authoredStr(rawConfrontation.summaryLine);
+  let guidanceLine = authoredStr(rawConfrontation.guidanceLine);
+
+  if (hasExchange) {
+    if (!authoredStr(rawConfrontation.statusTag)) {
+      statusTag = canReturn ? '可送还' : '已交割';
+    }
+    if (!statusPill) {
+      statusPill = exchange.statusText || (canReturn ? '交割已完成 · 可送还' : '交割已完成 · 暂不可送还');
+    }
+    if (!authoredStr(rawConfrontation.headline)) {
+      headline = dispute?.label
+        ? `${dispute.label} · 已交割`
+        : offerTitle
+        ? `已交割：${offerTitle}`
+        : '已完成当面交割';
+    }
+    if (!summaryLine) {
+      summaryLine = exchange.summary
+        ? exchange.summary
+        : exchange.steps.length
+        ? `现场步骤：${exchange.steps.join(' → ')}`
+        : `已当面完成交割${exchangeAmountText ? '（' + exchangeAmountText + '）' : ''}。`;
+    }
+    if (!guidanceLine) {
+      if (canReturn) {
+        const targetPart = returnTargetLabel ? `「${returnTargetLabel}」` : '现场当事人';
+        const actionPart = returnActionLabel ? `「${returnActionLabel}」` : '手动送还';
+        const costPart = returnActionCost === 0 ? '（零耗时）' : '';
+        guidanceLine = `可送还：请点击${targetPart}执行${actionPart}${costPart}，由本人现场确认。`;
+      } else if (returnGate?.disabledReason) {
+        const posPart = returnPositionLabel ? `（需在${returnPositionLabel}）` : '';
+        guidanceLine = `暂不可送还：${returnGate.disabledReason}${posPart}`;
+      } else if (hasReturnGate) {
+        const posPart = returnPositionLabel ? `「${returnPositionLabel}」` : '交割现场';
+        guidanceLine = `当面交割已完成，请前往${posPart}向已同意的本人手动确认送还。`;
+      } else {
+        guidanceLine = '本次当面交割已入档。';
+      }
+    }
+  } else if (exchangePending) {
+    const isAgreed = phase === 'agreed';
+    if (!authoredStr(rawConfrontation.statusTag)) {
+      statusTag = isAgreed ? '已议定' : '协商中';
+    }
+    if (!statusPill) {
+      statusPill = offer?.statusText || '尚未交割 · 不可送还';
+    }
+    if (!authoredStr(rawConfrontation.headline)) {
+      headline = dispute?.label ? `争点：${dispute.label}` : isAgreed ? '已议定条件' : '当前条件';
+    }
+    if (!summaryLine) {
+      const prefix = isAgreed ? '已议条件：' : '当前条件：';
+      summaryLine = offer
+        ? `${prefix}${offerTitle}${offer.detail ? ' — ' + offer.detail : ''}`
+        : isAgreed
+        ? '双方已达成意向，尚未当面交割。'
+        : '已听取当前条件，尚未当面交割。';
+    }
+    if (!guidanceLine) {
+      if (isAgreed) {
+        guidanceLine = offerActionReady
+          ? '仅达成协议，尚未当面交割，暂不可送还；完成现场交割后才可送还。'
+          : '已保留议定条件与原争点，尚未当面交割；返回现场召集后即可交割。';
+      } else {
+        guidanceLine = offerActionReady
+          ? '尚未当面交割，暂不可送还；可继续查证、续谈原争点，或按当前条件交割。'
+          : '已保留当前条件与原争点，尚未当面交割；查证完毕后返回现场可续谈。';
+      }
+    }
+  }
+
+  return {
+    version,
+    phase,
+    dispute,
+    offer,
+    exchange,
+    returnGate,
+    isTerminal,
+    hasOffer,
+    hasExchange,
+    hasReturnGate,
+    offerActionReady,
+    canReturn,
+    exchangePending,
+    silverAndContractPending,
+    visibleInScene,
+    exchangeRevision: exchange?.revision ?? null,
+    returnTargetLabel,
+    returnPositionLabel,
+    returnActionLabel,
+    returnActionCost,
+    statusTag,
+    statusPill,
+    headline,
+    summaryLine,
+    guidanceLine,
+  };
+}
+
+/**
+ * Resolve confirmation dialog copy strictly from error or explicit authored action/target copy,
+ * falling back ONLY to stage-neutral mechanics copy (never fabricates story facts).
+ */
+export function resolveActionConfirmText(action, { target = null, evidence = [], error = null } = {}) {
+  if (typeof error === 'string' && error.trim()) return error.trim();
+  const authored =
+    (typeof action?.confirmText === 'string' && action.confirmText.trim()) ||
+    (typeof action?.detail === 'string' && action.detail.trim()) ||
+    (typeof target?.description === 'string' && target.description.trim()) ||
+    '';
+  if (authored) return authored;
+
+  const consumes = Array.isArray(action?.meta?.consumes) ? action.meta.consumes : [];
+  const targetName = action?.meta?.target || target?.label || '现场';
+  const evArgIds = Array.isArray(action?.v03Args?.evidenceIds) ? action.v03Args.evidenceIds : [];
+  const evArgNames = evArgIds.length
+    ? evArgIds.map(eid => (evidence ?? []).find(e => e.id === eid)?.title ?? eid)
+    : [];
+
+  if (action?.v03Type === 'use' || action?.v03Type === 'pairMatch') {
+    return consumes.length
+      ? '确认后使用该道具；取消不扣次数与时间。'
+      : '确认后使用该道具（不消耗次数）；取消不消耗时间。';
+  }
+  if (action?.v03Type === 'discard') {
+    return '确认后将移除该物件；取消保留原物，不消耗时间。';
+  }
+  if (evArgNames.length) {
+    return `持已核验记录（${evArgNames.join('、')}）向「${targetName}」提交确认；取消不消耗时间。`;
+  }
+  return '确认后执行该行动；取消不消耗时间。';
 }
 
 /**
@@ -598,20 +1700,19 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
         null
       : null;
     const destNode = matchedEdge ? rawNodeById.get(matchedEdge.to) : null;
-    const toolId = a.itemId ?? a.instanceId ?? a.toolId ?? a.args?.instanceId ?? a.args?.itemId ?? null;
-    const toolObj = toolId
-      ? box.items.find(it => it.instanceId === toolId || it.itemId === toolId || it.id === toolId)
-      : a.type === 'use'
-      ? box.items.find(it => it.consumableUses) ?? null
-      : null;
+    const explicitInstId = a.args?.instanceId ?? a.instanceId ?? null;
+    const toolId = explicitInstId ?? a.itemId ?? a.toolId ?? a.args?.itemId ?? (a.type === 'discard' ? a.target ?? null : null);
+    const toolObj =
+      (explicitInstId ? box.items.find(it => it.instanceId === explicitInstId) : null) ??
+      (toolId ? box.items.find(it => it.instanceId === toolId || it.itemId === toolId || it.id === toolId) : null);
     const tools = Array.isArray(a.meta?.tools)
       ? a.meta.tools
-      : toolObj
+      : toolObj && (a.type === 'use' || a.type === 'pairMatch')
       ? [toolObj.name]
       : [];
     const consumes = Array.isArray(a.meta?.consumes)
       ? a.meta.consumes
-      : a.type === 'use' && toolObj?.consumableUses
+      : (a.type === 'use' || a.type === 'pairMatch') && toolObj?.consumableUses
       ? [
           {
             label: `${toolObj.name}使用次数`,
@@ -623,9 +1724,13 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
           },
         ]
       : [];
+    const pickupPreview = a.type === 'pickup' ? normalizePickupPreview(a, box) : null;
+    const pairOptions = a.type === 'pairMatch' ? normalizePairOptions(a, rawView) : null;
     const targetLabel =
       a.meta?.target ||
       a.targetLabel ||
+      (a.type === 'discard' && toolObj ? toolObj.name : null) ||
+      (a.type === 'pickup' && pickupPreview?.incomingItem?.label ? pickupPreview.incomingItem.label : null) ||
       (isTravel && destNode ? destNode.label || destNode.name || destNode.id : null) ||
       null;
     const useTargets = a.type === 'use' ? normalizeUseTargets(a) : null;
@@ -633,6 +1738,8 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
     return {
       id: a.id,
       v03Type: a.type,
+      requiresConfirmation: a.requiresConfirmation === true,
+      entry: typeof a.entry === 'string' && a.entry ? a.entry : null,
       type: a.type,
       target: a.target ?? null,
       targetLabel,
@@ -640,14 +1747,18 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
       toNodeId: matchedEdge?.to ?? null,
       label: a.label ?? a.id,
       cost: Number.isFinite(Number(a.cost)) ? Number(a.cost) : 0,
+      confirmText: typeof a.confirmText === 'string' && a.confirmText.trim() ? a.confirmText.trim() : null,
       detail: a.detail ?? a.description ?? (isTravel && destNode?.description ? destNode.description : ''),
       group: actionGroupFromV03(a),
       itemId: toolObj?.id ?? toolId,
-      rawItemId: toolId,
+      rawItemId: a.itemId ?? toolId,
+      instanceId: explicitInstId ?? toolObj?.instanceId ?? null,
       toolName: toolObj?.name ?? a.toolName ?? null,
       toolUsesLeft: toolObj?.usesLeft ?? null,
       toolMaxUses: toolObj?.maxUses ?? null,
       useTargets,
+      pickupPreview,
+      pairOptions,
       disabled,
       enabled: !disabled,
       posture: disabled ? 'locked' : 'available',
@@ -794,114 +1905,28 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
   const remaining = timeLimit != null ? Math.max(0, timeLimit - elapsed) : null;
   const phase = rawView?.report ? 'complete' : rawView?.phase ?? 'explore';
 
-  const rawEvidence = Array.isArray(rawView?.evidence) ? rawView.evidence : [];
-  const evLabelById = new Map(rawEvidence.map(ev => [ev.id, ev.label ?? ev.title ?? ev.id]));
-  const evBySource = new Map();
-  for (const ev of rawEvidence) {
-    if (!ev?.source) continue;
-    if (!evBySource.has(ev.source)) evBySource.set(ev.source, []);
-    evBySource.get(ev.source).push(ev);
-  }
-
-  const evidence = rawEvidence.map(ev => {
-    const capabilities = Array.isArray(ev.capabilities) ? ev.capabilities : [];
-    const mediaRaw = String(ev.media ?? ev.medium ?? ev.format ?? ev.role ?? '').toLowerCase();
-    const derivedFrom = ev.derivedFrom ?? ev.photoOf ?? ev.copiedFrom ?? null;
-    const isPhoto =
-      ev.isPhoto === true ||
-      ev.role === 'photo' ||
-      ev.kind === 'photo' ||
-      mediaRaw === 'photo' ||
-      Boolean(derivedFrom);
-    const hasSealInspect = capabilities.includes('seal.inspect');
-    const isTraitCue = ev.role === 'traitCue';
-    const isOriginal =
-      !isPhoto &&
-      (ev.isOriginal === true ||
-        mediaRaw === 'original' ||
-        hasSealInspect);
-
-    let mediaKind = 'fact';
-    let mediaBadge = '确定事实';
-    if (isPhoto) {
-      mediaKind = 'photo';
-      mediaBadge = '现场照片';
-    } else if (isOriginal) {
-      mediaKind = 'original';
-      mediaBadge = '原件';
-    } else if (isTraitCue) {
-      mediaKind = 'traitCue';
-      mediaBadge = '性格线索';
-    } else if (ev.kind === 'claim') {
-      mediaKind = 'claim';
-      mediaBadge = '人物说法';
-    }
-
-    const sameSourceGroup = ev.source ? evBySource.get(ev.source) ?? [ev] : [ev];
-    const sameSourcePeers = sameSourceGroup
-      .filter(other => other.id !== ev.id)
-      .map(other => other.label ?? other.title ?? other.id);
-    const derivedFromLabel =
-      ev.derivedFromLabel ??
-      (derivedFrom
-        ? evLabelById.get(derivedFrom) ?? `现场原件（${ev.sourceLabel ?? '现场物件'}）`
-        : null);
-    const capabilityLabels = capabilities.map(formatCapabilityLabel);
-    const cannotVerifySeal =
-      ev.canVerifySeal === false ||
-      ev.sealVerifiable === false ||
-      (isPhoto && !hasSealInspect);
-
-    let capabilityNote = ev.limitationText || ev.capabilityNote || '';
-    if (!capabilityNote) {
-      if (isPhoto) {
-        const capText = capabilityLabels.length ? `保留：${capabilityLabels.join('、')}；` : '';
-        capabilityNote = `${capText}照片不替代原件，不可核验火漆，也不增加独立来源。`;
-      } else if (hasSealInspect) {
-        capabilityNote = `原件持有（${capabilityLabels.join('、')}）。`;
-      } else if (isTraitCue) {
-        capabilityNote = '反映当事人行事特点，不计作身份核对来源。';
-      } else if (capabilityLabels.length) {
-        capabilityNote = `可证属性：${capabilityLabels.join('、')}`;
-      }
-    }
-
-    return {
-      id: ev.id,
-      title: ev.label ?? ev.title ?? ev.id,
-      label: ev.label ?? ev.title ?? ev.id,
-      text:
-        ev.text ??
-        ev.detail ??
-        (capabilityLabels.length ? `可证属性：${capabilityLabels.join('、')}` : ''),
-      kind: ev.kind ?? 'fact',
-      role: ev.role ?? null,
-      mediaKind,
-      mediaBadge,
-      isPhoto,
-      isOriginal,
-      isTraitCue,
-      cannotVerifySeal,
-      source: ev.source ?? null,
-      sourceLabel: ev.sourceLabel ?? ev.source ?? null,
-      sameSourceCount: sameSourceGroup.length,
-      sameSourcePeers,
-      derivedFrom,
-      derivedFromLabel,
-      capabilities,
-      capabilityLabels,
-      capabilityNote,
-    };
-  });
-
-  const v03EvidenceSummary = {
-    totalCount: evidence.length,
-    uniqueSourceCount: evBySource.size,
-    photoCount: evidence.filter(e => e.isPhoto).length,
-    originalCount: evidence.filter(e => e.isOriginal).length,
-    claimCount: evidence.filter(e => e.kind === 'claim').length,
-    traitCueCount: evidence.filter(e => e.isTraitCue).length,
-  };
+  const { evidence, summary: v03EvidenceSummary } = normalizeEvidenceList(rawView?.evidence);
+  const normalizedReports = normalizeClosedReports(rawView?.reports);
+  const lastTransition = normalizeTransitionManifest(rawView?.lastTransition, box, null);
+  const caseIndex = Number.isSafeInteger(rawView?.caseIndex) ? rawView.caseIndex : 0;
+  const totalCaseCount =
+    Number.isSafeInteger(rawView?.totalCaseCount) && rawView.totalCaseCount > 0
+      ? rawView.totalCaseCount
+      : null;
+  const supplyPoints =
+    rawView?.supplyPoints != null && Number.isFinite(Number(rawView.supplyPoints))
+      ? Number(rawView.supplyPoints)
+      : null;
+  const campaignStatus =
+    typeof rawView?.campaignStatus === 'string' && rawView.campaignStatus
+      ? rawView.campaignStatus
+      : phase === 'failed'
+      ? 'failed'
+      : phase === 'complete'
+      ? normalizedActions.some(a => a.v03Type === 'transition')
+        ? 'awaitingTransition'
+        : 'finished'
+      : 'active';
 
   const rawIdentity = rawView?.identity;
   const identityConfirmed =
@@ -917,6 +1942,10 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
   const title = rawView?.title || rawView?.caseTitle || rawView?.caseId || 'v0.3 试玩';
   const areaDescription = currentRawNode?.description || rawView?.description || '';
   const notice = noticeOverride ?? rawView?.notice ?? areaDescription;
+  const headerLabel =
+    totalCaseCount != null
+      ? `v0.3 ${caseIndex + 1}/${totalCaseCount}  ·  ${title}`
+      : `v0.3 试玩  ·  ${title}`;
 
   return {
     isV03: true,
@@ -926,9 +1955,13 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
     caseId: rawView?.caseId ?? null,
     profile: rawView?.profile ?? null,
     phase,
-    caseIndex: 0,
+    caseIndex,
+    totalCaseCount,
+    campaignStatus,
+    supplyPoints,
+    lastTransition,
     title,
-    headerLabel: `v0.3 试玩  ·  ${title}`,
+    headerLabel,
     area: {
       id: currentRawNode?.id ?? position ?? 'unknown',
       name: currentRawNode?.label ?? currentRawNode?.name ?? position ?? '未知地点',
@@ -965,11 +1998,26 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
       verifiedSources,
       suspectId: rawIdentity?.suspectId ?? null,
     },
+    confrontation: normalizeConfrontation(rawView?.confrontation, {
+      actions: normalizedActions,
+      hotspots: authoredHotspots,
+      regionNodes: graphNodes,
+      viewPhase: phase,
+    }),
     settlement:
       phase === 'complete' || phase === 'failed' || rawView?.report
-        ? buildSettlementModel(rawView, saveNamespace)
+        ? buildSettlementModel(rawView, saveNamespace, {
+            box,
+            normalizedActions,
+            normalizedReports,
+            lastTransition,
+            campaignStatus,
+            caseIndex,
+            totalCaseCount,
+            supplyPoints,
+          })
         : null,
-    reports: [],
+    reports: normalizedReports,
     currentReport: rawView?.report ?? null,
     budget: 0,
     guard: null,

@@ -1,5 +1,11 @@
 import { drawWorldPortrait } from './scene-gl.mjs';
 import { drawV03Minimap, drawV03BoxItems } from './v03-ui.mjs';
+import {
+  getUseActionsForItem,
+  getPairMatchActionsForItem,
+  getDiscardActionForItem,
+  getRearrangeActions,
+} from './v03-adapter.mjs';
 const W=1440, H=810;
 const P=Object.freeze({
   edge:'#0d1019', ink:'#17202c', plate:'#202431', plateHi:'#272c39',
@@ -30,8 +36,8 @@ const THEMES=Object.freeze({
   })
 });
 const themeFor=(view,ui)=>THEMES[ui.roleId ?? view.roleId]??THEMES.investigator;
-const f=(r,value,x,y,{size=19,color=P.pale,weight=500,align='left',maxWidth,lineHeight}={}) =>
-  r.text(value == null ? '' : String(value),x,y,{size,color,weight,align,maxWidth,lineHeight});
+const f=(r,value,x,y,{size=19,color=P.pale,weight=500,align='left',maxWidth,lineHeight,maxLines}={}) =>
+  r.text(value == null ? '' : String(value),x,y,{size,color,weight,align,maxWidth,lineHeight,maxLines});
 const fill=(r,b,c)=>r.rect(b.x,b.y,b.w,b.h,c);
 const stroke=(r,b,c,t=1)=>r.outline(b.x,b.y,b.w,b.h,c,t);
 const rr=(x,y,w,h)=>({x,y,w,h});
@@ -104,12 +110,14 @@ function symbol(r,id,x,y,c=P.brass) {
 function leftPortrait(r,v,ui,hit,theme) {
   const box=LAYOUT.left;
   const wounded=(v.health??6)<5, grave=(v.health??6)<4;
-  r.image(ui.portrait||theme.portrait,box.x,box.y,box.w,box.h,
-    {fit:'contain',sourceWidth:100,sourceHeight:246,alpha:grave?.75:wounded?.88:1});
+  if(!ui.sceneOverlayOwnsLeftPortrait) {
+    r.image(ui.portrait||theme.portrait,box.x,box.y,box.w,box.h,
+      {fit:'contain',sourceWidth:100,sourceHeight:246,alpha:grave?.75:wounded?.88:1});
+  }
   const state=grave?P.red:wounded?P.brass:P.jade;
   r.circle(29,68,4,state);
   f(r,v.healthLabel||'无碍',40,57,{size:16,color:state,weight:720});
-  button(r,LAYOUT.journal,ui,hit,'journal','调查案卷',{accent:true,compact:true,kind:'journal'});
+  button(r,LAYOUT.journal,ui,hit,'journal',v.investigation?.version===1?'线索板':'调查案卷',{accent:true,compact:true,kind:'journal'});
 }
 function clockPanel(r,v,ui,hit,theme) {
   const b=LAYOUT.clock, x=b.x+67, y=b.y+66;
@@ -134,7 +142,7 @@ function clockPanel(r,v,ui,hit,theme) {
   r.rect(b.x+140,b.y+13,113,67,'#2a2020',.92);
   f(r,String(n).padStart(2,'0'),b.x+151,b.y+17,{size:34,color:pulse?P.pale:tone,weight:800});
   if(v.isV03) {
-    f(r,v.parTime!=null?'基准 '+v.parTime:'v0.3',b.x+244,b.y+28,{size:14,color:P.brass,align:'right'});
+    f(r,v.clockBadge||(v.parTime!=null?'基准 '+v.parTime:'v0.3'),b.x+244,b.y+28,{size:14,color:P.brass,align:'right'});
     f(r,'已耗 '+(v.elapsed??0)+' 时',b.x+151,b.y+55,{size:14,color:P.note});
   } else {
     f(r,v.moment||'日间',b.x+244,b.y+30,{size:15,color:P.note,align:'right'});
@@ -197,18 +205,116 @@ function suitcasePanel(r,v,ui,hit,theme) {
   }
   heading(r,b,'随身手提箱',v.v03Box?null:'3 × 3');
   if(v.v03Box) {
-    const selectedObj=(v.v03Box.items??[]).find(it=>it.id===ui.selectedItem)??null;
-    const useTool=selectedObj?.consumableUses
+    const boxItems=v.v03Box.items??[];
+    const selectedObj=boxItems.find(it=>it.id===ui.selectedItem)??null;
+    const selectedUse=selectedObj?getUseActionsForItem(v,selectedObj.id):[];
+    const selectedPair=selectedObj?getPairMatchActionsForItem(v,selectedObj.id):[];
+    const selectedDiscard=selectedObj?getDiscardActionForItem(v,selectedObj.id):null;
+    const anyUseTool=selectedUse.length
       ? selectedObj
-      : (v.v03Box.items??[]).find(it=>it.consumableUses)??null;
-    const hasUseHere=useTool&&(v.actions??[]).some(a=>a.v03Type==='use'&&(a.itemId===useTool.id||a.rawItemId===useTool.itemId||a.v03Args?.instanceId===useTool.instanceId));
-    if(hasUseHere) {
-      const pb=rr(b.x+b.w-74,b.y+11,62,24);
-      const over=isHot(ui,'v03:use-picker');
-      fill(r,pb,over?'#3d5a62':ui.selectedItem===useTool.id?'#2a444b':'#26303d');
-      stroke(r,pb,over?P.brass:ui.selectedItem===useTool.id?'#8eeadb':P.dim);
-      f(r,'选对象',pb.x+pb.w*0.5,pb.y+4,{size:12,align:'center',weight:700,color:over?'#fff1d7':'#8eeadb'});
-      reg(hit,pb,'v03:use-picker','选对象','use-picker',{itemId:useTool.id});
+      : boxItems.find(it=>getUseActionsForItem(v,it.id).length>0)??null;
+    const anyPairTool=selectedPair.length
+      ? selectedObj
+      : boxItems.find(it=>getPairMatchActionsForItem(v,it.id).length>0)??null;
+    const rearrangeAct=getRearrangeActions(v).find(a=>!a.disabled)??null;
+
+    // Build up to 2 compact non-overlapping contextual buttons in suitcase heading (right side)
+    const headerBtns=[];
+    if(selectedDiscard && !selectedDiscard.disabled) {
+      headerBtns.push({
+        id:'v03:discard-item',
+        label:'舍弃',
+        kind:'discard-item',
+        accent:'coral',
+        w:46,
+        props:{itemId:selectedObj.id,actionId:selectedDiscard.id},
+      });
+    } else if(rearrangeAct && boxItems.length>0) {
+      headerBtns.push({
+        id:'v03:rearrange-open',
+        label:'整理',
+        kind:'rearrange-open',
+        accent:'brass',
+        w:46,
+        props:{actionId:rearrangeAct.id},
+      });
+    }
+
+    if(selectedPair.length>0) {
+      headerBtns.push({
+        id:'v03:pair-picker',
+        label:'配对',
+        kind:'pair-picker',
+        accent:'teal',
+        w:52,
+        props:{itemId:selectedObj.id,actionId:selectedPair[0].id},
+      });
+    } else if(selectedUse.length>0) {
+      headerBtns.push({
+        id:'v03:use-picker',
+        label:'选对象',
+        kind:'use-picker',
+        accent:'teal',
+        w:60,
+        props:{itemId:selectedObj.id},
+      });
+    } else if(!selectedObj && anyUseTool) {
+      headerBtns.push({
+        id:'v03:use-picker',
+        label:'选对象',
+        kind:'use-picker',
+        accent:'teal',
+        w:60,
+        props:{itemId:anyUseTool.id},
+      });
+    } else if(!selectedObj && anyPairTool) {
+      headerBtns.push({
+        id:'v03:pair-picker',
+        label:'配对',
+        kind:'pair-picker',
+        accent:'teal',
+        w:52,
+        props:{itemId:anyPairTool.id,actionId:getPairMatchActionsForItem(v,anyPairTool.id)[0]?.id},
+      });
+    } else if(anyUseTool && headerBtns.length<2) {
+      headerBtns.push({
+        id:'v03:use-picker',
+        label:'选对象',
+        kind:'use-picker',
+        accent:'teal',
+        w:60,
+        props:{itemId:anyUseTool.id},
+      });
+    }
+
+    if(headerBtns.length>0) {
+      let rx=b.x+b.w-10;
+      for(let i=headerBtns.length-1;i>=0;i--) {
+        const hb=headerBtns[i];
+        rx-=hb.w;
+        const pb=rr(rx,b.y+11,hb.w,24);
+        const over=isHot(ui,hb.id);
+        const bg=over
+          ? (hb.accent==='coral'?'#6b393c':'#3d5a62')
+          : hb.accent==='coral'
+          ? '#43252a'
+          : hb.accent==='brass'
+          ? '#3a3029'
+          : '#26303d';
+        const br=over
+          ? P.brass
+          : hb.accent==='coral'
+          ? P.red
+          : hb.accent==='brass'
+          ? P.brass
+          : '#8eeadb';
+        const fg=over?'#fff1d7':hb.accent==='coral'?P.red:hb.accent==='brass'?P.brass:'#8eeadb';
+        fill(r,pb,bg);
+        stroke(r,pb,br);
+        f(r,hb.label,pb.x+pb.w*0.5,pb.y+4,{size:12,align:'center',weight:700,color:fg});
+        reg(hit,pb,hb.id,hb.label,hb.kind,hb.props);
+        rx-=4;
+      }
     } else {
       f(r,'3 × 3',b.x+b.w-16,b.y+16,{size:13,color:P.note,align:'right'});
     }
@@ -241,28 +347,198 @@ function suitcasePanel(r,v,ui,hit,theme) {
       size:tw===1?(isCompact?12:14):17,align:tw===1?'center':'left',weight:700,color:active?'#d3e6cf':P.pale});
     reg(hit,n,id,obj.name,'item',{itemId:obj.id,detail:obj.detail});
   }
-  // Latches and inventory hint drawn separately; no HTML tooltips.
   rivet(r,b.x+12,b.y+b.h-13);rivet(r,b.x+b.w-12,b.y+b.h-13);
+  suitcaseFooter(r,b,v,ui);
+}
+
+export function resolveSuitcaseSelectedCaption(v, selectedItemId) {
+  if(!v||!selectedItemId) return null;
+  if(v.v03Box) {
+    const boxItems=v.v03Box.items??[];
+    const sel=boxItems.find(it=>it.id===selectedItemId)??null;
+    if(!sel) return null;
+    const localUse=getUseActionsForItem(v,sel.id).length>0;
+    const localPair=getPairMatchActionsForItem(v,sel.id).length>0;
+    const canDiscard=!!getDiscardActionForItem(v,sel.id);
+    const rem=sel.usesLeft!=null?(sel.maxUses!=null?`${sel.usesLeft}/${sel.maxUses}`:`×${sel.usesLeft}`):null;
+    if(sel.usesLeft!=null && sel.usesLeft<=0) {
+      return {text:`${sel.name}已用完（${rem}）`,depleted:true,itemId:sel.id,name:sel.name};
+    }
+    if(localPair) {
+      return {text:`${sel.name}${rem?' · 剩 '+rem:''} · 可配对`,depleted:false,itemId:sel.id,name:sel.name};
+    }
+    if(localUse) {
+      return {text:`${sel.name}${rem?' · 剩 '+rem:''} · 可使用`,depleted:false,itemId:sel.id,name:sel.name};
+    }
+    if(canDiscard) {
+      return {text:`${sel.name}（${sel.width}×${sel.height}）· 可舍弃`,depleted:false,itemId:sel.id,name:sel.name};
+    }
+    return {text:`${sel.name}${rem?' · 剩 '+rem:''}（${sel.width}×${sel.height}）`,depleted:false,itemId:sel.id,name:sel.name};
+  }
+  const legacyItems=v.items??[];
+  const sel=legacyItems.find(it=>it.id===selectedItemId)??null;
+  if(!sel) return null;
+  return {text:`${sel.name} · 已选中`,depleted:false,itemId:sel.id,name:sel.name};
+}
+
+function measureNoticeWidth(str, fontSize, measure) {
+  if(typeof measure==='function') return measure(String(str??''),{size:fontSize,weight:500});
+  let w=0;
+  for(const ch of String(str??'')) w+=ch.codePointAt(0)>0x2e7f?fontSize:fontSize*0.58;
+  return w;
+}
+
+function wrapNoticeLines(text, maxWidth, fontSize, measure) {
+  const lines=[];
+  for(const para of String(text??'').split('\n')) {
+    const trimmed=para.trim();
+    if(!trimmed) continue;
+    let cur='';
+    const tokens=trimmed.match(/[\p{Script=Han}\u3000-\u303f\uff00-\uffef]|[^\s\p{Script=Han}\u3000-\u303f\uff00-\uffef]+|\s+/gu)||[trimmed];
+    for(const tok of tokens) {
+      const next=cur+tok;
+      if(cur&&measureNoticeWidth(next,fontSize,measure)>maxWidth) {
+        lines.push(cur.trimEnd());
+        cur=tok.trimStart();
+      } else {
+        cur=next;
+      }
+      if(cur&&measureNoticeWidth(cur,fontSize,measure)>maxWidth) {
+        const big=cur;
+        cur='';
+        for(const ch of big) {
+          if(cur&&measureNoticeWidth(cur+ch,fontSize,measure)>maxWidth) {
+            lines.push(cur.trimEnd());
+            cur='';
+          }
+          cur+=ch;
+        }
+      }
+    }
+    if(cur.trim()) lines.push(cur.trimEnd());
+  }
+  return lines.length?lines:[''];
+}
+
+function trimLineWithEllipsis(line, maxWidth, fontSize, measure) {
+  let out=String(line??'').trimEnd();
+  if(measureNoticeWidth(out+'…',fontSize,measure)<=maxWidth) return out+'…';
+  const chars=[...out];
+  while(chars.length>1&&measureNoticeWidth(chars.join('')+'…',fontSize,measure)>maxWidth) {
+    chars.pop();
+  }
+  return chars.join('')+'…';
+}
+
+export function computeRecentClueLayout(
+  notice,
+  {isMobileLandscape=false,suppress=false,viewportCssScale=null,measure=null}={}
+) {
+  if(suppress) return null;
+  const raw=typeof notice==='string'?notice.trim():'';
+  if(!raw) return null;
+  const cssScale=Number.isFinite(viewportCssScale)&&viewportCssScale>0
+    ? viewportCssScale
+    : isMobileLandscape
+      ? 390/810
+      : 1;
+  const x=isMobileLandscape?316:336;
+  const w=isMobileLandscape?790:756;
+  const bottomY=794;
+  const maxLines=isMobileLandscape?2:3;
+  const fontSize=isMobileLandscape?Math.max(16,Math.ceil(14/cssScale)):14;
+  const lineHeight=isMobileLandscape?Math.ceil(fontSize*1.32):20;
+  const badgeFontSize=isMobileLandscape?Math.max(14,Math.ceil(14/cssScale)):13;
+  const padX=isMobileLandscape?Math.max(14,Math.round(10/cssScale)):14;
+  const padTop=isMobileLandscape?Math.max(9,Math.round(6/cssScale)):9;
+  const padBottom=padTop;
+  const textWidth=w-padX*2;
+  const allLines=wrapNoticeLines(raw,textWidth,fontSize,measure);
+  const overflow=allLines.length>maxLines;
+  const visibleLineCount=Math.min(allLines.length,maxLines);
+  const badgeReserve=Math.ceil(
+    measureNoticeWidth('查看全文 ▸',badgeFontSize,measure)+(isMobileLandscape?Math.max(20,Math.round(10/cssScale)):18)
+  );
+  const displayLines=allLines.slice(0,visibleLineCount);
+  if(overflow&&displayLines.length>0) {
+    const lastIdx=displayLines.length-1;
+    displayLines[lastIdx]=trimLineWithEllipsis(displayLines[lastIdx],Math.max(80,textWidth-badgeReserve),fontSize,measure);
+  }
+  const contentH=visibleLineCount*lineHeight;
+  const minTouchLogicalH=isMobileLandscape?Math.ceil(46/cssScale):36;
+  const h=Math.max(overflow?minTouchLogicalH:36,padTop+contentH+padBottom);
+  const y=bottomY-h;
+  const rect=rr(x,y,w,h);
+  const contentTop=y+Math.max(padTop,Math.floor((h-contentH)/2));
+  const badgeY=contentTop+(visibleLineCount-1)*lineHeight;
+  return {
+    rect,
+    text:raw,
+    allLines,
+    displayLines,
+    lineCount:visibleLineCount,
+    totalLineCount:allLines.length,
+    maxLines,
+    fontSize,
+    lineHeight,
+    badgeFontSize,
+    padX,
+    padTop,
+    contentTop,
+    badgeY,
+    overflow,
+    isMobileLandscape:!!isMobileLandscape,
+    cssScale,
+    cssFontSize:Number((fontSize*cssScale).toFixed(2)),
+    cssBadgeFontSize:Number((badgeFontSize*cssScale).toFixed(2)),
+    cssWidth:Number((w*cssScale).toFixed(2)),
+    cssHeight:Number((h*cssScale).toFixed(2)),
+  };
+}
+
+function suitcaseFooter(r,b,v,ui) {
+  if(v.isV04) {
+    const caption=resolveSuitcaseSelectedCaption(v,ui.selectedItem);
+    if(!caption) return;
+    f(r,caption.text,b.x+b.w/2,b.y+b.h-24,{
+      size:13,
+      color:caption.depleted?P.red:P.jade,
+      align:'center',
+      maxWidth:b.w-34,
+    });
+    return;
+  }
   let bagHint='选择道具后，点击场景目标';
   if(v.v03Box) {
-    const sel=(v.v03Box.items??[]).find(it=>it.id===ui.selectedItem)??null;
-    if(!(v.v03Box.items?.length)) {
+    const boxItems=v.v03Box.items??[];
+    const sel=boxItems.find(it=>it.id===ui.selectedItem)??null;
+    if(!boxItems.length) {
       bagHint='空手调查中 · 无需专用道具';
-    } else if(sel && sel.usesLeft != null) {
-      const rem=sel.maxUses!=null?`${sel.usesLeft}/${sel.maxUses}`:`×${sel.usesLeft}`;
-      const localUse=(v.actions??[]).some(a=>a.v03Type==='use'&&(a.itemId===sel.id||a.rawItemId===sel.itemId));
-      bagHint=sel.usesLeft<=0
-        ? `${sel.name}已用完（${rem}）`
-        : localUse
-        ? `${sel.name} 剩 ${rem} · 点目标或「选对象」`
-        : `${sel.name} 剩 ${rem} · 此处无拍摄对象`;
     } else if(sel) {
-      bagHint=`已选${sel.name} · 再点取消`;
+      const cap=resolveSuitcaseSelectedCaption(v,ui.selectedItem);
+      bagHint=cap?cap.text:`已选${sel.name} · 再点取消`;
     } else {
-      const cam=(v.v03Box.items??[]).find(it=>it.usesLeft!=null);
-      bagHint=cam
-        ? `${cam.name}剩 ${cam.usesLeft}/${cam.maxUses ?? cam.usesLeft} · 选中或点「选对象」`
-        : '选择道具后，点击场景目标';
+      const anyUse=boxItems.find(it=>getUseActionsForItem(v,it.id).length>0)??null;
+      const anyPair=boxItems.find(it=>getPairMatchActionsForItem(v,it.id).length>0)??null;
+      const anyConsumable=boxItems.find(it=>it.usesLeft!=null)??null;
+      const anyDiscard=(v.actions??[]).some(a=>a.v03Type==='discard'&&!a.disabled);
+      if(anyUse && anyUse.usesLeft!=null) {
+        bagHint=anyUse.usesLeft<=0
+          ? `${anyUse.name}已用完（0/${anyUse.maxUses??0}）· 点「选对象」查看原因`
+          : `${anyUse.name}剩 ${anyUse.usesLeft}/${anyUse.maxUses??anyUse.usesLeft} · 选中或点「选对象」`;
+      } else if(anyUse) {
+        bagHint=`${anyUse.name}可用 · 选中或点「选对象」`;
+      } else if(anyPair) {
+        const rem=anyPair.usesLeft!=null?`剩 ${anyPair.usesLeft}/${anyPair.maxUses??anyPair.usesLeft}`:'可配对';
+        bagHint=`${anyPair.name}${rem} · 选中或点「配对」`;
+      } else if(anyConsumable) {
+        const rem=`${anyConsumable.usesLeft}/${anyConsumable.maxUses??anyConsumable.usesLeft}`;
+        bagHint=anyConsumable.usesLeft<=0
+          ? `${anyConsumable.name}已用完（${rem}）`
+          : `${anyConsumable.name}剩 ${rem} · 占 ${v.v03Box.usedCells??0}/9 格`;
+      } else {
+        bagHint=`已占 ${v.v03Box.usedCells??0}/9 格 · ${anyDiscard?'点物件选用或舍弃':'点物件选用'}`;
+      }
     }
   } else if(ui.selectedItem) {
     bagHint='使用中 · 再点道具取消';
@@ -319,7 +595,12 @@ export function drawHud(r,v,ui={},hit,now=0) {
   r.rect(16,17,296,32,'#181821',.85);
   f(r,v.headerLabel||('外勤 '+String((v.caseIndex??0)+1).padStart(2,'0')+' / 02  ·  '+name),25,22,
     {size:18,color:P.pale,weight:660,maxWidth:281});
-  f(r,v.isV03?(v.parTime!=null?'基准 '+v.parTime+' 时 · 独立档':'v0.3 独立档'):('局外货币 '+(v.wallet??0)),157,67,{size:15,color:P.brass,weight:650});
+  const v03SubHeader = v.isV03
+    ? v.supplyPoints != null
+      ? (v.parTime != null ? `补给点 ${v.supplyPoints} · 基准 ${v.parTime} 时` : `补给点 ${v.supplyPoints} · 独立档`)
+      : (v.walletBadge || (v.parTime != null ? `基准 ${v.parTime} 时 · 独立档` : 'v0.3 独立档'))
+    : '局外货币 ' + (v.wallet ?? 0);
+  f(r,v03SubHeader,157,67,{size:15,color:P.brass,weight:650});
   leftPortrait(r,v,ui,hit,theme);
   hangingRack(r,theme);
   clockPanel(r,v,{...ui,now},hit,theme);
@@ -327,12 +608,45 @@ export function drawHud(r,v,ui={},hit,now=0) {
   umbrella(r,ui,hit,theme);
   suitcasePanel(r,v,ui,hit,theme);
   drawMainMenu(r,ui,hit);
-  if(v.isV03&&v.notice) {
-    const nb=rr(336,756,756,36);
-    fill(r,nb,'#171923',.88);
-    stroke(r,nb,'#534644',1);
-    f(r,v.notice,nb.x+14,nb.y+8,{size:14,color:P.note,maxWidth:nb.w-28,maxLines:1});
+  const proj=typeof r?.getProjection==='function'?r.getProjection():null;
+  const viewportCssScale=Number.isFinite(ui.viewportCssScale)&&ui.viewportCssScale>0
+    ? ui.viewportCssScale
+    : proj&&Number.isFinite(proj.scaleX)&&Number.isFinite(proj.scaleY)&&proj.scaleX>0&&proj.scaleY>0
+      ? Math.min(proj.scaleX,proj.scaleY)
+      : null;
+  const recentClue=v.isV03&&!ui.suppressRecentClue
+    ? computeRecentClueLayout(v.notice,{
+        isMobileLandscape:!!ui.isMobileLandscape,
+        suppress:!!ui.suppressRecentClue,
+        viewportCssScale,
+        measure:typeof r.measure==='function'?r.measure:null,
+      })
+    : null;
+  if(recentClue) {
+    const nb=recentClue.rect;
+    const over=recentClue.overflow&&isHot(ui,'hud:recent-clue');
+    fill(r,nb,over?'#232536':'#171923',.92);
+    stroke(r,nb,over?P.brass:recentClue.overflow?'#8d6c53':'#534644',over?2:1);
+    if(recentClue.overflow) r.rect(nb.x+1,nb.y+1,3,nb.h-2,over?P.brass:P.dim);
+    recentClue.displayLines.forEach((line,idx)=>{
+      f(r,line,nb.x+recentClue.padX,recentClue.contentTop+idx*recentClue.lineHeight,{
+        size:recentClue.fontSize,
+        color:P.note,
+        maxWidth:nb.w-recentClue.padX*2,
+        maxLines:1,
+      });
+    });
+    if(recentClue.overflow) {
+      f(r,'查看全文 ▸',nb.x+nb.w-recentClue.padX,recentClue.badgeY,{
+        size:recentClue.badgeFontSize,
+        color:over?P.pale:P.brass,
+        weight:700,
+        align:'right',
+      });
+      reg(hit,nb,'hud:recent-clue','查看最近线索全文','recent-clue',{fullText:recentClue.text});
+    }
   }
+  return {recentClue};
 }
 export function drawMainMenu(r,ui={},hit) {
   button(r,LAYOUT.menu,ui,hit,'menu','主菜单',{accent:true,compact:true,kind:'menu'});

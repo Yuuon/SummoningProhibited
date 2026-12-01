@@ -1,0 +1,352 @@
+{
+  "id": "expedition-pump-trial-1",
+  "modes": {
+    "direct": "带物直行",
+    "resupply": "途中回补",
+    "finalReturn": "收官回程"
+  },
+  "home": "管理局",
+  "exchangePoints": {
+    "I01": 1,
+    "I02": 1,
+    "I03": 2,
+    "I04": 1,
+    "I05": 2
+  },
+  "cases": [
+    "campaign",
+    "pump-handoff"
+  ],
+  "settlementHotspot": {
+    "id": "handoff-desk",
+    "label": "转场确认",
+    "kind": "book",
+    "mode": "visible",
+    "u": 0.5,
+    "v": 0.58
+  },
+  "casePacks": [
+    {
+      "id": "pump-handoff",
+      "version": "v03-stage4",
+      "configId": "g01-handoff-trial-1",
+      "title": "改革·泵房交接",
+      "regionId": "pump-station",
+      "start": "G01",
+      "settlement": "file",
+      "timeLimit": 16,
+      "parTime": 7,
+      "scoringPolicy": {
+        "id": "v03-base-time",
+        "base": {
+          "optimal": 90,
+          "other": 70
+        },
+        "pointsPerUnit": 2
+      },
+      "nodes": [
+        {
+          "id": "G01",
+          "label": "泵房交接处",
+          "shortLabel": "泵房交接处",
+          "description": "交接页按姓名分列两笔读数，两张泵票都留有批号。",
+          "x": 0.5,
+          "y": 0.5
+        },
+        {
+          "id": "intake",
+          "label": "进水台账",
+          "shortLabel": "进水台账",
+          "description": "当班抄表员守着进水原簿。",
+          "x": 0.2,
+          "y": 0.32
+        },
+        {
+          "id": "outlet",
+          "label": "出水台账",
+          "shortLabel": "出水台账",
+          "description": "出水值守员保留着交接的另一联。",
+          "x": 0.8,
+          "y": 0.32
+        },
+        {
+          "id": "pump",
+          "label": "泵机检修位",
+          "shortLabel": "泵机检修位",
+          "description": "泵机旁留着机械表和独立的复测口。",
+          "x": 0.5,
+          "y": 0.83
+        },
+        {
+          "id": "file",
+          "label": "泵房结案",
+          "shortLabel": "泵房结案",
+          "description": "交接调查已归档。",
+          "x": 0.88,
+          "y": 0.84,
+          "terminal": true
+        }
+      ],
+      "edges": [
+        {
+          "id": "visit-intake",
+          "from": "G01",
+          "to": "intake",
+          "label": "前往进水台账",
+          "cost": 1
+        },
+        {
+          "id": "back-intake",
+          "from": "intake",
+          "to": "G01",
+          "label": "返回泵房交接处",
+          "cost": 1
+        },
+        {
+          "id": "visit-outlet",
+          "from": "G01",
+          "to": "outlet",
+          "label": "前往出水台账",
+          "cost": 1
+        },
+        {
+          "id": "back-outlet",
+          "from": "outlet",
+          "to": "G01",
+          "label": "返回泵房交接处",
+          "cost": 1
+        },
+        {
+          "id": "visit-pump",
+          "from": "G01",
+          "to": "pump",
+          "label": "前往泵机检修位",
+          "cost": 1
+        },
+        {
+          "id": "back-pump",
+          "from": "pump",
+          "to": "G01",
+          "label": "返回泵房交接处",
+          "cost": 1
+        }
+      ],
+      "evidence": [
+        {
+          "id": "intake-row",
+          "label": "进水目击记录",
+          "source": "进水抄表员",
+          "sourceLabel": "进水抄表员",
+          "kind": "fact",
+          "text": "抄表员指出原始泵票及交接流水号。"
+        },
+        {
+          "id": "outlet-row",
+          "label": "出水目击记录",
+          "source": "出水值守员",
+          "sourceLabel": "出水值守员",
+          "kind": "fact",
+          "text": "值守员指出登记姓名及收到的同批泵票。"
+        },
+        {
+          "id": "same-batch",
+          "label": "两条登记对应同一批泵票",
+          "source": "泵票批号",
+          "sourceLabel": "泵票批号",
+          "kind": "fact",
+          "text": "查明两条记录的对应关系，设备工况仍待实查。"
+        },
+        {
+          "id": "device-reading",
+          "label": "泵机独立复测",
+          "source": "泵机复测口",
+          "sourceLabel": "泵机复测口",
+          "kind": "fact",
+          "text": "现场机械表和独立复测口的读数吻合。"
+        },
+        {
+          "id": "handoff-concern",
+          "label": "值班员的交接顾虑",
+          "source": "值班员",
+          "sourceLabel": "值班员",
+          "kind": "fact",
+          "text": "值班员担心仅凭旧表签收会遗漏真实工况，要求亲自核对复测记录。"
+        },
+        {
+          "id": "operator-consent",
+          "label": "本人确认交接",
+          "source": "值班员",
+          "sourceLabel": "值班员",
+          "kind": "fact",
+          "text": "值班员核过实测记录，愿意签认这次交接。"
+        }
+      ],
+      "actions": [
+        {
+          "id": "compare-batch",
+          "at": "G01",
+          "type": "use",
+          "instanceId": "cabinet-1",
+          "target": "pump-tickets",
+          "label": "用签柜核对两张泵票",
+          "grant": "same-batch",
+          "cost": 1
+        },
+        {
+          "id": "ask-intake",
+          "at": "intake",
+          "label": "与抄表员查进水原簿",
+          "grant": "intake-row",
+          "cost": 1
+        },
+        {
+          "id": "ask-outlet",
+          "at": "outlet",
+          "label": "请值守员指认交接联",
+          "grant": "outlet-row",
+          "cost": 1
+        },
+        {
+          "id": "link-rows",
+          "at": "G01",
+          "label": "依两处原簿核对批号",
+          "requires": [
+            "intake-row",
+            "outlet-row"
+          ],
+          "grant": "same-batch",
+          "cost": 1
+        },
+        {
+          "id": "inspect-gauge",
+          "at": "pump",
+          "label": "对照机械表与复测口的实测读数",
+          "requires": [
+            "same-batch"
+          ],
+          "grant": "device-reading",
+          "cost": 1
+        },
+        {
+          "id": "discuss-handoff",
+          "at": "G01",
+          "label": "向值班员说明复测记录，询问交接顾虑",
+          "requires": [
+            "device-reading"
+          ],
+          "grant": "handoff-concern",
+          "cost": 1
+        },
+        {
+          "id": "confirm-handoff",
+          "at": "G01",
+          "label": "请值班员核对实测并亲自确认交接",
+          "requires": [
+            "handoff-concern",
+            "device-reading"
+          ],
+          "grant": "operator-consent",
+          "cost": 1
+        },
+        {
+          "id": "file-handoff",
+          "at": "G01",
+          "label": "归档复测与本人确认的交接记录",
+          "requires": [
+            "same-batch",
+            "device-reading",
+            "operator-consent"
+          ],
+          "ending": "optimal",
+          "cost": 1
+        }
+      ],
+      "hotspots": {
+        "G01": [
+          {
+            "id": "G01-desk",
+            "label": "泵房交接处",
+            "mode": "visible",
+            "kind": "book",
+            "u": 0.5,
+            "v": 0.53,
+            "actions": [
+              "compare-batch",
+              "link-rows",
+              "discuss-handoff",
+              "confirm-handoff",
+              "file-handoff",
+              "visit-intake",
+              "visit-outlet",
+              "visit-pump"
+            ]
+          }
+        ],
+        "intake": [
+          {
+            "id": "intake-desk",
+            "label": "进水台账",
+            "mode": "visible",
+            "kind": "book",
+            "u": 0.5,
+            "v": 0.53,
+            "actions": [
+              "ask-intake",
+              "back-intake"
+            ]
+          }
+        ],
+        "outlet": [
+          {
+            "id": "outlet-desk",
+            "label": "出水台账",
+            "mode": "visible",
+            "kind": "book",
+            "u": 0.5,
+            "v": 0.53,
+            "actions": [
+              "ask-outlet",
+              "back-outlet"
+            ]
+          }
+        ],
+        "pump": [
+          {
+            "id": "pump-desk",
+            "label": "泵机检修位",
+            "mode": "visible",
+            "kind": "book",
+            "u": 0.5,
+            "v": 0.53,
+            "actions": [
+              "inspect-gauge",
+              "back-pump"
+            ]
+          }
+        ],
+        "file": []
+      },
+      "inventory": {
+        "items": [],
+        "initial": [],
+        "discardable": [],
+        "tools": [
+          {
+            "instanceId": "cabinet-1",
+            "protocol": "paired-batch",
+            "removeWhenEmpty": false
+          }
+        ],
+        "targets": [
+          {
+            "id": "pump-tickets",
+            "label": "两张同批流水泵票",
+            "at": "G01",
+            "protocol": "paired-batch"
+          }
+        ],
+        "endpoints": []
+      }
+    }
+  ]
+}
