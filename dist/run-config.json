@@ -1,0 +1,73 @@
+{
+  "version": "room-field-1",
+  "cases": {
+    "war-field": {
+      "builtin": "expedition=self-interested"
+    },
+    "market-deed": {
+      "builtin": "desire=self-interested"
+    },
+    "market-housing": {
+      "builtin": "desire=justice"
+    }
+  },
+  "itinerary": {
+    "regular": [
+      {
+        "caseRef": "war-field",
+        "weight": 1
+      },
+      {
+        "caseRef": "market-deed",
+        "weight": 1
+      },
+      {
+        "caseRef": "market-housing",
+        "weight": 1
+      }
+    ],
+    "chaos": [],
+    "chaosChances": [
+      0,
+      0.08,
+      0.16,
+      0.24,
+      0.32
+    ],
+    "avoidConsecutiveChaos": true,
+    "replacements": []
+  },
+  "equipment": [
+    {
+      "cost": 1,
+      "points": 2,
+      "item": {
+        "itemId": "I06",
+        "instanceId": "camera-1",
+        "label": "即时相机",
+        "origin": "bureau",
+        "width": 1,
+        "height": 1,
+        "rotatable": false,
+        "maxUses": 5,
+        "useUnit": "张",
+        "useLabel": "用纸",
+        "emblem": "lens"
+      },
+      "upgrades": [
+        {
+          "price": 3,
+          "maxUses": 7
+        },
+        {
+          "price": 6,
+          "maxUses": 10
+        }
+      ]
+    }
+  ],
+  "costLimit": 1,
+  "scorePerCurrency": 25,
+  "scorePerSupplyPoint": 40,
+  "exchangePoints": {}
+}

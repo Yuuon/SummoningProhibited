@@ -1,5 +1,10 @@
 import {hotspot,collect,travel,finish} from './case-data.mjs';
 
+export const REFORM_ITEMS = {
+  clamp:{id:'clamp',name:'回声夹',detail:'先采集召唤残响，再对在场人物使用，辨认召唤留下的联系。',width:2,height:1},
+  gauge:{id:'gauge',name:'旁通标尺',detail:'泵站的便携工具。可读取渡口仓房旧货梯的旁通刻度。',width:1,height:1,tradeIn:1},
+};
+
 const ev=(title,text,kind='fact',source)=>({title,text,kind,source});
 const claim=(title,text,source)=>ev(title,text,'claim',source);
 const fact=(title,text,source)=>ev(title,text,'fact',source);
@@ -46,6 +51,11 @@ const common={
     eve:{name:'伊芙',detail:'袖口刻着陌生的调压刻度，正在检查新工约附表。'},
     eda:{name:'埃达',detail:'旧工牌上的编号能在本地领班名册查到。'},
   },
+  dialogue:{
+    'reform-wish':{speaker:'eve',mode:'speech'},
+    'reform-repeat':{speaker:'foreman',mode:'speech'},
+  },
+  speakerLabels:{foreman:'领班'},
   proof:['arrival','arrival-copy','witness','match'],
   identityRule:{
     minSources:2,
@@ -97,9 +107,8 @@ export const reformCases=Object.fromEntries(Object.entries(REFORM_PROFILES).map(
       hotspot('reform-poster','工务会公告','盖着工务会的章。你可以阅读公告或问领班消息来自哪。','notice',.17,.43,['reform-poster','reform-repeat']),
       hotspot('reform-copy','接收副印','凭档号核对抄件与原件是否同源。','book',.44,.43,['reform-copy']),
       hotspot('reform-witness',profile.witnessLabel,profile.witnessDescription,'notice',.67,.43,['reform-witness']),
-      hotspot('eve','伊芙',profile.eveDescription,'worker',.36,.75,['reform-wish','compare-eve']),
+      hotspot('eve','伊芙',profile.eveDescription,'worker',.36,.75,['reform-wish','compare-eve','ideal','compromise','assist-repair']),
       hotspot('eda','埃达','本地工牌上刻着一串旧编号。','clerk',.60,.75,['compare-eda']),
-      hotspot('case-table','结案文书','确认身份后可选择如何送返。','folder',.88,.80,['ideal','compromise','assist-repair'],'visible',true),
     ],
     control:[
       hotspot('works-door','返回前庭','通往泵站前庭。','door',.16,.48,['go-works']),

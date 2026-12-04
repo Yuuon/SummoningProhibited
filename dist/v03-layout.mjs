@@ -145,7 +145,7 @@ export function minimapLayout(regionGraph, panelRect) {
   );
 
   // Size tiles adaptively so 6-8 nodes always have guaranteed non-overlapping capacity inside 248x99.
-  let nodeW = 60;
+  let nodeW = nodes.length === 1 ? Math.min(110, graphArea.w) : 60;
   let nodeH = 22;
   let minGap = 4;
   if (nodes.length >= 8) {

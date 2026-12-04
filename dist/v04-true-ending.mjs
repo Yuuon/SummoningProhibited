@@ -1,0 +1,51 @@
+export const defenseApproach = {
+  cooperationChoices:{'ending-go-checkpoint':'bureauCheckpoint'},
+  stages:{
+    bureauCheckpoint:{
+      title:'管理局的防卫线',
+      description:'街廊的转角与管理局的走廊重合。你和女儿沿走廊向里走，防卫人员挡住了去路。你们要找的是你当年上交的那件封印物。',
+      choices:{'ending-challenge-defense':'bureauDefense'},
+    },
+    colleague:{
+      presentation:'scene',title:'最后的拦路人',replayRestart:true,
+      description:'走廊尽头还站着一个人。局里那位爱慕虚荣的同事挡在你面前。女儿在你身边停下。',
+      choices:{'ending-next-frame':'passage'},
+    },
+    passage:{
+      presentation:'scene',title:'让开的路',
+      description:'同事看了你们一会儿，往旁边退了一步。女儿牵住你的手。你们从他身边走了过去。',
+      choices:{'ending-next-frame':'recoveredSeal'},
+    },
+    recoveredSeal:{
+      presentation:'scene',title:'那件封印物',
+      description:'你认出了当年自己带回管理局的石像。女儿和你一起，取回了这件封印物。',
+      choices:{'ending-next-frame':'unsealed'},
+    },
+    unsealed:{
+      presentation:'scene',title:'睁开的眼睛',
+      description:'石像上的封印解开了。妻子睁开眼睛。女儿叫了一声「妈妈」，她便张开双臂，抱住了女儿。',
+      choices:{'ending-next-frame':'endRoll'},
+    },
+    endRoll:{
+      presentation:'credits',title:'片尾',description:'异世界召唤？禁止！',
+      credits:['征战　·　欲望','改革　·　迷途','终'],
+      choices:{'ending-next-frame':'familyHome'},
+    },
+    familyHome:{
+      presentation:'home',title:'回到家中',trueEndingComplete:true,
+      description:'房间里，妻子给你拉开椅子，女儿已经坐在她身边。墙上的日历翻过了出征那天。你坐下来，分针又向前走了一格。',
+    },
+  },
+  enemies:{
+    bureauDefense:{
+      title:'管理局防卫人员',description:'你和女儿并肩上前。防卫人员封住了通路，你们得找机会从这里过去。',
+      health:4,nextStage:'colleague',victoryText:'你和女儿穿过了这道阻拦。',
+    },
+  },
+  actions:{
+    'ending-next-frame':{label:'下一幕',detail:'继续观看。'},
+    'ending-go-checkpoint':{label:'和女儿走进管理局',detail:'沿着重叠的街廊寻找当年上交的封印物。'},
+    'ending-challenge-defense':{label:'突破防卫线',requiresConfirmation:true,
+      detail:'和女儿一起通过防卫线。沿用试作骰制，每回合耗时 1，倒地额外耗时 8。'},
+  },
+};

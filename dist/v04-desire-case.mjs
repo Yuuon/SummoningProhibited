@@ -136,6 +136,7 @@ export const hotspots = {
 
 // Investigation presentation v1. Action ids refer to the existing command rules above.
 const speakerLabels = {investigator:'调查员', witch:'魔女', clerk:'柜员', hero:'外来者', medic:'值班人', weigher:'公秤员'};
+export const investigationThoughtSpeaker = 'investigator';
 export function investigationSpeakerLabel(speakerId, before) {
   return speakerId === 'hero' && before.confirmed ? '勇者' : speakerLabels[speakerId];
 }

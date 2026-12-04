@@ -63,3 +63,23 @@ G01 采用公共 region、hotspots 与 actions。签柜属于无次数上限的 
   - `?desire=self-interested`：v0.4《欲望》S3 利己线（`summoning-prototype-v04:desire:self-interested`，`dist/v04-desire.mjs` + `adaptV04DesireView`）。
 - **歧义与未知参数 fail closed**：多种 selector 同现或任意 selector 重复出现（按 `URLSearchParams.getAll` 计数 > 1）、以及未知 selector 键或未知值均返回 `mode: 'unknown'`、`unknownRouteParam: true`、`saveKey: null`、`homeKey: null`，界面停在主菜单提示错误且不写入任何默认存档键。
 - **共用 Web Locks 存档协调**：v0.3 与 v0.4 均通过 `dist/v03-storage.mjs` 的 `createV03SlotCoordinator` 按当前选定 `SAVE_KEY` / `HOME_KEY` 申请独占锁（`v03-slot:${saveKey}`）并做提交前磁盘快照与 revision 校验；检测到其他标签页推进时显式拒绝陈旧写入并恢复最新进度；环境不支持 Web Locks 时保守进入只读模式，禁止绕过覆盖。
+
+## v0.4 现场同意与单独送还
+
+通过 `createV03Engine(pack)` 装载的案包可声明 `fieldNegotiation`。作者用 `opening.id` 指定一次开谈，`agreements` 按动作 ID 声明可达成同意的分支，`returnRule` 指定送还的目标、地点和动作。对应动作的 `negotiation` 值分别为 `open`、`agree`、`return`。每步均绑定已认人的本人热点，并用既有 `visibleIf`、`requires`、`grant` 声明证据。开谈后可离开，现场同意记录生成后只开放送还。分别用 `offer`、`receipt`、`outcome`、`tier` 声明条件、现场经过、报告结果和档位。选择这套流程的案包统一经现场送还结案。引擎按已执行动作复算同意、时间和报告。
+
+《欲望》的实地交割及现场同意共用 `inspectReturnGate` 校验期限、本人、地点和一次性执行。用 `contractVersion: "0.4"` 并提供 `investigation` 数据可复用 v1 线索板和短拍投影。作者声明 `investigationThoughtSpeaker`，为入卷证据提供板卡，使用已得证据、成功动作和现场状态编排提示或连线。规则与可重放动作见[《征战》利己线节点与接线](v04-expedition-self-interested.md)。
+
+## v0.4 第三批 · 三案出征
+
+`v04-campaign-data.mjs` 声明出征配置对应的案包序列、兑换价、碎片动作映射与闪回清单。`v04-campaign.mjs` 通过各案公开接口派发，复用 v0.3 的兑换清单和实物迁移。案包以 grid inventory 维护实际实例。跨案可用物要求相同实例定义、本地动作和协议匹配的本地目标，剧情件也通过相同兑换规则处理。
+
+《改革》投影沿用两套原案表。需要以卷内总来源数和一条所选事实确认身份时，可声明 `identityRule.candidateCheck`，用候选配置、`minSources`、`incorrectCost` 及各互动的 `candidateId` 声明。保留原截止行为的用物可声明 `allowExpiry`。结案通过 `rewardInstanceId` 在确认成功时按现有装箱规则附上交接物，报告仍由案包声明档位、原结果和基准。具体路由、状态边界和可重放命令见 [第三批 Neon 契约](v04-campaign.md)。
+
+## 在单案菜单添加 JSON 案包
+
+在 `dist/cases/catalog.json` 数组添加一项 `{"id":"<稳定标识>","label":"<菜单名称>"}`，将案包存为同目录的 `<稳定标识>.json`。标识由小写英文字母、数字和分隔它们的连字符组成，与案包的 `id` 相同。案包沿用公共引擎的地点、热点、行动、证据、库存及送还配置，需声明当前 `profile`、`version` 和 `configId`。单案书签为 `?case=<稳定标识>`，当前版存档按该标识隔离。发布后应保留标识；更改规则前，须验证旧行动历史仍能冷读。
+
+在 `investigation.investigationSpeakers` 中按说话者标识声明 `label`、`role`（`field` 或 `player`）、`mode`（`speech` 或 `thought`），可用 `anchorId` 指向行动现场的人物热点。角色和类型默认分别是 `field` 与 `speech`。`investigationBeats` 按行动标识列出有序的 `[说话者标识, 台词, 可选类型]`，单句类型优先。说话者标识、显示名和热点标识可以各不相同。线索板沿用已有关联、卡片和提示声明。固定对白不需要名称、背景或反馈函数。
+
+地点的 `image` 填写 `dist/assets/` 下的相对文件名，如 `plaza.svg` 或 `places/wharf.webp`。文件类型限 SVG、PNG、WebP，路径段可使用英文字母、数字、下划线和连字符，文件名可含点。省略或留空沿用场景底图。目录中标识重复的项目均不开放，其他有效项目照常可用。

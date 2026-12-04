@@ -1,23 +1,51 @@
-import * as baseline from './v04-desire-case.mjs';
+// Resolve authored beats once, before a new slot can accept its first command.
+export function prepareInvestigation(pack) {
+  const data=pack.investigation;
+  if (!data?.investigationSpeakers) {
+    if (data?.investigationBeats && Object.keys(data.investigationBeats).length &&
+        typeof data.investigationSpeakerLabel!=='function') throw new TypeError('案包缺少对白说话者表。');
+    return data;
+  }
+  const scripts=Object.create(null);
+  for (const [actionId,script] of Object.entries(data.investigationBeats ?? {})) {
+    const action=pack.actions.find(a=>a.id===actionId) ?? pack.edges.find(e=>e.id===actionId);
+    if (!action || !Array.isArray(script) || !script.length) throw new TypeError('对白动作无效：'+actionId);
+    scripts[actionId]=script.map(([id,text,override])=>{
+      const speaker=Object.hasOwn(data.investigationSpeakers,id) && data.investigationSpeakers[id];
+      const mode=override ?? speaker?.mode ?? 'speech';
+      const role=speaker?.role ?? 'field';
+      const anchorId=speaker?.anchorId;
+      if (!speaker || typeof speaker.label!=='string' || !speaker.label.trim() ||
+          typeof text!=='string' || !text.trim() || !['speech','thought'].includes(mode) ||
+          !['field','player'].includes(role)) throw new TypeError('对白说话者或类型无效：'+id);
+      if (anchorId!==undefined && !pack.hotspots[action.at ?? action.from]?.some(p=>p.id===anchorId)) {
+        throw new TypeError('对白锚点不在行动现场：'+anchorId);
+      }
+      return {speakerId:id,speakerLabel:speaker.label,mode,role,text,...(anchorId ? {anchorId} : {})};
+    });
+  }
+  return {...data,declaredBeats:scripts};
+}
 
-export function investigationScene(before, after, actionId, data = baseline) {
+export function investigationScene(before, after, actionId, data) {
   if (after.phase === 'failed') return null;
   const {investigationBackdrops,investigationBeats,investigationBeatVariants,
-    investigationFeedback,investigationSpeakerLabel} = data;
-  const variant = investigationBeatVariants[actionId];
-  const script = variant?.when(before,after) ? variant.beats : investigationBeats[actionId];
-  if (!script) return null;
-  const beats = script.map(([speakerId,text]) => ({
-    mode:speakerId === 'investigator' ? 'thought' : 'speech', speakerId,
+    investigationFeedback,investigationSpeakerLabel,investigationThoughtSpeaker} = data;
+  const variant = investigationBeatVariants?.[actionId];
+  const declared = data.declaredBeats?.[actionId];
+  const script = variant?.when(before,after) ? variant.beats : investigationBeats?.[actionId];
+  if (!declared && !script) return null;
+  const beats = declared ? structuredClone(declared) : script.map(([speakerId,text,mode]) => ({
+    mode:mode ?? (speakerId === investigationThoughtSpeaker ? 'thought' : 'speech'), speakerId,
     speakerLabel:investigationSpeakerLabel(speakerId,before), text,
   }));
-  const source = investigationBackdrops[actionId];
+  const source = investigationBackdrops?.[actionId];
   const backdrop = typeof source === 'function' ? source(before,after) : source;
-  return {version:1, revision:after.revision, actionId, beats, feedback:investigationFeedback(before,after,actionId),
+  return {version:1, revision:after.revision, actionId, beats, feedback:investigationFeedback?.(before,after,actionId) ?? [],
     ...(backdrop ? {backdrop:structuredClone(backdrop)} : {})};
 }
 
-export function projectInvestigation(state, entries, data = baseline, stage = null) {
+export function projectInvestigation(state, entries, data, stage = null) {
   const {investigationCards,investigationLanes,investigationLeads,investigationLinks} = data;
   const cards = entries.map(({id,kind,source,sourceLabel,derivedFrom,sections}) => {
     const {lane,title,summary,keywords} = data.investigationCard?.(id,state) ?? investigationCards[id];
@@ -52,7 +80,7 @@ export function projectInvestigation(state, entries, data = baseline, stage = nu
   }
   const lanes = investigationLanes.map(lane => {
     const rule = best.get(lane.id);
-    return {...lane,...(stage ? {prompt:rule ? {question:rule.question,hint:rule.text} : null} : {})};
+    return {...lane,...(stage || data.showLanePrompts ? {prompt:rule ? {question:rule.question,hint:rule.text} : null} : {})};
   });
   const leads = [];
   for (const {id:lane} of lanes) {

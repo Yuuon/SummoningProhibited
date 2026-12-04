@@ -21,7 +21,9 @@ export function createInventory(pack) {
   const local = id => pack.nodes.some(n => n.id === id);
   for (const item of items.values()) {
     if (!nonempty(item.itemId) || !nonempty(item.label) || !packings([item]).next().value ||
-        !(item.maxUses === null || (Number.isSafeInteger(item.maxUses) && item.maxUses > 0))) invalid();
+        !(item.maxUses === null || (Number.isSafeInteger(item.maxUses) && item.maxUses > 0)) ||
+        (item.useUnit !== undefined && (item.maxUses === null || !nonempty(item.useUnit))) ||
+        (item.useLabel !== undefined && (!nonempty(item.useLabel) || !nonempty(item.useUnit)))) invalid();
   }
   for (const list of [data.initial,data.discardable]) {
     if (!Array.isArray(list) || new Set(list).size !== list.length || list.some(id => !items.has(id))) invalid();
@@ -39,6 +41,9 @@ export function createInventory(pack) {
   }
   const pickups = new Set();
   for (const a of pack.actions) {
+    if (a.rewardInstanceId !== undefined &&
+        (!a.ending || a.instanceId || !items.has(a.rewardInstanceId) ||
+         data.initial.includes(a.rewardInstanceId) || items.get(a.rewardInstanceId).origin !== 'world')) invalid();
     if (a.instanceId !== undefined && !['pickup','discard','use','pairMatch'].includes(a.type)) invalid();
     if (['pickup','discard','pairMatch'].includes(a.type) && !items.has(a.instanceId)) invalid();
     if (a.type === 'pickup') {
@@ -76,6 +81,12 @@ export function createInventory(pack) {
     return {inventoryVersion:1,items:placed(initial,initialLayout),taken:[]};
   }
 
+  function reward(s, instanceId) {
+    const item = fresh(instanceId);
+    const {fits,placements} = pickupPreview(s.items,item,[]);
+    return {item,placements,blocked:fits ? null : reason('noSpace','手提箱空间不足，无法接收交接物。')};
+  }
+
   function inspect(s,a) {
     if (!a.instanceId) return {};
     const instanceId = a.instanceId;
@@ -83,7 +94,7 @@ export function createInventory(pack) {
     const args = {instanceId};
     const info = {args,itemId:items.get(instanceId).itemId};
     if (a.type === 'pickup') {
-      if (s.taken.includes(instanceId)) return null;
+      if (s.taken.includes(instanceId)) return a.showWhenTaken ? {...info,blocked:reason('alreadyDone',a.showWhenTaken)} : null;
       const {x,y,rotation,...incoming} = fresh(instanceId);
       info.item = incoming;
       info.pickupPreview = pickupPreview(s.items,incoming,data.discardable);
@@ -141,5 +152,20 @@ export function createInventory(pack) {
     }
     return {items:nextItems,taken};
   }
-  return {fields,inspect,change};
+  function useFeedback(before,after,a) {
+    const item = a.type === 'use' && items.get(a.instanceId);
+    if (!item?.useLabel) return [];
+    const usesBefore = before.items.find(i => i.instanceId === a.instanceId)?.usesLeft;
+    const usesAfter = after.items.find(i => i.instanceId === a.instanceId)?.usesLeft ?? 0;
+    const spent = usesBefore - usesAfter;
+    return spent > 0 ? [
+      `耗时 ${after.elapsed-before.elapsed} · ${item.useLabel} ${spent} ${item.useUnit} · 余 ${usesAfter} ${item.useUnit}`,
+    ] : [];
+  }
+
+  return {fields,inspect,change,reward,useFeedback,
+    acceptReward:(s,{item,placements}) => ({
+      items:placed([...s.items,item],placements),taken:[...s.taken,item.instanceId],
+    }),
+  };
 }

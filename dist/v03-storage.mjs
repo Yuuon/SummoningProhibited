@@ -1,22 +1,25 @@
 /**
- * Cross-tab atomic persistence coordinator for v0.3 expedition slots.
+ * Cross-tab persistence coordinator for expedition and legacy slots.
  *
  * Design invariants:
- * - Coordinates every v0.3 same-slot mutation (`SAVE_KEY` + `HOME_KEY`) under an exclusive
+ * - Coordinates every coordinator mutation (`SAVE_KEY` + `HOME_KEY`) under an exclusive
  *   per-`SAVE_KEY` Web Lock (`navigator.locks.request`), serialized with an in-tab FIFO queue.
  * - Never fakes a cross-tab lock with an in-tab queue when Web Locks is missing or rejects;
  *   refuses all state mutations with no writes and supports read-only inspection of verified saves.
  * - Verifies persisted snapshot (`diskRaw === expectedRawSave`), home marker (`diskHome === expectedHomeMode`),
- *   and optional preview source (`sourceRawSave`, `sourceRevision`, `sourceCaseIndex`, `sourceCampaignStatus`)
+ *   and optional preview source (`sourceRawSave`, `sourceHomeMode`, `sourceRevision`,
+ *   `sourceCaseIndex`, `sourceCampaignStatus`)
  *   inside the lock before any mutation.
  * - Persists candidate state to storage BEFORE returning success so callers never mutate
  *   in-memory state, route, revision, elapsed time, or supplyPoints on `QuotaExceededError`,
  *   lock failure, or unavailable storage.
  * - Conservatively refuses when persistence or Web Locks is unavailable; never pretends to continue or save.
- * - Never reads or writes legacy v0.1/v0.2 keys.
+ * - Reads and writes only the supplied slot keys. An invalid or empty save is never reset in place.
  */
 
 import { createV03RunForProfile, isV03AwaitingFirstTransitionRawView } from './v03-adapter.mjs';
+import { createRun as createLegacyRun, loadSave as loadLegacySave, view as legacyView, dispatchResult as dispatchLegacyResult } from './game.mjs';
+import { decodeImportMetadata, importSeal, readImportMetadata, selectedBackupMatches } from './v03-slot-import-metadata.mjs';
 
 const inTabSlotQueues = new Map();
 
@@ -139,6 +142,11 @@ export function withV03SlotLock(saveKey, fn, { locks } = {}) {
   return next;
 }
 
+export function withV03SlotPair(a,b,fn,options) {
+  const [first,second]=[a,b].sort();
+  return withV03SlotLock(first,()=>withV03SlotLock(second,fn,options),options);
+}
+
 function readSlotSnapshot(storage, saveKey, homeKey) {
   if (!storage || typeof storage.getItem !== 'function') {
     return {
@@ -158,6 +166,10 @@ function readSlotSnapshot(storage, saveKey, homeKey) {
       rawError: err,
     };
   }
+}
+
+function invalidSaveStatus(rawSave) {
+  return rawSave === '' ? 'empty' : 'invalid';
 }
 
 function writeSlotSnapshot(storage, saveKey, homeKey, { rawSave, homeMode, prevRawSave, prevHomeMode }) {
@@ -273,6 +285,8 @@ export function createV03SlotCoordinator({
   createRun,
   storage,
   locks,
+  initializeOnBoot = true,
+  requireSourceSnapshot = false,
 }) {
   if (!saveKey || !engine) {
     throw new TypeError('createV03SlotCoordinator requires saveKey and engine');
@@ -280,19 +294,117 @@ export function createV03SlotCoordinator({
 
   const createSlotRun =
     typeof createRun === 'function'
-      ? (seed, prof) => createRun(engine, seed, prof)
+      ? (seed, prof, previousState) => createRun(engine, seed, prof, previousState)
       : (seed, prof) => createV03RunForProfile(engine, seed, prof);
 
+  let snapshotRead = false;
   let expectedRawSave = null;
   let expectedHomeMode = null;
   let hasVerifiedSave = false;
   let lastLockFailed = false;
 
   const getStorage = () => getDefaultStorage(storage);
+  const verifySave = rawSave => {
+    if (rawSave === null || rawSave === '') return null;
+    const state = engine.loadV03Save(rawSave, profile);
+    return state && (!state.profile || state.profile === profile) ? state : null;
+  };
+
+  function protectImport(status,error,rawError) {
+    snapshotRead = false;
+    expectedRawSave = null;
+    expectedHomeMode = null;
+    hasVerifiedSave = false;
+    return {status,error,readOnly:true,hasVerifiedSave:false,...(rawError ? {rawError} : {})};
+  }
+
+  async function checkImport(store,locked) {
+    if (!store || typeof store.getItem !== 'function') return null;
+    let raws;
+    try { raws = readImportMetadata(store,saveKey); }
+    catch (err) {
+      return protectImport('storage-unavailable','无法读取导入标记。恢复本地存储访问后重试。',err);
+    }
+    const records = decodeImportMetadata(raws,saveKey);
+    const invalid = () => protectImport('import-invalid','导入标记、备份或日志无法核对。请保留原档并进入恢复流程。');
+    if (!records) return invalid();
+    // An original-only backup does not reserve a target or authorize any target bytes.
+    if (!records.journal) return null;
+    if (homeKey !== records.journal.target.homeKey) return invalid();
+    if (raws.activation === null) return protectImport('import-pending','目标档尚未启用。请重试导入或另选目标槽。');
+    if (!locked) return protectImport('lock-unavailable','未取得跨标签页存档锁。请在支持 Web Locks 的环境中重读导入档。');
+    try {
+      if (!await selectedBackupMatches(records.journal,raws.selectedBackup)) return invalid();
+      if (raws.activation !== await importSeal(raws.backup,raws.journal)) return invalid();
+      const current = readImportMetadata(store,saveKey);
+      if (current.backup !== raws.backup || current.journal !== raws.journal || current.activation !== raws.activation ||
+          current.selectedBackup !== raws.selectedBackup) {
+        return invalid();
+      }
+    } catch {
+      return invalid();
+    }
+    return {baseline:records.baseline};
+  }
+
+  // Export the exact string and the separate (possibly absent) home marker.
+  function readBranch(store,saveKey,homeKey) {
+    const snapshot=readSlotSnapshot(store,saveKey,homeKey);
+    return snapshot.ok ? {saveKey,homeKey,rawSave:snapshot.rawSave,homeMode:snapshot.homeMode} : null;
+  }
+
+  function checkSource(store,baseline) {
+    if (!baseline) return null;
+    const source=readBranch(store,baseline.saveKey,baseline.homeKey);
+    if (source && source.rawSave===baseline.rawSave && source.homeMode===baseline.homeMode) return null;
+    const target=readBranch(store,saveKey,homeKey);
+    const error=!source ? '无法读取迁移来源，已暂停本槽操作。' :
+      (source.rawSave!==baseline.rawSave ? '旧存档正文' : '旧存档主页标记')+
+      '已在迁移后改变。两份进度已分开，已暂停本槽操作。';
+    return {...protectImport(source?'conflict-import-source':'conflict-import-unreadable',error),
+      branches:{source,target}};
+  }
+
+  // Discover the sealed source under the target lock. Release it before taking
+  // both normal writer locks in import order; authenticate the metadata again.
+  let sourceLock=null;
+  async function withGuardedTarget(fn) {
+    function run(heldSource) {
+      const work=async ()=>{
+        const store=getStorage();
+        const check=await checkImport(store,true);
+        if (check?.status) return check;
+        const baseline=check?.baseline;
+        if (baseline && heldSource!==baseline.saveKey) return {needSource:baseline.saveKey};
+        let blocked=checkSource(store,baseline);
+        if (blocked) return blocked;
+        let persisted=false;
+        function persist(update) {
+          blocked=checkSource(store,baseline);
+          if (blocked) return {ok:false,error:blocked.error};
+          const result=writeSlotSnapshot(store,saveKey,homeKey,update);
+          persisted=result.ok;
+          return result;
+        }
+        const result=await fn(persist);
+        // Non-cooperating old pages may write during persistence. Keep a target
+        // already on disk and report both branches instead of publishing success.
+        const final=blocked ?? checkSource(store,baseline);
+        if (final && persisted) return {...final,error:final.error+' 本次操作已写入迁后槽。'};
+        return final ?? result;
+      };
+      return heldSource ? withV03SlotPair(heldSource,saveKey,work,{locks}) : withV03SlotLock(saveKey,work,{locks});
+    }
+    const result=await run(sourceLock);
+    if (!result.needSource) return result;
+    sourceLock=result.needSource;
+    const retried=await run(sourceLock);
+    return retried.needSource ? protectImport('import-invalid','迁移来源已更换，请重新读取。') : retried;
+  }
 
   const runLockedMutation = async (fn) => {
     try {
-      const res = await withV03SlotLock(saveKey, fn, { locks });
+      const res = await withGuardedTarget(fn);
       lastLockFailed = false;
       return res;
     } catch (err) {
@@ -310,25 +422,28 @@ export function createV03SlotCoordinator({
   };
 
   const recoverFromDisk = (diskRaw, diskHome, { actionLabel = '操作', prevRevision = null } = {}) => {
-    if (diskRaw === null || diskRaw === '') {
+    snapshotRead = true;
+    if (diskRaw === null) {
       expectedRawSave = diskRaw;
       expectedHomeMode = diskHome;
       hasVerifiedSave = false;
       return {
         status: 'conflict-empty',
+        saveStatus: 'missing',
         diskRaw,
         homeMode: diskHome,
         hasVerifiedSave: false,
         message: `检测到其他标签页已清空该存档槽，已拒绝此次陈旧${actionLabel}。`,
       };
     }
-    const verified = engine.loadV03Save(diskRaw, profile);
-    if (!verified || (verified.profile && verified.profile !== profile)) {
+    const verified = verifySave(diskRaw);
+    if (!verified) {
       expectedRawSave = diskRaw;
       expectedHomeMode = diskHome;
       hasVerifiedSave = false;
       return {
         status: 'conflict-corrupt',
+        saveStatus: invalidSaveStatus(diskRaw),
         diskRaw,
         homeMode: diskHome,
         hasVerifiedSave: false,
@@ -341,6 +456,7 @@ export function createV03SlotCoordinator({
     hasVerifiedSave = true;
     return {
       status: 'conflict-recovered',
+      saveStatus: 'verified',
       state: verified,
       rawView,
       diskRaw,
@@ -362,95 +478,108 @@ export function createV03SlotCoordinator({
       };
     },
 
+    /**
+     * saveStatus describes what boot found on disk: missing, empty, invalid,
+     * read-error or verified. A missing-slot preview with hasVerifiedSave=false
+     * is for the home screen. It cannot be used to commit an action.
+     */
     boot() {
-      return withV03SlotLock(
-        saveKey,
-        () => {
-          lastLockFailed = false;
-          const store = getStorage();
-          const snap = readSlotSnapshot(store, saveKey, homeKey);
-          if (!snap.ok) {
-            return { status: 'storage-unavailable', error: snap.error, rawError: snap.rawError };
-          }
-          const { rawSave: diskRaw, homeMode: diskHome } = snap;
-          if (diskRaw !== null && diskRaw !== '') {
-            const verified = engine.loadV03Save(diskRaw, profile);
-            if (!verified || (verified.profile && verified.profile !== profile)) {
-              expectedRawSave = diskRaw;
-              expectedHomeMode = diskHome;
-              hasVerifiedSave = false;
-              return {
-                status: 'corrupt',
-                homeMode: diskHome,
-                hasVerifiedSave: false,
-                error: '本地存档损坏、版本不兼容或与当前性格槽位不匹配，无法恢复。',
-              };
-            }
-            const rawView = engine.v03View(verified);
+      return withGuardedTarget(persist => {
+        lastLockFailed = false;
+        const store = getStorage();
+        const snap = readSlotSnapshot(store, saveKey, homeKey);
+        snapshotRead = snap.ok;
+        if (!snap.ok) {
+          return { status: 'storage-unavailable', saveStatus: 'read-error', error: snap.error, rawError: snap.rawError };
+        }
+        const { rawSave: diskRaw, homeMode: diskHome } = snap;
+        if (diskRaw !== null) {
+          const verified = verifySave(diskRaw);
+          if (!verified) {
             expectedRawSave = diskRaw;
             expectedHomeMode = diskHome;
-            hasVerifiedSave = true;
+            hasVerifiedSave = false;
             return {
-              status: 'ok',
-              state: verified,
-              rawView,
+              status: 'corrupt',
+              saveStatus: invalidSaveStatus(diskRaw),
               homeMode: diskHome,
-              hasVerifiedSave: true,
+              hasVerifiedSave: false,
+              error: '本地存档损坏、版本不兼容或与当前性格槽位不匹配，无法恢复。',
             };
           }
-
-          let fresh;
-          try {
-            fresh = createSlotRun(0, profile);
-          } catch (err) {
-            return {
-              status: 'engine-error',
-              error: err?.message || '后端引擎暂未支持当前性格配置。',
-            };
-          }
-          if (!diskHome) {
-            const freshRaw = JSON.stringify(fresh);
-            const wrote = writeSlotSnapshot(store, saveKey, homeKey, {
-              rawSave: freshRaw,
-              prevRawSave: diskRaw,
-              prevHomeMode: diskHome,
-            });
-            if (!wrote.ok) {
-              return { status: 'storage-unavailable', error: wrote.error, rawError: wrote.rawError };
-            }
-            expectedRawSave = freshRaw;
-            expectedHomeMode = null;
-            hasVerifiedSave = true;
-            return {
-              status: 'ok',
-              state: fresh,
-              rawView: engine.v03View(fresh),
-              homeMode: null,
-              hasVerifiedSave: true,
-            };
-          }
-
+          const rawView = engine.v03View(verified);
           expectedRawSave = diskRaw;
           expectedHomeMode = diskHome;
-          hasVerifiedSave = false;
+          hasVerifiedSave = true;
           return {
             status: 'ok',
+            saveStatus: 'verified',
+            state: verified,
+            rawView,
+            homeMode: diskHome,
+            hasVerifiedSave: true,
+          };
+        }
+
+        let fresh;
+        try {
+          fresh = createSlotRun(0, profile);
+        } catch (err) {
+          return {
+            status: 'engine-error',
+            error: err?.message || '后端引擎暂未支持当前性格配置。',
+          };
+        }
+        if (initializeOnBoot && diskHome === null) {
+          const freshRaw = JSON.stringify(fresh);
+          const wrote = persist({
+            rawSave: freshRaw,
+            prevRawSave: diskRaw,
+            prevHomeMode: diskHome,
+          });
+          if (!wrote.ok) {
+            return { status: 'storage-unavailable', saveStatus: 'missing', error: wrote.error, rawError: wrote.rawError };
+          }
+          expectedRawSave = freshRaw;
+          expectedHomeMode = null;
+          hasVerifiedSave = true;
+          return {
+            status: 'ok',
+            saveStatus: 'missing',
             state: fresh,
             rawView: engine.v03View(fresh),
-            homeMode: diskHome,
-            hasVerifiedSave: false,
+            homeMode: null,
+            hasVerifiedSave: true,
           };
-        },
-        { locks }
-      ).catch(err => {
+        }
+
+        expectedRawSave = diskRaw;
+        expectedHomeMode = diskHome;
+        hasVerifiedSave = false;
+        return {
+          status: 'ok',
+          saveStatus: 'missing',
+          state: fresh,
+          rawView: engine.v03View(fresh),
+          homeMode: diskHome,
+          hasVerifiedSave: false,
+        };
+      }).catch(async err => {
         if (!isV03LockUnavailableError(err)) throw err;
         lastLockFailed = true;
         const lockError = formatV03LockUnavailableError(err);
         const store = getStorage();
+        const before = await checkImport(store,false);
+        if (before) return before;
         const snap = readSlotSnapshot(store, saveKey, homeKey);
+        // Catch a journal created while a read-only fallback captured slot bytes.
+        const after = await checkImport(store,false);
+        if (after) return after;
+        snapshotRead = snap.ok;
         if (!snap.ok) {
           return {
             status: 'lock-unavailable',
+            saveStatus: 'read-error',
             readOnly: true,
             hasVerifiedSave: false,
             error: lockError,
@@ -458,9 +587,9 @@ export function createV03SlotCoordinator({
           };
         }
         const { rawSave: diskRaw, homeMode: diskHome } = snap;
-        if (diskRaw !== null && diskRaw !== '') {
-          const verified = engine.loadV03Save(diskRaw, profile);
-          if (verified && (!verified.profile || verified.profile === profile)) {
+        if (diskRaw !== null) {
+          const verified = verifySave(diskRaw);
+          if (verified) {
             const rawView = engine.v03View(verified);
             expectedRawSave = diskRaw;
             expectedHomeMode = diskHome;
@@ -468,6 +597,7 @@ export function createV03SlotCoordinator({
             return {
               status: 'read-only',
               readOnly: true,
+              saveStatus: 'verified',
               state: verified,
               rawView,
               homeMode: diskHome,
@@ -483,6 +613,7 @@ export function createV03SlotCoordinator({
             status: 'lock-unavailable',
             readOnly: true,
             corrupt: true,
+            saveStatus: invalidSaveStatus(diskRaw),
             homeMode: diskHome,
             hasVerifiedSave: false,
             error: `${lockError}（且当前存档槽数据未通过校验，已保持只读未改动。）`,
@@ -495,6 +626,7 @@ export function createV03SlotCoordinator({
         return {
           status: 'lock-unavailable',
           readOnly: true,
+          saveStatus: 'missing',
           hasVerifiedSave: false,
           homeMode: diskHome,
           error: lockError,
@@ -507,18 +639,27 @@ export function createV03SlotCoordinator({
       buildCommand,
       sourceRevision = null,
       sourceRawSave = undefined,
+      sourceHomeMode = undefined,
       sourceCaseIndex = null,
       sourceCampaignStatus = null,
       actionLabel = '确认',
     }) {
-      return runLockedMutation(() => {
+      if (requireSourceSnapshot && (sourceRawSave === undefined || sourceHomeMode === undefined)) {
+        return Promise.resolve({
+          status: 'rejected',
+          reason: { code: 'missingSnapshot', text: '请从当前已保存进度重新选择行动。' },
+        });
+      }
+      return runLockedMutation(persist => {
         const store = getStorage();
         const snap = readSlotSnapshot(store, saveKey, homeKey);
         if (!snap.ok) {
-          return { status: 'storage-unavailable', error: snap.error, rawError: snap.rawError };
+          return { status: 'storage-unavailable', saveStatus: 'read-error', error: snap.error, rawError: snap.rawError };
         }
         const { rawSave: diskRaw, homeMode: diskHome } = snap;
-        const previewMatches = sourceRawSave === undefined || sourceRawSave === diskRaw;
+        const previewMatches =
+          (sourceRawSave === undefined || sourceRawSave === diskRaw) &&
+          (sourceHomeMode === undefined || sourceHomeMode === diskHome);
         const slotMatches =
           hasVerifiedSave &&
           diskRaw !== null &&
@@ -530,8 +671,8 @@ export function createV03SlotCoordinator({
           return recoverFromDisk(diskRaw, diskHome, { actionLabel, prevRevision: sourceRevision });
         }
 
-        const diskState = engine.loadV03Save(diskRaw, profile);
-        if (!diskState || (diskState.profile && diskState.profile !== profile)) {
+        const diskState = verifySave(diskRaw);
+        if (!diskState) {
           return recoverFromDisk(diskRaw, diskHome, { actionLabel, prevRevision: sourceRevision });
         }
         const diskRawView = engine.v03View(diskState);
@@ -545,6 +686,15 @@ export function createV03SlotCoordinator({
           return recoverFromDisk(diskRaw, diskHome, { actionLabel, prevRevision: sourceRevision });
         }
 
+        // Match the entry screen: a verified save without a home marker is already playable.
+        if (diskHome) {
+          return {
+            status: 'rejected',
+            homeMode: diskHome,
+            reason: { code: 'mustContinueFromHome', text: '此存档仍在主菜单，请先选择继续。' },
+          };
+        }
+
         const cmd = buildCommand(diskRawView);
         const res = engine.v03Dispatch(diskState, cmd);
         if (!res || !res.ok) {
@@ -556,7 +706,8 @@ export function createV03SlotCoordinator({
         }
 
         const candidateRaw = JSON.stringify(res.state);
-        const wrote = writeSlotSnapshot(store, saveKey, homeKey, {
+        const nextRawView = res.view ?? engine.v03View(res.state);
+        const wrote = persist({
           rawSave: candidateRaw,
           prevRawSave: diskRaw,
           prevHomeMode: diskHome,
@@ -573,7 +724,6 @@ export function createV03SlotCoordinator({
 
         expectedRawSave = candidateRaw;
         hasVerifiedSave = true;
-        const nextRawView = res.view ?? engine.v03View(res.state);
         return {
           status: 'ok',
           state: res.state,
@@ -584,21 +734,21 @@ export function createV03SlotCoordinator({
     },
 
     pauseToHome({ prevRevision = null } = {}) {
-      return runLockedMutation(() => {
+      return runLockedMutation(persist => {
         const store = getStorage();
         const snap = readSlotSnapshot(store, saveKey, homeKey);
         if (!snap.ok) {
-          return { status: 'storage-unavailable', error: snap.error, rawError: snap.rawError };
+          return { status: 'storage-unavailable', saveStatus: 'read-error', error: snap.error, rawError: snap.rawError };
         }
         const { rawSave: diskRaw, homeMode: diskHome } = snap;
         if (!hasVerifiedSave || diskRaw === null || diskRaw === '' || diskRaw !== expectedRawSave || diskHome !== expectedHomeMode) {
           return recoverFromDisk(diskRaw, diskHome, { actionLabel: '存返主菜单', prevRevision });
         }
-        const verified = engine.loadV03Save(diskRaw, profile);
-        if (!verified || (verified.profile && verified.profile !== profile)) {
+        const verified = verifySave(diskRaw);
+        if (!verified) {
           return recoverFromDisk(diskRaw, diskHome, { actionLabel: '存返主菜单', prevRevision });
         }
-        const wrote = writeSlotSnapshot(store, saveKey, homeKey, {
+        const wrote = persist({
           homeMode: 'saved',
           prevRawSave: diskRaw,
           prevHomeMode: diskHome,
@@ -618,21 +768,21 @@ export function createV03SlotCoordinator({
     },
 
     finishToHomeIdle({ prevRevision = null } = {}) {
-      return runLockedMutation(() => {
+      return runLockedMutation(persist => {
         const store = getStorage();
         const snap = readSlotSnapshot(store, saveKey, homeKey);
         if (!snap.ok) {
-          return { status: 'storage-unavailable', error: snap.error, rawError: snap.rawError };
+          return { status: 'storage-unavailable', saveStatus: 'read-error', error: snap.error, rawError: snap.rawError };
         }
         const { rawSave: diskRaw, homeMode: diskHome } = snap;
         if (!hasVerifiedSave || diskRaw === null || diskRaw === '' || diskRaw !== expectedRawSave || diskHome !== expectedHomeMode) {
           return recoverFromDisk(diskRaw, diskHome, { actionLabel: '返回主菜单', prevRevision });
         }
-        const verified = engine.loadV03Save(diskRaw, profile);
-        if (!verified || (verified.profile && verified.profile !== profile)) {
+        const verified = verifySave(diskRaw);
+        if (!verified) {
           return recoverFromDisk(diskRaw, diskHome, { actionLabel: '返回主菜单', prevRevision });
         }
-        const wrote = writeSlotSnapshot(store, saveKey, homeKey, {
+        const wrote = persist({
           homeMode: 'idle',
           prevRawSave: diskRaw,
           prevHomeMode: diskHome,
@@ -652,18 +802,18 @@ export function createV03SlotCoordinator({
     },
 
     continueFromHome({ prevRevision = null } = {}) {
-      return runLockedMutation(() => {
+      return runLockedMutation(persist => {
         const store = getStorage();
         const snap = readSlotSnapshot(store, saveKey, homeKey);
         if (!snap.ok) {
-          return { status: 'storage-unavailable', error: snap.error, rawError: snap.rawError };
+          return { status: 'storage-unavailable', saveStatus: 'read-error', error: snap.error, rawError: snap.rawError };
         }
         const { rawSave: diskRaw, homeMode: diskHome } = snap;
         if (!hasVerifiedSave || diskRaw === null || diskRaw === '' || diskRaw !== expectedRawSave || diskHome !== expectedHomeMode) {
           return recoverFromDisk(diskRaw, diskHome, { actionLabel: '继续征战', prevRevision });
         }
-        const verified = engine.loadV03Save(diskRaw, profile);
-        if (!verified || (verified.profile && verified.profile !== profile)) {
+        const verified = verifySave(diskRaw);
+        if (!verified) {
           return recoverFromDisk(diskRaw, diskHome, { actionLabel: '继续征战', prevRevision });
         }
         const rawView = engine.v03View(verified);
@@ -681,7 +831,7 @@ export function createV03SlotCoordinator({
             message: '当前存档状态不可直接继续，已刷新最新主页状态。',
           };
         }
-        const wrote = writeSlotSnapshot(store, saveKey, homeKey, {
+        const wrote = persist({
           homeMode: null,
           prevRawSave: diskRaw,
           prevHomeMode: diskHome,
@@ -707,26 +857,25 @@ export function createV03SlotCoordinator({
       });
     },
 
-    resetRun({ seed = 0, allowOverwriteCorrupt = false, prevRevision = null } = {}) {
-      return runLockedMutation(() => {
+    // An explicit new run can replace a verified run, never an unreadable one.
+    resetRun({ seed = 0, prevRevision = null } = {}) {
+      return runLockedMutation(persist => {
         const store = getStorage();
         const snap = readSlotSnapshot(store, saveKey, homeKey);
         if (!snap.ok) {
-          return { status: 'storage-unavailable', error: snap.error, rawError: snap.rawError };
+          return { status: 'storage-unavailable', saveStatus: 'read-error', error: snap.error, rawError: snap.rawError };
         }
         const { rawSave: diskRaw, homeMode: diskHome } = snap;
-        if (diskRaw !== expectedRawSave || diskHome !== expectedHomeMode) {
+        if (!snapshotRead || diskRaw !== expectedRawSave || diskHome !== expectedHomeMode) {
           return recoverFromDisk(diskRaw, diskHome, { actionLabel: '重新开始', prevRevision });
         }
-        if (!allowOverwriteCorrupt && diskRaw !== null && diskRaw !== '') {
-          const verified = engine.loadV03Save(diskRaw, profile);
-          if (!verified || (verified.profile && verified.profile !== profile)) {
-            return recoverFromDisk(diskRaw, diskHome, { actionLabel: '重新开始', prevRevision });
-          }
+        const verified = verifySave(diskRaw);
+        if (diskRaw !== null && !verified) {
+          return recoverFromDisk(diskRaw, diskHome, { actionLabel: '重新开始', prevRevision });
         }
         let fresh;
         try {
-          fresh = createSlotRun(seed, profile);
+          fresh = createSlotRun(seed, profile, verified);
         } catch (err) {
           return {
             status: 'engine-error',
@@ -734,7 +883,7 @@ export function createV03SlotCoordinator({
           };
         }
         const freshRaw = JSON.stringify(fresh);
-        const wrote = writeSlotSnapshot(store, saveKey, homeKey, {
+        const wrote = persist({
           rawSave: freshRaw,
           homeMode: null,
           prevRawSave: diskRaw,
@@ -763,23 +912,23 @@ export function createV03SlotCoordinator({
     },
 
     abandonRun({ prevRevision = null } = {}) {
-      return runLockedMutation(() => {
+      return runLockedMutation(persist => {
         const store = getStorage();
         const snap = readSlotSnapshot(store, saveKey, homeKey);
         if (!snap.ok) {
-          return { status: 'storage-unavailable', error: snap.error, rawError: snap.rawError };
+          return { status: 'storage-unavailable', saveStatus: 'read-error', error: snap.error, rawError: snap.rawError };
         }
         const { rawSave: diskRaw, homeMode: diskHome } = snap;
         if (!hasVerifiedSave || diskRaw === null || diskRaw === '' || diskRaw !== expectedRawSave || diskHome !== expectedHomeMode) {
           return recoverFromDisk(diskRaw, diskHome, { actionLabel: '放弃本轮', prevRevision });
         }
-        const verified = engine.loadV03Save(diskRaw, profile);
-        if (!verified || (verified.profile && verified.profile !== profile)) {
+        const verified = verifySave(diskRaw);
+        if (!verified) {
           return recoverFromDisk(diskRaw, diskHome, { actionLabel: '放弃本轮', prevRevision });
         }
         let cleared;
         try {
-          cleared = createSlotRun(0, profile);
+          cleared = createSlotRun(0, profile, verified);
         } catch (err) {
           return {
             status: 'engine-error',
@@ -787,7 +936,7 @@ export function createV03SlotCoordinator({
           };
         }
         const clearedRaw = JSON.stringify(cleared);
-        const wrote = writeSlotSnapshot(store, saveKey, homeKey, {
+        const wrote = persist({
           rawSave: clearedRaw,
           homeMode: 'idle',
           prevRawSave: diskRaw,
@@ -816,21 +965,21 @@ export function createV03SlotCoordinator({
     },
 
     verifyBeforeLeave({ prevRevision = null } = {}) {
-      return runLockedMutation(() => {
+      return runLockedMutation(persist => {
         const store = getStorage();
         const snap = readSlotSnapshot(store, saveKey, homeKey);
         if (!snap.ok) {
-          return { status: 'storage-unavailable', error: snap.error, rawError: snap.rawError };
+          return { status: 'storage-unavailable', saveStatus: 'read-error', error: snap.error, rawError: snap.rawError };
         }
         const { rawSave: diskRaw, homeMode: diskHome } = snap;
         if (!hasVerifiedSave || diskRaw === null || diskRaw === '' || diskRaw !== expectedRawSave || diskHome !== expectedHomeMode) {
           return recoverFromDisk(diskRaw, diskHome, { actionLabel: '离开保存', prevRevision });
         }
-        const verified = engine.loadV03Save(diskRaw, profile);
-        if (!verified || (verified.profile && verified.profile !== profile)) {
+        const verified = verifySave(diskRaw);
+        if (!verified) {
           return recoverFromDisk(diskRaw, diskHome, { actionLabel: '离开保存', prevRevision });
         }
-        const wrote = writeSlotSnapshot(store, saveKey, homeKey, {
+        const wrote = persist({
           rawSave: diskRaw,
           prevRawSave: diskRaw,
           prevHomeMode: diskHome,
@@ -848,4 +997,31 @@ export function createV03SlotCoordinator({
       });
     },
   };
+}
+
+/**
+ * Adapt v0.1/v0.2 saves to the shared transaction path without changing their
+ * bytes or adding a revision. The caller captures both expected values from
+ * getSnapshotMeta() when presenting an action and submits them as
+ * sourceRawSave and sourceHomeMode. Delayed confirmations must keep that pair.
+ * Only an 'ok' action result contains a newly committed state and outcome.
+ * All writers for these keys must participate in this lock protocol.
+ */
+export function createLegacySlotCoordinator({ profile, initializeOnBoot = profile !== undefined, ...options }) {
+  return createV03SlotCoordinator({
+    ...options,
+    profile,
+    initializeOnBoot,
+    requireSourceSnapshot: true,
+    engine: {
+      loadV03Save(raw, expectedProfile) {
+        const state = loadLegacySave(raw);
+        return state && state.reform === expectedProfile ? state : null;
+      },
+      v03View: legacyView,
+      v03Dispatch: dispatchLegacyResult,
+    },
+    createRun: (_engine, seed, requestedProfile, previous) =>
+      createLegacyRun(seed, previous?.wallet ?? 0, requestedProfile),
+  });
 }

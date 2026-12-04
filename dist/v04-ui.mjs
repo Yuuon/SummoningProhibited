@@ -1,3 +1,4 @@
+import {remainingUses} from './v03-adapter.mjs';
 /**
  * v0.4 Desire WebGL UI Module (Single-Canvas WebGL, zero HTML UI elements):
  * - Pure layout geometry `v04SettlementLayout` (zero DOM dependency, unit-testable)
@@ -59,22 +60,57 @@ function trim(r, b, color = P.dim, t = 2, sz = 10) {
   }
 }
 
-function panelFrame(r, a, title, kicker) {
+// A read-only indicator with a fixed position per case. Only a live run projection can draw it.
+export function drawV04TokenStrip(r, runTokens, rect = rr(1138, 768, 273, 38)) {
+  if (!Array.isArray(runTokens?.slots) || runTokens.slots.length !== 4) return null;
+  const slots = runTokens.slots;
+  const litCount = slots.filter(slot => slot.lit).length;
+  const lampSize = Math.min(rect.h - 8, Math.floor(rect.w * 0.13));
+  const gap = Math.max(3, Math.round(lampSize * .20));
+  const startX = rect.x + rect.w - 8 - slots.length * lampSize - (slots.length - 1) * gap;
+  const lampY = rect.y + (rect.h - lampSize) / 2;
+  const fontSize = Math.min(22, Math.round(rect.h * .55));
+  fill(r, rect, '#18212a');
+  stroke(r, rect, '#52616a', 1);
+  f(r, `信物 ${litCount}/${slots.length}`, rect.x + 8, rect.y + (rect.h - fontSize * 1.3) / 2, {
+    size: fontSize, color: P.pale, weight: 650, maxWidth: startX - rect.x - 12, maxLines: 1,
+  });
+  const lamps = slots.map((slot, i) => {
+    const rect = rr(startX + i * (lampSize + gap), lampY, lampSize, lampSize);
+    const fillColor = slot.lit ? '#f1c281' : '#26313e';
+    fill(r, rect, fillColor);
+    stroke(r, rect, slot.lit ? '#ffe3b5' : '#788899', slot.lit ? 2 : 1);
+    const size = Math.round(lampSize * .67);
+    f(r, i + 1, rect.x + lampSize / 2, rect.y + (lampSize - size * 1.3) / 2, {
+      size, color: slot.lit ? '#392b25' : '#c1cbd5', align: 'center', weight: slot.lit ? 760 : 500,
+    });
+    return { id: slot.id, lit: slot.lit, rect, fill: fillColor };
+  });
+  return { rect, lamps, space: r.getProjection?.()?.mode === 'viewport' ? 'viewport' : 'logical' };
+}
+
+function panelFrame(r, a, title, kicker, runTokens = null, titleSize = null) {
   r.rect(a.x + 7, a.y + 10, a.w, a.h, '#0d0b0f', 0.74);
   fill(r, a, '#262230');
   stroke(r, a, '#9c7350', 2);
   trim(r, a, P.brass, 3, 18);
-  f(r, kicker, a.x + 26, a.y + 14, { size: 13, color: P.brass, weight: 700 });
-  f(r, title, a.x + 26, a.y + 38, { size: 25, color: P.pale, weight: 750, maxWidth: a.w - 60, maxLines: 1 });
+  const slim = a.w < 650;
+  const stripW = slim ? Math.min(186, a.w - 140) : 256;
+  const tokenStrip = drawV04TokenStrip(r, runTokens, rr(a.x + a.w - stripW - 18, a.y + 8, stripW, slim ? 26 : 40));
+  const leftW = tokenStrip ? tokenStrip.rect.x - a.x - 36 : a.w - 60;
+  f(r, kicker, a.x + 26, a.y + (titleSize ? 4 : 14), { size: 13, color: P.brass, weight: 700, maxWidth: leftW, maxLines: 1 });
+  f(r, title, a.x + 26, a.y + (titleSize ? 76 - titleSize * 1.35 : 38), { size: titleSize ?? 25, color: P.pale, weight: 750, maxWidth: slim ? a.w - 60 : leftW, maxLines: 1 });
   r.line(a.x + 25, a.y + 76, a.x + a.w - 25, a.y + 76, '#5b4442', 2);
+  return tokenStrip;
 }
 
 function modalButton(r, b, ui, hit, id, label, { chosen = false, quiet = false, disabled = false, props = {} } = {}) {
   const over = !disabled && isHot(ui, id);
   fill(r, b, disabled ? '#302936' : chosen ? '#765743' : over ? '#6b4a3a' : quiet ? '#322a37' : '#482f38');
   stroke(r, b, disabled ? '#52414b' : over || chosen ? P.brass : '#9c7350', over || chosen ? 2 : 1);
-  f(r, label, b.x + b.w / 2, b.y + Math.floor((b.h - 21) / 2), {
-    size: 16,
+  const size = ui.buttonFontSize ?? 16;
+  f(r, label, b.x + b.w / 2, b.y + Math.floor((b.h - size * 1.31) / 2), {
+    size,
     color: disabled ? '#ab9b99' : P.pale,
     weight: 650,
     align: 'center',
@@ -96,13 +132,20 @@ export function v04SettlementLayout(
     notes = [],
     canReplayScene = false,
     canReplayExchange = false,
+    isCampaign = false,
+    reportsCount = 0,
+    flashbacks = [],
+    readingScale = null,
+    handoverPage = 0,
+    measure = null,
   } = {}
 ) {
   const hasHandover = Array.isArray(handoverSteps) && handoverSteps.length > 0;
   const hasNotes = Array.isArray(notes) && notes.length > 0;
 
-  const panelW = 980;
-  const panelH = 696;
+  const paged = hasHandover && readingScale > 0;
+  const panelW = paged ? sceneBounds.w - 32 : 980;
+  const panelH = paged ? sceneBounds.h - 12 : 696;
   const panel = rr(
     Math.round((sceneBounds.w - panelW) / 2),
     Math.round((sceneBounds.h - panelH) / 2),
@@ -114,21 +157,67 @@ export function v04SettlementLayout(
   let cursorY = panel.y + 84;
 
   const isolationBanner = rr(x, cursorY, w, 46);
+  const flashbackButtons = [];
+  if (isCampaign && Array.isArray(flashbacks) && flashbacks.length > 0) {
+    let fbx = isolationBanner.x + isolationBanner.w - 10;
+    for (const fb of flashbacks.slice(-2).reverse()) {
+      const label = `重看闪回·${fb.title || fb.id}`;
+      const bw = Math.min(188, Math.max(104, [...label].length * 12 + 22));
+      fbx -= bw;
+      if (fbx >= isolationBanner.x + Math.floor(isolationBanner.w * 0.48)) {
+        flashbackButtons.unshift({ flashback: fb, label, rect: rr(fbx, isolationBanner.y + 8, bw, 30) });
+        fbx -= 8;
+      }
+    }
+  }
   cursorY += isolationBanner.h + 8;
 
   let handoverBox = null;
   let handoverStepRects = [];
+  let pager = null;
   if (hasHandover) {
-    handoverBox = rr(x, cursorY, w, 54);
-    const stepCount = handoverSteps.length;
-    const innerX = handoverBox.x + 12;
-    const innerW = handoverBox.w - 24;
-    const arrowGap = 14;
-    const stepW = Math.floor((innerW - arrowGap * Math.max(0, stepCount - 1)) / Math.max(1, stepCount));
-    handoverStepRects = handoverSteps.map((step, idx) => ({
-      step,
-      rect: rr(innerX + idx * (stepW + arrowGap), handoverBox.y + 22, stepW, 24),
-    }));
+    handoverBox = rr(x, cursorY, w, paged ? 168 : 54);
+    if (paged) {
+      const size = 16 / readingScale;
+      const lineHeight = 20 / readingScale;
+      const headerHeight = 29 / readingScale;
+      const cardWidth = (w - 36) / 2;
+      const cardHeight = handoverBox.h - headerHeight - 6;
+      const maxLines = Math.max(1, Math.floor((cardHeight - 6) / lineHeight));
+      const cards = [];
+      for (const step of handoverSteps) {
+        const label = `${step.index}. ${step.label}`;
+        let lines = wrapCardLines(label, cardWidth - 24, size, 700, measure);
+        if (lines.length === 2 && measureCardWidth(lines[1],size,700,measure) < cardWidth / 3) {
+          const balancedWidth = measureCardWidth(label,size,700,measure) / 2 + size;
+          const balanced = wrapCardLines(label,balancedWidth,size,700,measure);
+          if (balanced.length === 2) lines = balanced;
+        }
+        for (let i = 0; i < lines.length; i += maxLines) {
+          cards.push({step, lines:lines.slice(i,i + maxLines)});
+        }
+      }
+      const pages = Math.max(1, Math.ceil(cards.length / 2));
+      const page = Math.max(0, Math.min(pages - 1, handoverPage));
+      const buttonW = 62 / readingScale;
+      const buttonY = cursorY + 3;
+      pager = {page,pages,size,lineHeight,
+        prev:rr(x + w - 2 * buttonW - 18, buttonY, buttonW, headerHeight - 6),
+        next:rr(x + w - buttonW - 10, buttonY, buttonW, headerHeight - 6)};
+      handoverStepRects = cards.slice(page * 2,page * 2 + 2).map((card,col) => ({
+        ...card,rect:rr(x + 12 + col * (cardWidth + 12),cursorY + headerHeight,cardWidth,cardHeight),
+      }));
+    } else {
+      const stepCount = handoverSteps.length;
+      const innerX = handoverBox.x + 12;
+      const innerW = handoverBox.w - 24;
+      const arrowGap = 14;
+      const stepW = Math.floor((innerW - arrowGap * Math.max(0, stepCount - 1)) / Math.max(1, stepCount));
+      handoverStepRects = handoverSteps.map((step, idx) => ({
+        step,
+        rect: rr(innerX + idx * (stepW + arrowGap), handoverBox.y + 22, stepW, 24),
+      }));
+    }
     cursorY += handoverBox.h + 8;
   }
 
@@ -159,44 +248,72 @@ export function v04SettlementLayout(
   cursorY += timeBox.h + 14;
 
   const footerY = Math.min(panel.y + panel.h - 60, Math.max(cursorY, panel.y + panel.h - 62));
-  const btnGap = 12;
+  const btnGap = isCampaign ? 8 : 12;
+  let restartBtn = null;
+  let returnHomeBtn = null;
+  let reportsReviewBtn = null;
+  let leftMaxX;
+
+  if (isCampaign) {
+    returnHomeBtn = rr(x + w - 134, footerY, 134, 44);
+    reportsReviewBtn = reportsCount > 0 ? rr(returnHomeBtn.x - btnGap - 102, footerY, 102, 44) : null;
+    leftMaxX = (reportsReviewBtn ? reportsReviewBtn.x : returnHomeBtn.x) - btnGap;
+  } else {
+    restartBtn = rr(x + w - 384, footerY, 184, 44);
+    returnHomeBtn = rr(x + w - 186, footerY, 186, 44);
+    leftMaxX = x + w - 392;
+  }
+
   const transitionButtons = [];
   let tx = x;
   for (const act of transitionActions ?? []) {
-    const bw = Math.min(200, Math.max(136, [...String(act.label || '')].length * 14 + 36));
-    if (tx + bw <= x + w - 392) {
+    const bw = isCampaign
+      ? Math.min(184, Math.max(126, [...String(act.label || '')].length * 14 + 34))
+      : Math.min(200, Math.max(136, [...String(act.label || '')].length * 14 + 36));
+    if (tx + bw <= leftMaxX) {
       transitionButtons.push({ action: act, rect: rr(tx, footerY, bw, 44) });
       tx += bw + btnGap;
     }
   }
   let replayExchangeBtn = null;
   let replaySceneBtn = null;
+  const dualW = isCampaign ? 118 : 156;
+  const singleW = isCampaign ? 132 : 172;
   if (canReplayExchange && canReplayScene) {
-    if (tx + 156 <= x + w - 392) {
-      replayExchangeBtn = rr(tx, footerY, 156, 44);
-      tx += 156 + btnGap;
+    if (tx + dualW <= leftMaxX) {
+      replayExchangeBtn = rr(tx, footerY, dualW, 44);
+      tx += dualW + btnGap;
     }
-    if (tx + 156 <= x + w - 392) {
-      replaySceneBtn = rr(tx, footerY, 156, 44);
-      tx += 156 + btnGap;
+    if (tx + dualW <= leftMaxX) {
+      replaySceneBtn = rr(tx, footerY, dualW, 44);
+      tx += dualW + btnGap;
     }
   } else if (canReplayExchange) {
-    if (tx + 172 <= x + w - 392) {
-      replayExchangeBtn = rr(tx, footerY, 172, 44);
-      tx += 172 + btnGap;
+    if (tx + singleW <= leftMaxX) {
+      replayExchangeBtn = rr(tx, footerY, singleW, 44);
+      tx += singleW + btnGap;
     }
   } else if (canReplayScene) {
-    if (tx + 172 <= x + w - 392) {
-      replaySceneBtn = rr(tx, footerY, 172, 44);
-      tx += 172 + btnGap;
+    if (tx + singleW <= leftMaxX) {
+      replaySceneBtn = rr(tx, footerY, singleW, 44);
+      tx += singleW + btnGap;
     }
   }
-  const restartBtn = rr(x + w - 384, footerY, 184, 44);
-  const returnHomeBtn = rr(x + w - 186, footerY, 186, 44);
 
+  if (paged) {
+    const buttons = [...transitionButtons.map(b => b.rect), replayExchangeBtn, replaySceneBtn,
+      reportsReviewBtn, restartBtn, returnHomeBtn].filter(Boolean);
+    const buttonWidth = (w - btnGap * (buttons.length - 1)) / buttons.length;
+    buttons.forEach((button,index) => {
+      button.x = x + index * (buttonWidth + btnGap);
+      button.w = buttonWidth;
+    });
+  }
   return {
+    pager,
     panel,
     isolationBanner,
+    flashbackButtons,
     handoverBox,
     handoverStepRects,
     summaryBox,
@@ -208,6 +325,7 @@ export function v04SettlementLayout(
     transitionButtons,
     replayExchangeBtn,
     replaySceneBtn,
+    reportsReviewBtn,
     restartBtn,
     returnHomeBtn,
   };
@@ -222,7 +340,7 @@ export function drawV04SettlementModal(
   sceneBounds,
   ui = {},
   hit,
-  { canReplayScene = false, canReplayExchange = false } = {}
+  { canReplayScene = false, canReplayExchange = false, readingScale = null, handoverPage = 0, onHandoverPage } = {}
 ) {
   r.rect(0, 0, sceneBounds.w, sceneBounds.h, '#0d0b12', 0.78);
   const s = viewModel.settlement;
@@ -230,39 +348,84 @@ export function drawV04SettlementModal(
 
   const handoverSteps = Array.isArray(s.handoverSteps) && s.handoverSteps.length ? s.handoverSteps : null;
   const notes = Array.isArray(s.notes) && s.notes.length ? s.notes : [];
+  const isCampaign = Boolean(viewModel.isV04Campaign);
+  const reportsCount = Array.isArray(viewModel.reports) ? viewModel.reports.length : 0;
+  const flashbacks = Array.isArray(viewModel.truth?.flashbacks) ? viewModel.truth.flashbacks : [];
   const layout = v04SettlementLayout(sceneBounds, {
     transitionActions: s.transitionActions,
     handoverSteps,
     notes,
     canReplayScene: !!canReplayScene,
     canReplayExchange: !!canReplayExchange,
+    isCampaign,
+    reportsCount,
+    flashbacks, readingScale, handoverPage, measure:r.measure,
   });
 
-  panelFrame(
+  const tokenStrip = panelFrame(
     r,
     layout.panel,
-    `${s.caseHeader.caseTitle} · 结案报告`,
-    s.kicker || '时空管理局／v0.4 结案明细'
+    viewModel.phase === 'failed'
+      ? `${s.caseHeader.caseTitle} · 本轮中止`
+      : `${s.caseHeader.caseTitle} · 结案报告`,
+    s.kicker || '时空管理局／结案明细',
+    viewModel.runTokens,
+    layout.pager ? 16 / readingScale : null
   );
 
-  // 1. Save-isolation banner
+  // 1. Save-isolation & Campaign Progress banner
   const iso = layout.isolationBanner;
   fill(r, iso, '#1d2730');
   stroke(r, iso, '#5f8b8e', 1.5);
   r.rect(iso.x + 1, iso.y + 1, 5, iso.h - 2, P.teal);
-  f(r, '独立试玩存档空间', iso.x + 16, iso.y + 5, { size: 13, weight: 750, color: P.teal });
-  f(r, s.entryContext.saveNamespace, iso.x + 150, iso.y + 6, {
-    size: 12,
-    color: P.blue,
-    maxWidth: iso.w - 166,
-    maxLines: 1,
-  });
-  f(r, s.entryContext.isolationNote, iso.x + 16, iso.y + 24, {
-    size: 11,
-    color: P.pale,
-    maxWidth: iso.w - 30,
-    maxLines: 1,
-  });
+  const isoTextRight = layout.flashbackButtons.length ? layout.flashbackButtons[0].rect.x - 10 : iso.x + iso.w - 14;
+  if (isCampaign) {
+    const fragCount = viewModel.truth?.fragments?.length ?? 0;
+    const reqFrag = viewModel.truth?.milestones?.requiredFragmentCount ?? 0;
+    const campTop = `${viewModel.campaignLabel || '连关出征'} · 第 ${viewModel.runNumber ?? 1} 轮 · 本轮案卷分 ${viewModel.scoreTotal ?? 0} · 补给点 ${viewModel.supplyPoints ?? 0} · 碎片 ${fragCount}/${reqFrag}`;
+    f(r, campTop, iso.x + 16, iso.y + 5, {
+      size: 13,
+      weight: 750,
+      color: P.teal,
+      maxWidth: Math.max(120, isoTextRight - (iso.x + 16)),
+      maxLines: 1,
+    });
+    f(r, '本案结果已归入出征案卷。', iso.x + 16, iso.y + 24, {
+      size: 11,
+      color: P.pale,
+      maxWidth: Math.max(120, isoTextRight - (iso.x + 16)),
+      maxLines: 1,
+    });
+    for (const fbBtn of layout.flashbackButtons) {
+      const id = `v04:replay-flashback:${fbBtn.flashback.id}`;
+      const over = isHot(ui, id);
+      fill(r, fbBtn.rect, over ? '#3b565e' : '#1f343c');
+      stroke(r, fbBtn.rect, over ? P.brass : P.teal, over ? 1.8 : 1.2);
+      f(r, fbBtn.label, fbBtn.rect.x + fbBtn.rect.w / 2, fbBtn.rect.y + 7, {
+        size: 12,
+        weight: 700,
+        color: over ? '#fff1d7' : P.teal,
+        align: 'center',
+        maxWidth: fbBtn.rect.w - 8,
+        maxLines: 1,
+      });
+      reg(hit, fbBtn.rect, id, fbBtn.label, 'flashback-replay', { flashbackId: fbBtn.flashback.id });
+    }
+  } else {
+    f(r, '本案归档', iso.x + 16, iso.y + 5, { size: 13, weight: 750, color: P.teal });
+    f(r, s.caseHeader.caseTitle, iso.x + 150, iso.y + 6, {
+      size: 12,
+      color: P.blue,
+      maxWidth: iso.w - 166,
+      maxLines: 1,
+    });
+    f(r, '可在案卷中回看本案经过。', iso.x + 16, iso.y + 24, {
+      size: 11,
+      color: P.pale,
+      maxWidth: iso.w - 30,
+      maxLines: 1,
+    });
+  }
 
   // 2. Declared step sequence ribbon (case-provided steps only; never invents case copy)
   if (layout.handoverBox && layout.handoverStepRects.length) {
@@ -270,26 +433,40 @@ export function drawV04SettlementModal(
     fill(r, hb, '#211f2d');
     stroke(r, hb, '#7c624e', 1.2);
     r.rect(hb.x + 1, hb.y + 1, 4, hb.h - 2, P.brass);
-    f(r, '现场步骤', hb.x + 14, hb.y + 4, {
-      size: 11,
+    const pg = layout.pager;
+    const heading = pg ? `现场步骤　${pg.page + 1} / ${pg.pages}` : '现场步骤';
+    f(r, heading, hb.x + 14, hb.y + 4, {
+      size: pg ? 15 / readingScale : 11,
       weight: 700,
       color: P.brass,
       maxWidth: hb.w - 28,
       maxLines: 1,
     });
-    layout.handoverStepRects.forEach(({ step, rect: sr }, idx) => {
-      const isFinal = idx === layout.handoverStepRects.length - 1;
+    if (pg && pg.pages > 1) {
+      const pageUi = {...ui,buttonFontSize:14 / readingScale};
+      modalButton(r,pg.prev,pageUi,hit,'report:steps-prev','上一页',{
+        disabled:pg.page === 0,props:{run:() => onHandoverPage(pg.page - 1)},
+      });
+      modalButton(r,pg.next,pageUi,hit,'report:steps-next','下一页',{
+        disabled:pg.page + 1 === pg.pages,props:{run:() => onHandoverPage(pg.page + 1)},
+      });
+    }
+    layout.handoverStepRects.forEach(({ step, rect: sr, lines }, idx) => {
+      const isFinal = step === handoverSteps[handoverSteps.length - 1];
+      const stepText = `${step.index}. ${step.label}`;
+      const stepSize = pg ? pg.size : Math.min(12, (sr.w - 12) / Math.max(1, (r.measure?.(stepText,{size:12,weight:700}) ?? stepText.length * 12)) * 12);
       fill(r, sr, isFinal ? '#243a33' : '#292638');
       stroke(r, sr, isFinal ? P.jade : '#80695b', 1);
-      f(r, `${step.index}. ${step.label}`, sr.x + sr.w / 2, sr.y + 4, {
-        size: 12,
+      f(r, pg ? lines.join('\n') : stepText, pg ? sr.x + 12 : sr.x + sr.w / 2, sr.y + 4, {
+        size: stepSize,
         weight: 700,
         color: isFinal ? P.jade : P.pale,
-        align: 'center',
-        maxWidth: sr.w - 8,
-        maxLines: 1,
+        align: pg ? 'left' : 'center',
+        maxWidth: pg ? undefined : sr.w - 8,
+        lineHeight: pg?.lineHeight,
+        maxLines: pg ? lines.length : 1,
       });
-      if (idx < layout.handoverStepRects.length - 1) {
+      if (!pg && idx < layout.handoverStepRects.length - 1) {
         const nextRect = layout.handoverStepRects[idx + 1].rect;
         const ax1 = sr.x + sr.w + 2;
         const ax2 = nextRect.x - 2;
@@ -347,15 +524,6 @@ export function drawV04SettlementModal(
     weight: 740,
     color: P.brass,
   });
-  const policyText = s.breakdown?.policy
-    ? `策略：${s.breakdown.policy}${s.breakdown.configId ? ' · ' + s.breakdown.configId : ''}`
-    : '按后端结案明细原样呈现';
-  f(r, policyText, layout.panel.x + layout.panel.w - 28, layout.scoreHeaderY + 1, {
-    size: 12,
-    color: P.note,
-    align: 'right',
-  });
-
   const colAccents = {
     solution: P.blue,
     baseScore: P.brass,
@@ -432,7 +600,7 @@ export function drawV04SettlementModal(
   const tc = s.timeComparison;
   fill(r, tb, '#1c1d29');
   stroke(r, tb, '#5d4d4c', 1.5);
-  f(r, '耗时与 parTime 对比', tb.x + 18, tb.y + 10, { size: 14, weight: 740, color: P.brass });
+  f(r, '用时与基准', tb.x + 18, tb.y + 10, { size: 14, weight: 740, color: P.brass });
   f(r, tc.elapsedLabel, tb.x + 190, tb.y + 11, { size: 13, weight: 650, color: P.pale });
   f(r, tc.parLabel, tb.x + tb.w - 18, tb.y + 11, { size: 13, color: P.teal, align: 'right' });
 
@@ -451,7 +619,7 @@ export function drawV04SettlementModal(
     r.line(parX, bar.y - 7, parX, bar.y + bar.h + 7, P.brass, 2.5);
     r.circle(parX, bar.y - 7, 3.5, P.brass);
     const labelX = Math.min(bar.x + bar.w - 94, Math.max(bar.x + 4, parX + 8));
-    f(r, `parTime ${tc.parTime}`, labelX, bar.y - 15, {
+    f(r, `基准 ${tc.parTime}`, labelX, bar.y - 15, {
       size: 11,
       color: P.brass,
       weight: 680,
@@ -466,6 +634,7 @@ export function drawV04SettlementModal(
   });
 
   // 7. Footer actions (reusing v03 action ids so app.mjs dispatch hooks need zero duplication)
+  if (layout.pager) ui = {...ui,buttonFontSize:14 / readingScale};
   for (const item of layout.transitionButtons) {
     modalButton(r, item.rect, ui, hit, 'v03:transition:' + item.action.id, item.action.label, {
       disabled: item.action.disabled,
@@ -473,13 +642,14 @@ export function drawV04SettlementModal(
     });
   }
   if (layout.replayExchangeBtn) {
+    const replayExchangeLabel = viewModel?.confrontation?.replayExchangeLabel || '重看交割';
     modalButton(
       r,
       layout.replayExchangeBtn,
       ui,
       hit,
       'v04:settlement-replay-exchange',
-      '重看交割',
+      replayExchangeLabel,
       { quiet: true }
     );
   }
@@ -494,8 +664,465 @@ export function drawV04SettlementModal(
       { quiet: true }
     );
   }
-  modalButton(r, layout.restartBtn, ui, hit, 'v03:restart', '再次试玩', { quiet: false });
-  modalButton(r, layout.returnHomeBtn, ui, hit, 'v03:finish-home', '返回主菜单', { quiet: true });
+  if (layout.reportsReviewBtn) {
+    modalButton(r, layout.reportsReviewBtn, ui, hit, 'v03:reports-ledger', '案卷回顾', { quiet: true });
+  }
+  if (layout.restartBtn) {
+    modalButton(r, layout.restartBtn, ui, hit, 'v03:restart', '再次试玩', { quiet: false });
+  }
+  modalButton(
+    r,
+    layout.returnHomeBtn,
+    ui,
+    hit,
+    'v03:finish-home',
+    isCampaign ? '存返主菜单' : '返回主菜单',
+    { quiet: true }
+  );
+  return tokenStrip;
+}
+
+/**
+ * Pure non-overlapping WebGL geometry for the v0.4 Campaign Bureau Hub modal
+ * (`campaignStatus === 'resupply'` mid-run Bureau stop & `campaignStatus === 'finished'` end-of-run summary).
+ */
+export function v04CampaignHubLayout(sceneBounds, viewModel = {}) {
+  const panelW = 1020;
+  const panelH = 696;
+  const panel = rr(
+    Math.round((sceneBounds.w - panelW) / 2),
+    Math.round((sceneBounds.h - panelH) / 2),
+    panelW,
+    panelH
+  );
+  const x = panel.x + 28;
+  const w = panel.w - 56;
+  const banner = rr(x, panel.y + 84, w, 54);
+
+  const colGap = 16;
+  const colW = Math.floor((w - colGap) / 2);
+  const row1Y = panel.y + 148;
+  const row1H = 224;
+  const row2Y = row1Y + row1H + 14;
+  const row2H = 224;
+
+  const receiptBox = rr(x, row1Y, colW, row1H);
+  const boxCard = rr(x + colW + colGap, row1Y, colW, row1H);
+  const reportsBox = rr(x, row2Y, colW, row2H);
+  const truthBox = rr(x + colW + colGap, row2Y, colW, row2H);
+
+  const flashbacks = Array.isArray(viewModel?.truth?.flashbacks) ? viewModel.truth.flashbacks : [];
+  const flashbackButtons = [];
+  if (flashbacks.length > 0) {
+    const shown = flashbacks.slice(0, 2);
+    const fbGap = 8;
+    const bw = Math.floor((truthBox.w - 28 - fbGap * Math.max(0, shown.length - 1)) / shown.length);
+    shown.forEach((fb, idx) => {
+      flashbackButtons.push({
+        flashback: fb,
+        label: `重看 · ${fb.title || fb.id}`,
+        rect: rr(truthBox.x + 14 + idx * (bw + fbGap), truthBox.y + truthBox.h - 42, bw, 32),
+      });
+    });
+  }
+
+  const footerY = panel.y + 628;
+  const returnHomeBtn = rr(x + w - 168, footerY, 168, 46);
+  const reportsCount = Array.isArray(viewModel?.reports) ? viewModel.reports.length : 0;
+  const reportsReviewBtn =
+    reportsCount > 0 ? rr(returnHomeBtn.x - 12 - 140, footerY, 140, 46) : null;
+  const leftMaxX = (reportsReviewBtn ? reportsReviewBtn.x : returnHomeBtn.x) - 12;
+
+  const actions = viewModel?.actions ?? [];
+  const endingEntry = viewModel?.campaignStatus === 'finished'
+    ? actions.find(a => a?.entry === 'campaign' && a.v03Type === 'interact')
+    : null;
+  const transitionActions = actions.filter(a => a?.v03Type === 'transition');
+  const transitionButtons = [];
+  let tx = x;
+  for (const act of transitionActions) {
+    const bw = Math.min(248, Math.max(176, [...String(act.label || '')].length * 15 + 48));
+    if (tx + bw <= leftMaxX) {
+      transitionButtons.push({ action: act, rect: rr(tx, footerY, bw, 46) });
+      tx += bw + 12;
+    }
+  }
+
+  return {
+    panel,
+    banner,
+    receiptBox,
+    boxCard,
+    reportsBox,
+    truthBox,
+    flashbackButtons,
+    transitionButtons,
+    endingButton: endingEntry ? { action: endingEntry, rect: rr(tx, footerY, Math.min(236, leftMaxX - tx), 46) } : null,
+    reportsReviewBtn,
+    returnHomeBtn,
+  };
+}
+
+/**
+ * Draw the v0.4 Campaign Bureau Hub modal (`resupply` and `finished`) strictly from backend snapshot data
+ * (`lastTransition`, `box`, `reports`, `scoreTotal`, `supplyPoints`, `nextCaseTitle`, `truth`, `actions`).
+ */
+export function drawV04CampaignHubModal(r, viewModel, sceneBounds, ui = {}, hit) {
+  r.rect(0, 0, sceneBounds.w, sceneBounds.h, '#0d0b12', 0.78);
+  const layout = v04CampaignHubLayout(sceneBounds, viewModel);
+  const isFinished = viewModel?.campaignStatus === 'finished';
+  const totalCases = viewModel?.totalCaseCount ?? 3;
+  const runNum = viewModel?.runNumber ?? 1;
+  const campaignLabel = viewModel?.campaignLabel || '连关出征';
+
+  const tokenStrip = panelFrame(
+    r,
+    layout.panel,
+    isFinished
+      ? `${viewModel?.title || '时空管理局'} · ${campaignLabel}结算`
+      : `${viewModel?.title || '时空管理局'} · 关间补给与整备`,
+    isFinished
+      ? `时空管理局／${campaignLabel} · 第 ${runNum} 轮已完成`
+      : `时空管理局／${campaignLabel} · 第 ${(viewModel?.caseIndex ?? 0) + 1}/${totalCases} 案后归局 · 第 ${runNum} 轮`,
+    viewModel?.runTokens
+  );
+
+  // 1. Summary & Save-Isolation Banner
+  const bn = layout.banner;
+  fill(r, bn, '#1d2730');
+  stroke(r, bn, '#5f8b8e', 1.5);
+  r.rect(bn.x + 1, bn.y + 1, 5, bn.h - 2, isFinished ? P.jade : P.teal);
+  const summary = isFinished
+    ? `本轮 ${totalCases} 案已结 · 案卷总分 ${viewModel?.scoreTotal ?? 0} · 本轮补给点余额 ${viewModel?.supplyPoints ?? 0} 点`
+    : `已停驻时空管理局 · 补给点余额 ${viewModel?.supplyPoints ?? 0} 点`;
+  const ending = viewModel?.falseEnding;
+  const endingSummary = isFinished && ending
+    ? `${ending.title} · ${ending.description}`
+    : layout.endingButton?.action.detail;
+  f(
+    r,
+    endingSummary || summary,
+    bn.x + 16,
+    bn.y + 7,
+    { size: 15, weight: 750, color: isFinished ? P.jade : P.teal, maxWidth: bn.w - 32, maxLines: 1 }
+  );
+  f(
+    r,
+    endingSummary ? summary : '已保留本轮案卷。',
+    bn.x + 16,
+    bn.y + 30,
+    { size: 12, color: P.note, maxWidth: bn.w - 32, maxLines: 1 }
+  );
+
+  // 2. Top-Left: Actual lastTransition receipt
+  const rb = layout.receiptBox;
+  fill(r, rb, '#1b1d28');
+  stroke(r, rb, '#568085', 1.4);
+  r.rect(rb.x + 1, rb.y + 1, rb.w - 2, 30, '#20323c');
+  f(r, '归局清点', rb.x + 14, rb.y + 7, { size: 13, weight: 740, color: P.teal });
+  const lt = viewModel?.lastTransition ?? null;
+  if (lt) {
+    const afterPts = lt.supplyPointsAfter ?? viewModel?.supplyPoints ?? 0;
+    f(r, `本次 +${lt.supplyPoints ?? 0} 点 · 余额 ${afterPts} 点`, rb.x + rb.w - 14, rb.y + 8, {
+      size: 12,
+      weight: 720,
+      color: P.brass,
+      align: 'right',
+    });
+    const exLines = lt.exchange?.length
+      ? lt.exchange.map(e => `${e.label}（+${e.points} 补给点）`)
+      : ['无交回兑换的异界物件'];
+    f(r, '交回兑换：', rb.x + 14, rb.y + 40, { size: 12, weight: 700, color: P.brass });
+    f(r, exLines.join('、'), rb.x + 84, rb.y + 40, {
+      size: 12,
+      color: P.pale,
+      maxWidth: rb.w - 98,
+      lineHeight: 18,
+      maxLines: 2,
+    });
+    const rfLines = lt.refills?.length
+      ? lt.refills.map(rf => `${rf.label} ${rf.from}→${rf.to}${rf.alreadyFull ? '（原已满）' : ''}`)
+      : ['无须补满的支给件'];
+    f(r, '支给补满：', rb.x + 14, rb.y + 84, { size: 12, weight: 700, color: P.teal });
+    f(r, rfLines.join('、'), rb.x + 84, rb.y + 84, {
+      size: 12,
+      color: P.jade,
+      maxWidth: rb.w - 98,
+      lineHeight: 18,
+      maxLines: 2,
+    });
+    const keepLines = lt.keep?.length
+      ? lt.keep.map(k => k.label)
+      : ['无保留支给件'];
+    f(r, '保留支给：', rb.x + 14, rb.y + 128, { size: 12, weight: 700, color: P.blue });
+    f(r, keepLines.join('、'), rb.x + 84, rb.y + 128, {
+      size: 12,
+      color: P.pale,
+      maxWidth: rb.w - 98,
+      lineHeight: 18,
+      maxLines: 2,
+    });
+    f(
+      r,
+      viewModel?.area?.description || '管理局已收下本次交回的异界物件，并补满随身支给件的可用次数。',
+      rb.x + 14,
+      rb.y + 174,
+      { size: 11.5, color: P.note, maxWidth: rb.w - 28, lineHeight: 16, maxLines: 2 }
+    );
+  } else {
+    f(r, '当前暂无已记录的转场回执。', rb.x + 14, rb.y + 48, { size: 13, color: P.note });
+  }
+
+  // 3. Top-Right: Current Suitcase (`box.items`) + Next Destination
+  const bc = layout.boxCard;
+  fill(r, bc, '#1b1d28');
+  stroke(r, bc, '#5b4c4e', 1.4);
+  r.rect(bc.x + 1, bc.y + 1, bc.w - 2, 30, '#272332');
+  const boxItems = viewModel?.v03Box?.items ?? [];
+  f(r, `整备后随身手提箱（${viewModel?.v03Box?.usedCells ?? 0}/9 格）`, bc.x + 14, bc.y + 7, {
+    size: 13,
+    weight: 740,
+    color: P.brass,
+  });
+  f(r, `${boxItems.length} 件`, bc.x + bc.w - 14, bc.y + 8, { size: 12, color: P.note, align: 'right' });
+  if (!boxItems.length) {
+    f(r, '当前手提箱为空。', bc.x + 14, bc.y + 46, { size: 13, color: P.note });
+  } else {
+    boxItems.slice(0, 4).forEach((it, idx) => {
+      const iy = bc.y + 40 + idx * 30;
+      const originTag = it.origin === 'world' ? '异界件' : '管理局支给';
+      const usesTag =
+        it.usesLeft != null
+          ? `剩 ${remainingUses(it)}`
+          : '不限次';
+      f(r, `${idx + 1}. ${it.name}（${originTag}）`, bc.x + 14, iy, {
+        size: 13,
+        weight: 680,
+        color: P.pale,
+        maxWidth: bc.w - 180,
+        maxLines: 1,
+      });
+      f(r, usesTag, bc.x + bc.w - 14, iy + 1, {
+        size: 12,
+        color: it.usesLeft != null ? P.jade : P.blue,
+        align: 'right',
+      });
+    });
+  }
+  horizontal(r, bc.x + 14, bc.y + bc.h - 54, bc.w - 28, '#3b3646');
+  f(
+    r,
+    isFinished
+      ? '开启下一轮出征将重新发放出勤装备，重置本轮报告与补给点，并保留真相进度。'
+      : '补给已完成，可携当前手提箱出发。',
+    bc.x + 14,
+    bc.y + bc.h - 44,
+    { size: 12, color: isFinished ? P.note : P.teal, maxWidth: bc.w - 28, lineHeight: 17, maxLines: 2 }
+  );
+
+  // 4. Bottom-Left: Archived Case Reports & Score Total
+  const repBox = layout.reportsBox;
+  fill(r, repBox, '#1b1d28');
+  stroke(r, repBox, '#5b4c4e', 1.4);
+  r.rect(repBox.x + 1, repBox.y + 1, repBox.w - 2, 30, '#272332');
+  const reports = Array.isArray(viewModel?.reports) ? viewModel.reports : [];
+  f(r, `本轮已归档案卷（${reports.length}/${totalCases} 案）`, repBox.x + 14, repBox.y + 7, {
+    size: 13,
+    weight: 740,
+    color: P.brass,
+  });
+  f(r, `案卷总分 ${viewModel?.scoreTotal ?? 0}`, repBox.x + repBox.w - 14, repBox.y + 7, {
+    size: 13,
+    weight: 760,
+    color: P.jade,
+    align: 'right',
+  });
+  if (!reports.length) {
+    f(r, '本轮暂无已归档案卷。', repBox.x + 14, repBox.y + 48, { size: 13, color: P.note });
+  } else {
+    const rowH = Math.min(54, Math.floor((repBox.h - 40) / Math.min(4, reports.length)));
+    reports.slice(0, 4).forEach((rep, idx) => {
+      const ry = repBox.y + 38 + idx * rowH;
+      const row = rr(repBox.x + 12, ry, repBox.w - 24, rowH - 4);
+      fill(r, row, '#222230');
+      stroke(r, row, '#48404c', 1);
+      f(r, `第 ${(rep.caseIndex ?? idx) + 1} 案 · ${rep.caseTitle}`, repBox.x + 22, ry + 5, {
+        size: 13,
+        weight: 700,
+        color: P.pale,
+        maxWidth: repBox.w - 130,
+        maxLines: 1,
+      });
+      f(r, `${rep.totalScore ?? '--'} 分`, repBox.x + repBox.w - 22, ry + 5, {
+        size: 14,
+        weight: 760,
+        color: P.jade,
+        align: 'right',
+      });
+      f(
+        r,
+        `${rep.solutionLabel} · 耗时 ${rep.elapsed ?? '--'}${rep.parTime != null ? '/' + rep.parTime : ''} 时 · 证据 ${rep.evidence?.length ?? 0} 条`,
+        repBox.x + 22,
+        ry + 25,
+        { size: 11.5, color: P.note, maxWidth: repBox.w - 44, maxLines: 1 }
+      );
+    });
+  }
+
+  // 5. Bottom-Right: Truth Progress & Flashback Rewatch (strictly backend-driven)
+  const tb = layout.truthBox;
+  fill(r, tb, '#1b1d28');
+  stroke(r, tb, '#56787e', 1.4);
+  r.rect(tb.x + 1, tb.y + 1, tb.w - 2, 30, '#1f2e38');
+  const truth = viewModel?.truth ?? null;
+  const frags = truth?.fragments ?? [];
+  const fbs = truth?.flashbacks ?? [];
+  const ms = truth?.milestones ?? {
+    requiredFragmentCount: 0,
+    allFragmentsCollected: false,
+    falseEndingUnlocked: false,
+    falseEndingCompleted: false,
+  };
+  f(r, `已发现的真相线索`, tb.x + 14, tb.y + 7, { size: 13, weight: 740, color: P.teal });
+  f(r, `碎片 ${frags.length}/${ms.requiredFragmentCount}`, tb.x + tb.w - 14, tb.y + 8, {
+    size: 12,
+    weight: 700,
+    color: ms.allFragmentsCollected ? P.jade : P.brass,
+    align: 'right',
+  });
+  const fragText = frags.length
+    ? frags.map(fr => `${fr.label}（第 ${fr.runNumber ?? 1} 轮）`).join('、')
+    : '尚未记录真相碎片。';
+  f(r, `已收碎片：${fragText}`, tb.x + 14, tb.y + 40, {
+    size: 12.5,
+    color: P.pale,
+    maxWidth: tb.w - 28,
+    lineHeight: 18,
+    maxLines: 2,
+  });
+  if (tokenStrip) {
+    const names = viewModel.runTokens.slots.filter(slot => slot.lit).map(slot => slot.label);
+    f(r, names.length ? names.join(' · ') : '本轮尚未核对信物', tb.x + 14, tb.y + 126, {
+      size: 13, color: P.brass, maxWidth: tb.w - 28, maxLines: 1,
+    });
+  }
+  f(
+    r,
+    fbs.length ? `已收录闪回 ${fbs.length} 条，可随时点击下方按钮重看：` : '尚未收录闪回记录。',
+    tb.x + 14,
+    tb.y + 148,
+    { size: 12, color: P.brass, maxWidth: tb.w - 28, maxLines: 1 }
+  );
+  for (const fbBtn of layout.flashbackButtons) {
+    modalButton(r, fbBtn.rect, ui, hit, `v04:replay-flashback:${fbBtn.flashback.id}`, fbBtn.label, {
+      quiet: true,
+      props: { flashbackId: fbBtn.flashback.id },
+    });
+  }
+
+  // 6. Footer actions
+  for (const item of layout.transitionButtons) {
+    modalButton(r, item.rect, ui, hit, 'v03:transition:' + item.action.id, item.action.label, {
+      disabled: item.action.disabled,
+      props: { actionId: item.action.id },
+    });
+  }
+  if (layout.endingButton) {
+    const { action, rect } = layout.endingButton;
+    modalButton(r, rect, ui, hit, 'v04:ending:' + action.id, action.label, {
+      disabled: action.disabled, props: { actionId: action.id },
+    });
+  }
+  if (layout.reportsReviewBtn) {
+    modalButton(r, layout.reportsReviewBtn, ui, hit, 'v03:reports-ledger', '案卷回顾', { quiet: true });
+  }
+  modalButton(r, layout.returnHomeBtn, ui, hit, 'v03:finish-home', '存返主菜单', { quiet: true });
+  return tokenStrip;
+}
+
+export function drawV04FalseEndingModal(r, viewModel, bounds, ui = {}, hit) {
+  const ending = viewModel?.falseEnding;
+  if (!ending) return;
+  const battle = Boolean(ending.enemyHealthLabel);
+  const narrow = bounds.w < 520;
+  const compact = bounds.h < 460 || (narrow && bounds.h < 640);
+  const w = Math.min(840, bounds.w - 20);
+  const preferredH = battle ? (narrow ? 620 : 440) : (narrow ? 360 : 320);
+  const h = Math.min(preferredH, bounds.h - 20);
+  const panel = rr(bounds.x + (bounds.w - w) / 2, bounds.y + (bounds.h - h) / 2, w, h);
+  fill(r, bounds, '#0d0b12', ending.presentation ? 1 : 0.84);
+  const heading = ending.presentation === 'home' && viewModel.truth?.milestones?.trueEndingCompleted
+    ? '真结局 · 已完成' : ending.presentation ? '终幕' : '第五关替换关';
+  const tokenStrip = panelFrame(r, panel, ending.title, heading, viewModel.runTokens);
+
+  const inset = narrow ? 16 : 26;
+  const x = panel.x + inset;
+  const innerW = panel.w - inset * 2;
+  const actions = (viewModel.actions ?? []).filter(a =>
+    (a?.entry === 'campaign' && a.v03Type === 'interact') ||
+    (a?.v03Type === 'transition' && a.v03Args?.mode === 'restart')
+  );
+  const gap = 10;
+  const buttonH = 46;
+  const homeW = narrow ? innerW : 124;
+  const homeBtn = rr(x + innerW - homeW, panel.y + panel.h - buttonH - 14, homeW, buttonH);
+  const actionY = narrow ? homeBtn.y - actions.length * (gap + buttonH) : homeBtn.y;
+  const availableW = narrow ? innerW : innerW - homeW - gap;
+  const actionW = narrow ? innerW : Math.min(228, Math.floor((availableW - gap * (actions.length - 1)) / Math.max(1, actions.length)));
+
+  let y = panel.y + (compact ? 82 : 94);
+  const lineH = compact ? 18 : 23;
+  // Use the actual wrapped height so each paragraph follows the last on a narrow screen.
+  const paragraph = (text, color, size) => {
+    if (!text) return;
+    y += f(r, text, x, y, { size, color, maxWidth: innerW, lineHeight: lineH }) || lineH;
+    y += compact ? 4 : 10;
+  };
+  paragraph(ending.description, P.pale, compact ? 15 : 18);
+  if (ending.presentation === 'credits' && ending.credits?.length) {
+    const bottom = actionY - 8;
+    const space = Math.max(0, bottom - y);
+    const rowH = Math.min(compact ? 26 : 32, space / ending.credits.length);
+    const top = y + (space - rowH * ending.credits.length) / 2;
+    const travel = ui.reducedMotion ? 0 : Math.max(0, 1 - (ui.creditsElapsedMs ?? 0) / 3600);
+    const offset = travel * (bottom - top - rowH / 2);
+    r.pushClip(x, y, innerW, space);
+    ending.credits.forEach((line, i) => {
+      f(r, line, x + innerW / 2, top + offset + i * rowH, {
+        align: 'center', size: compact ? 15 : 18, color: P.brass, maxWidth: innerW, maxLines: 1,
+      });
+    });
+    r.popClip();
+  }
+  if (battle) {
+    const statusH = narrow ? 60 : (compact ? 32 : 36);
+    const status = rr(x, y, innerW, statusH);
+    fill(r, status, '#1b2930');
+    stroke(r, status, '#496467', 1);
+    f(r, `调查员 · ${ending.healthLabel}　对手 · ${ending.enemyHealthLabel}`, x + 10, y + 7, {
+      size: 15, color: P.teal, weight: 650, maxWidth: narrow ? innerW - 20 : innerW * 0.56, maxLines: 1,
+    });
+    f(r, `已交手 ${ending.round} 回合　剩余 ${ending.remainingTime} 时`,
+      narrow ? x + 10 : x + innerW - 10, narrow ? y + 33 : y + 7, {
+        size: 15, color: P.brass, weight: 650, align: narrow ? 'left' : 'right',
+        maxWidth: narrow ? innerW - 20 : innerW * 0.44, maxLines: 1,
+      });
+    y += statusH + (compact ? 4 : 14);
+  }
+  paragraph(ending.lastRoundText, P.pale, compact ? 15 : 17);
+  paragraph(ending.rulesText, P.note, compact ? 14 : 15);
+
+  actions.forEach((action, i) => {
+    const rect = narrow
+      ? rr(x, actionY + (buttonH + gap) * i, actionW, buttonH)
+      : rr(x + (actionW + gap) * i, actionY, actionW, buttonH);
+    const id = (action.v03Type === 'transition' ? 'v03:transition:' : 'v04:ending:') + action.id;
+    modalButton(r, rect, ui, hit, id, action.label, {
+      disabled: action.disabled, props: { actionId: action.id },
+    });
+  });
+  modalButton(r, homeBtn, ui, hit, 'v03:finish-home', '存返主菜单', { quiet: true });
+  return tokenStrip;
 }
 
 /**
@@ -596,16 +1223,17 @@ export function drawV04Journal(r, a, d, viewModel, { button, para, sRect, oRect,
     factCount: 0,
     claimCount: 0,
   };
-  const sourcesStr = idInfo.verifiedSources.length ? idInfo.verifiedSources.join('、') : '暂无';
+  const sourcesStr = (idInfo.verifiedSourceLabels ?? idInfo.verifiedSources).join('、') || '暂无';
   const headerMsg = idInfo.confirmed
     ? `身份已确认（独立核对来源：${sourcesStr}）。`
     : `身份待确认 · 已核实独立来源：${sourcesStr}。`;
   r.text(headerMsg, x, a.y + 90, tOptions(16, idInfo.confirmed ? P.jade : COLORS.cream, 650, { maxWidth: w, maxLines: 1 }));
 
   const photoCount = summary.photoCount ?? 0;
+  const claimScopeHint = '说法不作身份核验或查实事实';
   const countMsg = photoCount > 0
     ? `共收录 ${summary.totalCount} 条 · 查实事实 ${summary.factCount ?? 0}（含影像 ${photoCount}）· 人物说法 ${summary.claimCount ?? 0} · 独立来源 ${summary.uniqueSourceCount} 处（影像沿用原件来源）`
-    : `共收录 ${summary.totalCount} 条 · 查实事实 ${summary.factCount ?? 0} · 人物说法 ${summary.claimCount ?? 0} · 独立来源 ${summary.uniqueSourceCount} 处（说法不作身份或付款证明）`;
+    : `共收录 ${summary.totalCount} 条 · 查实事实 ${summary.factCount ?? 0} · 人物说法 ${summary.claimCount ?? 0} · 独立来源 ${summary.uniqueSourceCount} 处（${claimScopeHint}）`;
   r.text(countMsg, x, a.y + 114, tOptions(13, COLORS.muted, 520, { maxWidth: w, maxLines: 1 }));
 
   const cardRect = rr(x, a.y + 140, w, 232);
@@ -716,9 +1344,9 @@ export function drawV04Journal(r, a, d, viewModel, { button, para, sRect, oRect,
   });
   const consumables = (viewModel.v03Box?.items ?? []).filter(it => it.usesLeft != null);
   const camText = consumables.length
-    ? ' · ' + consumables.map(c => `${c.name}${c.itemId === 'I06' ? '相纸 ' : '剩 '}${c.usesLeft}/${c.maxUses ?? c.usesLeft}`).join(' · ')
+    ? ' · ' + consumables.map(c => `${c.name}剩 ${remainingUses(c)}`).join(' · ')
     : '';
-  const summaryText = `累计耗时 ${viewModel.elapsed} 时${viewModel.parTime != null ? ' · 基准 parTime ' + viewModel.parTime + ' 时' : ''}${viewModel.timeLimit != null ? ' · 预算 ' + viewModel.timeLimit + ' 时' : ''}${camText}`;
+  const summaryText = `累计耗时 ${viewModel.elapsed} 时${viewModel.parTime != null ? ' · 基准 ' + viewModel.parTime + ' 时' : ''}${viewModel.timeLimit != null ? ' · 预算 ' + viewModel.timeLimit + ' 时' : ''}${camText}`;
   para(summaryText, x, a.y + 436, w, 15, COLORS.brass);
 }
 
@@ -823,7 +1451,7 @@ export function v04ConfrontationCardLayout(
   const tagText = String(confrontation.statusTag || '对质');
   const pillText = String(confrontation.statusPill || '').trim();
   const titleText = String(confrontation.headline || '').trim();
-  const replayLabel = '重看交割';
+  const replayLabel = String(confrontation.replayExchangeLabel || '重看交割');
 
   if (!scaledMode) {
     const x = 336;
@@ -870,6 +1498,7 @@ export function v04ConfrontationCardLayout(
       pillRect,
       replayExchangeBtn,
       replayExchangeHitRect,
+      replayLabel,
       dividerY,
       summaryRect,
       guidanceRect,
@@ -1018,6 +1647,7 @@ export function v04ConfrontationCardLayout(
     pillRect,
     replayExchangeBtn,
     replayExchangeHitRect,
+    replayLabel,
     dividerY,
     summaryRect,
     guidanceRect,
@@ -1065,6 +1695,7 @@ export function drawV04ConfrontationCard(
     pillRect,
     replayExchangeBtn,
     replayExchangeHitRect,
+    replayLabel,
     dividerY,
     summaryRect,
     guidanceRect,
@@ -1139,12 +1770,13 @@ export function drawV04ConfrontationCard(
 
   if (replayExchangeBtn) {
     const id = 'v04:confrontation-replay-exchange';
+    const btnLabel = replayLabel || confrontation.replayExchangeLabel || '重看交割';
     const over = isHot(ui, id);
     fill(r, replayExchangeBtn, over ? '#5a4338' : '#2a2a38');
     stroke(r, replayExchangeBtn, over ? P.brass : '#8d7564', over ? 1.5 : 1);
     f(
       r,
-      '重看交割',
+      btnLabel,
       replayExchangeBtn.x + replayExchangeBtn.w / 2,
       replayExchangeBtn.y + Math.max(3, Math.floor((replayExchangeBtn.h - fontSizes.button * 1.32) / 2)),
       {
@@ -1156,7 +1788,7 @@ export function drawV04ConfrontationCard(
         maxLines: 1,
       }
     );
-    reg(hit, replayExchangeHitRect || replayExchangeBtn, id, '重看交割', 'confrontation-replay', {
+    reg(hit, replayExchangeHitRect || replayExchangeBtn, id, btnLabel, 'confrontation-replay', {
       revision: confrontation.exchangeRevision,
     });
   }

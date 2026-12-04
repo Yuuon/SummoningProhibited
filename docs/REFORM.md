@@ -27,3 +27,7 @@
 
 - `node --test test/engine.test.mjs`
 - `node test/browser-smoke.cjs`（使用已安装的 Playwright 和 Chromium；可通过 `TEST_URL` 指定本地预览地址）
+
+## v0.4 三案出征中的《改革》
+
+第三批从原案两套性格配置生成最后一关，沿用原作的调查事实、现场条件、三种送返及旁通标尺奖励。原有 v0.2 入口与存档独立。两种性格的 v0.4 基准分别为 15 和 16 时，取原案最短合法最优解。 [计分推导、关间规则与 Neon 样例](v04-campaign.md)

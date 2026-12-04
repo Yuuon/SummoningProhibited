@@ -6,7 +6,7 @@ export function overlayBounds(kind,{target,eye}={}) {
     if(eye||target?.dialogue) return rect(312,296,630,366);
     return rect(399,target&&target.y>=SAFE_SCENE.y+SAFE_SCENE.h*.60?174:296,642,366);
   }
-  if(kind==='home') return rect(354,118,732,570);
+  if(kind==='home') return rect(354,93,732,624);
   if(kind!=='inspect'&&kind!=='result') return rect(354,143,732,510);
   if(eye||target?.dialogue) return rect(312,310,630,346);
   return rect(399,target&&target.y>=SAFE_SCENE.y+SAFE_SCENE.h*.60?180:310,642,346);
@@ -104,11 +104,13 @@ export function radialMenuLayout(target, actions=[], bounds=SCENE) {
   const railMid=railPoints[Math.floor(railPoints.length/2)];
   return {anchor,arc:{cx:arcCx,cy:arcCy,r:radius,bulge},header,reasonBox,items,railPoints,railMid};
 }
+// Keep the save-and-return button below the landing menu's active rows.
+// A repeated click stays on empty space even after full-page navigation.
 const menuSlots={
-  menu:{resume:[26,154,326,48],'save-home':[380,154,326,48],settings:[26,218,326,48],abandon:[380,218,326,48],legacy:[26,370,326,48]},
+  menu:{resume:[26,154,326,48],settings:[380,154,326,48],abandon:[26,234,326,48],'save-home':[380,234,326,48],legacy:[26,370,326,48]},
   settings:{'reduced-motion':[26,190,326,48],typewriter:[380,190,326,48],back:[26,316,210,48]},
   abandon:{confirm:[26,235,244,48],cancel:[292,235,220,48]},
-  home:{continue:[26,277,324,51],'reform-justice':[26,207,324,51],'reform-wary':[380,207,324,51],new:[26,277,324,51],alternate:[380,277,324,51],'expedition-wary':[26,347,324,48],'expedition-indecisive':[380,347,324,48],'desire-self-interested':[26,412,324,48],settings:[26,478,168,44]}
+  home:{continue:[26,277,324,51],'reform-justice':[26,207,324,51],'reform-wary':[380,207,324,51],new:[26,277,324,51],alternate:[380,277,324,51],'expedition-wary':[26,347,324,48],'expedition-indecisive':[380,347,324,48],'desire-self-interested':[26,412,324,48],'desire-justice':[380,412,324,48],'expedition-self-interested':[26,476,324,48],'campaign-justice':[380,476,324,48],settings:[26,542,168,44]}
 };
 export function mainMenuButton(kind, action) {
   const a=overlayBounds(kind), slot=menuSlots[kind]?.[action];

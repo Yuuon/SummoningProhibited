@@ -15,6 +15,8 @@
  * - Strictly honors backend `investigation.version === 1` and `scene.version === 1` independently.
  */
 
+import {lineBreakUnits} from './webgl.mjs';
+
 const P = Object.freeze({
   bg: '#1c1a26',
   panel: '#24202e',
@@ -329,7 +331,7 @@ function normalizeFullBodyPortraitConfig(speakerId, config) {
   if (baselineRatio - eyeLineRatio < 0.35) return null;
   return Object.freeze({
     speakerId: speakerId.trim(),
-    side: speakerId.trim() === 'investigator' ? 'left' : 'right',
+    side: config.side ?? (SPEAKER_PROFILES[speakerId.trim()]?.side === 'left' ? 'left' : 'right'),
     isFullBody: true,
     src,
     sourceWidth,
@@ -633,6 +635,10 @@ export function normalizeInvestigationV1(rawInvestigation) {
 
 function normalizeSceneBackdrop(rawBackdrop) {
   if (!rawBackdrop || typeof rawBackdrop !== 'object' || Array.isArray(rawBackdrop)) return null;
+  const image =
+    typeof rawBackdrop.image === 'string' && rawBackdrop.image.trim()
+      ? rawBackdrop.image.trim()
+      : null;
   const description =
     typeof rawBackdrop.description === 'string' && rawBackdrop.description.trim()
       ? rawBackdrop.description.trim()
@@ -660,8 +666,9 @@ function normalizeSceneBackdrop(rawBackdrop) {
       );
     }
   }
-  if (description === null && !hasHotspots) return null;
+  if (image === null && description === null && !hasHotspots) return null;
   return Object.freeze({
+    ...(image !== null ? { image } : {}),
     ...(description !== null ? { description } : {}),
     ...(hasHotspots ? { hotspots: Object.freeze(hotspots) } : {}),
   });
@@ -689,6 +696,8 @@ export function normalizeSceneV1(rawScene, { expectedRevision = null, expectedAc
         mode: rawBeat.mode,
         speakerId,
         speakerLabel,
+        ...(rawBeat.role ? {role:rawBeat.role} : {}),
+        ...(rawBeat.anchorId ? {anchorId:rawBeat.anchorId} : {}),
         text,
       })
     );
@@ -707,6 +716,10 @@ export function normalizeSceneV1(rawScene, { expectedRevision = null, expectedAc
     beats: Object.freeze(beats),
     feedback: Object.freeze(feedback),
     ...(backdrop ? { backdrop } : {}),
+    ...(Number.isSafeInteger(rawScene.caseIndex) ? { caseIndex: rawScene.caseIndex } : {}),
+    ...(typeof rawScene.caseId === 'string' && rawScene.caseId ? { caseId: rawScene.caseId } : {}),
+    ...(typeof rawScene.configId === 'string' && rawScene.configId ? { configId: rawScene.configId } : {}),
+    ...(Number.isSafeInteger(rawScene.runNumber) ? { runNumber: rawScene.runNumber } : {}),
   });
 }
 
@@ -755,7 +768,7 @@ export function getSpeakerProfile(speakerId, portraitRegistry = null) {
   }
   return {
     ...base,
-    side: speakerId === 'investigator' ? 'left' : 'npc',
+    side: base.side,
     hasPortrait: false,
     isFullBody: false,
     portraitImage: null,
@@ -767,6 +780,19 @@ export function getSpeakerProfile(speakerId, portraitRegistry = null) {
  * NEVER inspects future beats (`i > activeBeatIndex`) to infer character presence.
  * NEVER uses half-body busts or fake procedural portraits.
  */
+function playerSpeaks(beat) {
+  return beat.role ? beat.role === 'player' : SPEAKER_PROFILES[beat.speakerId]?.side === 'left';
+}
+
+export function usesSceneAnchor(snap) {
+  return snap.presentationStyle === 'overhead-speech' ||
+    (snap.beat.mode === 'thought' && snap.beat.role === 'field');
+}
+
+function usesPlayerPosition(beat) {
+  return playerSpeaks(beat) || (!beat.role && beat.mode === 'thought');
+}
+
 export function resolveActiveRightPortrait(
   scene,
   activeBeatIndex = 0,
@@ -778,7 +804,7 @@ export function resolveActiveRightPortrait(
     : scene.beats.length - 1;
   for (let i = maxIdx; i >= 0; i--) {
     const b = scene.beats[i];
-    if (!b || b.speakerId === 'investigator') continue;
+    if (!b || playerSpeaks(b)) continue;
     const asset = getFullBodyPortraitAsset(b.speakerId, portraitRegistry);
     if (!asset) continue;
     const status = resolvePortraitLoadStatus(r, asset, portraitStatuses);
@@ -859,9 +885,7 @@ export function wrapBubbleText(text, maxWidth, fontSize = 18, { weight = 540, me
   const raw = String(text ?? '');
   for (const paragraph of raw.split('\n')) {
     let cur = '';
-    const tokens =
-      paragraph.match(/[\p{Script=Han}\u3000-\u303f\uff00-\uffef]|[^\s\p{Script=Han}\u3000-\u303f\uff00-\uffef]+|\s+/gu) ||
-      [];
+    const tokens = lineBreakUnits(paragraph);
     for (const tok of tokens) {
       const next = cur + tok;
       if (cur && measureBubbleTextWidth(next, fontSize, weight, measure) > safeW) {
@@ -1011,6 +1035,7 @@ export function capturePlaybackBackdropSnapshot(viewModel) {
   if (viewModel.phase !== 'explore' || viewModel.settlement || viewModel.currentReport) return null;
   return {
     position: viewModel.position ?? null,
+    confrontation: viewModel.confrontation ?? null,
     area: viewModel.area ? { ...viewModel.area } : null,
     authoredHotspots: Array.isArray(viewModel.authoredHotspots)
       ? viewModel.authoredHotspots.map(h => ({
@@ -1060,6 +1085,10 @@ export function buildPlaybackBackdropView(liveView, player, { priorBackdrop = nu
   if (!player || player.kind !== 'v04-scene' || !player.scene) return liveView;
 
   const sceneBackdrop = player.scene.backdrop ?? null;
+  const declaredImage =
+    typeof sceneBackdrop?.image === 'string' && sceneBackdrop.image.trim()
+      ? sceneBackdrop.image.trim()
+      : null;
   const declaredDescription =
     typeof sceneBackdrop?.description === 'string' && sceneBackdrop.description.trim()
       ? sceneBackdrop.description.trim()
@@ -1109,13 +1138,18 @@ export function buildPlaybackBackdropView(liveView, player, { priorBackdrop = nu
       ? [...(Array.isArray(liveView.actions) ? liveView.actions : []), NEUTRAL_PLAYBACK_ANCHOR_ACTION]
       : liveView.actions;
     const area =
-      declaredDescription && liveView.area
-        ? { ...liveView.area, description: declaredDescription }
+      (declaredDescription || declaredImage) && liveView.area
+        ? {
+            ...liveView.area,
+            ...(declaredDescription ? { description: declaredDescription } : {}),
+            ...(declaredImage ? { image: declaredImage } : {}),
+          }
         : liveView.area;
     return {
       ...liveView,
       notice: null,
       area,
+      confrontation: priorBackdrop?.confrontation ?? null,
       authoredHotspots: baseHotspots,
       actions,
     };
@@ -1170,6 +1204,7 @@ export function buildPlaybackBackdropView(liveView, player, { priorBackdrop = nu
     area: {
       ...(liveView.area ?? { id: liveView.position ?? 'scene', name: liveView.title ?? '外勤现场' }),
       description: neutralDescription,
+      ...(declaredImage ? { image: declaredImage } : {}),
     },
     authoredHotspots: neutralHotspots,
     actions: [NEUTRAL_PLAYBACK_ANCHOR_ACTION],
@@ -1226,7 +1261,7 @@ export function getSceneBeatSnapshot(
   let presentationStyle = 'overhead-speech';
   if (beat.mode === 'thought') {
     presentationStyle = 'thought';
-  } else if (beat.speakerId === 'investigator') {
+  } else if (playerSpeaks(beat)) {
     presentationStyle = 'protagonist-speech';
   } else if (activeRightPortrait && activeRightPortrait.speakerId === beat.speakerId && rightPortraitLoaded) {
     presentationStyle = 'portrait-dialogue';
@@ -1282,7 +1317,7 @@ export function getSceneBeatSnapshot(
   const fullyRevealed = pageFullyRevealed;
 
   let speakerDimming = { left: false, right: false };
-  if (beat.mode === 'thought' || beat.speakerId === 'investigator') {
+  if (usesPlayerPosition(beat)) {
     speakerDimming = { left: false, right: Boolean(activeRightPortrait) };
   } else if (presentationStyle === 'portrait-dialogue') {
     speakerDimming = { left: true, right: false };
@@ -1341,6 +1376,7 @@ export function advanceScenePlayer(
     typewriter = player?.typewriter ?? true,
     reducedMotion = false,
     minIntervalMs = SCENE_TAP_GUARD_MS,
+    intent = 'step',
     sceneBounds = null,
     r = null,
     pagination = null,
@@ -1368,7 +1404,8 @@ export function advanceScenePlayer(
     worldHotspots: stageAnchors,
     anchor,
   });
-  if (!snap.pageFullyRevealed) {
+  if (intent === 'reveal' && snap.pageFullyRevealed) return {status:'shown',player};
+  if (intent !== 'advance' && !snap.pageFullyRevealed) {
     return {
       status: 'completed-line',
       player: {
@@ -1402,7 +1439,7 @@ export function advanceScenePlayer(
     if (!fromBubbles && sceneBounds) {
       const preAnchor =
         anchor ??
-        (snap.presentationStyle === 'overhead-speech' && stageAnchors
+        (usesSceneAnchor(snap) && stageAnchors
           ? (() => {
               const rawAnc = findSpeakerAnchor(stageAnchors, snap.beat, player.actionId);
               if (!rawAnc) return null;
@@ -1635,7 +1672,11 @@ export function findSpeakerAnchor(worldHotspots = [], beat = null, actionId = nu
   if (!characters.length) return null;
 
   let match = null;
-  if (sid) {
+  if (beat.anchorId) {
+    const anchors = characters.filter(h => h.id === beat.anchorId);
+    if (anchors.length !== 1) return null;
+    match = anchors[0];
+  } else if (sid) {
     const idMatches = characters.filter(h => (h.speakerId && h.speakerId === sid) || h.id === sid);
     if (idMatches.length === 1) match = idMatches[0];
     else if (idMatches.length > 1) return null;
@@ -2345,6 +2386,21 @@ function pickBestCandidate(candidates, stage, hardObstacles, placedRects, { soft
   return best;
 }
 
+// Both kinds of link must point along a clear path to the same scene anchor.
+function anchoredLink(mode, buildTail) {
+  if (mode !== 'thought') return {buildTail};
+  return {buildDots:rect => {
+    const path = buildTail(rect);
+    if (!path) return [];
+    const dx = path.tipX-path.baseX, dy = path.tipY-path.baseY;
+    if (Math.max(Math.abs(dx),Math.abs(dy)) < 23) return [];
+    return [5,3,2].map((r,i) => {
+      const t = [0.24,0.62,0.91][i];
+      return {x:Math.round(path.baseX+dx*t),y:Math.round(path.baseY+dy*t),r};
+    });
+  }};
+}
+
 function buildCurrentBubbleCandidates(item, stage, ctx) {
   const { w, h, placementKind, beatAnchor } = item;
   const { leftHeadRect, rightPortraitRect, rightFaceRect, narrow, hardObstacles = [] } = ctx;
@@ -2426,7 +2482,7 @@ function buildCurrentBubbleCandidates(item, stage, ctx) {
       x: Math.round(rightPortraitRect.x + rightPortraitRect.w * 0.36),
       y: Math.round(faceBottom + (narrow ? 4 : 10)),
     };
-    const mkRightTail = rc => {
+    const rightLink = anchoredLink(item.mode,rc => {
       const dirs = [];
       if (rc.y >= faceBottom + 4) dirs.push('up');
       if (rc.x + rc.w <= portraitLeft - 4) dirs.push('right');
@@ -2449,9 +2505,9 @@ function buildCurrentBubbleCandidates(item, stage, ctx) {
         },
         stage,
         hardObstacles,
-        { maxLen: narrow ? 16 : 22 }
+        { maxLen: item.mode === 'thought' ? 34 : narrow ? 16 : 22 }
       );
-    };
+    });
 
     // Prefer lower stage BELOW right portrait's face line (compact comic bubble, never giant chat box)
     const lowY = clamp(stage.y + stage.h - h - (narrow ? 4 : 12), Math.max(stage.y, faceBottom + 8), stage.y + stage.h - h);
@@ -2463,15 +2519,15 @@ function buildCurrentBubbleCandidates(item, stage, ctx) {
     const preferLowRight = { x: Math.round(rightPortraitRect.x - w * 0.25), y: lowY + h / 2 };
 
     if (narrow || portraitLeft - w - 18 < minRightSideX) {
-      cands.push({ rect: rr(belowRightX, lowY, w, h), preferPt: preferLowRight, wantsTail: true, buildTail: mkRightTail });
-      cands.push({ rect: rr(nearRightX, lowY, w, h), preferPt: preferLowRight, wantsTail: true, buildTail: mkRightTail });
+      cands.push({ rect: rr(belowRightX, lowY, w, h), preferPt: preferLowRight, wantsTail: true, ...rightLink });
+      cands.push({ rect: rr(nearRightX, lowY, w, h), preferPt: preferLowRight, wantsTail: true, ...rightLink });
     } else {
-      cands.push({ rect: rr(nearRightX, lowY, w, h), preferPt: preferLowRight, wantsTail: true, buildTail: mkRightTail });
-      cands.push({ rect: rr(belowRightX, lowY, w, h), preferPt: preferLowRight, wantsTail: true, buildTail: mkRightTail });
+      cands.push({ rect: rr(nearRightX, lowY, w, h), preferPt: preferLowRight, wantsTail: true, ...rightLink });
+      cands.push({ rect: rr(belowRightX, lowY, w, h), preferPt: preferLowRight, wantsTail: true, ...rightLink });
     }
     for (const frac of [0.5, 0.35, 0.7]) {
       const cx = Math.round(stage.x + (stage.w - w) * frac);
-      cands.push({ rect: rr(cx, lowY, w, h), preferPt: preferLowRight, wantsTail: true, buildTail: mkRightTail });
+      cands.push({ rect: rr(cx, lowY, w, h), preferPt: preferLowRight, wantsTail: true, ...rightLink });
     }
     // Full obstacle-aligned & 2D free-space sweep across bubbleStage (clears mid-stage NPCs like clerk & leaves room for tail!)
     cands.push(
@@ -2484,7 +2540,7 @@ function buildCurrentBubbleCandidates(item, stage, ctx) {
           gap: narrow ? 12 : 16,
           preferPt: preferLowRight,
           wantsTail: true,
-          buildTail: mkRightTail,
+          ...rightLink,
         }
       )
     );
@@ -2498,7 +2554,7 @@ function buildCurrentBubbleCandidates(item, stage, ctx) {
     const spPtBot = { x: beatAnchor.anchorX, y: beatAnchor.bottom + 2 };
     const spPtLeft = { x: beatAnchor.left - 2, y: beatAnchor.centerY };
     const spPtRight = { x: beatAnchor.right + 2, y: beatAnchor.centerY };
-    const mkNpcTail = rc => {
+    const npcLink = anchoredLink(item.mode,rc => {
       const dirs = [];
       if (beatAnchor.top > rc.y + rc.h + 4) dirs.push('down');
       if (beatAnchor.bottom < rc.y - 4) dirs.push('up');
@@ -2510,42 +2566,42 @@ function buildCurrentBubbleCandidates(item, stage, ctx) {
         dir => (dir === 'down' ? spPtTop : dir === 'up' ? spPtBot : dir === 'right' ? spPtLeft : spPtRight),
         stage,
         hardObstacles,
-        { maxLen: narrow ? 16 : 20 }
+        { maxLen: item.mode === 'thought' ? 34 : narrow ? 16 : 20 }
       );
-    };
+    });
 
     const aboveY = guard.y - tailGap - h;
     if (aboveY >= stage.y) {
       const bx = clamp(Math.round(beatAnchor.anchorX - w / 2), stage.x, stage.x + stage.w - w);
-      cands.push({ rect: rr(bx, aboveY, w, h), preferPt: spPtTop, wantsTail: true, buildTail: mkNpcTail });
+      cands.push({ rect: rr(bx, aboveY, w, h), preferPt: spPtTop, wantsTail: true, ...npcLink });
       for (const shift of [-90, 90, -170, 170]) {
         const sx = clamp(bx + shift, stage.x, stage.x + stage.w - w);
-        cands.push({ rect: rr(sx, aboveY, w, h), preferPt: spPtTop, wantsTail: true, buildTail: mkNpcTail });
+        cands.push({ rect: rr(sx, aboveY, w, h), preferPt: spPtTop, wantsTail: true, ...npcLink });
       }
     }
     const leftX = guard.x - tailGap - w;
     if (leftX >= stage.x) {
       const by = clamp(Math.round(beatAnchor.centerY - h / 2), stage.y, stage.y + stage.h - h);
-      cands.push({ rect: rr(leftX, by, w, h), preferPt: spPtLeft, wantsTail: true, buildTail: mkNpcTail });
-      cands.push({ rect: rr(leftX, stage.y + 6, w, h), preferPt: spPtLeft, wantsTail: true, buildTail: mkNpcTail });
+      cands.push({ rect: rr(leftX, by, w, h), preferPt: spPtLeft, wantsTail: true, ...npcLink });
+      cands.push({ rect: rr(leftX, stage.y + 6, w, h), preferPt: spPtLeft, wantsTail: true, ...npcLink });
     }
     const rightX = guard.x + guard.w + tailGap;
     if (rightX + w <= stage.x + stage.w) {
       const by = clamp(Math.round(beatAnchor.centerY - h / 2), stage.y, stage.y + stage.h - h);
-      cands.push({ rect: rr(rightX, by, w, h), preferPt: spPtRight, wantsTail: true, buildTail: mkNpcTail });
-      cands.push({ rect: rr(rightX, stage.y + 6, w, h), preferPt: spPtRight, wantsTail: true, buildTail: mkNpcTail });
+      cands.push({ rect: rr(rightX, by, w, h), preferPt: spPtRight, wantsTail: true, ...npcLink });
+      cands.push({ rect: rr(rightX, stage.y + 6, w, h), preferPt: spPtRight, wantsTail: true, ...npcLink });
     }
     const belowY = guard.y + guard.h + tailGap;
     if (belowY + h <= stage.y + stage.h) {
       const bx = clamp(Math.round(beatAnchor.anchorX - w / 2), stage.x, stage.x + stage.w - w);
-      cands.push({ rect: rr(bx, belowY, w, h), preferPt: spPtBot, wantsTail: true, buildTail: mkNpcTail });
+      cands.push({ rect: rr(bx, belowY, w, h), preferPt: spPtBot, wantsTail: true, ...npcLink });
     }
     cands.push(
       ...generateFreeSpaceCandidates(w, h, stage, [...hardObstacles, ...(ctx.leftPortraitVisibleRect ? [ctx.leftPortraitVisibleRect] : [])], {
         gap: narrow ? 12 : 16,
         preferPt: spPtTop,
         wantsTail: true,
-        buildTail: mkNpcTail,
+        ...npcLink,
       })
     );
     return cands;
@@ -2708,16 +2764,18 @@ function computeSceneStageGeometry(
   const replayW = narrow ? 64 : 74;
   const skipW = narrow ? 64 : 74;
   const advW = narrow ? 120 : 124;
-  const minCtrlBarW = replayW + skipW + advW + ctrlBtnGap * 2 + (narrow ? 12 : 120);
+  const revealW = narrow ? 78 : 94;
+  const minCtrlBarW = replayW + skipW + revealW + advW + ctrlBtnGap * 3 + (narrow ? 12 : 120);
   const preferredCtrlLeft = leftPortraitVisibleRect
     ? leftPortraitVisibleRect.x + leftPortraitVisibleRect.w + (narrow ? 6 : 14)
     : stageSafe.x;
   const ctrlBarX = stageSafe.x + stageSafe.w - preferredCtrlLeft >= minCtrlBarW ? preferredCtrlLeft : stageSafe.x;
-  const ctrlBarW = Math.max(replayW + skipW + advW + ctrlBtnGap * 2 + 8, stageSafe.x + stageSafe.w - ctrlBarX);
+  const ctrlBarW = Math.max(replayW + skipW + revealW + advW + ctrlBtnGap * 3 + 8, stageSafe.x + stageSafe.w - ctrlBarX);
   const ctrlBarY = stageSafe.y + stageSafe.h - ctrlH;
   const controlsRect = rr(ctrlBarX, ctrlBarY, ctrlBarW, ctrlH);
   const advRect = rr(controlsRect.x + controlsRect.w - advW, ctrlBarY, advW, ctrlH);
-  const skipRect = rr(advRect.x - ctrlBtnGap - skipW, ctrlBarY, skipW, ctrlH);
+  const revealRect = rr(advRect.x - ctrlBtnGap - revealW, ctrlBarY, revealW, ctrlH);
+  const skipRect = rr(revealRect.x - ctrlBtnGap - skipW, ctrlBarY, skipW, ctrlH);
   const replayRect = rr(skipRect.x - ctrlBtnGap - replayW, ctrlBarY, replayW, ctrlH);
 
   const stageAnchors = Array.isArray(renderedObjects) ? renderedObjects : worldHotspots ?? [];
@@ -2757,11 +2815,13 @@ function computeSceneStageGeometry(
   } else if (anchor?.protectedBounds) {
     sceneObstacles.push(anchor.protectedBounds);
   }
+  sceneObstacles.push(proj.rect(rr(16, 17, 300, 72)));
   if (leftHeadRect) sceneObstacles.push(leftHeadRect);
   if (rightFaceRect) sceneObstacles.push(rightFaceRect);
 
   let feedbackRect = null;
-  let bubbleTopLimit = stageSafe.y;
+  const headerBottom = Math.max(stageSafe.y, proj.point(0, 80).y);
+  let bubbleTopLimit = headerBottom;
   let bubbleBottomLimit = controlsRect.y - (narrow ? 6 : 10);
   if (hasFeedback) {
     const fbText = (feedback ?? []).join(' ｜ ');
@@ -2770,7 +2830,7 @@ function computeSceneStageGeometry(
     const fbLines = estimateWrappedLines(fbText, fbFont, Math.max(140, fbW - 108));
     const fbH = narrow ? (fbLines > 1 ? 52 : 40) : 34;
     const botCand = rr(ctrlBarX, Math.max(stageSafe.y, controlsRect.y - 6 - fbH), fbW, fbH);
-    const topCand = rr(ctrlBarX, stageSafe.y, fbW, fbH);
+    const topCand = rr(ctrlBarX, headerBottom, fbW, fbH);
     const botOverlap = sceneObstacles.reduce((acc, ob) => acc + rectOverlapArea(botCand, ob), 0);
     const topOverlap = sceneObstacles.reduce((acc, ob) => acc + rectOverlapArea(topCand, ob), 0);
     if (botOverlap === 0 || botOverlap <= topOverlap) {
@@ -2808,7 +2868,7 @@ function computeSceneStageGeometry(
     rightPortraitVisibleRect,
     rightFaceRect,
     controlsRect,
-    controls: { advance: advRect, skip: skipRect, replay: replayRect },
+    controls: { reveal: revealRect, advance: advRect, skip: skipRect, replay: replayRect },
     feedbackRect,
     bubbleStage,
     stageAnchors,
@@ -2854,7 +2914,7 @@ function resolveAdaptiveCurrentPagination(
 
   let placementKind = 'unanchored';
   let beatAnchor = null;
-  if (beat.mode === 'thought' || beat.speakerId === 'investigator') {
+  if (usesPlayerPosition(beat)) {
     placementKind = 'protagonist-above';
   } else if (activeRightPortrait && activeRightPortrait.status === 'loaded' && activeRightPortrait.speakerId === beat.speakerId && rightPortraitRect) {
     placementKind = 'right-portrait-below';
@@ -3150,7 +3210,6 @@ export function sceneOverlayLayout(
     softPortraitObstacles,
     renderedCharacters,
   } = geom;
-  const { advance: advRect, skip: skipRect, replay: replayRect } = controls;
 
   const beats = snap?.scene?.beats ?? (snap?.beat ? [snap.beat] : []);
   const selection = snap?.visibleBeatSelection ?? selectVisibleBeatIndices(beats, snap?.beatIndex ?? 0);
@@ -3180,7 +3239,7 @@ export function sceneOverlayLayout(
   const allHardObstacles = [...hardObstacles];
   const resolveAnchorForBeat = (b, isCurrent) => {
     if (!b) return { placementKind: 'unanchored', beatAnchor: null };
-    if (b.mode === 'thought' || b.speakerId === 'investigator') {
+    if (usesPlayerPosition(b)) {
       return { placementKind: 'protagonist-above', beatAnchor: null };
     }
     if (rightPortraitInfo && rightPortraitInfo.status === 'loaded' && rightPortraitInfo.speakerId === b.speakerId && rightPortraitRect) {
@@ -3661,9 +3720,7 @@ export function sceneOverlayLayout(
     ...bubbles.map(b => b.targetRect),
     ...bubbles.filter(b => b.tailBounds).map(b => b.tailBounds),
     ...bubbles.filter(b => b.dotsBounds).map(b => b.dotsBounds),
-    advRect,
-    skipRect,
-    replayRect,
+    ...Object.values(controls),
     ...(feedbackRect ? [feedbackRect] : []),
   ];
   const clampedInsideCanvas = rectsToCheck.every(rc => inside(rc, stageSafe));
@@ -3693,11 +3750,7 @@ export function sceneOverlayLayout(
     thoughtDots,
     feedbackRect,
     controlsRect,
-    controls: {
-      advance: advRect,
-      skip: skipRect,
-      replay: replayRect,
-    },
+    controls,
     metrics: {
       speakerBadgeSize: badgeFontSize,
       textSize: curFontSize,
@@ -3777,7 +3830,7 @@ export function drawV04SceneOverlay(
   if (!snap) return null;
 
   const currentAnchor =
-    snap.presentationStyle === 'overhead-speech'
+    usesSceneAnchor(snap)
       ? (() => {
           const rawAnchor = findSpeakerAnchor(stageAnchors, snap.beat, player.actionId);
           if (!rawAnchor) return null;
@@ -3813,17 +3866,11 @@ export function drawV04SceneOverlay(
     w: sceneBounds.w,
     h: sceneBounds.h,
     id: 'scene-play:backdrop',
-    label: !snap.pageFullyRevealed
-      ? '显示本页'
-      : !snap.isLastPage
-      ? '下一页'
-      : snap.isLastBeat
-      ? '完成本段'
-      : '下一拍',
+    label: '显示整句',
     kind: 'scene-backdrop',
     hidden: true,
     tabSkip: true,
-    run: () => callbacks.onAdvance?.(),
+    run: () => callbacks.onReveal?.(),
   });
 
   // SINGLE left protagonist full-body portrait (at exact HUD LAYOUT.left, never duplicated!)
@@ -3866,7 +3913,7 @@ export function drawV04SceneOverlay(
     const fbTag = rr(fb.x + 10, fb.y + Math.floor((fb.h - fbTagH) / 2), fbTagW, fbTagH);
     fill(r, fbTag, '#222f3c');
     stroke(r, fbTag, P.blue, 1);
-    f(r, '系统反馈', fbTag.x + fbTag.w / 2, fbTag.y + Math.floor((fbTagH - fbFont * 1.35) / 2), {
+    f(r, '现场记录', fbTag.x + fbTag.w / 2, fbTag.y + Math.floor((fbTagH - fbFont * 1.35) / 2), {
       size: fbFont,
       color: P.blue,
       weight: 700,
@@ -3893,7 +3940,7 @@ export function drawV04SceneOverlay(
   if (availLeft >= 48) {
     const cy = cb.y + Math.floor(cb.h / 2);
     const counterSize = isNarrow ? 14 : 13;
-    f(r, isNarrow ? counterText : `第 ${snap.beatIndex + 1} / ${snap.beatCount} 拍`, cb.x + 12, cy - Math.round(counterSize * 0.68), {
+    f(r, isNarrow ? counterText : `第 ${snap.beatIndex + 1} / ${snap.beatCount} 句`, cb.x + 12, cy - Math.round(counterSize * 0.68), {
       size: counterSize,
       color: P.note,
       weight: 680,
@@ -3922,15 +3969,14 @@ export function drawV04SceneOverlay(
     size: btnFont,
     run: () => callbacks.onSkip?.(),
   });
-  const advLabel = !snap.pageFullyRevealed
-    ? snap.pageCount > 1
-      ? '显示本页'
-      : '显示整句'
-    : !snap.isLastPage
+  drawBtn(r, layout.controls.reveal, ui, hit, 'scene-play:reveal', '显示整句', {
+    quiet: true, size: btnFont, run: () => callbacks.onReveal?.(),
+  });
+  const advLabel = !snap.isLastPage
     ? `下一页 (${snap.pageIndex + 1}/${snap.pageCount})`
     : snap.isLastBeat
     ? '继续'
-    : '下一拍';
+    : '下一句';
   drawBtn(r, layout.controls.advance, ui, hit, 'scene-play:advance', advLabel, {
     chosen: snap.pageFullyRevealed,
     accent: snap.presentationStyle === 'thought' ? 'teal' : null,
@@ -4008,7 +4054,7 @@ export function drawMobilePortraitRotateOverlay(r, viewportBounds, snap, hit) {
     maxLines: 2,
   });
   if (snap) {
-    f(r, `已暂留：第 ${snap.beatIndex + 1} / ${snap.beatCount} 拍`, cx, card.y + 166, {
+    f(r, `已暂留：第 ${snap.beatIndex + 1} / ${snap.beatCount} 句`, cx, card.y + 166, {
       size: 14,
       color: '#255a66',
       weight: 700,
@@ -4054,8 +4100,8 @@ export function v04RecentClueModalLayout(bounds, text = '', { scrollY = 0, measu
   const bodyRect = rr(panel.x + 18, panel.y + headerH + 8, panel.w - 36, Math.max(60, panel.h - headerH - footerH - 16));
   const fontSize = narrow ? 16 : 18;
   const lineHeight = narrow ? 24 : 28;
-  const lines = wrapBubbleText(text, bodyRect.w - 20, fontSize, { weight: 520, measure });
-  const contentH = lines.length * lineHeight + 16;
+  const lines = wrapBubbleText(text, bodyRect.w - 24, fontSize, { weight: 500, measure });
+  const contentH = lines.length * lineHeight + 24;
   const maxScroll = Math.max(0, contentH - bodyRect.h);
   const clampedScrollY = clamp(scrollY, 0, maxScroll);
   const scrollUpBtn = maxScroll > 0 ? rr(panel.x + 14, bottomCloseBtn.y, narrow ? 84 : 88, narrow ? 44 : 38) : null;
@@ -4077,7 +4123,14 @@ export function v04RecentClueModalLayout(bounds, text = '', { scrollY = 0, measu
   };
 }
 
-export function drawV04RecentClueModal(r, bounds, text, ui = {}, hit, { scrollY = 0, callbacks = {} } = {}) {
+export function drawV04RecentClueModal(
+  r,
+  bounds,
+  text,
+  ui = {},
+  hit,
+  { scrollY = 0, title = '最近线索 · 全文记录', returnLabel = '返回现场', callbacks = {} } = {}
+) {
   const layout = v04RecentClueModalLayout(bounds, text, {
     scrollY,
     measure: typeof r?.measure === 'function' ? r.measure : null,
@@ -4099,7 +4152,7 @@ export function drawV04RecentClueModal(r, bounds, text, ui = {}, hit, { scrollY 
   fill(r, p, '#24202e', 0.98);
   stroke(r, p, P.brass, 2);
   trimCorners(r, p, P.brass, 2.5, 14);
-  f(r, '最近线索 · 全文记录', p.x + 20, p.y + (isNarrow ? 15 : 18), {
+  f(r, title || '最近线索 · 全文记录', p.x + 20, p.y + (isNarrow ? 15 : 18), {
     size: isNarrow ? 18 : 22,
     color: P.pale,
     weight: 740,
@@ -4148,7 +4201,7 @@ export function drawV04RecentClueModal(r, bounds, text, ui = {}, hit, { scrollY 
       run: () => callbacks.onScroll?.(layout.lineHeight * 3),
     });
   }
-  drawBtn(r, layout.bottomCloseBtn, ui, hit, 'recent-clue:done', '返回现场', {
+  drawBtn(r, layout.bottomCloseBtn, ui, hit, 'recent-clue:done', returnLabel || '返回现场', {
     chosen: true,
     size: isNarrow ? 15 : 15,
     run: () => callbacks.onClose?.(),
@@ -4240,6 +4293,45 @@ function isLaneMoreExpanded(laneId, expandedSet, uiState = {}) {
   return false;
 }
 
+function isAcquiredBoardCard(boardModel, card) {
+  if (!boardModel || !card || typeof card.id !== 'string' || !boardModel.cardsById?.has(card.id)) return false;
+  if (boardModel.acquiredCardIds instanceof Set) return boardModel.acquiredCardIds.has(card.id);
+  return true;
+}
+
+export function composeBoardCardFullText(boardModel, card) {
+  if (!isAcquiredBoardCard(boardModel, card)) return '';
+  const parts = [];
+  if (card.sourceLabel) parts.push(`来源：${card.sourceLabel}`);
+  const body = (boardModel.evidenceTextById?.get(card.id) || card.summary || '').trim();
+  if (body) parts.push(body);
+  if (Array.isArray(card.sections)) {
+    for (const sec of card.sections) {
+      if (!sec) continue;
+      const label = String(sec.label ?? '').trim();
+      const text = String(sec.text ?? '').trim();
+      if (label && text) parts.push(`${label}：${text}`);
+      else if (label || text) parts.push(label || text);
+    }
+  }
+  if (card.keywords?.length) parts.push('关键词：' + card.keywords.join('、'));
+  for (const link of boardModel.links ?? []) {
+    const other = link.from.cardId === card.id ? link.to : link.to.cardId === card.id ? link.from : null;
+    if (!other || !isAcquiredBoardCard(boardModel, boardModel.cardsById.get(other.cardId))) continue;
+    parts.push(`相关材料：${boardModel.cardsById.get(other.cardId).title}（${link.label}）`);
+  }
+  return parts.join('\n');
+}
+
+function drawBoardDetailFullBtn(r, rect, ui, hit, card, callbacks, size = 12) {
+  if (!rect || !card) return;
+  drawBtn(r, rect, ui, hit, 'board:detail-full', '查看全文', {
+    accent: 'teal',
+    size,
+    run: () => callbacks.onOpenFullText?.(card),
+  });
+}
+
 /**
  * Build a strictly read-only Clue Board view model from `investigation` (v1) + runtime context.
  * Works identically on the 3 S0 fixtures (`test/fixtures/v04-investigation.json`) AND live engine views.
@@ -4309,12 +4401,21 @@ export function buildInvestigationBoardModel(rawInvestigation, runtime = {}) {
   const factCount = board.cards.filter(c => c.kind === 'fact').length;
   const claimCount = board.cards.filter(c => c.kind === 'claim').length;
 
-  // Bind ONLY real public `identify` actions from runtime `view.actions` (disabled in prompt-driven read-only mode)
+  // Bind ONLY real public `identify` or `entry === 'case-file'` actions from runtime `view.actions` (disabled in prompt-driven read-only mode)
   const runtimeHotspots = Array.isArray(runtime.hotspots) ? runtime.hotspots : null;
-  const identifyActions =
+  const runtimeIdentity = runtime.v03Identity ?? runtime.identity ?? null;
+  const rawCandidates = Array.isArray(runtimeIdentity?.candidates) ? runtimeIdentity.candidates : [];
+  const caseFileCandidates = rawCandidates
+    .filter(c => c && typeof c === 'object' && typeof c.id === 'string' && c.id)
+    .map(c => ({
+      id: c.id,
+      label: String(c.label ?? c.name ?? c.id),
+      detail: String(c.detail ?? ''),
+    }));
+  const rawIdentifyActions =
     !promptMode && Array.isArray(runtime.actions)
       ? runtime.actions
-          .filter(a => a && (a.v03Type === 'identify' || a.type === 'identify'))
+          .filter(a => a && (a.v03Type === 'identify' || a.type === 'identify' || a.entry === 'case-file'))
           .map(a => {
             const spot = runtimeHotspots
               ? runtimeHotspots.find(
@@ -4325,17 +4426,55 @@ export function buildInvestigationBoardModel(rawInvestigation, runtime = {}) {
                       (a.target && h.id === a.target))
                 ) ?? null
               : null;
-            if (runtimeHotspots && !spot) return null;
+            if (runtimeHotspots && a.entry !== 'case-file' && !spot) return null;
+            const matchedCandidate =
+              caseFileCandidates.find(
+                c =>
+                  a.v03Args?.suspectId === c.id ||
+                  a.args?.suspectId === c.id ||
+                  (typeof a.id === 'string' && a.id.endsWith(`-${c.id}`)) ||
+                  (typeof a.label === 'string' && c.label && a.label.includes(c.label))
+              ) ?? null;
             const targetHotspotLabel =
-              spot?.label || a.targetHotspotLabel || a.targetLabel || a.meta?.target || a.label;
+              matchedCandidate?.label ||
+              spot?.label ||
+              a.targetHotspotLabel ||
+              a.targetLabel ||
+              a.meta?.target ||
+              a.label;
             return {
               ...a,
+              candidateId: matchedCandidate?.id ?? a.v03Args?.suspectId ?? a.args?.suspectId ?? null,
+              candidateLabel: matchedCandidate?.label ?? null,
               targetHotspotId: spot?.id ?? a.target ?? null,
               targetHotspotLabel,
             };
           })
           .filter(Boolean)
       : [];
+  const hasCaseFileActions = rawIdentifyActions.some(a => a.entry === 'case-file');
+  const caseFileMode = Boolean(!promptMode && hasCaseFileActions && caseFileCandidates.length > 0);
+  const identifyActions = caseFileMode
+    ? caseFileCandidates
+        .map(c => rawIdentifyActions.find(a => a.entry === 'case-file' && a.candidateId === c.id) ?? null)
+        .filter(Boolean)
+    : rawIdentifyActions;
+
+  const hasRuntimeEvidence = Array.isArray(runtime.evidence);
+  const runtimeEvidence = hasRuntimeEvidence ? runtime.evidence : [];
+  const acquiredCardIds = hasRuntimeEvidence
+    ? new Set(runtimeEvidence.filter(ev => ev && typeof ev.id === 'string' && cardsById.has(ev.id)).map(ev => ev.id))
+    : null;
+  const identityProofFacts = runtimeEvidence
+    .filter(ev => ev && typeof ev.id === 'string' && Array.isArray(ev.capabilities) && ev.capabilities.includes('identity'))
+    .map(ev => ({
+      id: ev.id,
+      title: String(ev.title ?? ev.label ?? ev.id),
+      source: ev.source ?? null,
+      sourceLabel: String(ev.sourceLabel ?? ev.source ?? ''),
+    }));
+  const minSources = Number.isSafeInteger(runtimeIdentity?.minSources) ? runtimeIdentity.minSources : null;
+  const incorrectCost = Number.isSafeInteger(runtimeIdentity?.incorrectCost) ? runtimeIdentity.incorrectCost : null;
 
   const identityConfirmed = !!(runtime.v03Identity?.confirmed ?? runtime.identity?.confirmed);
   const verifiedSources = Array.isArray(runtime.v03Identity?.verifiedSources)
@@ -4350,9 +4489,23 @@ export function buildInvestigationBoardModel(rawInvestigation, runtime = {}) {
     return matchCard?.sourceLabel || srcId;
   });
 
+  const evidenceTextEntries =
+    runtime.showEvidenceText === false
+      ? []
+      : runtimeEvidence
+          .filter(ev => ev && typeof ev.id === 'string' && cardsById.has(ev.id) && typeof ev.text === 'string' && ev.text.trim())
+          .map(ev => [ev.id, ev.text.trim()]);
+
   return {
     version: 1,
     promptMode,
+    caseFileMode,
+    caseFileCandidates,
+    identityProofFacts,
+    evidenceTextById: evidenceTextEntries.length ? new Map(evidenceTextEntries) : null,
+    acquiredCardIds,
+    minSources,
+    incorrectCost,
     lanes: board.lanes,
     cards: board.cards,
     cardsById,
@@ -4450,7 +4603,7 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
 
   const filterButtons = [];
   const filters = [
-    { id: 'all', label: '全部泳道' },
+    { id: 'all', label: '全部线索' },
     ...boardModel.lanes.map(l => ({
       id: l.id,
       label: `${l.label} (${boardModel.cards.filter(c => c.lane === l.id).length})`,
@@ -4474,6 +4627,7 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
       ? null
       : defaultSelectedCardId(boardModel);
   const selectedCard = selectedCardId ? boardModel.cardsById.get(selectedCardId) ?? null : null;
+  const selectedCardText = boardModel.evidenceTextById?.get(selectedCardId) || null;
 
   // Swimlanes area
   const lanesTop = panel.y + 72;
@@ -4487,6 +4641,18 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
 
   const laneLayouts = [];
   const cardGeomById = new Map(); // maps card.id -> { rect, keywordRects, isCollapsedProxy, laneId, entry }
+
+  // Legacy boards have no relationship pane. Reserve their own rows below the cards.
+  const linkShelf = new Map();
+  let shelfX = 0, shelfRow = 0;
+  if (!isPromptMode) for (const link of boardModel.links) {
+    const width = chipWidth(link.label, 11, 18, 72, innerW - 24);
+    if (shelfX && shelfX + width > innerW - 24) { shelfX = 0; shelfRow++; }
+    linkShelf.set(link.id, rr(innerX + 12 + shelfX, shelfRow * 26, width, 22));
+    shelfX += width + 6;
+  }
+  const shelfHeight = linkShelf.size ? (shelfRow + 1) * 26 : 0;
+  for (const box of linkShelf.values()) box.y += lanesTop + lanesH - shelfHeight - 4;
 
   const gutterW = visibleLanes.length === 2 ? 68 : 0;
   const laneW =
@@ -4508,13 +4674,13 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
 
     const lead = boardModel.leadByLane.get(lane.id) ?? null;
     const prompt = isPromptMode ? boardModel.promptByLane?.get(lane.id) ?? null : null;
-    const promptRect = isPromptMode && prompt ? rr(lx + 10, lanesTop + 40, laneW - 20, 66) : null;
+    const promptRect = isPromptMode && prompt ? rr(lx + 10, lanesTop + 40, laneW - 20, 94) : null;
     const leadRect = isPromptMode
       ? lead && promptRect
         ? promptRect
         : null
       : lead
-      ? rr(lx + 10, lanesTop + 40, laneW - 20, 44)
+      ? rr(lx + 10, lanesTop + 40, laneW - 20, 70)
       : null;
 
     const stacks = boardModel.stacksByLane.get(lane.id) ?? [];
@@ -4555,7 +4721,7 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
       : leadRect
       ? leadRect.y + leadRect.h + 10
       : lanesTop + 44;
-    const gridBottom = moreToggleRect ? moreToggleRect.y - 8 : lanesTop + lanesH - 10;
+    const gridBottom = moreToggleRect ? moreToggleRect.y - 8 : lanesTop + lanesH - 10 - shelfHeight;
     const gridH = Math.max(120, gridBottom - gridTop);
     const compactCols = cols === 3 && visibleLanes.length > 1;
     const padX = compactCols ? 8 : 10;
@@ -4597,7 +4763,7 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
       let kx = rect.x + kwPadX;
       const kwH = isCompactCard ? 20 : 22;
       const kwFont = isCompactCard ? 10.5 : 12;
-      let ky = rect.h < 168 ? rect.y + rect.h - (kwH * 2 + 10) : rect.y + rect.h - 56;
+      let ky = Math.max(rect.y + 54, rect.y + rect.h - 2 * kwH - 10);
       for (const kw of kwList) {
         const kwW = chipWidth(kw, kwFont, isCompactCard ? 12 : 16, isCompactCard ? 36 : 44, rect.w - kwPadX * 2);
         if (kx + kwW > rect.x + rect.w - (kwPadX - 2)) {
@@ -4697,7 +4863,6 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
 
   // Link geometries strictly from boardModel.links (local-only in promptMode, full in legacy mode)
   const linkGeoms = [];
-  const usedLabelRects = [];
   const gutterCenterX = visibleLanes.length === 2 ? Math.round(innerX + laneW + gutterW / 2) : null;
   const linksForCanvas = isPromptMode ? activeLocalLinks : boardModel.links;
 
@@ -4724,38 +4889,19 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
     const p1 = { x: fromKw.cx, y: fromKw.cy };
     const p2 = { x: toKw.cx, y: toKw.cy };
     let points;
-    let mid;
     if (crossLane && gutterCenterX != null) {
       const gx = gutterCenterX + ((idx % 3) - 1) * 8;
       points = [p1, { x: gx, y: p1.y }, { x: gx, y: p2.y }, p2];
-      mid = { x: gx, y: Math.round((p1.y + p2.y) / 2) };
     } else {
       const mx = Math.round((p1.x + p2.x) / 2);
-      const my = Math.round((p1.y + p2.y) / 2);
       points = [p1, { x: mx, y: p1.y }, { x: mx, y: p2.y }, p2];
-      mid = { x: mx, y: my };
     }
-
-    const lw = chipWidth(link.label, 11, 18, 72, 186);
-    const lh = 22;
-    let lx = clamp(Math.round(mid.x - lw / 2), innerX + 6, innerX + innerW - lw - 6);
-    let ly = clamp(Math.round(mid.y - lh / 2), lanesTop + 40, lanesTop + lanesH - lh - 6);
-    let labelRect = rr(lx, ly, lw, lh);
-
-    // Deterministic vertical nudging so link label pills do not overlap each other
-    for (let attempt = 0; attempt < 8; attempt++) {
-      if (!usedLabelRects.some(u => overlaps(u, labelRect))) break;
-      const step = (attempt % 2 === 0 ? 1 : -1) * Math.ceil((attempt + 1) / 2) * (lh + 4);
-      ly = clamp(Math.round(mid.y - lh / 2) + step, lanesTop + 40, lanesTop + lanesH - lh - 6);
-      labelRect = rr(lx, ly, lw, lh);
-    }
-    usedLabelRects.push(labelRect);
 
     linkGeoms.push({
       link,
       crossLane,
       points,
-      labelRect,
+      labelRect: linkShelf.get(link.id) ?? null,
     });
   });
 
@@ -4806,23 +4952,49 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
     }
   }
 
-  // DerivedFrom jump button inside detailMainBox (only if derivedFrom refers to an existing card)
+  // Optional full-text button & DerivedFrom jump button inside detailMainBox
   const origCard =
     selectedCard?.derivedFrom && boardModel.cardsById.has(selectedCard.derivedFrom)
       ? boardModel.cardsById.get(selectedCard.derivedFrom)
       : null;
+  const detailFullBtn =
+    isAcquiredBoardCard(boardModel, selectedCard) && composeBoardCardFullText(boardModel, selectedCard)
+      ? rr(detailMainBox.x + detailMainBox.w - 88, detailMainBox.y + 10, 76, 26)
+      : null;
   const derivedJumpBtn = origCard
-    ? rr(detailMainBox.x + detailMainBox.w - 194, detailMainBox.y + 10, 182, 26)
+    ? rr((detailFullBtn ? detailFullBtn.x - 8 : detailMainBox.x + detailMainBox.w - 12) - 182, detailMainBox.y + 10, 182, 26)
     : null;
 
-  // Optional read-only sections inside detailMainBox
+  // Keep the selected evidence body above its read-only sections without overflowing detailMainBox.
+  const hasRelatedLinksFooter = Boolean(
+    !isPromptMode &&
+      selectedCard &&
+      !selectedCard.sections?.length &&
+      boardModel.links.some(lk => lk.from.cardId === selectedCard.id || lk.to.cardId === selectedCard.id)
+  );
+  const footerReserve = selectedCard?.sections?.length
+    ? 24
+    : hasRelatedLinksFooter
+    ? 46
+    : selectedCard?.derivedFrom
+    ? 32
+    : 12;
+  const rawBodyLines = selectedCardText ? estimateWrappedLines(selectedCardText, 14, detailMainBox.w - 28) : 0;
+  const maxBodyLines = selectedCard?.sections?.length
+    ? 2
+    : Math.max(2, Math.floor((detailMainBox.h - 62 - footerReserve) / 20));
+  const bodyLines = selectedCardText ? Math.min(rawBodyLines, maxBodyLines) : 0;
+  const bodyLineHeight = selectedCard?.sections?.length && bodyLines >= 2 ? 18 : 20;
   let detailSectionRects = [];
   if (selectedCard?.sections?.length) {
     const secCount = selectedCard.sections.length;
     const secGap = 8;
     const secW = Math.floor((detailMainBox.w - 28 - secGap * (secCount - 1)) / secCount);
-    const secY = detailMainBox.y + 66;
-    const secH = Math.min(72, detailMainBox.h - 76);
+    const secY = detailMainBox.y + (bodyLines >= 2 ? 64 : 66) + bodyLines * bodyLineHeight;
+    const secH = Math.max(
+      48,
+      Math.min(72, detailMainBox.y + detailMainBox.h - (bodyLines >= 2 ? 24 : bodyLines ? 28 : 10) - secY)
+    );
     detailSectionRects = selectedCard.sections.map((section, idx) => ({
       section,
       rect: rr(detailMainBox.x + 14 + idx * (secW + secGap), secY, secW, secH),
@@ -4830,7 +5002,15 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
   }
 
   // Identity submission controls inside identityBox (strictly omitted in promptMode)
+  const isCaseFileMode = Boolean(!isPromptMode && boardModel.caseFileMode);
   const idActions = isPromptMode ? [] : boardModel.identifyActions;
+  const identityProofFacts = Array.isArray(boardModel.identityProofFacts) ? boardModel.identityProofFacts : [];
+  const selectedProofFact = isCaseFileMode
+    ? (uiState.selectedProofId && identityProofFacts.find(f => f.id === uiState.selectedProofId)) ||
+      (selectedCard && identityProofFacts.find(f => f.id === selectedCard.id)) ||
+      identityProofFacts[identityProofFacts.length - 1] ||
+      null
+    : null;
   const selectedIdentify =
     !isPromptMode && uiState.selectedIdentifyId
       ? idActions.find(a => a.id === uiState.selectedIdentifyId) ?? null
@@ -4842,7 +5022,11 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
       idActions[0] ??
       null;
   const canSubmitIdentify = Boolean(
-    !isPromptMode && !boardModel.identityConfirmed && selectedIdentify && !selectedIdentify.disabled
+    !isPromptMode &&
+      !boardModel.identityConfirmed &&
+      selectedIdentify &&
+      !selectedIdentify.disabled &&
+      (!isCaseFileMode || Boolean(selectedProofFact))
   );
 
   const identifyTargetButtons = [];
@@ -4855,6 +5039,10 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
       });
     });
   }
+  const proofCycleBtn =
+    isCaseFileMode && identityBox && !boardModel.identityConfirmed && identityProofFacts.length > 1
+      ? rr(identityBox.x + identityBox.w - 110, identityBox.y + 88, 96, 24)
+      : null;
   const identifySubmitBtn =
     !isPromptMode && identityBox && !boardModel.identityConfirmed && activeIdentify
       ? rr(identityBox.x + 14, identityBox.y + identityBox.h - 42, identityBox.w - 28, 32)
@@ -4864,6 +5052,7 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
     mode: 'desktop',
     orientation: 'landscape',
     promptMode: isPromptMode,
+    caseFileMode: isCaseFileMode,
     panel,
     headerRect,
     closeBtn,
@@ -4878,12 +5067,18 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
     detailLinkRows,
     clearSelectionBtn,
     selectedCard,
+    selectedCardText,
+    bodyLines,
+    bodyLineHeight,
     origCard,
+    detailFullBtn,
     derivedJumpBtn,
     detailSectionRects,
     identityBox,
     selectedIdentify,
     activeIdentify,
+    selectedProofFact,
+    proofCycleBtn,
     canSubmitIdentify,
     identifyTargetButtons,
     identifySubmitBtn,
@@ -4971,10 +5166,19 @@ export function drawV04InvestigationBoard(
   const highlightedLinkId = uiState.selectedLinkId ?? null;
   const isPromptMode = Boolean(layout.promptMode);
 
-  // Draw Swimlanes & Cards
   for (const ll of layout.laneLayouts) {
     fill(r, ll.rect, P.laneBg);
     stroke(r, ll.rect, '#4f4044', 1.5);
+  }
+  // Route connections underneath the cards so they never obscure a title.
+  for (const lg of layout.linkGeoms) {
+    const color = highlightedLinkId === lg.link.id ? P.brass : lg.crossLane ? P.teal : P.brass;
+    for (let i = 1; i < lg.points.length; i++) {
+      const a = lg.points[i - 1], b = lg.points[i];
+      r.line(a.x, a.y, b.x, b.y, color, 2, 0.9);
+    }
+  }
+  for (const ll of layout.laneLayouts) {
     fill(r, ll.headerRect, '#241f2d');
     r.rect(ll.headerRect.x, ll.headerRect.y + ll.headerRect.h - 1, ll.headerRect.w, 1, '#4c3e42');
     r.rect(ll.headerRect.x + 10, ll.headerRect.y + 8, 4, 18, ll.lane.id === 'identity' ? P.jade : P.brass);
@@ -4997,7 +5201,7 @@ export function drawV04InvestigationBoard(
     }
     const countLabel =
       isPromptMode && ll.extraStackCount > 0 && !ll.moreExpanded
-        ? `首屏 ${ll.primaryStackCount} / 共 ${ll.totalStackCount} 源`
+        ? `共 ${ll.totalCardCount} 份材料`
         : `${ll.totalCardCount} 卡 / ${ll.totalStackCount} 源`;
     f(r, countLabel, ll.headerRect.x + ll.headerRect.w - (ll.totalPages > 1 ? 124 : 14), ll.headerRect.y + 9, {
       size: 12,
@@ -5058,11 +5262,11 @@ export function drawV04InvestigationBoard(
         weight: 720,
         align: 'center',
       });
-      let hintTextX = hPill.x + hPill.w + 8;
+      const keywordX = hPill.x + hPill.w + 8;
       if (ll.lead?.anchor?.keyword) {
         const kwText = `#${ll.lead.anchor.keyword}`;
-        const kwW = chipWidth(kwText, 11, 12, 42, 96);
-        const kwPill = rr(hintTextX, pr.y + 36, kwW, 22);
+        const kwW = chipWidth(kwText, 11, 12, 42, pr.x + pr.w - keywordX - 10);
+        const kwPill = rr(keywordX, pr.y + 36, kwW, 22);
         fill(r, kwPill, '#2c2536');
         stroke(r, kwPill, P.brass, 1);
         f(r, kwText, kwPill.x + kwPill.w / 2, kwPill.y + 3, {
@@ -5071,14 +5275,14 @@ export function drawV04InvestigationBoard(
           weight: 700,
           align: 'center',
         });
-        hintTextX = kwPill.x + kwPill.w + 8;
       }
-      f(r, ll.prompt.hint || ll.lead?.text || '', hintTextX, pr.y + 38, {
+      f(r, ll.prompt.hint || ll.lead?.text || '', pr.x + 12, pr.y + 60, {
         size: 13,
         color: P.note,
         weight: 600,
-        maxWidth: pr.x + pr.w - hintTextX - 10,
-        maxLines: 1,
+        maxWidth: pr.w - 24,
+        lineHeight: 15,
+        maxLines: 2,
       });
 
       if (anchorCardId) {
@@ -5104,19 +5308,20 @@ export function drawV04InvestigationBoard(
       f(r, '待查提示', pill.x + pill.w / 2, pill.y + 3, { size: 11, color: P.brass, weight: 720, align: 'center' });
 
       const kwText = `#${ll.lead.anchor.keyword}`;
-      const kwW = chipWidth(kwText, 11, 14, 46, 108);
+      const kwW = chipWidth(kwText, 11, 14, 46, lr.w - pill.w - 30);
       const kwPill = rr(pill.x + pill.w + 6, lr.y + 10, kwW, 22);
       fill(r, kwPill, '#1d3238');
       stroke(r, kwPill, P.teal, 1);
       f(r, kwText, kwPill.x + kwPill.w / 2, kwPill.y + 3, { size: 11, color: P.teal, weight: 700, align: 'center' });
 
-      const textX = kwPill.x + kwPill.w + 8;
-      f(r, ll.lead.text, textX, lr.y + 12, {
+      const textX = lr.x + 12;
+      f(r, ll.lead.text, textX, lr.y + 35, {
         size: 13,
         color: P.pale,
         weight: 600,
-        maxWidth: lr.x + lr.w - textX - 10,
-        maxLines: 1,
+        maxWidth: lr.w - 24,
+        lineHeight: 15,
+        maxLines: 2,
       });
       hit?.({
         ...lr,
@@ -5128,7 +5333,7 @@ export function drawV04InvestigationBoard(
     }
 
     if (!ll.cardBoxes.length) {
-      f(r, '此泳道暂无线索卡。前往现场调查后自动收录。', ll.rect.x + ll.rect.w / 2, ll.rect.y + 190, {
+      f(r, '暂无线索。', ll.rect.x + ll.rect.w / 2, ll.rect.y + 190, {
         size: 14,
         color: P.muted,
         align: 'center',
@@ -5211,7 +5416,9 @@ export function drawV04InvestigationBoard(
       });
 
       // Row 3: Summary
-      const summaryLines = cr.h < 168 || compact ? 2 : 3;
+      const summaryTop = cr.y + (compact ? 51 : 56);
+      const summaryBottom = cb.keywordRects[0]?.rect.y ?? cr.y + cr.h - 5;
+      const summaryLines = Math.max(0, Math.min(compact ? 2 : 3, Math.floor((summaryBottom - summaryTop) / (compact ? 15 : 16))));
       f(r, card.summary, cr.x + (compact ? 10 : 12), compact ? cr.y + 51 : cr.y + 56, {
         size: compact ? 11 : 12,
         color: P.note,
@@ -5271,7 +5478,7 @@ export function drawV04InvestigationBoard(
           ? `：${ll.extraPreviewTitles.slice(0, 2).join('、')}${ll.extraPreviewTitles.length > 2 ? ' 等' : ''}`
           : '';
       const moreLabel = ll.moreExpanded
-        ? `收起更多材料（回到首屏 ${ll.primaryStackCount} 张代表卡） ▴`
+        ? '收起更多材料 ▴'
         : `更多材料（+${ll.extraCardCount} 张${previewStr}） ▾`;
       drawBtn(r, ll.moreToggleRect, ui, hit, moreId, moreLabel, {
         chosen: ll.moreExpanded,
@@ -5289,7 +5496,7 @@ export function drawV04InvestigationBoard(
     }
   }
 
-  // Draw Relationship Links & Label Pills ON TOP of lanes (strictly from `board.links`; local-only on selection in promptMode)
+  // Legacy relationship labels use the reserved shelf. Prompt boards use the detail pane.
   for (const lg of layout.linkGeoms) {
     const lk = lg.link;
     const touchesSelected =
@@ -5297,18 +5504,8 @@ export function drawV04InvestigationBoard(
     const isFocused = highlightedLinkId === lk.id || isHot(ui, `board:link:${lk.id}`);
     const strong = isPromptMode || isFocused || touchesSelected;
     const lineColor = isFocused ? P.brass : lg.crossLane ? P.teal : strong ? P.brass : '#b59373';
-    const lineAlpha = strong ? 0.96 : 0.62;
-    const thick = strong ? 2.4 : 1.6;
-
-    for (let i = 0; i < lg.points.length - 1; i++) {
-      const a = lg.points[i];
-      const b = lg.points[i + 1];
-      r.line(a.x, a.y, b.x, b.y, lineColor, thick, lineAlpha);
-    }
-    const pStart = lg.points[0];
-    const pEnd = lg.points[lg.points.length - 1];
-    r.circle(pStart.x, pStart.y, strong ? 4 : 3, lineColor, lineAlpha);
-    r.circle(pEnd.x, pEnd.y, strong ? 4 : 3, lineColor, lineAlpha);
+    // Prompt boards have an independent, clickable relationship list below.
+    if (isPromptMode) continue;
 
     const lr = lg.labelRect;
     fill(r, lr, strong ? '#352826' : '#1b1d2a', 0.96);
@@ -5349,18 +5546,23 @@ export function drawV04InvestigationBoard(
       align: 'center',
     });
 
+    const titleRight = layout.derivedJumpBtn
+      ? layout.derivedJumpBtn.x - 10
+      : layout.detailFullBtn
+      ? layout.detailFullBtn.x - 10
+      : db.x + db.w - 18;
     f(r, sc.title, kb.x + kb.w + 10, db.y + 10, {
       size: 17,
       color: P.pale,
       weight: 740,
-      maxWidth: db.w - (layout.derivedJumpBtn ? 280 : 90),
+      maxWidth: Math.max(80, titleRight - (kb.x + kb.w + 10)),
       maxLines: 1,
     });
 
     // Stack/source summary line
     const stackPeers = boardModel.cards.filter(c => c.stackId === sc.stackId && c.id !== sc.id);
     const srcLine = stackPeers.length
-      ? `来源：${sc.sourceLabel}（同源叠卡：${stackPeers.map(p => p.title).join('、')} · 不重复计源）`
+      ? `来源：${sc.sourceLabel}（同源材料：${stackPeers.map(p => p.title).join('、')} · 不重复计源）`
       : `来源：${sc.sourceLabel}`;
     f(r, srcLine, db.x + 14, db.y + 38, {
       size: 12,
@@ -5385,25 +5587,38 @@ export function drawV04InvestigationBoard(
         }
       );
     }
+    drawBoardDetailFullBtn(r, layout.detailFullBtn, ui, hit, sc, callbacks, 12);
+
+    const detailText = layout.selectedCardText || (!layout.detailSectionRects.length && sc.summary);
+    if (detailText) {
+      f(r, detailText, db.x + 14, db.y + 62, {
+        size: 14,
+        color: P.pale,
+        maxWidth: db.w - 28,
+        lineHeight: layout.bodyLineHeight ?? 20,
+        maxLines: layout.bodyLines || 2,
+      });
+    }
 
     if (layout.detailSectionRects.length > 0) {
       for (let i = 0; i < layout.detailSectionRects.length; i++) {
         const { section, rect: sb } = layout.detailSectionRects[i];
+        const compactSec = sb.h < 58;
         fill(r, sb, '#141722');
         stroke(r, sb, '#4e6770', 1);
         r.rect(sb.x + 1, sb.y + 1, sb.w - 2, 3, i === 0 ? P.brass : P.teal);
-        f(r, section.label, sb.x + 8, sb.y + 6, {
+        f(r, section.label, sb.x + 8, sb.y + (compactSec ? 4 : 6), {
           size: 12,
           color: i === 0 ? P.brass : P.teal,
           weight: 720,
           maxWidth: sb.w - 16,
           maxLines: 1,
         });
-        f(r, section.text, sb.x + 8, sb.y + 26, {
+        f(r, section.text, sb.x + 8, sb.y + (compactSec ? 21 : 26), {
           size: 12,
           color: P.pale,
           maxWidth: sb.w - 16,
-          lineHeight: 16,
+          lineHeight: compactSec ? 15 : 16,
           maxLines: 2,
         });
       }
@@ -5414,13 +5629,6 @@ export function drawV04InvestigationBoard(
         maxLines: 1,
       });
     } else {
-      f(r, sc.summary, db.x + 14, db.y + 62, {
-        size: 14,
-        color: P.pale,
-        maxWidth: db.w - 28,
-        lineHeight: 20,
-        maxLines: 2,
-      });
       if (!isPromptMode) {
         const relatedLinks = boardModel.links.filter(
           lk => lk.from.cardId === sc.id || lk.to.cardId === sc.id
@@ -5459,7 +5667,7 @@ export function drawV04InvestigationBoard(
     }
   } else if (isPromptMode) {
     r.rect(db.x + 1, db.y + 1, 5, db.h - 2, P.brass);
-    f(r, '只读线索板 · 默认视图（未选卡，暂不连线）', db.x + 18, db.y + 18, {
+    f(r, '选择一份材料', db.x + 18, db.y + 18, {
       size: 16,
       color: P.pale,
       weight: 720,
@@ -5468,7 +5676,7 @@ export function drawV04InvestigationBoard(
     });
     f(
       r,
-      '点选任意含关键词的证据卡可展开该卡详情及其现存局部联系与标签；再次点击同一张卡即可取消选择回到默认。',
+      '点一份材料，查看来源和关联。',
       db.x + 18,
       db.y + 52,
       {
@@ -5481,7 +5689,7 @@ export function drawV04InvestigationBoard(
     );
     f(
       r,
-      '案卷内仅作只读查阅与整理，不提供身份提交；身份核实与现场确认请回到场景人物热点中操作。',
+      '要核实身份，请回现场找本人。',
       db.x + 18,
       db.y + db.h - 32,
       {
@@ -5507,7 +5715,7 @@ export function drawV04InvestigationBoard(
     r.rect(lb.x + 1, lb.y + 1, lb.w - 2, 3, layout.selectedCard ? P.teal : P.dim);
     f(
       r,
-      layout.selectedCard ? `局部联系（${layout.activeLocalLinks.length}）` : '局部联系与查阅说明',
+      layout.selectedCard ? `相关材料（${layout.activeLocalLinks.length}）` : '相关材料',
       lb.x + 12,
       lb.y + 10,
       {
@@ -5527,8 +5735,8 @@ export function drawV04InvestigationBoard(
     }
     if (!layout.selectedCard) {
       const idStatus = boardModel.identityConfirmed
-        ? '身份状态：已于现场确认（只读记录）'
-        : `已核独立来源：${boardModel.verifiedSources.length} 处（现场热点提交）`;
+        ? '已在现场核实身份'
+        : `核实身份的独立来源：${boardModel.verifiedSources.length} 处`;
       f(r, idStatus, lb.x + 12, lb.y + 44, {
         size: 12,
         color: boardModel.identityConfirmed ? P.jade : P.note,
@@ -5538,7 +5746,7 @@ export function drawV04InvestigationBoard(
       });
       f(
         r,
-        '当前处于默认无线视图。选中任意含关键词的证据卡后，仅显示与该卡相关的现存联系与标签。',
+        '选择材料后，可在这里查看它与其他线索的关系。',
         lb.x + 12,
         lb.y + 74,
         {
@@ -5560,10 +5768,10 @@ export function drawV04InvestigationBoard(
         const suffix = row.otherHiddenInMore
           ? '（更多材料）'
           : row.otherInSameStack
-          ? '（同源叠卡）'
+          ? '（同源材料）'
           : '';
         if (rb.h <= 32) {
-          f(r, `「${row.link.label}」→ ${row.otherTitle}${suffix}`, rb.x + 10, rb.y + 7, {
+          f(r, row.link.label, rb.x + 10, rb.y + 7, {
             size: 11.5,
             color: P.pale,
             weight: 640,
@@ -5571,14 +5779,14 @@ export function drawV04InvestigationBoard(
             maxLines: 1,
           });
         } else {
-          f(r, `「${row.link.label}」→ ${row.otherTitle}${suffix}`, rb.x + 10, rb.y + 4, {
+          f(r, row.link.label, rb.x + 10, rb.y + 4, {
             size: 12,
             color: P.pale,
             weight: 680,
             maxWidth: rb.w - 16,
             maxLines: 1,
           });
-          f(r, row.kwPair, rb.x + 10, rb.y + 20, {
+          f(r, `${row.otherTitle}${suffix}`, rb.x + 10, rb.y + 20, {
             size: 10.5,
             color: row.crossLane ? P.teal : P.muted,
             maxWidth: rb.w - 16,
@@ -5597,7 +5805,7 @@ export function drawV04InvestigationBoard(
       if (layout.activeLocalLinks.length > layout.detailLinkRows.length) {
         f(
           r,
-          `另有 ${layout.activeLocalLinks.length - layout.detailLinkRows.length} 条联系已在画布显示`,
+          `另有 ${layout.activeLocalLinks.length - layout.detailLinkRows.length} 条关联，可查看材料全文`,
           lb.x + 12,
           lb.y + lb.h - 18,
           {
@@ -5612,8 +5820,8 @@ export function drawV04InvestigationBoard(
       f(
         r,
         layout.selectedCard.keywords.length
-          ? '此关键词卡暂无现存局部联系。再点一次该卡可返回默认视图。'
-          : '此卡不含关键词锚点，无局部联系。再点一次该卡可返回默认视图。',
+          ? '暂未发现与其他材料的关联。'
+          : '这份材料暂无关联。',
         lb.x + 12,
         lb.y + 52,
         {
@@ -5646,7 +5854,8 @@ export function drawV04InvestigationBoard(
         ? boardModel.verifiedSourceLabels
         : boardModel.verifiedSources;
     const sourcesText = sourcesList.length ? sourcesList.join('、') : '暂无';
-    f(r, `已核独立来源（${boardModel.verifiedSources.length}）：${sourcesText}`, ib.x + 14, ib.y + 34, {
+    const minSrcTag = boardModel.minSources != null ? `/${boardModel.minSources}` : '';
+    f(r, `已核独立来源（${boardModel.verifiedSources.length}${minSrcTag}）：${sourcesText}`, ib.x + 14, ib.y + 34, {
       size: 12,
       color: boardModel.identityConfirmed ? P.jade : P.pale,
       maxWidth: ib.w - 28,
@@ -5654,7 +5863,7 @@ export function drawV04InvestigationBoard(
     });
 
     if (boardModel.identityConfirmed) {
-      f(r, '已完成两处独立核验并当面确认身份，可继续后续调查。', ib.x + 14, ib.y + 66, {
+      f(r, '已完成独立来源核验并确认被召唤者身份，可继续后续调查或选择收尾。', ib.x + 14, ib.y + 66, {
         size: 13,
         color: P.note,
         maxWidth: ib.w - 28,
@@ -5666,7 +5875,7 @@ export function drawV04InvestigationBoard(
       const act = selectedAct ?? layout.activeIdentify;
       for (const tb of layout.identifyTargetButtons) {
         const isChosen = selectedAct?.id === tb.action.id;
-        const targetName = tb.action.targetHotspotLabel || tb.action.label;
+        const targetName = tb.action.candidateLabel || tb.action.targetHotspotLabel || tb.action.label;
         const btnText = isChosen ? `已选对象：${targetName}` : `选择对象：${targetName}`;
         drawBtn(r, tb.rect, ui, hit, `board:id-select:${tb.action.id}`, btnText, {
           chosen: isChosen,
@@ -5677,29 +5886,80 @@ export function drawV04InvestigationBoard(
         });
       }
       const hintY = layout.identifyTargetButtons.length ? ib.y + 90 : ib.y + 62;
-      const evIds = Array.isArray(act.v03Args?.evidenceIds) ? act.v03Args.evidenceIds : [];
-      const evNames = evIds.map(eid => boardModel.cardsById.get(eid)?.title ?? eid);
-      const statusText = act.disabled
-        ? act.disabledReason || '暂不满足身份提交条件。'
-        : !selectedAct
-        ? '请先在上方选中确认对象（本地操作不耗时），再提交两处核验。'
-        : evNames.length
-        ? `拟提交核验：${evNames.join('、')}（二次确认后耗时 ${act.cost || 1} 时）`
-        : act.detail || '将在二次确认后提交当前公开的身份核验动作。';
-      f(r, statusText, ib.x + 14, hintY, {
-        size: 12,
-        color: act.disabled ? P.red : !selectedAct ? P.amber : P.note,
-        maxWidth: ib.w - 28,
-        lineHeight: 16,
-        maxLines: 2,
-      });
+      if (layout.caseFileMode) {
+        const proof = layout.selectedProofFact;
+        const proofLine = proof
+          ? `所选身份事实：${proof.title}`
+          : '尚无含「身份核对」能力的事实卡。';
+        f(r, proofLine, ib.x + 14, hintY, {
+          size: 12,
+          color: proof ? P.teal : P.amber,
+          weight: 640,
+          maxWidth: layout.proofCycleBtn ? layout.proofCycleBtn.x - (ib.x + 20) : ib.w - 28,
+          maxLines: 1,
+        });
+        if (layout.proofCycleBtn && boardModel.identityProofFacts.length > 1) {
+          drawBtn(r, layout.proofCycleBtn, ui, hit, 'board:id-proof-cycle', '切换事实', {
+            quiet: true,
+            accent: 'teal',
+            size: 11,
+            run: () => {
+              const facts = boardModel.identityProofFacts;
+              const curIdx = proof ? facts.findIndex(f => f.id === proof.id) : -1;
+              const nextFact = facts[(curIdx + 1) % facts.length];
+              if (nextFact) callbacks.onSelectProof?.(nextFact.id);
+            },
+          });
+        }
+        const errOrTip = act.disabled
+          ? act.disabledReason || '暂不满足身份提交条件。'
+          : !selectedAct
+          ? `请先选择人选并核对所选身份事实（确认 0 时，误判 ${boardModel.incorrectCost ?? 1} 时）。`
+          : !proof
+          ? '请先收录至少一条含身份核对能力的事实。'
+          : `确认提交 ${selectedAct.candidateLabel || selectedAct.label}（0 时；误判扣 ${boardModel.incorrectCost ?? 1} 时）`;
+        f(r, errOrTip, ib.x + 14, hintY + 20, {
+          size: 11.5,
+          color: act.disabled ? P.red : !selectedAct || !proof ? P.amber : P.note,
+          maxWidth: ib.w - 28,
+          maxLines: 1,
+        });
+      } else {
+        const evIds = Array.isArray(act.v03Args?.evidenceIds) ? act.v03Args.evidenceIds : [];
+        const evNames = evIds.map(eid => boardModel.cardsById.get(eid)?.title ?? eid);
+        const statusText = act.disabled
+          ? act.disabledReason || '暂不满足身份提交条件。'
+          : !selectedAct
+          ? '请先在上方选中确认对象（本地操作不耗时），再提交两处核验。'
+          : evNames.length
+          ? `拟提交核验：${evNames.join('、')}（二次确认后耗时 ${act.cost || 1} 时）`
+          : act.detail || '将在二次确认后提交当前公开的身份核验动作。';
+        f(r, statusText, ib.x + 14, hintY, {
+          size: 12,
+          color: act.disabled ? P.red : !selectedAct ? P.amber : P.note,
+          maxWidth: ib.w - 28,
+          lineHeight: 16,
+          maxLines: 2,
+        });
+      }
       if (layout.identifySubmitBtn) {
         const btnLabel = act.cost > 0 ? `${act.label} · ${act.cost} 时` : act.label;
         drawBtn(r, layout.identifySubmitBtn, ui, hit, `board:id-submit:${act.id}`, btnLabel, {
           disabled: !layout.canSubmitIdentify,
           chosen: !!layout.canSubmitIdentify,
           size: 13,
-          run: () => selectedAct && !selectedAct.disabled && callbacks.onIdentifySubmit?.(selectedAct),
+          run: () => {
+            if (!selectedAct || selectedAct.disabled) return;
+            if (layout.caseFileMode) {
+              if (!layout.selectedProofFact || !selectedAct.candidateId) return;
+              callbacks.onIdentifySubmit?.(selectedAct, {
+                suspectId: selectedAct.candidateId,
+                evidenceIds: [layout.selectedProofFact.id],
+              });
+              return;
+            }
+            callbacks.onIdentifySubmit?.(selectedAct);
+          },
         });
       }
     } else {
@@ -5753,15 +6013,16 @@ function computeNarrowPromptBox(x, y, w, prompt, lead) {
   const hText = String(prompt?.hint || lead?.text || '').trim();
   const kwText = lead?.anchor?.keyword ? `#${lead.anchor.keyword}` : '';
   const pillW = 46;
-  const kwW = kwText ? chipWidth(kwText, 14, 14, 52, 112) : 0;
-  const qMaxW = Math.max(110, w - 10 - pillW - 8 - (kwW ? kwW + 8 : 0) - 10);
+  const kwW = kwText ? chipWidth(kwText, 14, 14, 52, w - 22) : 0;
+  const keywordBelow = kwW > w - pillW - 150;
+  const qMaxW = Math.max(110, w - 10 - pillW - 8 - (kwW && !keywordBelow ? kwW + 8 : 0) - 10);
   const hMaxW = Math.max(120, w - 10 - pillW - 8 - 10);
   const qLines = qText ? clamp(estimateWrappedLines(qText, 16, qMaxW), 1, 2) : 0;
   const hLines = hText ? clamp(estimateWrappedLines(hText, 16, hMaxW), 1, 2) : 0;
   const qRowH = qLines > 0 ? Math.max(24, qLines * 21) : 0;
   const hRowH = hLines > 0 ? Math.max(24, hLines * 21) : 0;
   const rowGap = qRowH > 0 && hRowH > 0 ? 5 : 0;
-  const h = Math.max(44, 7 + qRowH + rowGap + hRowH + 7);
+  const h = Math.max(44, 7 + qRowH + rowGap + (keywordBelow ? 27 : 0) + hRowH + 7);
   return {
     rect: rr(x, y, w, h),
     qText,
@@ -5769,6 +6030,7 @@ function computeNarrowPromptBox(x, y, w, prompt, lead) {
     kwText,
     pillW,
     kwW,
+    keywordBelow,
     qMaxW,
     hMaxW,
     qRowH,
@@ -5822,9 +6084,18 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
     }
   }
   const selectedCard = selectedCardId ? boardModel.cardsById.get(selectedCardId) ?? null : null;
+  const selectedCardText = boardModel.evidenceTextById?.get(selectedCardId) || null;
 
-  // Identity submission bindings (strictly from real public `identify` actions)
+  // Identity submission bindings (strictly from real public `identify` or `entry === 'case-file'` actions)
+  const isCaseFileMode = Boolean(!isPromptMode && boardModel.caseFileMode);
   const idActions = boardModel.identifyActions;
+  const identityProofFacts = Array.isArray(boardModel.identityProofFacts) ? boardModel.identityProofFacts : [];
+  const selectedProofFact = isCaseFileMode
+    ? (uiState.selectedProofId && identityProofFacts.find(f => f.id === uiState.selectedProofId)) ||
+      (selectedCard && identityProofFacts.find(f => f.id === selectedCard.id)) ||
+      identityProofFacts[identityProofFacts.length - 1] ||
+      null
+    : null;
   const selectedIdentify = uiState.selectedIdentifyId
     ? idActions.find(a => a.id === uiState.selectedIdentifyId) ?? null
     : null;
@@ -5834,7 +6105,10 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
     idActions[0] ??
     null;
   const canSubmitIdentify = Boolean(
-    !boardModel.identityConfirmed && selectedIdentify && !selectedIdentify.disabled
+    !boardModel.identityConfirmed &&
+      selectedIdentify &&
+      !selectedIdentify.disabled &&
+      (!isCaseFileMode || Boolean(selectedProofFact))
   );
 
   // Linked & lead metadata
@@ -6083,7 +6357,7 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
     let dy = 2;
     const stackPeers = boardModel.cards.filter(c => c.stackId === selectedCard.stackId && c.id !== selectedCard.id);
     const srcText = stackPeers.length
-      ? `来源：${selectedCard.sourceLabel}（同源叠卡：${stackPeers.map(p => p.title).join('、')} · 不重复计源）`
+      ? `来源：${selectedCard.sourceLabel}（同源材料：${stackPeers.map(p => p.title).join('、')} · 不重复计源）`
       : `来源：${selectedCard.sourceLabel}`;
     const srcLines = clamp(estimateWrappedLines(srcText, 14, dw), 1, 3);
     detailBlocks.sourceY = dy;
@@ -6096,6 +6370,12 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
       dy += 44 + 8;
     }
 
+    if (selectedCardText || !selectedCard.sections.length) {
+      const lines = estimateWrappedLines(selectedCardText || selectedCard.summary, 15, dw);
+      detailBlocks.summaryY = dy;
+      detailBlocks.summaryLines = selectedCardText ? lines : clamp(lines, 1, 6);
+      dy += detailBlocks.summaryLines * 22 + 10;
+    }
     if (selectedCard.sections.length > 0) {
       for (let i = 0; i < selectedCard.sections.length; i++) {
         const sec = selectedCard.sections[i];
@@ -6110,11 +6390,6 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
       }
       detailBlocks.sectionNoteY = dy;
       dy += 22 + 8;
-    } else {
-      const sumLines = clamp(estimateWrappedLines(selectedCard.summary, 15, dw), 1, 6);
-      detailBlocks.summaryY = dy;
-      detailBlocks.summaryLines = sumLines;
-      dy += sumLines * 22 + 10;
     }
 
     detailBlocks.relationsHeaderY = dy;
@@ -6203,6 +6478,19 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
     }
   }
 
+  const detailFullBtn =
+    detailHeaderRect &&
+    activeSubView === 'board' &&
+    isAcquiredBoardCard(boardModel, selectedCard) &&
+    composeBoardCardFullText(boardModel, selectedCard)
+      ? rr(
+          (portrait && detailScrollUpBtn ? detailScrollUpBtn.x - 6 : detailHeaderRect.x + detailHeaderRect.w - 4) - 84,
+          detailHeaderRect.y + Math.floor((detailHeaderRect.h - 44) / 2),
+          84,
+          44
+        )
+      : null;
+
   // Bottom Touchable Action Bar Buttons (`身份核实`, `重看现场`, `返回现场`), all 44px tall, zero overlap
   let identityToggleBtn;
   let replayBtn = null;
@@ -6286,6 +6574,7 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
     detailHeaderRect,
     detailViewport,
     detailBlocks,
+    selectedCardText,
     detailSectionRects,
     detailScrollY,
     detailMaxScroll,
@@ -6294,9 +6583,12 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
     detailScrollDownBtn,
     selectedCard,
     origCard,
+    detailFullBtn,
     derivedJumpBtn,
     relationRows,
     identityPanelRect,
+    caseFileMode: isCaseFileMode,
+    selectedProofFact,
     selectedIdentify,
     activeIdentify,
     canSubmitIdentify,
@@ -6415,7 +6707,9 @@ export function drawV04NarrowInvestigationBoard(
         align: 'center',
       });
       if (pb.kwText && pb.kwW > 0) {
-        const kwPill = rr(pr.x + pr.w - 10 - pb.kwW, rowY, pb.kwW, 22);
+        const kwPill = pb.keywordBelow
+          ? rr(pr.x + 10, rowY + pb.qRowH, pb.kwW, 22)
+          : rr(pr.x + pr.w - 10 - pb.kwW, rowY, pb.kwW, 22);
         fill(r, kwPill, '#1d3238');
         stroke(r, kwPill, P.teal, 1);
         f(r, pb.kwText, kwPill.x + kwPill.w / 2, kwPill.y + 2, {
@@ -6433,7 +6727,7 @@ export function drawV04NarrowInvestigationBoard(
         lineHeight: 21,
         maxLines: 2,
       });
-      rowY += pb.qRowH + pb.rowGap;
+      rowY += pb.qRowH + pb.rowGap + (pb.keywordBelow ? 27 : 0);
     }
 
     if (pb.hText) {
@@ -6480,7 +6774,7 @@ export function drawV04NarrowInvestigationBoard(
     f(r, '待查提示', pill.x + pill.w / 2, pill.y + 3, { size: 14, color: P.brass, weight: 720, align: 'center' });
 
     const kwText = `#${layout.lead.anchor.keyword}`;
-    const kwW = chipWidth(kwText, 14, 16, 56, 130);
+    const kwW = chipWidth(kwText, 14, 16, 56, lr.w - pill.w - 30);
     const kwPill = rr(pill.x + pill.w + 8, lr.y + 6, kwW, 24);
     fill(r, kwPill, '#1d3238');
     stroke(r, kwPill, P.teal, 1);
@@ -6530,7 +6824,7 @@ export function drawV04NarrowInvestigationBoard(
     if (typeof r.pushClip === 'function') r.pushClip(cvp.x, cvp.y, cvp.w, cvp.h);
 
     if (!layout.cardBoxes.length) {
-      f(r, '此泳道暂无线索卡。前往现场调查后自动收录。', cvp.x + cvp.w / 2, cvp.y + Math.min(48, Math.floor(cvp.h / 3)), {
+      f(r, '暂无线索。', cvp.x + cvp.w / 2, cvp.y + Math.min(48, Math.floor(cvp.h / 3)), {
         size: 15,
         color: P.muted,
         align: 'center',
@@ -6681,7 +6975,12 @@ export function drawV04NarrowInvestigationBoard(
         weight: 720,
         align: 'center',
       });
-      const titleMaxW = (portrait && layout.detailScrollUpBtn ? layout.detailScrollUpBtn.x - 8 : dh.x + dh.w - 10) - (kb.x + kb.w + 8);
+      const titleRight = layout.detailFullBtn
+        ? layout.detailFullBtn.x - 8
+        : portrait && layout.detailScrollUpBtn
+        ? layout.detailScrollUpBtn.x - 8
+        : dh.x + dh.w - 10;
+      const titleMaxW = titleRight - (kb.x + kb.w + 8);
       f(r, sc.title, kb.x + kb.w + 8, dh.y + Math.floor((dh.h - 22) / 2), {
         size: 16,
         color: P.pale,
@@ -6689,6 +6988,7 @@ export function drawV04NarrowInvestigationBoard(
         maxWidth: Math.max(80, titleMaxW),
         maxLines: 1,
       });
+      drawBoardDetailFullBtn(r, layout.detailFullBtn, ui, hit, sc, callbacks, 14);
 
       if (typeof r.pushClip === 'function') r.pushClip(dvp.x, dvp.y, dvp.w, dvp.h);
       const baseY = dvp.y - layout.detailScrollY;
@@ -6756,13 +7056,14 @@ export function drawV04NarrowInvestigationBoard(
             maxLines: 1,
           });
         }
-      } else if (blk.summaryY != null) {
-        f(r, sc.summary, dvp.x, baseY + blk.summaryY, {
+      }
+      if (blk.summaryY != null) {
+        f(r, layout.selectedCardText || sc.summary, dvp.x, baseY + blk.summaryY, {
           size: 15,
           color: P.pale,
           maxWidth: dvp.w - 6,
           lineHeight: 22,
-          maxLines: 6,
+          maxLines: layout.selectedCardText ? blk.summaryLines : 6,
         });
       }
 
@@ -6788,7 +7089,7 @@ export function drawV04NarrowInvestigationBoard(
           stroke(r, rb, isFocused ? P.brass : row.crossLane ? P.teal : '#8e735c', isFocused ? 2 : 1.3);
           r.rect(rb.x + 1, rb.y + 1, 4, rb.h - 2, row.crossLane ? P.teal : P.brass);
           const line1 = `「${row.link.label}」→ ${row.otherTitle}`;
-          const line2 = row.crossLane ? `${row.kwPair} · 跨泳道` : row.kwPair;
+          const line2 = row.crossLane ? `${row.kwPair} · 另一组线索` : row.kwPair;
           f(r, line1, rb.x + 12, rb.y + 6, {
             size: 14,
             color: P.pale,
@@ -6923,7 +7224,18 @@ export function drawV04NarrowInvestigationBoard(
           disabled: !layout.canSubmitIdentify,
           chosen: !!layout.canSubmitIdentify,
           size: 15,
-          run: () => selectedAct && !selectedAct.disabled && callbacks.onIdentifySubmit?.(selectedAct),
+          run: () => {
+            if (!selectedAct || selectedAct.disabled) return;
+            if (layout.caseFileMode) {
+              if (!layout.selectedProofFact || !selectedAct.candidateId) return;
+              callbacks.onIdentifySubmit?.(selectedAct, {
+                suspectId: selectedAct.candidateId,
+                evidenceIds: [layout.selectedProofFact.id],
+              });
+              return;
+            }
+            callbacks.onIdentifySubmit?.(selectedAct);
+          },
         });
       }
     } else {

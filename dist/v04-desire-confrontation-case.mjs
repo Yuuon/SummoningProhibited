@@ -112,6 +112,7 @@ export const investigationBackdrops = {
   'return-hero':afterExchange,
 };
 export const investigationSpeakerLabel = base.investigationSpeakerLabel;
+export const investigationThoughtSpeaker = base.investigationThoughtSpeaker;
 export const investigationFeedback = base.investigationFeedback;
 export const investigationBeats = {
   ...base.investigationBeats,
@@ -128,7 +129,7 @@ export const investigationBeats = {
     ['hero','真称足一两给我，我拿到手就交契。'],
   ],
   'agree-price':[
-    ['investigator','原契约三两，他认过账页上的一两手印。辛七那张二两票，印鉴簿上查不到。'],
+    ['investigator','原契约三两，他认过账页上的一两手印。辛七那张二两票，印鉴簿上查不到。','speech'],
     ['hero','手印是我的，银子只进袋一两。票在这儿兑不出来，我要余下二两现银。'],
     ['witch','印鉴簿对不上，我出二两赎签名。召唤的事，我还是不认。'],
     ['hero','那就二两。上公秤，称足了我亲自收。'],
@@ -146,7 +147,7 @@ export const investigationBeats = {
     ['hero','这回账清了。我跟你回去，怎么走？'],
   ],
   'return-hero':[
-    ['investigator','收付已经见证。现在我送你回去。'],
+    ['investigator','收付已经见证。现在我送你回去。','speech'],
     ['hero','好，我跟你走。'],
   ],
 };
