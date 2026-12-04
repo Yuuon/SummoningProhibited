@@ -80,6 +80,8 @@ G01 采用公共 region、hotspots 与 actions。签柜属于无次数上限的 
 
 在 `dist/cases/catalog.json` 数组添加一项 `{"id":"<稳定标识>","label":"<菜单名称>"}`，将案包存为同目录的 `<稳定标识>.json`。标识由小写英文字母、数字和分隔它们的连字符组成，与案包的 `id` 相同。案包沿用公共引擎的地点、热点、行动、证据、库存及送还配置，需声明当前 `profile`、`version` 和 `configId`。单案书签为 `?case=<稳定标识>`，当前版存档按该标识隔离。发布后应保留标识；更改规则前，须验证旧行动历史仍能冷读。
 
+目录项可用 `aliases` 为已发布的书签声明额外入口，格式为单个 `"键=值"`。别名与目录书签使用同一案包和 `summoning-prototype-runtime:catalog:<稳定标识>` 存档槽。现有正式入口优先，多个案包共用的别名视为歧义。《限时撤离 · 夜渡口》的 `?evacuation=cautious` 指向 `?case=timed-evacuation`，独立样例存档槽继续保留。
+
 在 `investigation.investigationSpeakers` 中按说话者标识声明 `label`、`role`（`field` 或 `player`）、`mode`（`speech` 或 `thought`），可用 `anchorId` 指向行动现场的人物热点。角色和类型默认分别是 `field` 与 `speech`。`investigationBeats` 按行动标识列出有序的 `[说话者标识, 台词, 可选类型]`，单句类型优先。说话者标识、显示名和热点标识可以各不相同。线索板沿用已有关联、卡片和提示声明。固定对白不需要名称、背景或反馈函数。
 
 地点的 `image` 填写 `dist/assets/` 下的相对文件名，如 `plaza.svg` 或 `places/wharf.webp`。文件类型限 SVG、PNG、WebP，路径段可使用英文字母、数字、下划线和连字符，文件名可含点。省略或留空沿用场景底图。目录中标识重复的项目均不开放，其他有效项目照常可用。

@@ -12,6 +12,13 @@ function entry(selector,label,sourceKey,session,options={}) {
 const profiles = {wary:'多疑',justice:'正义感',indecisive:'没主见','self-interested':'利己'};
 export const roomEntry = Object.freeze({room:true,label:'自己的房间'});
 const prototype = entry('', '钟楼与渡口',prototypeSourceKey,prototypeRuntimeSession,{alternate:true});
+
+function catalogAliases(aliases) {
+  if (!Array.isArray(aliases)) return [];
+  return [...new Set(aliases.filter(alias => typeof alias === 'string' &&
+    /^[a-z0-9-]+=[a-z0-9-]+$/.test(alias) && !/^(case|runtime-preview)=/.test(alias)))];
+}
+
 // The catalog is data. Only the selected case needs its pack and executor.
 export function catalogEntriesFor(rows) {
   if (!Array.isArray(rows)) return [];
@@ -22,7 +29,10 @@ export function catalogEntriesFor(rows) {
   }
   return rows.filter(row => typeof row?.id === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row.id) &&
     !duplicates.has(row.id) && typeof row.label === 'string' && row.label.trim())
-    .map(({id,label}) => Object.freeze({id,label,selector:'case='+id,saveKey:catalogSaveKey(id)}));
+    .map(({id,label,aliases}) => Object.freeze({
+      id,label,selector:'case='+id,saveKey:catalogSaveKey(id),
+      aliases:Object.freeze(catalogAliases(aliases)),
+    }));
 }
 
 export async function readCatalogPack(id) {
@@ -65,8 +75,14 @@ export function resolveEntry(url,defaultEntry=null) {
     params.getAll('runtime-preview').length === 1 && params.get('runtime-preview') === 'shared';
   if (preview) params.delete('runtime-preview');
   if (!params.size) return {entry:preview || url.hash === '#prototype' ? prototype : url.hash === '#trials' ? null : defaultEntry};
-  const match = params.size === 1 && url.hash !== '#prototype' && entries.find(item => item.selector === params.toString());
-  return match ? {entry:match} : {entry:null,error:'入口参数无效或重复，请返回主菜单选择案件。'};
+  if (params.size === 1 && url.hash !== '#prototype') {
+    const selector = params.toString();
+    const direct = entries.find(item => item.selector === selector);
+    if (direct) return {entry:direct};
+    const matches = entries.filter(item => item.aliases?.includes(selector));
+    if (matches.length === 1) return {entry:matches[0]};
+  }
+  return {entry:null,error:'入口参数无效或重复，请返回主菜单选择案件。'};
 }
 export function entryURL(location,item) {
   const url = new URL(location.href);

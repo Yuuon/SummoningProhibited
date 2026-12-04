@@ -1251,6 +1251,7 @@ function buildSettlementModel(
   const parTime = b?.parTime !== undefined ? b.parTime : rawView?.parTime ?? null;
   const timeLimit = rawView?.timeLimit ?? null;
   const remaining = timeLimit != null ? Math.max(0, timeLimit - elapsed) : null;
+  const passageExpired = rawView?.phase === 'failed' && rawView.confrontation?.passage && remaining === 0;
 
   const solutionValue =
     report?.solutionLabel ||
@@ -1357,7 +1358,8 @@ function buildSettlementModel(
   }
   if (!outcomeLines.length) {
     outcomeLines.push(
-      rawView?.notice ||
+      (passageExpired && (reasonText(rawView.confrontation.returnGate?.disabledReason) || '行动时数已耗尽，未生成结案报告。')) ||
+        rawView?.notice ||
         '调查已经结束。'
     );
   }
@@ -1592,6 +1594,10 @@ export function normalizeConfrontation(
       : null;
 
   const isTerminal = viewPhase === 'complete' || viewPhase === 'failed';
+  const rawPassage = rawConfrontation.passage;
+  const passage = Number.isSafeInteger(rawPassage?.remaining) && rawPassage.remaining >= 0
+    ? {open:!isTerminal && rawPassage.open === true && rawPassage.remaining > 0,remaining:rawPassage.remaining}
+    : null;
   const hasOffer = Boolean(offer);
   const hasExchange = Boolean(exchange);
   const hasReturnGate = Boolean(exchange && returnGate && !isTerminal);
@@ -1754,6 +1760,7 @@ export function normalizeConfrontation(
     offer,
     exchange,
     returnGate,
+    ...(passage ? {passage} : {}),
     isTerminal,
     hasOffer,
     hasExchange,

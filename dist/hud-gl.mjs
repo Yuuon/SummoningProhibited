@@ -153,6 +153,11 @@ function clockPanel(r,v,ui,hit,theme) {
   const wait=(v.actions??[]).find(a=>a.id==='wait'&&!a.disabled);
   if(wait)button(r,rr(1285,177,115,31),ui,hit,'action:wait','原地等候',
     {kind:'wait',compact:true,props:{actionId:wait.id}});
+  else if(v.confrontation?.passage && v.phase==='explore') {
+    const {open,remaining}=v.confrontation.passage;
+    f(r,open?`通路开放余 ${remaining} 时`:'通路关闭',b.x+151,b.y+101,
+      {size:14,color:open?P.jade:P.note,maxWidth:102});
+  }
 }
 function mapArrangement(areas,b) {
   if(areas.length<2)return areas.map((a)=>({a,x:b.x+b.w*.5,y:b.y+93}));

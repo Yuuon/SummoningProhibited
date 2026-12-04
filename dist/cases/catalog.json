@@ -1,1 +1,7 @@
-[]
+[
+  {
+    "id": "timed-evacuation",
+    "label": "限时撤离 · 夜渡口",
+    "aliases": ["evacuation=cautious"]
+  }
+]
