@@ -1,15 +1,14 @@
-import { STORAGE_KEY, saveKeyForProfile, knownProfile, createRun, loadSave, view, dispatch } from './game.mjs';
+import {prototypeSourceKey} from './v1-field-data.mjs';
+import {entries,entryURL,resolveEntry,roomEntry,loadRegisteredEntry} from './runtime-entries.mjs';
+import {openRegisteredSlot} from './runtime-slot-entry.mjs';
 import { createRenderer } from './webgl.mjs';
 import { SCENE, SAFE_SCENE, LAYOUT, drawHud, drawDialoguePortrait, drawMainMenu, computeRecentClueLayout, resolveSuitcaseSelectedCaption } from './hud-gl.mjs';
 import { drawScene, pointInHotspot, renderedSceneObjects } from './scene-gl.mjs';
 import { overlayBounds, mainMenuButton, radialMenuLayout, confirmLayout } from './ui-logic.mjs';
 import {
-  isKnownExpedition,
-  saveKeyForExpedition,
-  createV03RunForProfile,
   getUseActionsForItem,
-  getPairMatchActionsForItem,
   getDiscardActionForItem,
+  suitcaseToolChoices,
   getRearrangeActions,
   getTransitionOption,
   canResumeV03FromHome,
@@ -18,13 +17,11 @@ import {
   resolvePreviewGridItems,
   buildPairMatchCommandArgs,
   computeRearrangeCandidates,
-  loadV03Engine,
-  adaptV03View,
   buildV03Command,
   reasonText,
+  remainingUses,
 } from './v03-adapter.mjs';
 import { validPlacements } from './v03-packing.mjs';
-import { createV03SlotCoordinator } from './v03-storage.mjs';
 import {
   minimapLayout,
   expandedMapLayout,
@@ -43,18 +40,19 @@ import {
   describeV03NodeStatus,
 } from './v03-ui.mjs';
 import {
-  V04_DESIRE_URL_PARAM,
-  V04_DESIRE_SELF_INTERESTED_PROFILE,
-  resolveCaseRoute,
-  loadV04DesireEngine,
-  createV04DesireRunForProfile,
-  adaptV04DesireView,
+  adaptRuntimeView,
+  extractFlashbacksFromCommitResult,
+  flashbackToSceneV1,
   synthesizeV04Notice,
 } from './v04-route.mjs';
 import {
   drawV04SettlementModal,
   drawV04Journal,
   v04SettlementLayout,
+  v04CampaignHubLayout,
+  drawV04CampaignHubModal,
+  drawV04FalseEndingModal,
+  drawV04TokenStrip,
   v04ResultSectionsLayout,
   drawV04ReadOnlySections,
   v04ConfrontationCardLayout,
@@ -85,6 +83,7 @@ import {
   skipScenePlayer,
   replayScenePlayer,
   findSpeakerAnchor,
+  usesSceneAnchor,
   projectSpeakerAnchorToViewport,
   sceneOverlayLayout,
   drawV04SceneOverlay,
@@ -92,6 +91,7 @@ import {
   drawMobilePortraitRotateOverlay,
   v04RecentClueModalLayout,
   drawV04RecentClueModal,
+  composeBoardCardFullText,
   defaultSelectedCardId,
   buildInvestigationBoardModel,
   v04BoardLayout,
@@ -104,28 +104,32 @@ const canvas = document.getElementById('game');
 const COLORS = { cream:'#f9e7cb', brass:'#edbf82', line:'#9c7350', cut:'#5b4442', muted:'#cbb8a8', paper:'#272331', ink:'#181721', shadow:'#100f15' };
 const W=1440, H=810;
 
-const urlParams=new URL(location.href).searchParams;
-const route=resolveCaseRoute(urlParams,{isKnownExpedition,saveKeyForExpedition,knownProfile,saveKeyForProfile});
-const desireParam=route.desireParam;
-const expeditionParam=route.expeditionParam;
-const isV04DesireRoute=route.isV04Desire;
-const isV03Route=route.isContractRoute;
-const unknownRouteParam=route.unknownRouteParam;
-const routeProfile=route.routeProfile;
-const SAVE_KEY=route.saveKey;
-const HOME_KEY=route.homeKey;
-const SETTINGS_KEY=STORAGE_KEY+':settings';
-const contractProfile=()=>isV04DesireRoute?desireParam:expeditionParam;
-const adaptContractView=(raw,opts={})=>isV04DesireRoute
-  ? adaptV04DesireView(raw,{saveNamespace:SAVE_KEY,...opts})
-  : adaptV03View(raw,{saveNamespace:SAVE_KEY,...opts});
-const createContractRun=(seed=0)=>isV04DesireRoute
-  ? createV04DesireRunForProfile(v03Engine,seed,desireParam)
-  : createV03RunForProfile(v03Engine,seed,expeditionParam);
+const selectedRoute=()=>resolveEntry(new URL(location.href),roomEntry);
+const route=selectedRoute();
+let entry;
+try { entry=await loadRegisteredEntry(route.entry); }
+catch (err) { route.error='无法载入所选案包。'+err.message; }
+window.addEventListener('hashchange',()=>{
+  if(selectedRoute().entry!==route.entry) location.reload();
+});
+const activeSlot=entry ? openRegisteredSlot(entry) : null;
+let slotEntry=null;
+const isV04CampaignRoute=Boolean(entry?.campaign);
+const SAVE_KEY=entry?.session.saveKey ?? null;
+const SETTINGS_KEY=prototypeSourceKey+':settings';
+function adaptContractView(raw,opts={}) {
+  const options={saveNamespace:SAVE_KEY,...opts};
+  if (!raw.run) return adaptRuntimeView(raw,options);
+  const field=raw.region ? adaptRuntimeView({...raw,title:raw.publicTitle??raw.title},options) : {phase:'room',actions:[],rawV03:raw};
+  return {...field,run:raw.run,revision:raw.revision};
+}
 
-let initial=null, homeMode=null, settings={reducedMotion:false,typewriter:true}, saveAvailable=true;
-let v03Engine=null, v03Slot=null, v03Status=isV03Route?'loading':'legacy', v03Error=null, v03HasVerifiedSave=false, v03Busy=false;
+let homeMode=null, settings={reducedMotion:false,typewriter:true}, saveAvailable=true;
+const v03Engine=entry?.session.engine, v03Slot=activeSlot?.slot;
+let v03Status=entry?'loading':'menu', v03Error=null, v03HasVerifiedSave=false, v03Busy=false;
 const sessionScenes=new Map();
+const sessionExchangeRevisions=new Map();
+let lastTokenStrip=null;
 let state=null, last=null, lastWorldHotspots=[], lastRenderedSceneObjects=[], lastRecentClueLayout=null, lastConfrontationCardLayout=null;
 let hitCoordSpace='logical', lastNarrowBoardLayout=null;
 const narrowPointerState=createNarrowBoardPointerState();
@@ -140,25 +144,7 @@ try {
   if(savedSettings?.typewriter===false) settings.typewriter=false;
 } catch { saveAvailable=false; }
 
-if(!isV03Route) {
-  try {
-    if(SAVE_KEY) {
-      const stored=loadSave(localStorage.getItem(SAVE_KEY));
-      if(stored?.reform===routeProfile) initial=stored;
-      homeMode=localStorage.getItem(HOME_KEY);
-    }
-  } catch { saveAvailable=false; }
-  state=initial??createRun(0,0,routeProfile);
-  last=view(state);
-  dialog=unknownRouteParam
-    ? {kind:'home',error:route.routeError||'未识别的试玩参数；为保护既有存档，未写入默认存档键。'}
-    : homeMode||(!initial&&!routeProfile)
-    ? {kind:'home'}
-    : phaseDialog();
-  if(!initial&&routeProfile&&!homeMode&&SAVE_KEY) persist();
-} else {
-  dialog={kind:'v03-loading'};
-}
+dialog=entry ? {kind:'v03-loading'} : {kind:'home',error:route.error};
 
 const ui={selectedItem:null,hover:null,focus:null,notice:null,inDialogue:false,mapFeedbackNodeId:null,mapFeedbackText:null};
 const RECT=(x,y,w,h)=>({x,y,w,h});
@@ -203,7 +189,7 @@ function useViewportOverlayFor(current) {
   if(!current) return false;
   const vp=activeViewportBounds();
   if(!isNarrowViewport(vp)) return false;
-  if(current.kind==='v04-scene') return true;
+  if(current.kind==='v04-scene'||current.kind==='v04-false-ending') return true;
   if(current.kind==='recent-clue-full') return true;
   if(current.kind==='settings') return true;
   if(current.kind==='journal'&&last?.isV04&&last?.investigation?.version===1) return true;
@@ -269,30 +255,57 @@ function change(next) {
   inputReady=false; lastPaint=0;
   hits=[]; clearFocus(); canvas.style.cursor='default'; queue();
 }
-function phaseDialog() {
-  if(!last) return null;
-  if(last.isV03) return last.phase==='explore'&&!last.settlement?null:{kind:last.phase==='failed'?'failed':'complete'};
-  return last.phase==='explore'?null:{kind:last.phase};
-}
-function visitProfile(profile) {
-  if(!isV03Route&&!unknownRouteParam&&profile===routeProfile) {
-    if(homeMode==='saved') continueRun(dialog);
-    else reset(0);
-    return;
-  }
-  const next=new URL(location.href);
-  next.search='';
-  if(profile) next.searchParams.set('reform',profile);
-  location.assign(next.href);
-}
-function v03SourceMeta() {
-  const meta=v03Slot?.getSnapshotMeta();
+function captureSourceMeta() {
+  const meta=v03Slot?.getSnapshotMeta?.();
   return {
     sourceRevision:last?.revision??null,
-    sourceRawSave:meta?.expectedRawSave??null,
+    sourceRawSave:meta?meta.expectedRawSave:undefined,
+    sourceHomeMode:meta?meta.expectedHomeMode:undefined,
     sourceCaseIndex:last?.caseIndex??null,
     sourceCampaignStatus:last?.campaignStatus??null,
   };
+}
+function pickSourceMeta(source) {
+  if(!source||source.sourceRawSave===undefined||source.sourceHomeMode===undefined) return null;
+  return {
+    sourceRevision:source.sourceRevision??null,
+    sourceRawSave:source.sourceRawSave,
+    sourceHomeMode:source.sourceHomeMode,
+    sourceCaseIndex:source.sourceCaseIndex??null,
+    sourceCampaignStatus:source.sourceCampaignStatus??null,
+  };
+}
+function formatRejectReason(reason, fallback='该行动未能执行。') {
+  if(!reason) return fallback;
+  if(typeof reason==='string') return reason.trim()||fallback;
+  if(typeof reason.text==='string'&&reason.text.trim()) return reason.text.trim();
+  if(typeof reason.message==='string'&&reason.message.trim()) return reason.message.trim();
+  return reasonText(reason)||fallback;
+}
+function retrySlotBoot() {
+  if(activeSlot) runV03SlotOp(()=>readSlotEntry());
+}
+function toMenu() {
+  location.assign(entryURL(location,null));
+}
+function phaseDialog() {
+  if(!last) return null;
+  const snap=captureSourceMeta();
+  if(last.run && last.run.phase!=='field') return {kind:'run-panel',...snap};
+  if(last.isV04Campaign) {
+    if(last.campaignStatus==='falseEnding') {
+      return last.falseEnding?.presentation==='credits'
+        ? {kind:'v04-false-ending',creditsStartedMs:performance.now(),...snap}
+        : {kind:'v04-false-ending',...snap};
+    }
+    if(last.campaignStatus==='resupply') return {kind:'resupply',...snap};
+    if(last.campaignStatus==='failed') return {kind:'failed',...snap};
+    if(last.campaignStatus==='finished'||last.campaignStatus==='awaitingTransition') return {kind:'complete',...snap};
+    return null;
+  }
+  if(last.isV03 && last.phase==='combat') return {kind:'combat',...snap};
+  if(last.isV03) return last.phase==='explore'&&!last.settlement?null:{kind:last.phase==='failed'?'failed':'complete',...snap};
+  return last.phase==='explore'?null:{kind:last.phase,...snap};
 }
 function runV03SlotOp(fn, onError=null) {
   if(v03Busy) return false;
@@ -316,22 +329,70 @@ function runV03SlotOp(fn, onError=null) {
     });
   return true;
 }
-function resolveReviewableScene(targetRev=last?.revision) {
-  if(!isV04DesireRoute||!state||!last||last.phase==='failed'||!Number.isSafeInteger(targetRev)) return null;
-  if(typeof v03Engine?.v04Review==='function') {
+function resolveReviewableScene(targetRev=last?.revision, {expectedCaseIndex=null,expectedRunNumber=null}={}) {
+  if(!state||!last||last.phase==='failed'||!Number.isSafeInteger(targetRev)) return null;
+  const review=v03Engine?.review??v03Engine?.v04Review;
+  if(typeof review==='function') {
     try {
-      return normalizeSceneV1(v03Engine.v04Review(state,targetRev),{expectedRevision:targetRev});
+      const reviewed=normalizeSceneV1(review(state,targetRev),{expectedRevision:targetRev});
+      if(!reviewed) return null;
+      if(isV04CampaignRoute) {
+        if(expectedCaseIndex!=null&&reviewed.caseIndex!=null&&reviewed.caseIndex!==expectedCaseIndex) return null;
+        if(expectedRunNumber!=null&&reviewed.runNumber!=null&&reviewed.runNumber!==expectedRunNumber) return null;
+      }
+      return reviewed;
     } catch { return null; }
   }
   return sessionScenes.get(targetRev)??null;
 }
+function exchangeSessionKey(viewModel) {
+  return `${viewModel?.runNumber??1}:${viewModel?.caseIndex??0}:${viewModel?.caseId??''}`;
+}
+function resolveExchangeRevision(viewModel=last) {
+  if(!viewModel?.confrontation?.hasExchange) return null;
+  const cached=sessionExchangeRevisions.get(exchangeSessionKey(viewModel));
+  if(Number.isSafeInteger(cached)&&resolveReviewableScene(cached,{expectedCaseIndex:viewModel.caseIndex,expectedRunNumber:viewModel.runNumber})) {
+    return cached;
+  }
+  const rawRev=viewModel.confrontation.exchangeRevision;
+  if(Number.isSafeInteger(rawRev)&&resolveReviewableScene(rawRev,{expectedCaseIndex:viewModel.caseIndex,expectedRunNumber:viewModel.runNumber})) {
+    return rawRev;
+  }
+  return null;
+}
+function openFlashbackReplay(flashbackId, returnDialog=null) {
+  if(!isV04CampaignRoute||!flashbackId) return false;
+  const fb=(last?.truth?.flashbacks??[]).find(row=>row&&row.id===flashbackId)??null;
+  if(!fb) return false;
+  const frag=fb.fragmentId?(last?.truth?.fragments??[]).find(f=>f.id===fb.fragmentId):null;
+  const scene=flashbackToSceneV1(fb,{feedback:frag?[`已记录真相碎片：${frag.label}`]:[]});
+  if(!scene) return false;
+  const back=returnDialog??phaseDialog();
+  change(createScenePlayer(scene,{
+    nowMs:performance.now(),
+    typewriter:settings.typewriter,
+    isReplay:true,
+    returnDialog:back,
+    afterSceneDialog:back,
+  }));
+  return true;
+}
 function applyV03ConflictOutcome(res) {
   sessionScenes.clear();
+  sessionExchangeRevisions.clear();
+  if(res.branches) {
+    slotEntry={boot:res};
+    state=null; last=null; homeMode=null; item=null; radial=null; hudHidden=false;
+    v03HasVerifiedSave=false; saveAvailable=false; v03Status=res.status;
+    change({kind:'home',error:res.error});
+    return;
+  }
   if(res.status==='conflict-recovered') {
     state=res.state;
     homeMode=res.homeMode??null;
     v03HasVerifiedSave=true;
     v03Status='ready';
+    v03Error=null;
     saveAvailable=true;
     last=adaptContractView(res.rawView,{noticeOverride:res.message});
     item=null; hudHidden=false; radial=null; radialReasonText=null;
@@ -341,6 +402,7 @@ function applyV03ConflictOutcome(res) {
       title:'存档进度已更新',
       text:res.message,
       returnDialog:homeMode?{kind:'home'}:phaseDialog(),
+      dismissToReturnDialog:true,
     });
     return;
   }
@@ -348,9 +410,10 @@ function applyV03ConflictOutcome(res) {
     homeMode=res.homeMode??null;
     v03HasVerifiedSave=false;
     v03Status='corrupt-save';
+    v03Error=res.error;
     item=null; hudHidden=false; radial=null; radialReasonText=null;
     mapFeedbackNodeId=null; mapFeedbackText=null;
-    change({kind:'v03-corrupt-save',error:res.error});
+    change({kind:'v03-corrupt-save',saveStatus:res.saveStatus??'invalid',error:res.error});
     return;
   }
   if(res.status==='conflict-empty') {
@@ -366,124 +429,65 @@ function applyV03ConflictOutcome(res) {
     });
   }
 }
-function visitExpedition(profile='wary') {
-  if(isV03Route&&!isV04DesireRoute&&expeditionParam===profile) {
-    if(!v03Engine||!v03Slot) {
-      change({kind:'v03-unavailable',error:v03Error||'v0.3 后端引擎尚未就绪。'});
-      return;
-    }
-    if(canResumeV03FromHome(homeMode,last,v03HasVerifiedSave)) continueRun(dialog);
-    else reset(0,dialog);
-    return;
-  }
-  const next=new URL(location.href);
-  next.search='';
-  next.searchParams.set('expedition',profile);
-  location.assign(next.href);
-}
-function visitDesire(profile=V04_DESIRE_SELF_INTERESTED_PROFILE) {
-  if(isV04DesireRoute&&desireParam===profile) {
-    if(!v03Engine||!v03Slot) {
-      change({kind:'v03-unavailable',error:v03Error||'v0.4《欲望》后端引擎尚未就绪。'});
-      return;
-    }
-    if(canResumeV03FromHome(homeMode,last,v03HasVerifiedSave)) continueRun(dialog);
-    else reset(0,dialog);
-    return;
-  }
-  const next=new URL(location.href);
-  next.search='';
-  next.searchParams.set(V04_DESIRE_URL_PARAM,profile);
-  location.assign(next.href);
-}
-function reset(seed, returnDialog=null, {allowOverwriteCorrupt=false}={}) {
-  if(isV03Route) {
-    if(!v03Engine||!v03Slot) return;
-    runV03SlotOp(async ()=>{
-      const res=await v03Slot.resetRun({
-        seed,
-        allowOverwriteCorrupt,
-        prevRevision:last?.revision??null,
-      });
-      if(res.status==='ok') {
-        sessionScenes.clear();
-        state=res.state;
-        homeMode=null;
-        v03HasVerifiedSave=true;
-        v03Status='ready';
-        saveAvailable=true;
-        last=adaptContractView(res.rawView);
-        item=null; hudHidden=false; radial=null; radialReasonText=null;
-        mapFeedbackNodeId=null; mapFeedbackText=null;
-        change(null);
-        return;
-      }
-      if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
-      if(res.status==='engine-error') {
-        v03Status='unavailable';
-        v03Error=res.error;
-        change({kind:'v03-unavailable',error:v03Error});
-        return;
-      }
-      saveAvailable=false;
-      if(res.status==='lock-unavailable') v03Status='read-only';
-      if(returnDialog&&(returnDialog.kind==='home'||returnDialog.kind==='v03-corrupt-save')) {
-        change({...returnDialog,error:res.error});
-      } else {
-        change({kind:'result',title:res.status==='lock-unavailable'?'只读模式：未能重新开始':'未能重新开始',text:res.error,returnDialog:returnDialog??phaseDialog()});
-      }
+function reset(seed, returnDialog=null) {
+  if(!v03Engine) return;
+  if(!v03Slot) return;
+  runV03SlotOp(async ()=>{
+    const res=await v03Slot.resetRun({
+      seed,
+      prevRevision:last?.revision??null,
     });
-    return;
-  }
-  state=createRun(seed,last?.wallet??0,routeProfile);
-  last=view(state);
-  item=null; hudHidden=false; radial=null; radialReasonText=null;
-  mapFeedbackNodeId=null; mapFeedbackText=null;
-  persist();
-  setHome(null);
-  change(null);
-}
-function persist(value=state) {
-  if(!SAVE_KEY) return false;
-  try { localStorage.setItem(SAVE_KEY,JSON.stringify(value)); saveAvailable=true; return true; }
-  catch { saveAvailable=false; return false; }
-}
-function setHome(mode) {
-  if(!HOME_KEY) return false;
-  try {
-    if(mode) localStorage.setItem(HOME_KEY,mode);
-    else localStorage.removeItem(HOME_KEY);
-    homeMode=mode;
-    return true;
-  } catch { saveAvailable=false; return false; }
+    if(res.status==='ok') {
+      sessionScenes.clear();
+      sessionExchangeRevisions.clear();
+      state=res.state;
+      homeMode=null;
+      v03HasVerifiedSave=true;
+      v03Status='ready';
+      v03Error=null;
+      saveAvailable=true;
+      last=adaptContractView(res.rawView);
+      item=null; hudHidden=false; radial=null; radialReasonText=null;
+      mapFeedbackNodeId=null; mapFeedbackText=null;
+      change(phaseDialog());
+      return;
+    }
+    if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
+    if(res.status==='engine-error') {
+      v03Status='unavailable';
+      v03Error=res.error;
+      change({kind:'v03-unavailable',error:v03Error});
+      return;
+    }
+    saveAvailable=false;
+    if(res.status==='lock-unavailable') v03Status='read-only';
+    if(returnDialog&&(returnDialog.kind==='home'||returnDialog.kind==='v03-corrupt-save')) {
+      change({...returnDialog,error:res.error});
+    } else {
+      change({kind:'result',title:res.status==='lock-unavailable'?'只读模式：未能重新开始':'未能重新开始',text:res.error,returnDialog:returnDialog??phaseDialog()});
+    }
+  });
 }
 function pauseToHome(back, {fromMenu=true}={}) {
-  if(isV03Route) {
-    if(!v03Slot) return;
-    runV03SlotOp(async ()=>{
-      const res=await v03Slot.pauseToHome({prevRevision:last?.revision??null});
-      if(res.status==='ok') {
-        homeMode='saved';
-        saveAvailable=true;
-        item=null; hudHidden=false; radial=null; radialReasonText=null;
-        mapFeedbackNodeId=null; mapFeedbackText=null;
-        change({kind:'home'});
-        return;
-      }
-      if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
-      saveAvailable=false;
-      if(res.status==='lock-unavailable') v03Status='read-only';
-      if(fromMenu) change({kind:'menu',back,error:res.error||'没能写入存档，尚未离开现场。'});
-      else change({kind:'result',title:res.status==='lock-unavailable'?'只读模式：未能保存进度':'未能保存进度',text:res.error||'没能写入存档，尚未离开现场。',returnDialog:back??phaseDialog()});
-    });
-    return;
-  }
-  if(!persist()||!setHome('saved')) { change({kind:'menu',back,error:'没能写入存档，尚未离开现场。'}); return; }
-  item=null; hudHidden=false; radial=null; radialReasonText=null;
-  mapFeedbackNodeId=null; mapFeedbackText=null;
-  change({kind:'home'});
+  if(!v03Slot) return;
+  runV03SlotOp(async ()=>{
+    const res=await v03Slot.pauseToHome({prevRevision:last?.revision??null});
+    if(res.status==='ok') {
+      homeMode='saved';
+      saveAvailable=true;
+      item=null; hudHidden=false; radial=null; radialReasonText=null;
+      mapFeedbackNodeId=null; mapFeedbackText=null;
+      toMenu();
+      return;
+    }
+    if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
+    saveAvailable=false;
+    if(res.status==='lock-unavailable') v03Status='read-only';
+    if(fromMenu) change({kind:'menu',back,error:res.error||'没能写入存档，尚未离开现场。'});
+    else change({kind:'result',title:res.status==='lock-unavailable'?'只读模式：未能保存进度':'未能保存进度',text:res.error||'没能写入存档，尚未离开现场。',returnDialog:back??phaseDialog()});
+  });
 }
-function finishV03ToHomeIdle(back) {
+function finishToHomeIdle(back) {
   if(!v03Slot) return;
   runV03SlotOp(async ()=>{
     const res=await v03Slot.finishToHomeIdle({prevRevision:last?.revision??null});
@@ -492,7 +496,7 @@ function finishV03ToHomeIdle(back) {
       saveAvailable=true;
       item=null; hudHidden=false; radial=null; radialReasonText=null;
       mapFeedbackNodeId=null; mapFeedbackText=null;
-      change({kind:'home'});
+      toMenu();
       return;
     }
     if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
@@ -502,64 +506,54 @@ function finishV03ToHomeIdle(back) {
   });
 }
 function continueRun(home) {
-  if(isV03Route) {
-    if(!v03Slot) return;
-    runV03SlotOp(async ()=>{
-      const res=await v03Slot.continueFromHome({prevRevision:last?.revision??null});
-      if(res.status==='ok') {
-        sessionScenes.clear();
-        state=res.state;
-        homeMode=null;
-        v03HasVerifiedSave=true;
-        saveAvailable=true;
-        last=adaptContractView(res.rawView);
-        change(phaseDialog());
-        return;
-      }
-      if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
-      saveAvailable=false;
-      if(res.status==='lock-unavailable') v03Status='read-only';
-      change({...home,error:res.error||'没能更新本地存档。请检查浏览器设置。'});
-    });
-    return;
-  }
-  if(!setHome(null)) { change({...home,error:'没能更新本地存档。请检查浏览器设置。'}); return; }
-  change(phaseDialog());
+  if(!v03Slot) return;
+  runV03SlotOp(async ()=>{
+    const res=await v03Slot.continueFromHome({prevRevision:last?.revision??null});
+    if(res.status==='ok') {
+      sessionScenes.clear();
+      sessionExchangeRevisions.clear();
+      state=res.state;
+      homeMode=null;
+      v03HasVerifiedSave=true;
+      v03Status='ready';
+      v03Error=null;
+      saveAvailable=true;
+      last=adaptContractView(res.rawView);
+
+      change(phaseDialog());
+      return;
+    }
+    if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
+    saveAvailable=false;
+    if(res.status==='lock-unavailable') v03Status='read-only';
+    change({...home,error:res.error||'没能更新本地存档。请检查浏览器设置。'});
+  });
 }
 function abandonRun(back) {
-  if(isV03Route) {
-    if(!v03Engine||!v03Slot) return;
-    runV03SlotOp(async ()=>{
-      const res=await v03Slot.abandonRun({prevRevision:last?.revision??null});
-      if(res.status==='ok') {
-        sessionScenes.clear();
-        state=res.state;
-        homeMode='idle';
-        v03HasVerifiedSave=true;
-        saveAvailable=true;
-        last=adaptContractView(res.rawView);
-        item=null; hudHidden=false; radial=null; radialReasonText=null;
-        mapFeedbackNodeId=null; mapFeedbackText=null;
-        change({kind:'home'});
-        return;
-      }
-      if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
-      saveAvailable=false;
-      if(res.status==='lock-unavailable') v03Status='read-only';
-      change({kind:'menu',back,error:res.error||'没能保存更改。'});
-    });
-    return;
-  }
-  let cleared=null;
-  try {
-    cleared=createRun(0,last?.wallet??0,routeProfile);
-  } catch { cleared=null; }
-  if(!cleared||!persist(cleared)||!setHome('idle')) { change({kind:'menu',back,error:'没能保存更改。'}); return; }
-  state=cleared;
-  last=view(state);
-  item=null; hudHidden=false; radial=null; radialReasonText=null;
-  mapFeedbackNodeId=null; mapFeedbackText=null;
-  change({kind:'home'});
+  if(!v03Engine) return;
+  if(!v03Slot) return;
+  runV03SlotOp(async ()=>{
+    const res=await v03Slot.abandonRun({prevRevision:last?.revision??null});
+    if(res.status==='ok') {
+      sessionScenes.clear();
+      sessionExchangeRevisions.clear();
+      state=res.state;
+      homeMode='idle';
+      v03HasVerifiedSave=true;
+      v03Status='ready';
+      v03Error=null;
+      saveAvailable=true;
+      last=adaptContractView(res.rawView);
+      item=null; hudHidden=false; radial=null; radialReasonText=null;
+      mapFeedbackNodeId=null; mapFeedbackText=null;
+      toMenu();
+      return;
+    }
+    if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
+    saveAvailable=false;
+    if(res.status==='lock-unavailable') v03Status='read-only';
+    change({kind:'menu',back,error:res.error||'没能保存更改。'});
+  });
 }
 function toggleMotion(screen) {
   const next={...settings,reducedMotion:!settings.reducedMotion};
@@ -580,7 +574,7 @@ function toggleTypewriter(screen) {
 function closeMenu(screen) {
   const backRadial=screen?.backRadial??null;
   change(screen?.back??null);
-  if(!dialog&&backRadial&&last?.phase==='explore'){radial={targetId:backRadial,inspectedId:null};queue();}
+  if(!dialog&&backRadial&&last?.phase==='explore'){radial={targetId:backRadial,inspectedId:null,...captureSourceMeta()};queue();}
 }
 function openMenu() {
   if(dialog?.kind==='home'||dialog?.kind==='v03-loading'||dialog?.kind==='v03-unavailable'||dialog?.kind==='v03-corrupt-save')return;
@@ -595,16 +589,21 @@ function closeRadial() {
 function openRadial(target) {
   if(!target?.actions?.length) return;
   if(radial?.targetId===target.id) { closeRadial(); return; }
-  radial={targetId:target.id,inspectedId:null}; radialReasonText=null; clearFocus(); canvas.style.cursor='default'; queue();
+  radial={targetId:target.id,inspectedId:null,...captureSourceMeta()}; radialReasonText=null; clearFocus(); canvas.style.cursor='default'; queue();
 }
 function actionUsable(a) {
   if(!a) return false;
   const live=currentAction(a.id);
   return !!live&&(live.group!=='item'||(live.itemId!=null&&item===live.itemId));
 }
-function selectFieldAction(target, action, returnRadial=null, returnDialog=null) {
+function selectFieldAction(target, action, returnRadial=null, returnDialog=null, sourceMeta=null) {
   if(!inputAllowed()||!actionUsable(action)) return;
   const live=currentAction(action.id);
+  const snapMeta=pickSourceMeta(sourceMeta)??captureSourceMeta();
+  if(live.entry==='case-file' && ((last.isV04 && last.investigation?.version===1) || live.v03Args?.suspectId)) {
+    showJournal({selectedIdentifyId:live.id,sourceMeta:snapMeta});
+    return;
+  }
   let directPickup=false;
   if(live.v03Type==='pickup' && live.pickupPreview?.fits) {
     const raw=last.rawV03?.actions?.find(a=>a.id===live.id);
@@ -618,25 +617,20 @@ function selectFieldAction(target, action, returnRadial=null, returnDialog=null)
         !findAlternatePickupRotation(last.v03Box,live,placements);
     }
   }
-  const direct=last.isV03
-    ? ['interact','travel','wait'].includes(live.v03Type) || directPickup
-    : ['inspect','talk','navigate','wait','item'].includes(live.group);
+  const direct=['interact','travel','wait'].includes(live.v03Type) || directPickup;
   if(!direct || live.requiresConfirmation || live.meta?.consumes?.length) {
-    openConfirm(target,live,returnRadial,returnDialog);
+    openConfirm(target,live,returnRadial,returnDialog,null,snapMeta);
     return;
   }
-  if(last.isV03) {
-    const args=live.v03Type==='pickup'?buildPickupCommandArgs(live):null;
-    commitV03(live,target,args);
-  } else {
-    commit({type:'act',id:live.id},target);
-  }
+  const args=live.v03Type==='pickup'?buildPickupCommandArgs(live):null;
+  commitV03(live,target,args,snapMeta);
 }
-function openConfirm(target, action, returnRadial=null, returnDialog=null, extraArgs=null) {
+function openConfirm(target, action, returnRadial=null, returnDialog=null, extraArgs=null, sourceMeta=null) {
   if(!actionUsable(action)) return;
   const live=currentAction(action.id);
+  const snapMeta=pickSourceMeta(sourceMeta)??captureSourceMeta();
   if(last?.isV03 && live.v03Type==='use' && Array.isArray(live.useTargets) && live.useTargets.length>0 && !extraArgs) {
-    change({kind:'use-target-picker',itemId:live.itemId,prevItem:item});
+    change({kind:'use-target-picker',itemId:live.itemId,prevItem:item,...snapMeta});
     return;
   }
   if(last?.isV03 && live.v03Type==='pairMatch' && !extraArgs) {
@@ -648,6 +642,7 @@ function openConfirm(target, action, returnRadial=null, returnDialog=null, extra
       secondTargetId:null,
       returnRadial,
       returnDialog,
+      ...snapMeta,
     });
     return;
   }
@@ -666,7 +661,7 @@ function openConfirm(target, action, returnRadial=null, returnDialog=null, extra
       extraArgs:null,
       committed:false,
       error:null,
-      ...v03SourceMeta(),
+      ...snapMeta,
     });
     return;
   }
@@ -682,14 +677,14 @@ function openConfirm(target, action, returnRadial=null, returnDialog=null, extra
     extraArgs,
     committed:false,
     error:null,
-    ...(last?.isV03?v03SourceMeta():{}),
+    ...snapMeta,
   });
 }
 function cancelConfirm(current) {
   const backId=current?.returnRadial??null;
   const backDialog=current?.returnDialog??null;
   change(backDialog);
-  if(!backDialog&&backId&&last?.phase==='explore'){radial={targetId:backId,inspectedId:null};queue();}
+  if(!backDialog&&backId&&last?.phase==='explore'){radial={targetId:backId,inspectedId:null,...captureSourceMeta()};queue();}
 }
 function confirmExecute(current) {
   if(!inputAllowed()||current.committed) return;
@@ -704,11 +699,7 @@ function confirmExecute(current) {
     finalArgs=buildPickupCommandArgs(live,current.selectedDiscardIndex,current.customPlacements??null);
   }
   current.committed=true;
-  if(last?.isV03) {
-    commitV03(live,current.target,finalArgs,current);
-  } else {
-    commit({type:'act',id:live.id},current.target);
-  }
+  commitV03(live,current.target,finalArgs,current);
 }
 function confirmTransitionExecute(current) {
   if(!inputAllowed()||!current||current.committed) return;
@@ -726,12 +717,14 @@ function dismiss() {
   if(dialog?.kind==='menu') closeMenu(dialog);
   else if(dialog?.kind==='settings'||dialog?.kind==='abandon')change(dialog.returnTo);
   else if(dialog?.kind==='v04-scene')change(dialog.afterSceneDialog??dialog.returnDialog??null);
-  else if(dialog?.kind==='handoff')change({kind:'resupply'});
-  else if(dialog?.kind==='v03-transition-preview')change({kind:'complete'});
+  else if(dialog?.kind==='handoff')change({kind:'resupply',...(pickSourceMeta(dialog)??captureSourceMeta())});
+  else if(dialog?.kind==='v03-transition-preview')change({kind:'complete',...(pickSourceMeta(dialog)??captureSourceMeta())});
   else if(dialog?.kind==='v03-reports-ledger')change(dialog.returnDialog??phaseDialog());
   else if(dialog?.kind==='confirm'||dialog?.kind==='pair-match-picker')cancelConfirm(dialog);
   else if(dialog?.kind==='use-target-picker'){item=dialog.prevItem??null;change(null);}
-  else if(dialog&&!['home','resupply','complete','failed','combat','v03-loading','v03-unavailable','v03-corrupt-save'].includes(dialog.kind))change(null);
+  else if(dialog?.kind==='recent-clue-full')change(dialog.returnDialog??null);
+  else if(dialog?.kind==='result'&&dialog.dismissToReturnDialog)change(dialog.returnDialog??null);
+  else if(dialog&&!['home','run-panel','resupply','complete','failed','combat','v04-false-ending','v03-loading','v03-unavailable','v03-corrupt-save'].includes(dialog.kind))change(null);
   else if(radial)closeRadial();
   else if(item){item=null;clearFocus();queue();}
 }
@@ -747,11 +740,11 @@ function synthesizeV03Notice(prior, nextRaw, action, dispatchResult=null) {
     const modeLabel=lt?.label??action?.label??'转场';
     const deltaPts=Number.isFinite(Number(lt?.supplyPoints))?Number(lt.supplyPoints):0;
     const totalPts=Number.isFinite(Number(nextRaw?.supplyPoints))?Number(nextRaw.supplyPoints):null;
-    const targetName=lt?.targetLabel??nextRaw?.title??'下一站';
     const ptsTag=totalPts!=null?`（补给点 +${deltaPts}，累计 ${totalPts}）`:'';
     if(nextRaw?.campaignStatus==='finished') {
-      return `已完成「${modeLabel}」返回${targetName}${ptsTag}。`;
+      return `已完成「${modeLabel}」返回${lt?.targetLabel??'管理局'}${ptsTag}。`;
     }
+    const targetName=nextRaw?.publicTitle??lt?.targetLabel??nextRaw?.title??'下一站';
     return `已完成「${modeLabel}」${ptsTag}，进入${targetName}。${nextRaw?.description??''}`;
   }
   const priorBoxMap=new Map((prior?.rawV03?.box?.items??[]).map(it=>[it.instanceId,it]));
@@ -794,22 +787,172 @@ function synthesizeV03Notice(prior, nextRaw, action, dispatchResult=null) {
   return nextRaw?.notice || `已完成：${action?.label??action?.id}`;
 }
 
+const ORDINARY_LEGACY_GROUPS=new Set(['talk','inspect','item','navigate','wait']);
+const ORDINARY_CONTRACT_TYPES=new Set(['interact','use','pairMatch','travel','wait','pickup','discard','rearrange']);
+
+function isIdentityConfirmed(viewModel, rawView=null) {
+  if(viewModel?.v03Identity&&typeof viewModel.v03Identity==='object') return Boolean(viewModel.v03Identity.confirmed);
+  if(rawView?.identity&&typeof rawView.identity==='object') return Boolean(rawView.identity.confirmed);
+  if(viewModel?.identity&&typeof viewModel.identity==='object') return Boolean(viewModel.identity.confirmed);
+  return Boolean(viewModel?.identity);
+}
+
+function buildBriefCommitFeedback({prior,next,nextRaw=null,action=null,obj=null,actionGroup=null,actionType=null}) {
+  const actLabel=String(action?.label||obj?.label||'').trim();
+  const priorEvIds=new Set((prior?.evidence??[]).map(e=>e.id));
+  const addedEvCount=(next?.evidence??[]).filter(e=>!priorEvIds.has(e.id)).length;
+  const priorBox=prior?.v03Box?.items??prior?.rawV03?.box?.items??prior?.items??[];
+  const nextBox=next?.v03Box?.items??nextRaw?.box?.items??next?.items??[];
+  const itemKey=it=>it?.instanceId??it?.id;
+  const itemLabel=it=>it?.name??it?.label??it?.id??'物件';
+  const priorBoxIds=new Set(priorBox.map(itemKey));
+  const nextBoxIds=new Set(nextBox.map(itemKey));
+  const gainedItems=nextBox.filter(it=>!priorBoxIds.has(itemKey(it)));
+  const removedItems=priorBox.filter(it=>!nextBoxIds.has(itemKey(it)));
+  const movedArea=Boolean(
+    (next?.position&&prior?.position&&next.position!==prior.position) ||
+    (next?.area?.id&&prior?.area?.id&&next.area.id!==prior.area.id)
+  );
+  const parts=[];
+  if(movedArea) {
+    parts.push(`已到达：${next?.area?.name||next?.position||actLabel||'新区域'}`);
+  } else if(actionType==='rearrange'&&!gainedItems.length&&!removedItems.length) {
+    parts.push('已更新手提箱排格');
+  } else if(actionType==='wait'||actionGroup==='wait') {
+    parts.push(actLabel?`已完成：${actLabel}`:'已原地等候');
+  } else if(gainedItems.length||removedItems.length) {
+    if(gainedItems.length) parts.push(`已放入手提箱：${gainedItems.map(itemLabel).join('、')}`);
+    if(removedItems.length) parts.push(`已移除：${removedItems.map(itemLabel).join('、')}`);
+  } else if(actLabel) {
+    parts.push(`已完成：${actLabel}`);
+  } else {
+    parts.push('已完成现场行动');
+  }
+  if(addedEvCount>0) {
+    parts.push(`案卷新增 ${addedEvCount} 条（可于案卷查阅）`);
+  }
+  return parts.join(' · ');
+}
+
+function resolveOrdinaryHudNotice({prior,next,nextRaw=null,action=null,obj=null,actionGroup=null,actionType=null,hasScenePlayback=false,authoredNotice=null}) {
+  const discoveries=(next?.evidence??[]).filter(ev=>!(prior?.evidence??[]).some(old=>old.id===ev.id));
+  const brief=buildBriefCommitFeedback({prior,next,nextRaw,action,obj,actionGroup,actionType});
+  const candidate=typeof authoredNotice==='string'?authoredNotice.trim():'';
+  const discovery=discoveries.length ? (action?.discoveryHint || `已记入案卷：${discoveries.map(e=>e.title||e.label).filter(Boolean).join('、')}`) : brief;
+  if(hasScenePlayback || !candidate) return discovery;
+  const evItems=[...(next?.evidence??[]),...(nextRaw?.evidence??[]),...(next?.investigation?.board?.cards??[])];
+  const matchesEvidence=evItems.some(ev=>{
+    if(!ev||typeof ev!=='object') return false;
+    if(typeof ev.text==='string'&&ev.text.trim()===candidate) return true;
+    if(typeof ev.summary==='string'&&ev.summary.trim()===candidate) return true;
+    return Array.isArray(ev.sections)&&ev.sections.some(sec=>typeof sec?.text==='string'&&sec.text.trim()===candidate);
+  });
+  return matchesEvidence?discovery:candidate;
+}
+
+function resolvePostCommitFeedback({
+  prior,
+  next,
+  nextRaw=null,
+  action=null,
+  obj=null,
+  phaseModal=null,
+  hasScenePlayback=false,
+  addedSectionEv=null,
+  fullNotice=null,
+  authoredNotice=null,
+}) {
+  const noticeText=typeof fullNotice==='string'&&fullNotice.trim()
+    ? fullNotice.trim()
+    : typeof next?.notice==='string'&&next.notice.trim()
+    ? next.notice.trim()
+    : '';
+  const actionType=action?.v03Type??action?.type??null;
+  const actionGroup=action?.group??null;
+
+  if(phaseModal) {
+    return {dialog:phaseModal,hudFeedback:null,useBriefNotice:false};
+  }
+  if(prior?.phase==='combat'||actionGroup==='combat'||actionType==='combat') {
+    return {
+      dialog:{kind:'result',title:'交锋记录',text:noticeText||next?.notice||''},
+      hudFeedback:null,
+      useBriefNotice:false,
+    };
+  }
+  if(actionType==='transition') return {dialog:null,hudFeedback:next?.area?.name ? `已到达${next.area.name}` : null,useBriefNotice:true};
+  if(prior?.phase==='resupply'||(prior?.caseIndex!=null&&next?.caseIndex!=null&&next.caseIndex!==prior.caseIndex)) {
+    return {
+      dialog:null,
+      hudFeedback:hasScenePlayback?null:buildBriefCommitFeedback({prior,next,nextRaw,action,obj,actionGroup,actionType}),
+      useBriefNotice:true,
+    };
+  }
+
+  const priorIdConfirmed=isIdentityConfirmed(prior,prior?.rawV03);
+  const nextIdConfirmed=isIdentityConfirmed(next,nextRaw);
+  const isIdentifyAction=actionType==='identify'||actionGroup==='identify'||action?.entry==='case-file';
+  if(!priorIdConfirmed&&nextIdConfirmed) return {dialog:null,hudFeedback:'已确认本人身份。',useBriefNotice:true};
+  if(isIdentifyAction) return {dialog:{kind:'result',title:'身份核对',text:noticeText},hudFeedback:null,useBriefNotice:false};
+
+  const priorHasExchange=Boolean(prior?.confrontation?.hasExchange||prior?.rawV03?.confrontation?.exchange);
+  const nextHasExchange=Boolean(next?.confrontation?.hasExchange||nextRaw?.confrontation?.exchange);
+  if(!priorHasExchange&&nextHasExchange) return {
+    dialog:null,hudFeedback:next.confrontation?.guidanceLine || '已记下双方议定的条件。',useBriefNotice:true,
+  };
+
+  const isOrdinaryContract=Boolean(
+    action?.v03Type&&
+    ORDINARY_CONTRACT_TYPES.has(action.v03Type)&&
+    action?.entry!=='case-file'&&
+    action?.entry!=='campaign'
+  );
+  const isOrdinaryLegacy=Boolean(!action?.v03Type&&actionGroup&&ORDINARY_LEGACY_GROUPS.has(actionGroup));
+  if(isOrdinaryContract||isOrdinaryLegacy) {
+    return {
+      dialog:null,
+      hudFeedback:resolveOrdinaryHudNotice({prior,next,nextRaw,action,obj,actionGroup,actionType,hasScenePlayback,authoredNotice}),
+      useBriefNotice:true,
+    };
+  }
+
+  return {
+    dialog:{
+      kind:'result',
+      title:obj?.label??action?.label??'现场记录',
+      text:noticeText||next?.notice||'',
+      sections:addedSectionEv?.sections??null,
+      sectionSourceLabel:addedSectionEv?.sourceLabel??null,
+      eye:obj?.dialogue&&obj.label,
+      portrait:obj?.portrait,
+      portraitKind:obj?.portraitKind,
+    },
+    hudFeedback:null,
+    useBriefNotice:false,
+  };
+}
+
 function commitV03(action, obj=null, extraArgs=null, sourceDialog=null) {
   if(!v03Engine||!v03Slot||!last?.rawV03) {
-    if(sourceDialog) sourceDialog.committed=false;
+    if(sourceDialog&&'committed' in sourceDialog) sourceDialog.committed=false;
     return;
   }
   const prior=last;
-  const fallbackMeta=v03SourceMeta();
-  const sourceRevision=sourceDialog?.sourceRevision??fallbackMeta.sourceRevision;
-  const sourceRawSave=sourceDialog?.sourceRawSave!==undefined?sourceDialog.sourceRawSave:fallbackMeta.sourceRawSave;
-  const sourceCaseIndex=sourceDialog?.sourceCaseIndex??fallbackMeta.sourceCaseIndex;
-  const sourceCampaignStatus=sourceDialog?.sourceCampaignStatus??fallbackMeta.sourceCampaignStatus;
+  const fallbackMeta=captureSourceMeta();
+  const sourceRevision=sourceDialog&&sourceDialog.sourceRevision!==undefined?sourceDialog.sourceRevision:fallbackMeta.sourceRevision;
+  const sourceRawSave=sourceDialog&&sourceDialog.sourceRawSave!==undefined?sourceDialog.sourceRawSave:fallbackMeta.sourceRawSave;
+  const sourceHomeMode=sourceDialog&&sourceDialog.sourceHomeMode!==undefined?sourceDialog.sourceHomeMode:fallbackMeta.sourceHomeMode;
+  const sourceCaseIndex=sourceDialog&&sourceDialog.sourceCaseIndex!==undefined?sourceDialog.sourceCaseIndex:fallbackMeta.sourceCaseIndex;
+  const sourceCampaignStatus=sourceDialog&&sourceDialog.sourceCampaignStatus!==undefined?sourceDialog.sourceCampaignStatus:fallbackMeta.sourceCampaignStatus;
   const started=runV03SlotOp(async ()=>{
     const res=await v03Slot.commitCommand({
-      buildCommand:diskRawView=>buildV03Command(diskRawView,action,extraArgs),
+      buildCommand:diskRawView=>{
+        const diskAction=(diskRawView?.actions??[]).find(a=>a.id===action.id)??action;
+        return buildV03Command(diskRawView,diskAction,extraArgs);
+      },
       sourceRevision,
       sourceRawSave,
+      sourceHomeMode,
       sourceCaseIndex,
       sourceCampaignStatus,
       actionLabel:action?.v03Type==='transition'?'转场确认':'行动确认',
@@ -820,9 +963,20 @@ function commitV03(action, obj=null, extraArgs=null, sourceDialog=null) {
       saveAvailable=true;
       v03HasVerifiedSave=true;
       v03Status='ready';
+      v03Error=null;
       const nextRaw=res.rawView;
-      const committedScene=isV04DesireRoute?extractSceneFromCommitResult(res,action?.id):null;
-      let noticeOverride=isV04DesireRoute
+      const committedScene=extractSceneFromCommitResult(res,action?.id);
+      const committedFlashbacks=extractFlashbacksFromCommitResult(res);
+      if(isV04CampaignRoute&&!prior?.confrontation?.hasExchange&&nextRaw?.confrontation?.exchange) {
+        sessionExchangeRevisions.set(
+          `${nextRaw.runNumber??1}:${nextRaw.caseIndex??0}:${nextRaw.caseId??''}`,
+          nextRaw.revision
+        );
+      }
+      if(action?.v03Type==='transition') {
+        sessionExchangeRevisions.clear();
+      }
+      let noticeOverride=prior?.isV04
         ? synthesizeV04Notice(prior,nextRaw,action,res.dispatchResult)
         : synthesizeV03Notice(prior,nextRaw,action,res.dispatchResult);
       if(committedScene?.feedback?.length) {
@@ -833,39 +987,56 @@ function commitV03(action, obj=null, extraArgs=null, sourceDialog=null) {
       item=null;
       mapFeedbackNodeId=null;
       mapFeedbackText=null;
+      const priorEvIds=new Set((prior?.evidence??[]).map(e=>e.id));
+      const addedSectionEv=(last.evidence??[]).find(e=>!priorEvIds.has(e.id)&&e.sections?.length)??null;
+      const flashbackScenes=committedFlashbacks
+        .map(fb=>{
+          const frag=fb.fragmentId?(nextRaw?.truth?.fragments??[]).find(f=>f.id===fb.fragmentId):null;
+          return flashbackToSceneV1(fb,{feedback:frag?[`已记录真相碎片：${frag.label}`]:[]});
+        })
+        .filter(Boolean);
+      const playbackQueue=[...(committedScene?[committedScene]:[]),...flashbackScenes];
+      const nextRawNotice=typeof nextRaw?.notice==='string'?nextRaw.notice.trim():'';
+      const priorRawNotice=typeof prior?.rawV03?.notice==='string'?prior.rawV03.notice.trim():'';
+      const authoredNotice=
+        (typeof res.dispatchResult?.message==='string'&&res.dispatchResult.message.trim()) ||
+        (nextRawNotice&&nextRawNotice!==priorRawNotice?nextRawNotice:null);
+      const outcome=resolvePostCommitFeedback({
+        prior,
+        next:last,
+        nextRaw,
+        action,
+        obj,
+        phaseModal:phaseDialog(),
+        hasScenePlayback:playbackQueue.length>0,
+        addedSectionEv,
+        fullNotice:noticeOverride,
+        authoredNotice,
+      });
+      if(outcome.useBriefNotice) {
+        last={...last,notice:outcome.hudFeedback??null};
+      }
+      const finalDialog=outcome.dialog;
       if(last.phase==='failed') {
         sessionScenes.clear();
-        change({kind:'failed'});
       } else if(committedScene) {
         sessionScenes.set(committedScene.revision,committedScene);
-        const afterSceneDialog=(last.phase==='complete'||last.settlement)?{kind:'complete'}:null;
+      }
+      if(playbackQueue.length>0) {
         const backdropSnapshot=capturePlaybackBackdropSnapshot(prior);
-        change(createScenePlayer(committedScene,{
-          nowMs:performance.now(),
-          typewriter:settings.typewriter,
-          isReplay:false,
-          afterSceneDialog,
-          backdropSnapshot,
-        }));
-      } else if(last.phase==='complete'||last.settlement) {
-        change({kind:'complete'});
-      } else if(action?.v03Type==='transition'||last.caseIndex!==prior.caseIndex||last.position!==prior.position) {
-        change(null);
+        let nextAfter=finalDialog;
+        for(let i=playbackQueue.length-1;i>=0;i--) {
+          nextAfter=createScenePlayer(playbackQueue[i],{
+            nowMs:performance.now(),
+            typewriter:settings.typewriter,
+            isReplay:false,
+            afterSceneDialog:nextAfter,
+            backdropSnapshot,
+          });
+        }
+        change(nextAfter);
       } else {
-        const priorEvIds=new Set((prior?.evidence??[]).map(e=>e.id));
-        const addedSectionEv=isV04DesireRoute
-          ? (last.evidence??[]).find(e=>!priorEvIds.has(e.id)&&Array.isArray(e.sections)&&e.sections.length>0)??null
-          : null;
-        change({
-          kind:'result',
-          title:obj?.label??action.label??'现场记录',
-          text:last.notice,
-          sections:addedSectionEv?.sections??null,
-          sectionSourceLabel:addedSectionEv?.sourceLabel??null,
-          eye:obj?.dialogue&&obj.label,
-          portrait:obj?.portrait,
-          portraitKind:obj?.portraitKind,
-        });
+        change(finalDialog);
       }
       return;
     }
@@ -880,7 +1051,7 @@ function commitV03(action, obj=null, extraArgs=null, sourceDialog=null) {
         sourceDialog.committed=false;
         change({...sourceDialog,committed:false,error:res.error});
       } else {
-        if(sourceDialog) sourceDialog.committed=false;
+        if(sourceDialog&&'committed' in sourceDialog) sourceDialog.committed=false;
         change({
           kind:'result',
           title:res.status==='lock-unavailable'?'只读模式：未能写入存档':action?.v03Type==='transition'?'转场未能保存':'未能保存进度',
@@ -890,8 +1061,23 @@ function commitV03(action, obj=null, extraArgs=null, sourceDialog=null) {
       }
       return;
     }
-    if(sourceDialog) sourceDialog.committed=false;
-    const errText=reasonText(res.reason)||'该行动未能执行。';
+    if(res.status==='rejected'&&res.reason?.code==='mustContinueFromHome') {
+      if(sourceDialog&&'committed' in sourceDialog) sourceDialog.committed=false;
+      homeMode=res.homeMode??null;
+      item=null; hudHidden=false; radial=null; radialReasonText=null;
+      mapFeedbackNodeId=null; mapFeedbackText=null;
+      const errText=formatRejectReason(res.reason,'此存档仍在主菜单，请先选择继续。');
+      change({
+        kind:'result',
+        title:action?.v03Type==='transition'?'转场未执行':'行动未执行',
+        text:errText,
+        returnDialog:{kind:'home'},
+        dismissToReturnDialog:true,
+      });
+      return;
+    }
+    if(sourceDialog&&'committed' in sourceDialog) sourceDialog.committed=false;
+    const errText=formatRejectReason(res.reason,'该行动未能执行。');
     last=adaptContractView(res.rawView??v03Engine.v03View(state),{noticeOverride:errText});
     change({kind:'result',title:action?.v03Type==='transition'?'转场未执行':'行动未执行',text:errText,returnDialog:phaseDialog()});
   }, err=>{
@@ -899,7 +1085,7 @@ function commitV03(action, obj=null, extraArgs=null, sourceDialog=null) {
       sourceDialog.committed=false;
       change({...sourceDialog,committed:false,error:err?.message||'未能写入本地存档，当前进度未改动。'});
     } else {
-      if(sourceDialog) sourceDialog.committed=false;
+      if(sourceDialog&&'committed' in sourceDialog) sourceDialog.committed=false;
       change({
         kind:'result',
         title:action?.v03Type==='transition'?'转场未能保存':'未能保存进度',
@@ -908,38 +1094,23 @@ function commitV03(action, obj=null, extraArgs=null, sourceDialog=null) {
       });
     }
   });
-  if(!started&&sourceDialog) sourceDialog.committed=false;
+  if(!started&&sourceDialog&&'committed' in sourceDialog) sourceDialog.committed=false;
 }
 
-function commit(what, obj=null) {
-  const prior=last;
-  radial=null; radialReasonText=null;
-  state=dispatch(state,what); last=view(state); persist();
-  if (last.phase==='combat') { item=null; change({kind:'combat'}); }
-  else if (['complete','failed','resupply'].includes(last.phase)) { item=null; change({kind:last.phase}); }
-  else if (what.type==='identify') change({kind:'result',title:'案卷更新',text:last.notice});
-  else if (what.id==='roll') { change({kind:'result',title:'交锋记录',text:last.notice}); }
-  else if (last.area.id!==prior.area.id || prior.phase==='resupply') { item=null; change(null); }
-  else if (what.id==='wait') change(null);
-  else {
-    item=null;
-    change({kind:'result',title:obj?.label??'现场记录',text:last.notice,
-        eye:obj?.dialogue&&obj.label, portrait:obj?.portrait, portraitKind:obj?.portraitKind});
-  }
-}
-
-function handleV03MapNodeClick(nodeId, fromExpanded=false) {
+function handleV03MapNodeClick(nodeId, fromExpanded=false, sourceMeta=null) {
   const node=(last?.regionGraph?.nodes??[]).find(n=>n.id===nodeId);
   if(!node) return;
   mapFeedbackNodeId=node.id;
   mapFeedbackText=describeV03NodeStatus(node);
   const enabledTravel=(node.travelActions??[]).find(a=>!a.disabled)??null;
   if(enabledTravel) {
+    const snapMeta=pickSourceMeta(sourceMeta)??captureSourceMeta();
     selectFieldAction(
       {label:node.label,description:enabledTravel.detail||node.description||`前往 ${node.label}。`},
       enabledTravel,
       null,
-      fromExpanded?{kind:'expanded-map'}:null
+      fromExpanded?{kind:'expanded-map',...snapMeta}:null,
+      snapMeta
     );
     return;
   }
@@ -978,7 +1149,8 @@ function actionButtons(actions,a,y,idPrefix,run) {
   actions.forEach((s,i)=>button(RECT(a.x+26+(ww+12)*(i%cols),y+47*Math.floor(i/cols),ww,40),
     s.label+(s.cost?' · '+s.cost+' 时':''),idPrefix+s.id,()=>run(s),{disabled:s.disabled}));
 }
-function showJournal() {
+function showJournal({selectedIdentifyId=null,selectedProofId=null,sourceMeta=null}={}) {
+  const snapMeta=pickSourceMeta(sourceMeta)??captureSourceMeta();
   if(last?.isV04&&last?.investigation?.version===1) {
     const boardModel=buildLiveBoardModel();
     const initialSelectedCardId=boardModel
@@ -996,46 +1168,43 @@ function showJournal() {
       selectedLinkId:null,
       expandedStacks:[],
       pageByLane:{},
-      selectedIdentifyId:null,
+      selectedIdentifyId,
+      selectedProofId,
+      ...snapMeta,
     });
     return;
   }
-  change({kind:'journal',index:Math.max(0,(last?.evidence?.length??0)-1),suspect:null});
+  const suspect=selectedIdentifyId ? currentAction(selectedIdentifyId)?.v03Args?.suspectId : null;
+  change({kind:'journal',index:Math.max(0,(last?.evidence?.length??0)-1),suspect:suspect??null,...snapMeta});
+}
+function openSuitcaseTool(choice,snap) {
+  const prevItem=item;
+  item=choice.tool.id;
+  if(choice.action) {
+    change({kind:'pair-match-picker',itemId:item,actionId:choice.action.id,firstTargetId:null,secondTargetId:null,...snap});
+  } else {
+    change({kind:'use-target-picker',itemId:item,prevItem,...snap});
+  }
 }
 function doHud(h) {
   if(h.id==='modal-close') { dismiss(); return; }
   if(h.id==='hud:recent-clue') {
-    if(last?.isV03&&last.notice&&!dialog) change({kind:'recent-clue-full',text:last.notice,scrollY:0});
+    const fullText=h.fullText||last?.notice;
+    if(fullText&&!dialog) change({kind:'recent-clue-full',text:fullText,scrollY:0});
     return;
   }
   if(h.id==='journal') { if(last?.phase==='explore') showJournal(); return; }
   if(h.id==='menu') { openMenu(); return; }
   if(h.id==='weapon') { change({kind:'weapon'}); return; }
   if(h.id==='help') { change({kind:'help'}); return; }
-  if(h.id==='map:expand') { if(last?.isV03&&last.phase==='explore') change({kind:'expanded-map'}); return; }
-  if(h.id==='v03:use-picker') {
-    if(last?.isV03&&last.phase==='explore') {
-      const targetItemId=h.itemId??item;
-      if(targetItemId) { const prevItem=item; item=targetItemId; change({kind:'use-target-picker',itemId:targetItemId,prevItem}); }
-    }
-    return;
-  }
-  if(h.id==='v03:pair-picker') {
-    if(last?.isV03&&last.phase==='explore') {
-      const pairAct=(h.actionId?(last.actions??[]).find(a=>a.id===h.actionId):null)??getPairMatchActionsForItem(last,h.itemId??item)[0]??null;
-      if(pairAct) {
-        item=h.itemId??pairAct.itemId??item;
-        change({
-          kind:'pair-match-picker',
-          actionId:pairAct.id,
-          itemId:item,
-          firstTargetId:null,
-          secondTargetId:null,
-          returnRadial:null,
-          returnDialog:null,
-        });
-      }
-    }
+  if(h.id==='map:expand') { if(last?.isV03&&last.phase==='explore') change({kind:'expanded-map',...captureSourceMeta()}); return; }
+  if(h.id==='v03:use-picker'||h.id==='v03:pair-picker') {
+    if(!last?.isV03||last.phase!=='explore') return;
+    const kind=h.id==='v03:use-picker'?'use':'pair';
+    const choices=suitcaseToolChoices(last,kind,item);
+    const snap=captureSourceMeta();
+    if(choices.length===1) openSuitcaseTool(choices[0],snap);
+    else if(choices.length) change({kind:'tool-choice',operation:kind,...snap});
     return;
   }
   if(h.id==='v03:discard-item') {
@@ -1064,7 +1233,7 @@ function doHud(h) {
       const rearrAct=(h.actionId?currentAction(h.actionId):null)??getRearrangeActions(last).find(a=>!a.disabled)??null;
       if(rearrAct) {
         const candidates=computeRearrangeCandidates(last.v03Box);
-        change({kind:'rearrange-box',actionId:rearrAct.id,candidates,selectedIndex:0,committed:false,error:null,...v03SourceMeta()});
+        change({kind:'rearrange-box',actionId:rearrAct.id,candidates,selectedIndex:0,committed:false,error:null,...captureSourceMeta()});
       }
     }
     return;
@@ -1079,49 +1248,56 @@ function doHud(h) {
         {label:chosen.targetLabel||chosen.label,description:chosen.description||`${chosen.label}。取消不消耗次数与时间。`},
         chosen.action,
         null,
-        {kind:'use-target-picker',itemId:dialog.itemId,prevItem:dialog.prevItem??null},
-        chosen.extraArgs
+        {...dialog},
+        chosen.extraArgs,
+        pickSourceMeta(dialog)
       );
     }
     return;
   }
   if(h.id.startsWith('map:node:')&&h.nodeId) { handleV03MapNodeClick(h.nodeId,false); return; }
-  if(h.id.startsWith('expanded:node:')&&h.nodeId) { handleV03MapNodeClick(h.nodeId,true); return; }
+  if(h.id.startsWith('expanded:node:')&&h.nodeId) { handleV03MapNodeClick(h.nodeId,true,pickSourceMeta(dialog)); return; }
+  if(h.id.startsWith('v04:replay-flashback:')&&h.flashbackId) {
+    openFlashbackReplay(h.flashbackId,dialog??phaseDialog());
+    return;
+  }
   if(h.id==='v04:settlement-replay') {
     if(last?.isV04&&last.phase==='complete') {
-      const revScene=resolveReviewableScene(last.revision);
+      const revScene=resolveReviewableScene(last.revision,{expectedCaseIndex:last.caseIndex,expectedRunNumber:last.runNumber});
       if(revScene) {
+        const back=dialog?.kind==='complete'?{...dialog}:{kind:'complete',...captureSourceMeta()};
         change(createScenePlayer(revScene,{
           nowMs:performance.now(),
           typewriter:settings.typewriter,
           isReplay:true,
-          returnDialog:{kind:'complete'},
-          afterSceneDialog:{kind:'complete'},
+          returnDialog:back,
+          afterSceneDialog:back,
         }));
       }
     }
     return;
   }
   if(h.id==='v04:settlement-replay-exchange') {
-    const exchangeRev=last?.confrontation?.exchangeRevision??null;
+    const exchangeRev=resolveExchangeRevision();
     if(last?.isV04&&last.phase==='complete'&&exchangeRev!=null) {
-      const revScene=resolveReviewableScene(exchangeRev);
+      const revScene=resolveReviewableScene(exchangeRev,{expectedCaseIndex:last.caseIndex,expectedRunNumber:last.runNumber});
       if(revScene) {
+        const back=dialog?.kind==='complete'?{...dialog}:{kind:'complete',...captureSourceMeta()};
         change(createScenePlayer(revScene,{
           nowMs:performance.now(),
           typewriter:settings.typewriter,
           isReplay:true,
-          returnDialog:{kind:'complete'},
-          afterSceneDialog:{kind:'complete'},
+          returnDialog:back,
+          afterSceneDialog:back,
         }));
       }
     }
     return;
   }
   if(h.id==='v04:confrontation-replay-exchange') {
-    const exchangeRev=h.revision??last?.confrontation?.exchangeRevision??null;
+    const exchangeRev=h.revision??resolveExchangeRevision();
     if(last?.isV04&&last.phase==='explore'&&exchangeRev!=null) {
-      const revScene=resolveReviewableScene(exchangeRev);
+      const revScene=resolveReviewableScene(exchangeRev,{expectedCaseIndex:last.caseIndex,expectedRunNumber:last.runNumber});
       if(revScene) {
         change(createScenePlayer(revScene,{
           nowMs:performance.now(),
@@ -1136,10 +1312,10 @@ function doHud(h) {
   }
   if(h.id==='v03:restart') { reset(0,dialog); return; }
   if(h.id==='v03:finish-home') {
-    if(last?.settlement?.isAwaitingTransition) {
+    if(last?.isV04Campaign||last?.settlement?.isAwaitingTransition) {
       pauseToHome(dialog,{fromMenu:false});
     } else {
-      finishV03ToHomeIdle(dialog);
+      finishToHomeIdle(dialog);
     }
     return;
   }
@@ -1154,18 +1330,43 @@ function doHud(h) {
     }
     return;
   }
+  if(h.id.startsWith('v04:ending:')&&last?.isV04Campaign) {
+    const action=currentAction(h.actionId);
+    if(action?.entry==='campaign'&&action.v03Type==='interact') {
+      selectFieldAction({label:action.label},action,null,dialog,pickSourceMeta(dialog));
+    }
+    return;
+  }
   if(h.id.startsWith('v03:transition:')&&h.actionId) {
     const a=currentAction(h.actionId);
     if(a&&a.v03Type==='transition') {
-      const opt=getTransitionOption(last,a.id);
-      change({
-        kind:'v03-transition-preview',
-        actionId:a.id,
-        mode:opt?.mode??a.v03Args?.mode??a.target??null,
-        committed:false,
-        error:null,
-        ...v03SourceMeta(),
-      });
+      const mode=a.v03Args?.mode??a.target??null;
+      const snapMeta=pickSourceMeta(dialog)??captureSourceMeta();
+      const hasRawPreview=Array.isArray(last?.rawV03?.transitionPreview) &&
+        last.rawV03.transitionPreview.some(p=>p&&(p.actionId===a.id||(mode&&p.mode===mode)));
+      if(hasRawPreview&&last.settlement) {
+        const opt=getTransitionOption(last,a.id);
+        change({
+          kind:'v03-transition-preview',
+          actionId:a.id,
+          mode:opt?.mode??mode,
+          committed:false,
+          error:null,
+          ...snapMeta,
+        });
+      } else {
+        const targetLabel=mode==='restart'
+          ? `第 ${(last?.runNumber??1)+1} 轮出征`
+          : a.label;
+        openConfirm(
+          {label:targetLabel,description:a.detail||`确认后执行「${a.label}」。`},
+          a,
+          null,
+          dialog??phaseDialog(),
+          mode?{mode}:null,
+          snapMeta
+        );
+      }
     }
     return;
   }
@@ -1183,9 +1384,11 @@ function drawRadial(target) {
   const topLimit=lastConfrontationCardLayout?.rect
     ? lastConfrontationCardLayout.rect.y+lastConfrontationCardLayout.rect.h+6
     : SCENE.y;
-  const bottomLimit=lastRecentClueLayout?.rect
-    ? lastRecentClueLayout.rect.y-6
-    : SCENE.y+SCENE.h;
+  const bottomLimit=Math.min(
+    SCENE.y+SCENE.h,
+    (lastRecentClueLayout?.rect.y??Infinity)-6,
+    (lastTokenStrip?.rect.y??Infinity)-6
+  );
   const radialCanvas=(topLimit>SCENE.y||bottomLimit<SCENE.y+SCENE.h)
     ? {x:SCENE.x,y:topLimit,w:SCENE.w,h:Math.max(260,bottomLimit-topLimit)}
     : SCENE;
@@ -1253,7 +1456,7 @@ function drawRadial(target) {
     bind({
       ...b,id,label:action.label,kind:'radial-action',actionId:action.id,disabled,
       disabledReason:action.disabledReason??null,keepFocus:disabled,
-      run:disabled?()=>{if(radial)radial.inspectedId=action.id;}:()=>selectFieldAction(target,action,target.id),
+      run:disabled?()=>{if(radial)radial.inspectedId=action.id;}:()=>selectFieldAction(target,action,target.id,null,pickSourceMeta(radial)),
     });
   }
 
@@ -1269,23 +1472,24 @@ function drawRadial(target) {
     radialReasonText=null;
   }
 }
-function reportText(reports){return reports.map(o=>o.title+'：'+o.grade).join('　');}
 function drawJournal(a,d){
   if(last.isV04) {
     drawV04Journal(r,a,d,last,{button,para,sRect,oRect,tOptions,COLORS,change});
     return;
   }
   const x=a.x+26,w=a.w-52;
-  const proof=last.evidence[d.index];
+  const evList=Array.isArray(last.evidence)?last.evidence:[];
+  const proofIdx=evList.length?Math.max(0,Math.min(evList.length-1,d.index??0)):0;
+  const proof=evList[proofIdx];
   if(last.isV03) {
     const idInfo=last.v03Identity;
     const summary=last.v03EvidenceSummary??{totalCount:last.evidence.length,uniqueSourceCount:0,photoCount:0,originalCount:0,claimCount:0};
-    const sourcesStr=idInfo.verifiedSources.length?idInfo.verifiedSources.join('、'):'暂无';
+    const sourcesStr=idInfo.verifiedSourceLabels.join('、') || '暂无';
     const headerMsg=idInfo.confirmed
       ? `身份已确认（独立核对来源：${sourcesStr}）。`
       : `身份待确认 · 已核实独立来源：${sourcesStr}。`;
     r.text(headerMsg,x,a.y+92,tOptions(16,idInfo.confirmed?'#a2c2ae':COLORS.cream,650,{maxWidth:w,maxLines:1}));
-    const countMsg=`共收录 ${summary.totalCount} 条（${summary.uniqueSourceCount} 处来源；原件 ${summary.originalCount} · 照片 ${summary.photoCount} · 说法 ${summary.claimCount}；同源不叠加独立来源）`;
+    const countMsg=`案卷共 ${summary.totalCount} 份材料`;
     r.text(countMsg,x,a.y+116,tOptions(13,COLORS.muted,500,{maxWidth:w,maxLines:1}));
     sRect(RECT(x,a.y+142,w,226),'#1e1c27');
     oRect(RECT(x,a.y+142,w,226),COLORS.cut,1);
@@ -1305,9 +1509,10 @@ function drawJournal(a,d){
       r.text(badgeLabel,x+14+badgeW/2,a.y+156,tOptions(13,bs.fg,720,{align:'center'}));
       const source=proof.sourceLabel;
       r.text(source?'来源：'+source:'来源：现场记录',x+24+badgeW,a.y+156,tOptions(14,COLORS.brass,650,{maxWidth:w-badgeW-110,maxLines:1}));
-      r.text((d.index+1)+'／'+last.evidence.length,x+w-16,a.y+156,tOptions(14,COLORS.muted,650,{align:'right'}));
+      r.text((proofIdx+1)+'／'+evList.length,x+w-16,a.y+156,tOptions(14,COLORS.muted,650,{align:'right'}));
       r.text(proof.title,x+16,a.y+184,tOptions(20,COLORS.cream,700,{maxWidth:w-32,maxLines:1}));
-      r.text(proof.text||'已记入案卷。',x+16,a.y+214,tOptions(16,COLORS.cream,500,{maxWidth:w-32,lineHeight:23,maxLines:3}));
+      const hasV03Meta=Boolean(proof.derivedFromLabel||proof.sameSourcePeers?.length||proof.capabilityNote);
+      r.text(proof.text||'已记入案卷。',x+16,a.y+214,tOptions(16,COLORS.cream,500,{maxWidth:w-32,lineHeight:23,maxLines:hasV03Meta?3:6}));
       let metaY=a.y+288;
       if(proof.derivedFromLabel) {
         r.text('拍自原件：'+proof.derivedFromLabel,x+16,metaY,tOptions(13,'#8eeadb',650,{maxWidth:w-32,maxLines:1}));
@@ -1323,40 +1528,35 @@ function drawJournal(a,d){
     } else {
       para('还没有收录材料。点击场景目标调查线索，或在右侧地区图前往可通行节点。',x+16,a.y+170,w-32,18,COLORS.muted);
     }
-    button(RECT(x,a.y+382,120,38),'上一条','proof-prev',()=>change({...d,index:d.index-1}),{quiet:true,disabled:d.index<=0});
-    button(RECT(x+130,a.y+382,120,38),'下一条','proof-next',()=>change({...d,index:d.index+1}),{quiet:true,disabled:d.index>=last.evidence.length-1});
+    button(RECT(x,a.y+382,120,38),'上一条','proof-prev',()=>change({...d,index:proofIdx-1}),{quiet:true,disabled:proofIdx<=0});
+    button(RECT(x+130,a.y+382,120,38),'下一条','proof-next',()=>change({...d,index:proofIdx+1}),{quiet:true,disabled:proofIdx>=evList.length-1});
     const consumables=(last.v03Box?.items??[]).filter(it=>it.usesLeft!=null);
     const camText=consumables.length
-      ? ' · '+consumables.map(c=>`${c.name}剩 ${c.usesLeft}/${c.maxUses??c.usesLeft}`).join(' · ')
+      ? ' · '+consumables.map(c=>`${c.name}剩 ${remainingUses(c)}`).join(' · ')
       : '';
-    const summaryText=`累计耗时 ${last.elapsed} 时${last.parTime!=null?' · 基准 parTime '+last.parTime+' 时':''}${last.timeLimit!=null?' · 预算 '+last.timeLimit+' 时':''}${camText}`;
-    para(summaryText,x,a.y+434,w,15,COLORS.brass);
+    const summaryText=`累计耗时 ${last.elapsed} 时${last.parTime!=null?' · 基准 '+last.parTime+' 时':''}${last.timeLimit!=null?' · 预算 '+last.timeLimit+' 时':''}${camText}`;
+    const choices=last.actions.filter(action=>action.entry==='case-file' && action.v03Args?.suspectId &&
+      idInfo.candidates.some(candidate=>candidate.id===action.v03Args.suspectId));
+    if(!idInfo.confirmed && choices.length) {
+      const submitWidth=220,spacing=8;
+      const width=Math.min(153,(w-submitWidth-spacing*choices.length)/choices.length);
+      choices.forEach((action,i)=>{
+        const candidate=idInfo.candidates.find(c=>c.id===action.v03Args.suspectId);
+        button(RECT(x+i*(width+spacing),a.y+432,width,38),candidate.label,'suspect:'+candidate.id,
+          ()=>change({...d,suspect:candidate.id}),{chosen:d.suspect===candidate.id,disabled:action.disabled});
+      });
+      const selected=choices.find(action=>action.v03Args.suspectId===d.suspect);
+      button(RECT(x+w-submitWidth,a.y+432,submitWidth,38),'提交身份与当前证据','identify-confirm',
+        ()=>openConfirm({label:idInfo.candidates.find(c=>c.id===d.suspect).label},selected,null,d,
+          {suspectId:d.suspect,evidenceIds:[proof.id]},d),{disabled:!proof || !selected || selected.disabled});
+      para(summaryText,x,a.y+477,w,15,COLORS.brass);
+    } else para(summaryText,x,a.y+434,w,15,COLORS.brass);
     return;
   }
-  para(last.identity?'身份已确认，可回到主要区域选择收尾。':last.identitySourcesRequired>1?'选择人选和一条身份事实，案卷须能从 '+last.identitySourcesRequired+' 处独立来源佐证。':'选择一条已收录的证据，再选择被召唤者。',x,a.y+96,w,18,COLORS.muted);
-  sRect(RECT(x,a.y+132,w,159),'#1e1c27');
-  oRect(RECT(x,a.y+132,w,159),COLORS.cut,1);
-  if(proof) {
-    const badge=proof.kind==='fact'?'确定事实':'人物说法';
-    const source=proof.sourceLabel;
-    r.text(badge+(source?' · 来源：'+source:'')+'  '+(d.index+1)+'／'+last.evidence.length,x+16,a.y+143,tOptions(14,COLORS.brass,650));
-    r.text(proof.title,x+16,a.y+165,tOptions(21,COLORS.cream,700,{maxWidth:w-32}));
-    para(proof.text,x+16,a.y+198,w-32,17);
-  } else para('还没有材料。你可以调查场景中的物件、与人物交谈，或对需要比对的目标使用回声夹。',x+16,a.y+155,w-32,18,COLORS.muted);
-  button(RECT(x,a.y+302,120,38),'上一条','proof-prev',()=>change({...d,index:d.index-1}),{quiet:true,disabled:d.index<=0});
-  button(RECT(x+130,a.y+302,120,38),'下一条','proof-next',()=>change({...d,index:d.index+1}),{quiet:true,disabled:d.index>=last.evidence.length-1});
-  if(last.identity)return;
-  para('确认对象',x,a.y+358,w,16,COLORS.brass);
-  for(let i=0;i<last.suspects.length;i++){
-    const c=last.suspects[i];
-    button(RECT(x+i*164,a.y+383,153,39),c.name,'suspect:'+c.id,()=>change({...d,suspect:c.id}),{chosen:d.suspect===c.id});
-  }
-  button(RECT(x+w-221,a.y+447,221,44),'提交身份与当前证据','identify-confirm',
-    ()=>commit({type:'identify',suspectId:d.suspect,evidenceId:proof.id}),{disabled:!(proof&&d.suspect)});
 }
 function buildLiveBoardModel() {
   if(!last?.isV04||last?.investigation?.version!==1) return null;
-  const revScene=resolveReviewableScene(last.revision);
+  const revScene=resolveReviewableScene(last.revision,{expectedCaseIndex:last.caseIndex,expectedRunNumber:last.runNumber});
   return buildInvestigationBoardModel(last.investigation,{
     position:last.position,
     areaName:last.area?.name??last.position,
@@ -1365,15 +1565,17 @@ function buildLiveBoardModel() {
     timeLimit:last.timeLimit,
     actions:last.actions,
     hotspots:last.authoredHotspots,
+    evidence:last.evidence,
     v03Identity:last.v03Identity,
     canReplay:!!revScene,
     replayRevision:revScene?revScene.revision:null,
   });
 }
-function handleSceneAdvance(current) {
+function handleSceneAdvance(current,intent='advance') {
   if(!current||current.kind!=='v04-scene'||isMobilePortraitGuardActive()) return;
   const bounds=useViewportOverlayFor(current)?activeViewportBounds():SCENE;
   const res=advanceScenePlayer(current,performance.now(),{
+    intent,
     typewriter:settings.typewriter,
     reducedMotion:settings.reducedMotion,
     sceneBounds:bounds,
@@ -1398,9 +1600,19 @@ function handleSceneReplay(current) {
   const next=replayScenePlayer(current,performance.now(),{typewriter:settings.typewriter});
   if(next) { dialog=next; clearFocus(); queue(); }
 }
+function reportReadingScale() {
+  const vp = activeViewportBounds();
+  if (vp.w <= vp.h || !isNarrowViewport(vp)) return null;
+  return r.getProjection().scaleY;
+}
 function popup(current, world=[], overlayBoundsRect=SCENE) {
   if(!current)return;
   const k=current.kind;
+  if(k==='run-panel') {
+    hits=[];
+    drawRunPanel(current);
+    return;
+  }
   if(k==='v04-scene') {
     hits=[];
     if(isMobilePortraitGuardActive()) {
@@ -1422,6 +1634,7 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
       reducedMotion:settings.reducedMotion,
       callbacks:{
         onAdvance:()=>handleSceneAdvance(current),
+        onReveal:()=>handleSceneAdvance(current,'reveal'),
         onSkip:()=>handleSceneSkip(current),
         onReplay:()=>handleSceneReplay(current),
       },
@@ -1432,6 +1645,8 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
     hits=[];
     drawV04RecentClueModal(r,overlayBoundsRect,current.text??'',{...ui,hover:hover??keyboard,focus:keyboard},bind,{
       scrollY:current.scrollY??0,
+      title:current.title,
+      returnLabel:current.returnLabel,
       callbacks:{
         onClose:()=>dismiss(),
         onScroll:delta=>{
@@ -1489,11 +1704,13 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
         const isPrompt=Boolean(boardModel?.promptMode);
         const nextCardId=!cardId||(isPrompt&&cardId===current.selectedCardId)?null:cardId;
         const targetCard=nextCardId?(boardModel?.cardsById?.get(nextCardId)??null):null;
+        const isIdentityProofCard=Boolean(nextCardId&&boardModel?.identityProofFacts?.some(f=>f.id===nextCardId));
         const narrow=isNarrowViewport(overlayBoundsRect);
         const switchedLane=narrow&&targetCard&&targetCard.lane!==(current.narrowLaneId||current.laneFilter);
         const nextDialog={
           ...current,
           selectedCardId:nextCardId,
+          ...(isIdentityProofCard?{selectedProofId:nextCardId}:{}),
           selectedLinkId:null,
           narrowSubView:'board',
           detailScrollY:0,
@@ -1536,22 +1753,43 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
       onScrollCards:delta=>scrollNarrowBoard('cards',delta),
       onScrollDetail:delta=>scrollNarrowBoard('detail',delta),
       onSelectIdentify:actionId=>change({...current,selectedIdentifyId:current.selectedIdentifyId===actionId?null:actionId}),
-      onIdentifySubmit:action=>{
+      onSelectProof:proofId=>change({...current,selectedProofId:proofId}),
+      onIdentifySubmit:(action,extraArgs=null)=>{
         if(!action||action.disabled) return;
-        const evIds=Array.isArray(action.v03Args?.evidenceIds)?action.v03Args.evidenceIds:[];
+        const evIds=Array.isArray(extraArgs?.evidenceIds)
+          ? extraArgs.evidenceIds
+          : Array.isArray(action.v03Args?.evidenceIds)
+          ? action.v03Args.evidenceIds
+          : [];
         const evNames=evIds.map(eid=>boardModel?.cardsById?.get(eid)?.title??eid);
         const detail=action.detail||(evNames.length
-          ? `向「${action.targetHotspotLabel||action.label}」提交两处独立核验（${evNames.join('、')}）；取消不消耗行动时间。`
+          ? `向「${action.targetHotspotLabel||action.label}」提交核验记录（${evNames.join('、')}）；取消不消耗行动时间。`
           : '确认后提交当前公开的身份核验动作；取消不消耗行动时间。');
         openConfirm(
-          {label:action.targetHotspotLabel||action.label||'提交身份核验',description:detail},
+          {label:action.candidateLabel||action.targetHotspotLabel||action.label||'提交身份核验',description:detail},
           action,
           null,
-          {...current}
+          {...current},
+          extraArgs,
+          pickSourceMeta(current)
         );
       },
+      onOpenFullText:card=>{
+        if(!card||!boardModel?.cardsById?.has(card.id)) return;
+        if(!(last?.evidence??[]).some(ev=>ev?.id===card.id)) return;
+        const text=composeBoardCardFullText(boardModel,card);
+        if(!text) return;
+        change({
+          kind:'recent-clue-full',
+          title:card.title||'线索全文',
+          returnLabel:'返回线索板',
+          text,
+          scrollY:0,
+          returnDialog:{...current},
+        });
+      },
       onReplayScene:()=>{
-        const revScene=resolveReviewableScene(last.revision);
+        const revScene=resolveReviewableScene(last.revision,{expectedCaseIndex:last.caseIndex,expectedRunNumber:last.runNumber});
         if(!revScene) return;
         change(createScenePlayer(revScene,{
           nowMs:performance.now(),
@@ -1568,6 +1806,19 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
   if(k==='expanded-map'&&last?.isV03) {
     hits=[];
     drawV03ExpandedMapModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind);
+    return;
+  }
+  if(k==='tool-choice') {
+    hits=[];
+    const a=overlayBounds(k);
+    r.rect(0,0,W,H,'#100e16',.63);
+    panel(a,'选择使用的道具','随身手提箱');
+    const choices=suitcaseToolChoices(last,current.operation,item).map(choice=>{
+      const {tool,action}=choice;
+      const at=Number.isInteger(tool.x)&&Number.isInteger(tool.y)?` · ${tool.x+1}列${tool.y+1}行`:'';
+      return {...choice,label:tool.name+at+(action?' · '+action.label:'')};
+    });
+    actionButtons(choices,a,a.y+100,'tool-choice:',choice=>openSuitcaseTool(choice,pickSourceMeta(current)));
     return;
   }
   if(k==='use-target-picker'&&last?.isV03) {
@@ -1608,7 +1859,8 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
             livePair,
             current.returnRadial??null,
             {...current},
-            buildPairMatchCommandArgs(livePair,current.firstTargetId,current.secondTargetId)
+            buildPairMatchCommandArgs(livePair,current.firstTargetId,current.secondTargetId),
+            pickSourceMeta(current)
           );
         },
         onCancel:()=>cancelConfirm(current),
@@ -1676,7 +1928,7 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
           change({...current,actionId:opt.actionId,mode:opt.mode,committed:false,error:null});
         },
         onConfirm:()=>confirmTransitionExecute(current),
-        onCancel:()=>change({kind:'complete'}),
+        onCancel:()=>change({kind:'complete',...(pickSourceMeta(current)??captureSourceMeta())}),
       }
     );
     return;
@@ -1698,13 +1950,29 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
     );
     return;
   }
+  if(k==='v04-false-ending'&&last?.campaignStatus==='falseEnding') {
+    hits=[];
+    const creditsElapsedMs=current.creditsStartedMs==null ? 0 : performance.now()-current.creditsStartedMs;
+    lastTokenStrip=drawV04FalseEndingModal(r,last,overlayBoundsRect,{
+      ...ui,hover:hover??keyboard,focus:keyboard,creditsElapsedMs,
+    },bind);
+    return;
+  }
+  if(last?.isV04Campaign&&((k==='resupply'&&last.campaignStatus==='resupply')||(k==='complete'&&last.campaignStatus==='finished'))) {
+    hits=[];
+    lastTokenStrip=drawV04CampaignHubModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind);
+    return;
+  }
   if((k==='complete'||k==='failed')&&last?.isV03&&last.settlement) {
     hits=[];
-    const canReplayScene=k==='complete'&&last.phase==='complete'&&!!resolveReviewableScene(last.revision);
-    const exchangeRev=last.confrontation?.exchangeRevision??null;
+    const canReplayScene=k==='complete'&&last.phase==='complete'&&!!resolveReviewableScene(last.revision,{expectedCaseIndex:last.caseIndex,expectedRunNumber:last.runNumber});
+    const exchangeRev=resolveExchangeRevision();
     const canReplayExchange=
-      k==='complete'&&last.phase==='complete'&&exchangeRev!=null&&exchangeRev!==last.revision&&!!resolveReviewableScene(exchangeRev);
-    if(last.isV04) drawV04SettlementModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind,{canReplayScene,canReplayExchange});
+      k==='complete'&&last.phase==='complete'&&exchangeRev!=null&&exchangeRev!==last.revision&&!!resolveReviewableScene(exchangeRev,{expectedCaseIndex:last.caseIndex,expectedRunNumber:last.runNumber});
+    if(last.isV04) lastTokenStrip=drawV04SettlementModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind,{
+      canReplayScene,canReplayExchange,readingScale:reportReadingScale(),handoverPage:current.handoverPage,
+      onHandoverPage:page=>change({...current,handoverPage:page}),
+    });
     else drawV03SettlementModal(r,last,SCENE,{...ui,hover:hover??keyboard,focus:keyboard},bind);
     return;
   }
@@ -1725,123 +1993,70 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
     ? current.title
     : k==='handoff'
     ? '确认关间安排'
-    : k==='v03-loading'
-    ? (isV04DesireRoute?'正在载入《欲望》试玩…':'正在载入《征战》试玩…')
-    : k==='v03-unavailable'
-    ? (current.readOnly
-        ? (isV04DesireRoute?'《欲望》只读保护（无法写入存档）':'《征战》只读保护（无法写入存档）')
-        : (isV04DesireRoute?'《欲望》试玩暂未就绪':'《征战》试玩暂未就绪'))
-    : k==='v03-corrupt-save'
-    ? '无法恢复本地存档'
+    : k==='v03-loading' ? '正在读取存档'
+    : k==='v03-unavailable' ? '暂时无法打开存档'
+    : k==='v03-corrupt-save' ? '无法恢复本地存档'
     : ({home:'异世界召唤？禁止！',menu:'主菜单',settings:'设置',abandon:'放弃本轮？',weapon:'万用雨伞'})[k]??aLabels[k]??'外勤记录';
   const canClose=!phase&&!['home','v03-loading','v03-unavailable','v03-corrupt-save'].includes(k);
   panel(a,title,k==='confirm'?'行动确认':context?'现场交互':undefined,canClose);
   const x=a.x+26,w=a.w-52,y=a.y+96;
   if(k==='v03-loading') {
-    para(isV04DesireRoute?'正在通过本地模块加载 dist/v04-desire.mjs，未改动既有旧档与 v0.3 存档。':'正在通过本地模块加载 dist/v03-engine.mjs，未改动既有旧档。',x,y+24,w,20,COLORS.muted);
+    para(entry.label,x,y+24,w,20,COLORS.muted);
     return;
   }
-  if(k==='v03-unavailable') {
-    para(current.error||(isV04DesireRoute?'未能加载 v0.4《欲望》后端引擎（dist/v04-desire.mjs）。':'未能加载 v0.3 后端引擎（dist/v03-engine.mjs）。'),x,y+18,w,20,'#efb6a8');
-    para(
-      current.readOnly
-        ? '说明：因跨标签页存档锁（Web Locks）不可用，已阻止写入本地存档，也未改动既有 v0.1/v0.2/v0.3/v0.4 其他存档键。'
-        : '说明：生产页面不回退到 mock 数据，也不读写既有 v0.1/v0.2/v0.3 存档键。',
-      x,y+110,w,17,COLORS.muted
-    );
-    button(RECT(x,y+230,240,48),'返回原型 0.1 主菜单','v03-back-legacy',()=>visitProfile(),{quiet:true});
-    return;
-  }
-  if(k==='v03-corrupt-save') {
-    para(current.error||'该存档槽中的旧数据未通过校验，无法恢复。',x,y+16,w,20,'#efb6a8');
-    para(`为避免误覆写，已保留 ${SAVE_KEY} 中的原值。如需重新开始，请明确确认开启新局。`,x,y+108,w,17,COLORS.muted);
-    button(RECT(x,y+230,260,48),'开启新局（覆盖此槽）','v03-corrupt-new',()=>reset(0,current,{allowOverwriteCorrupt:true}));
-    button(RECT(x+278,y+230,220,48),'返回原型 0.1 主菜单','v03-corrupt-home',()=>visitProfile(),{quiet:true});
+  if(k==='v03-unavailable'||k==='v03-corrupt-save') {
+    para(current.error||'无法验证当前存档。',x,y+16,w,20,'#efb6a8');
+    button(RECT(x,y+230,200,48),'重试读取','slot-retry',retrySlotBoot);
+    button(RECT(x+218,y+230,240,48),'返回主菜单','slot-home',toMenu,{quiet:true});
     return;
   }
   if(k==='home') {
-    const activeExpTitle=last?.title||(isV04DesireRoute?'欲望 · 利己':expeditionParam==='indecisive'?'征战 · 没主见':'征战 · 多疑');
-    const homeLead=isV04DesireRoute
-      ? `《${activeExpTitle}》试玩（v0.4）：独立存档空间，不改动 v0.3《征战》或既有旧档。`
-      : isV03Route
-      ? `《${activeExpTitle}》试玩（v0.3）：独立存档空间，不改动其他性格或既有旧档。`
-      : routeProfile
-      ? '《改革》试玩：每个版本各自保存，不会替换原型 0.1 的调查。'
-      : '外勤工单等着你。查清谁被召来，再决定怎么处理。';
-    para(homeLead,x,y+15,w,22);
-    para(current.error??'点发光的目标展开行动；有些线索只在选中对应道具后显形或启用。',x,y+76,w,17,current.error?'#efb6a8':COLORS.muted);
-    for(const [p,name] of [['justice','正义感'],['wary','多疑']]) {
-      const own=!isV03Route&&routeProfile===p, label=own?(homeMode==='saved'?'继续试玩 · ':'重新试玩 · '):'试办改革 · ';
-      button(mainMenuButton(k,'reform-'+p),label+name,'home-reform-'+p,()=>visitProfile(p),{chosen:own});
-    }
-    if(isV03Route||routeProfile||unknownRouteParam) button(mainMenuButton(k,'new'),'返回原型 0.1','home-legacy',()=>visitProfile(),{quiet:true});
-    else if(homeMode==='saved')button(mainMenuButton(k,'continue'),'继续调查','home-continue',()=>continueRun(current));
-    else {
-      button(mainMenuButton(k,'new'),'原型 0.1 · 开始调查','home-new',()=>reset(0));
-      button(mainMenuButton(k,'alternate'),'证物换位版','home-alternate',()=>reset(1),{quiet:true});
-    }
-    for(const [expProfile,expName] of [['wary','多疑'],['indecisive','没主见']]) {
-      const own=isV03Route&&!isV04DesireRoute&&expeditionParam===expProfile;
-      const resumable=own&&canResumeV03FromHome(homeMode,last,v03HasVerifiedSave);
-      const expLabel=own
-        ? (resumable?`继续征战 · ${expName} (v0.3)`:`重新征战 · ${expName} (v0.3)`)
-        : `征战试玩 · ${expName} (v0.3)`;
-      button(mainMenuButton(k,'expedition-'+expProfile),expLabel,'home-expedition-'+expProfile,()=>visitExpedition(expProfile),{chosen:own});
-    }
-    {
-      const own=isV04DesireRoute&&desireParam===V04_DESIRE_SELF_INTERESTED_PROFILE;
-      const resumable=own&&canResumeV03FromHome(homeMode,last,v03HasVerifiedSave);
-      const desireLabel=own
-        ? (resumable?'继续欲望 · 利己 (v0.4)':'重新欲望 · 利己 (v0.4)')
-        : '欲望试玩 · 利己 (v0.4)';
-      button(mainMenuButton(k,'desire-self-interested'),desireLabel,'home-desire-self-interested',()=>visitDesire(V04_DESIRE_SELF_INTERESTED_PROFILE),{chosen:own});
-    }
-    button(mainMenuButton(k,'settings'),'设置','home-settings',()=>change({kind:'settings',returnTo:current}),{quiet:true});
-    const isoNote=isV04DesireRoute
-      ? `当前独立存档：${SAVE_KEY}（与 v0.3 及旧档隔离）`
-      : isV03Route
-      ? `当前独立存档：${SAVE_KEY}（与旧档及其他性格隔离）`
-      : 'v0.3 / v0.4 独立存档：各试玩模式均单独隔离，不混写旧档';
-    r.text(isoNote,x+186,a.y+484,tOptions(13,COLORS.muted,500,{maxWidth:w-186,lineHeight:18,maxLines:2}));
+    if(entry) drawSlotEntry(current,x,y,w);
+    else drawEntryMenu(current,x,y,w);
   } else if(k==='menu') {
     para(current.error??'现场已暂停。返回调查不会消耗行动时间。',x,y+14,w,21,current.error?'#efb6a8':COLORS.muted);
     button(mainMenuButton(k,'resume'),'返回调查','menu-resume',()=>closeMenu(current),{quiet:true});
     button(mainMenuButton(k,'save-home'),'保存并返回主菜单','menu-save-home',()=>pauseToHome(current.back));
     button(mainMenuButton(k,'settings'),'设置','menu-settings',()=>change({kind:'settings',returnTo:current}),{quiet:true});
-    button(mainMenuButton(k,'abandon'),'放弃本轮','menu-abandon',()=>change({kind:'abandon',returnTo:current}),{quiet:true,disabled:last?.phase==='complete'||last?.phase==='failed'});
-    para(isV03Route?'H 显示／隐藏界面 · G 展开地区图 · Esc 关闭当前浮窗':'H 显示／隐藏现场界面　·　Esc 关闭当前浮窗',x,y+231,w,18,COLORS.muted);
-    if(isV03Route||routeProfile) button(mainMenuButton(k,'legacy'),'返回原型 0.1','menu-legacy',()=>{
-      if(isV03Route) {
-        if(!v03Slot) { change({...current,error:'没能保存试玩进度，尚未离开。'}); return; }
-        runV03SlotOp(async ()=>{
-          const res=await v03Slot.verifyBeforeLeave({prevRevision:last?.revision??null});
-          if(res.status==='ok') { visitProfile(); return; }
-          if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
-          saveAvailable=false;
-          if(res.status==='lock-unavailable') v03Status='read-only';
-          change({...current,error:res.error||'没能保存试玩进度，尚未离开。'});
-        });
-        return;
+    button(mainMenuButton(k,'abandon'),'放弃本轮','menu-abandon',()=>change({kind:'abandon',returnTo:current}),{quiet:true,disabled:!!last?.run||last?.phase==='complete'||last?.phase==='failed'});
+    para('H 显示／隐藏界面 · G 展开地区图 · Esc 关闭当前浮窗',x,y+231,w,18,COLORS.muted);
+    if(isV04CampaignRoute&&last?.truth) {
+      const frags=last.truth.fragments??[];
+      const req=last.truth.milestones?.requiredFragmentCount??0;
+      const fbs=last.truth.flashbacks??[];
+      r.text(`真相碎片 ${frags.length}/${req} · 已收录闪回 ${fbs.length} 条`,a.x+380,a.y+384,tOptions(14,COLORS.brass,650,{maxWidth:326,maxLines:1}));
+      if(last.runTokens) {
+        lastTokenStrip=drawV04TokenStrip(r,last.runTokens,RECT(a.x+380,a.y+404,316,26));
       }
-      if(!persist()){change({...current,error:'没能保存试玩进度，尚未离开。'});return;}
-      visitProfile();
-    },{quiet:true});
+      if(fbs.length>0) {
+        const shown=fbs.slice(0,2);
+        const bw=shown.length>1?326:326;
+        shown.forEach((fb,idx)=>{
+          button(RECT(a.x+26+idx*354,a.y+434,bw,44),`重看闪回 · ${fb.title||fb.id}`,'menu-flashback-'+fb.id,()=>openFlashbackReplay(fb.id,current),{quiet:true});
+        });
+      }
+    }
   } else if(k==='settings') {
     para(current.error??'关闭脉动后互动目标仍保留光环与标签；关闭打字机后现场对白与思考整句立即显示。',x,y+16,w,19,COLORS.muted);
     button(mainMenuButton(k,'reduced-motion'),'减少光效动画：'+(settings.reducedMotion?'开':'关'),'settings-reduced-motion',()=>toggleMotion(current),{chosen:settings.reducedMotion});
     button(mainMenuButton(k,'typewriter'),'打字机效果：'+(settings.typewriter?'开':'关'),'settings-typewriter',()=>toggleTypewriter(current),{chosen:settings.typewriter});
     button(mainMenuButton(k,'back'),'返回','settings-back',dismiss,{quiet:true});
   } else if(k==='abandon') {
-    para(isV04DesireRoute?'本轮《欲望》试玩进度将重置，v0.3《征战》与既有旧版三份存档不受影响。':isV03Route?'本轮《征战》试玩进度将重置，其他性格与既有旧版三份存档不受影响。':'本轮的行动和案卷将结束，已经取得的局外货币会保留。',x,y+16,w,22);
+    para(
+      isV04CampaignRoute
+        ? '此操作将重置当前出征独立存档槽（含当前轮次与槽内记录），不影响旧版存档与各单案试玩槽位。若只希望开启下一轮并保留真相，请在结案或失败页使用「开始下一轮出征」。'
+        : '本轮进度将重置，其他存档保留。',
+      x,y+16,w,22
+    );
     button(mainMenuButton(k,'confirm'),'确认放弃本轮','abandon-confirm',()=>abandonRun(current.returnTo.back));
     button(mainMenuButton(k,'cancel'),'取消','abandon-cancel',dismiss,{quiet:true});
   } else if(k==='weapon') {
     para('角色武器与能力',x,y+12,w,22,COLORS.brass);
     const entries=['致命武器攻击','非致命武器攻击','技能','魔法'];
     entries.forEach((label,i)=>{
-      button(RECT(x+(i%2)*348,y+84+Math.floor(i/2)*57,330,46),label+' · 待定','weapon-category-'+i,()=>{}, {disabled:true});
+      button(RECT(x+(i%2)*348,y+84+Math.floor(i/2)*57,330,46),label,'weapon-category-'+i,()=>{}, {disabled:true});
     });
-    para('仅显示分类。具体动作与规则待定。',x,y+231,w,19,COLORS.muted);
+    para('本次调查没有可用的雨伞招式。',x,y+231,w,19,COLORS.muted);
   } else if(k==='confirm') {
     const obj=current.target, live=liveConfirm;
     const unavailable=!actionUsable(current.action);
@@ -1864,7 +2079,11 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
     r.text('耗时：'+costLabel,x+w-14,y+6,tOptions(16,COLORS.brass,700,{align:'right'}));
     r.text(toolLabel,x+14,y+34,tOptions(15,tools.length?'#8eeadb':COLORS.muted,600,{maxWidth:w-28,maxLines:1}));
     r.text(consumeLabel,x+14,y+60,tOptions(15,consumes.length||live?.v03Type==='discard'?'#efb6a8':COLORS.muted,600,{maxWidth:w-28,maxLines:1}));
-    const evArgIds=Array.isArray(live?.v03Args?.evidenceIds)?live.v03Args.evidenceIds:[];
+    const evArgIds=Array.isArray(current.extraArgs?.evidenceIds)
+      ? current.extraArgs.evidenceIds
+      : Array.isArray(live?.v03Args?.evidenceIds)
+      ? live.v03Args.evidenceIds
+      : [];
     const evArgNames=evArgIds.length
       ? evArgIds.map(eid=>(last?.evidence??[]).find(e=>e.id===eid)?.title??eid)
       : [];
@@ -1875,7 +2094,9 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
       : evArgNames.length
       ? `持已核验记录（${evArgNames.join('、')}）向「${targetName}」提交确认；取消不消耗时间。`
       : '确认后执行本项现场行动；取消不消耗时间。';
-    const confirmText=current.error||live?.detail||obj?.description||defaultConfirmHint;
+    const selectedProof=live?.entry==='case-file' && current.extraArgs?.suspectId && evArgNames.length
+      ? '向「'+targetName+'」提交「'+evArgNames.join('、')+'」。'+(live.detail??'') : null;
+    const confirmText=current.error||selectedProof||live?.detail||obj?.description||defaultConfirmHint;
     const confirmSize=current.error||confirmText.length>62?15:17;
     r.text(
       confirmText,
@@ -1888,7 +2109,7 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
   } else if(k==='inspect') {
     const obj=current.target, filtered=obj.actions.map(a=>currentAction(a.id)??{...a,disabled:true});
     para(obj.description||'确认后执行互动；离开不消耗时间。',x,y+6,w,21);
-    actionButtons(filtered,a,y+136,'confirm:',s=>last?.isV03?commitV03(s,obj):commit({type:'act',id:s.id},obj));
+    actionButtons(filtered,a,y+136,'confirm:',s=>selectFieldAction(obj,s,null,current,current));
   } else if(k==='result') {
     const resText=String(current.text??'');
     const secLayout=last?.isV04&&Array.isArray(current.sections)&&current.sections.length>0
@@ -1912,27 +2133,11 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
   } else if(k==='combat') {
     para(last.notice,x,y+12,w,21);
     para('你与守卫依次掷骰，倒地会损失行动时间，不会直接失败。',x,y+108,w,18,COLORS.muted);
-    actionButtons(last.actions,a,y+256,'combat:',s=>commit({type:'act',id:s.id}));
-  } else if(k==='resupply') {
-    const o=last.reports.at(-1);
-    para(reportText(last.reports),x,y+4,w,23,COLORS.brass);
-    para(o?.summary??'',x,y+46,w,20);
-    para('补给点数 '+last.budget+'。回局须交回当地物品，直行则保留。',x,y+137,w,19,COLORS.muted);
-    actionButtons(last.actions,a,y+244,'resupply:',s=>change({kind:'handoff',selected:s}));
-  } else if(k==='handoff') {
-    para(current.selected.detail,x,y+12,w,22);
-    button(RECT(x,y+254,280,44),'确认'+current.selected.label,'handoff-confirm',()=>commit({type:'act',id:current.selected.id}));
-    button(RECT(x+292,y+254,200,44),'返回比较','handoff-back',()=>change({kind:'resupply'}),{quiet:true});
-  } else if(k==='complete'||k==='failed') {
-    para(reportText(last.reports)||'本轮没有结案。',x,y+12,w,22,COLORS.brass);
-    para(k==='failed'?'行动时间耗尽，未结案件不计奖励。':'两起召唤事件已处理。',x,y+61,w,20);
-    para('本轮入账：'+(last.award??0)+'　局外货币余额：'+last.wallet,x,y+128,w,21);
-    button(RECT(x,y+258,207,50),'再次出征','restart',()=>reset(last.seed));
-    if(!last.reform)button(RECT(x+222,y+258,207,50),'试试证物换位版','alt-restart',()=>reset(1),{quiet:true});
-    button(RECT(x+444,y+258,207,50),'返回主菜单','finish-home',()=>{setHome('idle');change({kind:'home'});},{quiet:true});
+    actionButtons(last.actions,a,y+256,'combat:',s=>selectFieldAction({label:s.label},s,null,current,current));
   }
 }
 function paint(now) {
+  lastTokenStrip=null;
   if(!r||r.lost||r.gl?.isContextLost()) { hits=[]; radialReasonText=null; inputReady=false; hitCoordSpace='logical'; lastNarrowBoardLayout=null; syncCanvasTouchAction(); return; }
   inputReady=false; hits=[]; hitCoordSpace='logical'; lastNarrowBoardLayout=null;
   if(!r.begin('#15131a'))return;
@@ -1951,7 +2156,7 @@ function paint(now) {
 
   let world=[];
   let renderView=last;
-  if(last) {
+  if(last && (last.rawV03?.region || !last.run)) {
     renderView=dialog?.kind==='v04-scene'
       ? buildPlaybackBackdropView(last,dialog,{priorBackdrop:dialog.backdropSnapshot??null})
       : last;
@@ -1985,10 +2190,11 @@ function paint(now) {
       },activeRadialTarget?null:bind,now);
       lastRecentClueLayout=hudOut?.recentClue??null;
       if(renderView?.confrontation?.visibleInScene&&!sceneActive) {
+        const exRev=resolveExchangeRevision(renderView);
         const canReplayExchange=Boolean(
           renderView.confrontation.hasExchange &&
-          renderView.confrontation.exchangeRevision!=null &&
-          resolveReviewableScene(renderView.confrontation.exchangeRevision)
+          exRev!=null &&
+          resolveReviewableScene(exRev,{expectedCaseIndex:renderView.caseIndex,expectedRunNumber:renderView.runNumber})
         );
         lastConfrontationCardLayout=drawV04ConfrontationCard(
           r,
@@ -2004,6 +2210,7 @@ function paint(now) {
         );
       }
     }
+    if(!dialog && !hudHidden && last.runTokens) lastTokenStrip=drawV04TokenStrip(r,last.runTokens);
     if(activeRadialTarget) {
       bind({x:0,y:0,w:W,h:H,id:'radial:dismiss',label:'关闭菜单',kind:'radial-dismiss',hidden:true,tabSkip:true,run:closeRadial});
       for(const obj of world) {
@@ -2015,7 +2222,7 @@ function paint(now) {
     } else {
       radialReasonText=null;
     }
-    if(!dialog&&last.phase!=='explore') dialog=phaseDialog();
+    if(!dialog&&(last.phase!=='explore'||last.campaignStatus==='falseEnding')) dialog=phaseDialog();
   }
   if(dialog) {
     const vpOverlay=useViewportOverlayFor(dialog);
@@ -2025,14 +2232,23 @@ function paint(now) {
     }
     popup(dialog,world,vpOverlay?activeViewportBounds():SCENE);
     const suppressMainMenu=
-      ['home','settings','abandon','v03-loading','v03-unavailable','v03-corrupt-save','expanded-map','use-target-picker','pair-match-picker','rearrange-box','v03-transition-preview','v03-reports-ledger','v04-scene','recent-clue-full'].includes(dialog.kind) ||
+      ['home','run-panel','settings','abandon','v03-loading','v03-unavailable','v03-corrupt-save','expanded-map','tool-choice','use-target-picker','pair-match-picker','rearrange-box','v03-transition-preview','v03-reports-ledger','v04-scene','recent-clue-full','v04-false-ending'].includes(dialog.kind) ||
       (dialog.kind==='journal'&&last?.isV04&&last?.investigation?.version===1) ||
       (last?.isV03&&dialog.confirmMode==='pickup') ||
+      (last?.isV04Campaign&&dialog.kind==='resupply') ||
       (last?.isV03&&['complete','failed'].includes(dialog.kind));
     if(!hudHidden&&!suppressMainMenu) {
       if(vpOverlay) { r.setProjection('logical'); hitCoordSpace='logical'; }
       drawMainMenu(r,{...ui,hover:hover??keyboard},bind);
     }
+  }
+  const fieldOverlay=dialog?.kind==='result' || dialog?.kind==='inspect' ||
+    (dialog?.kind==='v04-scene'&&!isMobilePortraitGuardActive());
+  if(last?.runTokens && !hudHidden && fieldOverlay) {
+    const restoreViewport=hitCoordSpace==='viewport';
+    if(restoreViewport) r.setProjection('logical');
+    lastTokenStrip=drawV04TokenStrip(r,last.runTokens);
+    if(restoreViewport) r.setProjection('viewport');
   }
   if(keyboard&&!hits.some(h=>h.id===keyboard)) keyboard=null;
   const focus=keyboard&&hits.find(h=>h.id===keyboard);
@@ -2051,7 +2267,18 @@ function paint(now) {
     else if(dialog?.kind==='use-target-picker') ariaParts.push('道具对象选择窗口');
     else if(dialog?.kind==='confirm') ariaParts.push('行动确认窗口');
     else if(dialog?.kind==='v04-scene') ariaParts.push('调查现场短拍播放');
+    else if(dialog?.kind==='v04-false-ending') {
+      const ending=last.falseEnding;
+      if(ending?.presentation) {
+        ariaParts.push(ending.description,...(ending.credits??[]));
+        if(ending.presentation==='home'&&last.truth?.milestones?.trueEndingCompleted) ariaParts.push('真结局已完成');
+      } else ariaParts.push(ending?.title,ending?.lastRoundText);
+    }
     else if(dialog?.kind==='journal') ariaParts.push(last?.investigation?.version===1?'调查线索板':'调查案卷');
+    if(lastTokenStrip) {
+      const recorded=last.runTokens.slots.filter(slot=>slot.lit);
+      ariaParts.push(`本轮信物 ${recorded.length}/${last.runTokens.slots.length}`,...recorded.map(slot=>slot.label));
+    }
     const nextAria=ariaParts.filter(Boolean).join(' · ')+'。使用鼠标、触控或 Tab/Enter/Esc 操作。';
     if(canvas.getAttribute('aria-label')!==nextAria) canvas.setAttribute('aria-label',nextAria);
   }
@@ -2082,9 +2309,7 @@ function fire(h){
 if(typeof globalThis!=='undefined') {
   globalThis.__uiHitDebug=()=>{
     const boxItems=last?.isV03?(last.v03Box?.items??[]):[];
-    const camItem=last?.isV03
-      ? (boxItems.find(it=>it.itemId==='I06'||it.instanceId.includes('camera'))??boxItems.find(it=>it.usesLeft!=null)??null)
-      : null;
+    const selectedTool=boxItems.find(it=>it.instanceId===item);
     const journalEv=last?.isV03&&dialog?.kind==='journal'?last.evidence?.[dialog.index]??null:null;
     const activeTransitionPreview=last?.isV03&&dialog?.kind==='v03-transition-preview'
       ? getTransitionOption(last,dialog.actionId||dialog.mode)
@@ -2096,15 +2321,25 @@ if(typeof globalThis!=='undefined') {
       ? activeLedgerReport.evidence?.[Math.max(0,Math.min((activeLedgerReport.evidence?.length??1)-1,dialog.evidenceIdx??0))]??null
       : null;
     const v03Debug=last?.isV03?{
-      mode:last.isV04?'v04-desire':'v03',
+      mode:last.routeKind||'v03',
       isV04:!!last.isV04,
+      isV04Campaign:!!last.isV04Campaign,
       saveKey:SAVE_KEY,
       v03Status,
       caseId:last.caseId??null,
       caseIndex:last.caseIndex??0,
       totalCaseCount:last.totalCaseCount??null,
+      runNumber:last.runNumber??null,
+      campaignId:last.campaignId??null,
+      campaignProfile:last.campaignProfile??null,
       campaignStatus:last.campaignStatus??null,
+      falseEnding:last.falseEnding??null,
+      ...(last.runTokens ? {runTokens:last.runTokens} : {}),
+      tokenStrip:lastTokenStrip??null,
+      nextCaseTitle:last.nextCaseTitle??null,
       supplyPoints:last.supplyPoints??null,
+      scoreTotal:last.scoreTotal??null,
+      truth:last.truth??null,
       reportsCount:last.reports?.length??0,
       lastTransition:last.lastTransition??null,
       profile:last.profile??null,
@@ -2119,8 +2354,8 @@ if(typeof globalThis!=='undefined') {
       phase:last.phase,
       identityConfirmed:last.v03Identity?.confirmed??false,
       verifiedSources:last.v03Identity?.verifiedSources??[],
-      cameraUsesLeft:camItem?.usesLeft??null,
-      cameraMaxUses:camItem?.maxUses??null,
+      cameraUsesLeft:selectedTool?.usesLeft??null,
+      cameraMaxUses:selectedTool?.maxUses??null,
       selectedItem:item,
       boxWidth:last.v03Box?.width??3,
       boxHeight:last.v03Box?.height??3,
@@ -2162,7 +2397,7 @@ if(typeof globalThis!=='undefined') {
         exchange:activeTransitionPreview.exchange,
         deltaSupplyPoints:activeTransitionPreview.supplyPoints,
         confirmedSupplyPoints:last.supplyPoints??0,
-        projectedSupplyPoints:(last.supplyPoints??0)+activeTransitionPreview.supplyPoints,
+        projectedSupplyPoints:activeTransitionPreview.supplyPointsAfter??((last.supplyPoints??0)+activeTransitionPreview.supplyPoints),
         layout:transitionPreviewLayout(SCENE,last.settlement?.transitionOptions??[]),
       }:null,
       reportsLedgerDialog:dialog?.kind==='v03-reports-ledger'?{
@@ -2237,31 +2472,37 @@ if(typeof globalThis!=='undefined') {
       settlementNotes:last.settlement?.notes??[],
       handoverSteps:last.settlement?.handoverSteps??null,
       settlementTime:last.settlement?.timeComparison??null,
-      canReplaySettlement:last.phase==='complete'&&!!resolveReviewableScene(last.revision),
+      canReplaySettlement:last.phase==='complete'&&!!resolveReviewableScene(last.revision,{expectedCaseIndex:last.caseIndex,expectedRunNumber:last.runNumber}),
       canReplayExchange:Boolean(
-        last.confrontation?.exchangeRevision!=null &&
-        last.confrontation.exchangeRevision!==last.revision &&
-        resolveReviewableScene(last.confrontation.exchangeRevision)
+        resolveExchangeRevision()!=null &&
+        resolveExchangeRevision()!==last.revision
       ),
+      campaignHubLayout:last.isV04Campaign&&(last.campaignStatus==='resupply'||last.campaignStatus==='finished')
+        ? v04CampaignHubLayout(SCENE,last)
+        : null,
       settlementLayout:last.settlement
         ? (last.isV04
           ? v04SettlementLayout(SCENE,{
               transitionActions:last.settlement.transitionActions,
               handoverSteps:last.settlement.handoverSteps,
+              readingScale:reportReadingScale(),handoverPage:dialog?.handoverPage,measure:r.measure,
               notes:last.settlement.notes,
-              canReplayScene:last.phase==='complete'&&!!resolveReviewableScene(last.revision),
+              canReplayScene:last.phase==='complete'&&!!resolveReviewableScene(last.revision,{expectedCaseIndex:last.caseIndex,expectedRunNumber:last.runNumber}),
               canReplayExchange:Boolean(
                 last.phase==='complete' &&
-                last.confrontation?.exchangeRevision!=null &&
-                last.confrontation.exchangeRevision!==last.revision &&
-                resolveReviewableScene(last.confrontation.exchangeRevision)
+                resolveExchangeRevision()!=null &&
+                resolveExchangeRevision()!==last.revision
               ),
+              isCampaign:!!last.isV04Campaign,
+              reportsCount:last.reports?.length??0,
+              flashbacks:last.truth?.flashbacks??[],
             })
           : settlementLayout(SCENE,last.settlement.transitionActions,{reportsCount:last.reports?.length??0}))
         : null,
     }:{
-      mode:isV04DesireRoute?'v04-desire':isV03Route?'v03':routeProfile?'reform':'legacy',
-      isV04:isV04DesireRoute,
+      mode:entry ? 'slot' : 'menu',
+      isV04:false,
+      isV04Campaign:isV04CampaignRoute,
       saveKey:SAVE_KEY,
       v03Status,
     };
@@ -2288,7 +2529,7 @@ if(typeof globalThis!=='undefined') {
           renderedObjects:lastRenderedSceneObjects,
         })
       : null;
-    const activeSceneAnchor=activeSceneSnap&&activeSceneSnap.presentationStyle==='overhead-speech'
+    const activeSceneAnchor=activeSceneSnap&&usesSceneAnchor(activeSceneSnap)
       ? (()=>{
           const raw=findSpeakerAnchor(lastRenderedSceneObjects,activeSceneSnap.beat,dialog.actionId);
           if(!raw) return null;
@@ -2308,9 +2549,12 @@ if(typeof globalThis!=='undefined') {
           measure:typeof r?.measure==='function'?r.measure:null,
         })
       : null;
-    const activeRecentClue=last?.isV03&&!hudHidden&&dialog?.kind!=='home'
+    const activeRecentClueText=dialog?.kind==='v04-scene'
+      ? null
+      : last?.notice;
+    const activeRecentClue=activeRecentClueText&&!hudHidden&&dialog?.kind!=='home'
       ? computeRecentClueLayout(
-          dialog?.kind==='v04-scene'?null:last?.notice,
+          activeRecentClueText,
           {
             isMobileLandscape,
             suppress:dialog?.kind==='v04-scene',
@@ -2418,7 +2662,9 @@ if(typeof globalThis!=='undefined') {
         summaryLine:last.confrontation.summaryLine,
         guidanceLine:last.confrontation.guidanceLine,
         canReturn:last.confrontation.canReturn,
+        exchangePending:last.confrontation.exchangePending,
         silverAndContractPending:last.confrontation.silverAndContractPending,
+        replayExchangeLabel:last.confrontation.replayExchangeLabel??null,
       }:{
         visible:false,
         rect:null,
@@ -2431,7 +2677,9 @@ if(typeof globalThis!=='undefined') {
         summaryLine:null,
         guidanceLine:null,
         canReturn:Boolean(last?.confrontation?.canReturn),
+        exchangePending:Boolean(last?.confrontation?.exchangePending),
         silverAndContractPending:Boolean(last?.confrontation?.silverAndContractPending),
+        replayExchangeLabel:last?.confrontation?.replayExchangeLabel??null,
       },
       canvasTouchAction:typeof getComputedStyle==='function'&&canvas?getComputedStyle(canvas).touchAction:null,
       renderProjection:proj,
@@ -2452,6 +2700,7 @@ if(typeof globalThis!=='undefined') {
         metrics:activeBoardLayout.metrics??null,
         laneFilter:dialog.laneFilter||'all',
         selectedCardId:activeBoardLayout.selectedCard?.id??null,
+        selectedCardText:activeBoardLayout.selectedCardText??null,
         selectedCardSections:(activeBoardLayout.selectedCard?.sections??[]).map(s=>({label:s.label,text:s.text})),
         selectedLinkId:dialog.selectedLinkId??null,
         expandedStacks:Array.isArray(dialog.expandedStacks)?[...dialog.expandedStacks]:[],
@@ -2756,7 +3005,7 @@ window.addEventListener('keydown',e=>{
   } else if(!blockBgShortcuts&&k==='m'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey)openMenu();
   else if(!blockBgShortcuts&&k==='g'&&last?.isV03&&last.phase==='explore'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey) {
     if(dialog?.kind==='expanded-map') change(null);
-    else if(!dialog) change({kind:'expanded-map'});
+    else if(!dialog) change({kind:'expanded-map',...captureSourceMeta()});
   }
   else if(dialog?.kind==='recent-clue-full'&&(e.key==='ArrowDown'||e.key==='ArrowUp'||e.key==='PageDown'||e.key==='PageUp')) {
     e.preventDefault();
@@ -2787,77 +3036,211 @@ window.addEventListener('keydown',e=>{
 });
 canvas.addEventListener('webglcontextlost',()=>{invalidateNarrowBoardPointer(narrowPointerState);lastNarrowBoardLayout=null;syncCanvasTouchAction();inputReady=false;hits=[];radialReasonText=null;clearFocus();canvas.style.cursor='default';});
 
-if(isV03Route) {
-  (isV04DesireRoute?loadV04DesireEngine():loadV03Engine('./v03-engine.mjs')).then(res=>{
-    if(!res.ok) {
-      v03Status='unavailable';
-      v03Error=res.error;
-      change({kind:'v03-unavailable',error:v03Error});
+async function readSlotEntry(error=null,openActive=false) {
+  // The coordinator verifies the live source of an activated import before publishing its target.
+  slotEntry=null;
+  try {
+    slotEntry=await activeSlot.inspect();
+    const {boot}=slotEntry;
+    v03HasVerifiedSave=boot.status==='ok'&&boot.hasVerifiedSave;
+    homeMode=boot.homeMode??null;
+    state=v03HasVerifiedSave?boot.state:null;
+    last=state?adaptContractView(boot.rawView):null;
+    v03Status=boot.status==='ok'?'ready':boot.status;
+    saveAvailable=boot.status==='ok';
+    if(entry.room && boot.status==='ok' && homeMode===null && (!v03HasVerifiedSave || last?.run?.phase==='room')) {
+      last=adaptContractView(boot.rawView);
+      change(phaseDialog());
       return;
     }
-    v03Engine=res.engine;
-    v03Slot=createV03SlotCoordinator({
-      saveKey:SAVE_KEY,
-      homeKey:HOME_KEY,
-      profile:contractProfile(),
-      engine:v03Engine,
-      createRun:(_eng,seed)=>createContractRun(seed),
-    });
-    runV03SlotOp(async ()=>{
-      const boot=await v03Slot.boot();
-      if(boot.status==='storage-unavailable') {
-        saveAvailable=false;
-        v03Status='unavailable';
-        v03Error=boot.error;
-        change({kind:'v03-unavailable',error:v03Error});
-        return;
-      }
-      if(boot.status==='lock-unavailable') {
-        saveAvailable=false;
-        v03Status='read-only';
-        v03Error=boot.error;
-        homeMode=boot.homeMode??null;
-        v03HasVerifiedSave=false;
-        change({kind:'v03-unavailable',readOnly:true,error:v03Error});
-        return;
-      }
-      if(boot.status==='read-only') {
-        state=boot.state;
-        homeMode=boot.homeMode??null;
-        v03HasVerifiedSave=!!boot.hasVerifiedSave;
-        saveAvailable=false;
-        v03Status='read-only';
-        v03Error=boot.error;
-        last=adaptContractView(boot.rawView,{noticeOverride:boot.error});
-        change(
-          homeMode
-            ? {kind:'home',error:boot.error}
-            : {kind:'result',title:'只读模式（无法写入存档）',text:boot.error,returnDialog:phaseDialog()}
-        );
-        return;
-      }
-      if(boot.status==='corrupt') {
-        homeMode=boot.homeMode??null;
-        v03HasVerifiedSave=false;
-        v03Status='corrupt-save';
-        change({kind:'v03-corrupt-save',error:boot.error});
-        return;
-      }
-      if(boot.status==='engine-error') {
-        v03Status='unavailable';
-        v03Error=boot.error;
-        change({kind:'v03-unavailable',error:v03Error});
-        return;
-      }
-      state=boot.state;
-      homeMode=boot.homeMode??null;
-      v03HasVerifiedSave=!!boot.hasVerifiedSave;
-      saveAvailable=true;
-      v03Status='ready';
-      last=adaptContractView(boot.rawView);
-      change(homeMode?{kind:'home'}:phaseDialog());
-    });
+    if(openActive&&v03HasVerifiedSave&&homeMode===null) {
+      change(phaseDialog());
+      return;
+    }
+    change({kind:'home',error:error??boot.error});
+  } catch(err) {
+    state=null; last=null; v03HasVerifiedSave=false; saveAvailable=false;
+    change({kind:'home',error:err.message||'无法读取存档，请重试。'});
+  }
+}
+
+function downloadSave(text,name) {
+  const href=URL.createObjectURL(new Blob([text],{type:'application/json'}));
+  const link=document.createElement('a');
+  link.href=href; link.download=name; link.click();
+  setTimeout(()=>URL.revokeObjectURL(href),1000);
+}
+
+function openTrials() {
+  const url=new URL(entryURL(location,null));
+  url.hash='trials';
+  location.assign(url.href);
+}
+
+function submitRun(actionId,args,current) {
+  const snap=pickSourceMeta(current)??captureSourceMeta();
+  runV03SlotOp(async()=>{
+    const command={type:'run',actionId,args,revision:snap.sourceRevision};
+    const res=v03HasVerifiedSave
+      ? await v03Slot.commitCommand({...snap,buildCommand:()=>command})
+      : await v03Slot.resetRun({seed:{firstCommand:command}});
+    if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
+    if(res.status!=='ok') {
+      change({...current,error:res.error??res.reason?.text??'本次操作未能保存。'});
+      return;
+    }
+    state=res.state;
+    v03HasVerifiedSave=true;
+    v03Status='ready'; saveAvailable=true; homeMode=null;
+    last=adaptContractView(res.rawView);
+    item=null; hudHidden=false;
+    if(actionId==='launch' && state.phase==='field') { sessionScenes.clear(); sessionExchangeRevisions.clear(); }
+    const panel=phaseDialog();
+    const message=res.dispatchResult?.message;
+    change(panel && message ? {...panel,error:message} : panel);
   });
 }
+function drawRunPanel(current) {
+  const run=last.run;
+  const room=run.phase==='room', supply=run.phase==='supply', settled=run.phase==='settlement';
+  const title=room?'自己的房间':supply?'管理局补给':settled?(run.failed?'行动时间耗尽':'本轮出征完成'):'关间交接';
+  const bounds=RECT(310,108,820,580);
+  panel(bounds,title,room?'出发准备':`本轮出征 · 第 ${run.stage} / ${run.count} 关`,false);
+  const x=bounds.x+38,y=bounds.y+104,w=bounds.w-76;
+  const showReport=(report,i)=>{
+    const {solution,elapsed,total}=report.breakdown??{};
+    const text=[solution,report.outcome?.quote,report.outcome?.result,...(report.handoverSteps??[]),
+      ...(report.notes??[]),`用时 ${elapsed??'—'}　得分 ${total??'—'}`].filter(Boolean).join('\n');
+    change({kind:'recent-clue-full',title:`第 ${i+1} 关成果`,text,scrollY:0,returnDialog:current,returnLabel:'返回'});
+  };
+  const control=(id,label,left,top,act,disabled=false,width=265)=>
+    button(RECT(x+left,y+top,width,46),label,'run-'+id,act,{disabled});
+  const send=(id,args={})=>submitRun(id,args,current);
+  if(room||supply) {
+    para(room?`局外货币 ${run.wallet}　　支给额度 ${run.loadoutCost} / ${run.limit}`:
+      `补给点 ${run.points}　　随行物品：${run.bag.map(i=>i.label).join('、')||'无'}`,x,y,w);
+    const page=current.page??0,rows=run.equipment.slice(page*3,page*3+3);
+    rows.forEach((g,i)=>{
+      const top=75+i*76;
+      const owned=run.bag.some(item=>item.instanceId===g.id);
+      para(g.label+(g.unit?' · '+g.remaining+g.unit:''),x,y+top+3,254,20);
+      if(room) {
+        control('select-'+g.id,(g.selected?'撤下':'携带')+' · '+g.cost,255,top,()=>send('select',{id:g.id}),
+          !g.selected&&run.loadoutCost+g.cost>run.limit,194);
+        if(g.nextPrice!==null) control('upgrade-'+g.id,'提升 · '+g.nextPrice,470,top,()=>send('upgrade',{id:g.id}),g.nextPrice>run.wallet,195);
+      } else if(owned && g.refundable) {
+        control('refund-'+g.id,'撤回兑换 · 退 '+g.points+' 点',255,top,()=>send('refund',{id:g.id}));
+      } else if(g.canStore) {
+        control('store-'+g.id,'暂存管理局',255,top,()=>send('store',{id:g.id}));
+      } else if(g.stored) {
+        control('retrieve-'+g.id,'取回暂存支给',255,top,()=>send('retrieve',{id:g.id}));
+      } else control('exchange-'+g.id,owned?'已携带':'兑换 · '+g.points,255,top,()=>send('exchange',{id:g.id}),owned||g.points>run.points);
+    });
+    if(page>0) control('prev','上一页',0,297,()=>change({...current,page:page-1}),false,160);
+    if((page+1)*3<run.equipment.length) control('next','下一页',180,297,()=>change({...current,page:page+1}),false,160);
+    control(room?'launch':'advance',room?'开始新一轮':'整备完毕，出发',0,364,
+      ()=>send(room?'launch':'advance'));
+    if(room) control('trials','试玩入口',285,364,openTrials);
+  } else {
+    const reports=run.reports;
+    const report=reports.at(-1);
+    para(settled?`已完成 ${reports.length} 关　　局外货币 +${run.earned}`:
+      `本关已完成　　用时 ${last.rawV03.elapsed}　　得分 ${report?.breakdown?.total??'—'}`,x,y,w,23);
+    if(settled) {
+      const page=current.page??0;
+      reports.slice(page*4,page*4+4).forEach((rep,i)=>control('report-'+i,
+        `第 ${page*4+i+1} 关 · ${rep.breakdown?.solution??'已送还'} · ${rep.breakdown?.total??'—'} 分`,0,57+i*49,
+        ()=>showReport(rep,page*4+i),false,620));
+      if(reports.length>4) control('reports',page?'上一页':'下一页',0,272,()=>change({...current,page:page?0:1}));
+      control('home','确认并返回房间',0,364,()=>send('home'));
+    } else {
+      control('report','查看本关成果',0,130,()=>showReport(report,reports.length-1));
+      para('直行保留随身物品；回局上交异界物品，补充支给。',x,y+68,w,19);
+      control('advance','带物直行',0,364,()=>send('advance'));
+      control('resupply','回管理局补给',285,364,()=>send('resupply'));
+    }
+  }
+  if(current.error) para(current.error,x,y+420,w,16,'#efb6a8');
+}
+
+function drawSlotEntry(current,x,y,w) {
+  const {boot,expected,canUseCurrent}=slotEntry??{};
+  const old=expected?.source;
+  const hasOriginal=!v03HasVerifiedSave&&old?.rawSave!=null;
+  const blank=boot?.status==='ok'&&!boot.hasVerifiedSave&&(entry.sourceKey
+    ? expected?.target.rawSave===null&&expected.target.homeMode===null
+    : boot.saveStatus==='missing'&&boot.homeMode===null);
+  const resumable=canResumeV03FromHome(homeMode,last,v03HasVerifiedSave);
+  const title=entry.label;
+  para(title,x,y+12,w,22);
+  const note=canUseCurrent?'首次备份后旧档已改变。可保留首次备份，另存并导入当前旧档。':hasOriginal?(isV04CampaignRoute?'可导入旧出征存档，继续调查、转场或结局演出。':'可将旧档导入独立存档槽。'):'';
+  para(current.error||note,x,y+66,w,17,current.error?'#efb6a8':COLORS.muted);
+  const actions=[];
+  if(resumable) actions.push(['continue','继续调查',()=>continueRun(current)]);
+  else if(v03HasVerifiedSave&&homeMode===null) actions.push(['continue','继续调查',()=>runV03SlotOp(()=>readSlotEntry(null,true))]);
+  else if(v03HasVerifiedSave&&homeMode==='idle'&&phaseDialog())
+    actions.push(['report','查看结案报告',()=>change(phaseDialog())]);
+  if(hasOriginal && (blank||boot.status==='import-pending')) actions.push([
+    canUseCurrent?'import-current':'import',canUseCurrent?'备份并导入当前旧档':'导入或重试旧档',
+    ()=>runV03SlotOp(async()=>{const error=await activeSlot.importSource(expected,canUseCurrent); await readSlotEntry(error);},
+      err=>change({kind:'home',error:err.message}))]);
+  const restartable=v03HasVerifiedSave && homeMode==='idle' && !resumable;
+  if(!entry.room&&(blank||restartable)) actions.push(['new',restartable?'开始新一轮':hasOriginal?'另开独立新档':'开始调查',()=>reset(0,current)]);
+  if((blank||restartable) && entry.alternate) actions.push(['alternate','证物换位版',()=>reset(1,current)]);
+  if(hasOriginal) actions.push(['export','导出旧档',()=>downloadSave(old.rawSave,'summoning-save.json')]);
+  if(boot?.branches) {
+    for(const [key,label] of [['source','导出旧槽进度'],['target','导出迁后进度']]) {
+      const branch=boot.branches[key];
+      if(branch) actions.push(['export-'+key,label,()=>downloadSave(JSON.stringify(branch),'summoning-'+key+'.json')]);
+    }
+  }
+  actions.push(['retry','重新读取',retrySlotBoot],['menu',entry.room?'试玩入口':'返回主菜单',entry.room?openTrials:toMenu]);
+  actions.forEach(([id,label,run],i)=>button(RECT(x+(i%2)*240,y+158+Math.floor(i/2)*62,220,48),label,'preview-'+id,run,{quiet:i>0}));
+}
+async function listSavedEntries(current) {
+  change({kind:'home',page:'saves',pending:true});
+  const page=dialog;
+  const rows=await Promise.all(entries.map(async item=>{
+    try {
+      const target=localStorage.getItem(item.saveKey??item.session.saveKey);
+      if(target===null && (!item.sourceKey || localStorage.getItem(item.sourceKey)===null)) return null;
+      const {boot}=await openRegisteredSlot(await loadRegisteredEntry(item)).inspect();
+      const suffix=boot.status!=='ok' ? '恢复' : boot.hasVerifiedSave ? '存档' : '旧档';
+      return {item,label:item.label+' · '+suffix};
+    } catch { return {item,label:item.label+' · 读取异常'}; }
+  }));
+  if(dialog===page) change({...current,page:'saves',rows:rows.filter(Boolean)});
+}
+
+function drawEntryMenu(current,x,y,w) {
+  const buttons=[];
+  const choose=(id,label,run)=>buttons.push({id,label,run});
+  const back=()=>change({kind:'home'});
+  if(current.error) {
+    para(current.error,x,y+12,w,20,'#efb6a8');
+    choose('back','返回主菜单',toMenu);
+  } else if(!current.page) {
+    choose('room','自己的房间',toMenu);
+    choose('campaign','四案出征',()=>change({kind:'home',page:'campaign'}));
+    choose('saves','继续存档',()=>listSavedEntries(current));
+    choose('cases','单案调查',()=>change({kind:'home',page:'cases'}));
+    choose('settings','设置',()=>change({kind:'settings',returnTo:current}));
+  } else {
+    const rows=current.page==='saves' ? current.rows??[] :
+      entries.filter(item=>Boolean(item.campaign)===(current.page==='campaign')).map(item=>({item,label:item.label}));
+    para(current.page==='saves' ? (current.pending?'正在读取存档':rows.length?'选择存档':'暂无存档') :
+      current.page==='campaign'?'选择出征性格':'选择案件',x,y+12,w,21);
+    const offset=current.offset??0;
+    const visible=rows.length>8 ? rows.slice(offset,offset+6) : rows;
+    for(const {item,label} of visible) choose(item.selector || 'prototype',label,()=>location.assign(entryURL(location,item)));
+    if(offset>0) choose('prev','上一页',()=>change({...current,offset:offset-6}));
+    if(rows.length>8 && offset+6<rows.length) choose('next','下一页',()=>change({...current,offset:offset+6}));
+    choose('back','返回主菜单',back);
+  }
+  buttons.forEach(({id,label,run},i)=>button(RECT(x+(i%2)*345,y+78+Math.floor(i/2)*56,324,46),
+    label,'entry-'+id,run,{quiet:i>0}));
+}
+
+if(activeSlot) retrySlotBoot();
 
 if(r){canvas.focus({preventScroll:true});queue();}

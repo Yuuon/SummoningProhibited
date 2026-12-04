@@ -1,3 +1,4 @@
+import itemPresentation from './item-presentation.json' with {type:'json'};
 /**
  * v0.3 Frontend Contract Adapter & Dynamic Engine Loader.
  *
@@ -230,6 +231,20 @@ function extractHotspots(rawView, currentNode) {
     .filter(h => h && h.id);
 }
 
+// Keep the display contract on the instance, including through packing previews.
+function itemDisplay(item) {
+  // Published saves predate display metadata. Resolve it in the view only.
+  const defaults = Object.hasOwn(itemPresentation,item?.itemId) ? itemPresentation[item.itemId] : {};
+  return {image:item?.image ?? defaults.image ?? null,emblem:item?.emblem ?? defaults.emblem ?? null,
+    useHint:item?.useHint ?? defaults.useHint ?? '',useUnit:item?.useUnit ?? defaults.useUnit ?? null,useLabel:item?.useLabel ?? defaults.useLabel ?? null};
+}
+
+export function remainingUses(item) {
+  if (item?.usesLeft == null) return '';
+  const capacity = item.maxUses == null ? '' : '/' + item.maxUses;
+  return String(item.usesLeft) + capacity + (item.useUnit ? ' ' + item.useUnit : '');
+}
+
 function normalizeBox(rawBox) {
   if (!rawBox || typeof rawBox !== 'object') {
     return { width: 3, height: 3, items: [], usedCells: 0, freeCells: 9 };
@@ -258,6 +273,7 @@ function normalizeBox(rawBox) {
           origin: it?.origin ?? null,
           x: Number.isSafeInteger(it?.x) ? it.x : null,
           y: Number.isSafeInteger(it?.y) ? it.y : null,
+          ...itemDisplay(it),
           baseWidth: baseW,
           baseHeight: baseH,
           width: spanW,
@@ -330,6 +346,7 @@ function normalizePickupPreview(action, box) {
     baseWidth: incomingBaseW,
     baseHeight: incomingBaseH,
     rotatable: !!(incomingRaw?.rotatable ?? action?.rotatable),
+    ...itemDisplay(incomingRaw),
     usesLeft: incomingRaw?.usesLeft ?? null,
     maxUses: incomingRaw?.maxUses ?? null,
     origin: incomingRaw?.origin ?? 'world',
@@ -440,6 +457,7 @@ export function resolvePreviewGridItems(box, action, placements = []) {
         height: rotation === 90 ? baseW : baseH,
         rotation,
         rotatable: existing.rotatable,
+        ...itemDisplay(existing),
         usesLeft: existing.usesLeft,
         maxUses: existing.maxUses,
         isNew: false,
@@ -462,6 +480,7 @@ export function resolvePreviewGridItems(box, action, placements = []) {
       height: rotation === 90 ? baseW : baseH,
       rotation,
       rotatable: !!incoming?.rotatable,
+      ...itemDisplay(incoming),
       usesLeft: incoming?.usesLeft ?? null,
       maxUses: incoming?.maxUses ?? null,
       isNew: true,
@@ -798,6 +817,22 @@ export function getPairMatchActionsForItem(viewModel, itemId = null) {
   });
 }
 
+// Build choices from items actually in the box and their public action bindings.
+export function suitcaseToolChoices(view,kind,selectedId) {
+  const choices = [];
+  for (const tool of view.v03Box?.items ?? []) {
+    if (selectedId && tool.id !== selectedId) continue;
+    if (kind === 'use') {
+      if (getUseActionsForItem(view,tool.id).length) choices.push({id:tool.id,tool});
+    } else {
+      for (const action of getPairMatchActionsForItem(view,tool.id)) {
+        choices.push({id:action.id,tool,action});
+      }
+    }
+  }
+  return choices;
+}
+
 /**
  * Return the independent `discard` action matching a specific box item instance, if exposed.
  */
@@ -1041,12 +1076,30 @@ function normalizeTransitionManifest(entry, box = null, matchedAction = null) {
   const supplyPoints = Number.isFinite(Number(entry.supplyPoints))
     ? Number(entry.supplyPoints)
     : exchange.reduce((sum, row) => sum + row.points, 0);
+  const supplyPointsAfter =
+    entry.supplyPointsAfter != null && Number.isFinite(Number(entry.supplyPointsAfter))
+      ? Number(entry.supplyPointsAfter)
+      : null;
+  const nextCaseTitle =
+    typeof entry.nextCaseTitle === 'string' && entry.nextCaseTitle.trim()
+      ? entry.nextCaseTitle.trim()
+      : null;
+  const revision = Number.isSafeInteger(entry.revision) ? entry.revision : null;
+  const detail =
+    typeof entry.detail === 'string' && entry.detail.trim()
+      ? entry.detail.trim()
+      : typeof matchedAction?.detail === 'string' && matchedAction.detail.trim()
+      ? matchedAction.detail.trim()
+      : null;
 
   return {
     mode,
     actionId,
     label,
     targetLabel,
+    nextCaseTitle,
+    detail,
+    revision,
     cost: matchedAction?.cost ?? 0,
     enabled: matchedAction ? !matchedAction.disabled : true,
     disabled: matchedAction ? !!matchedAction.disabled : false,
@@ -1055,11 +1108,62 @@ function normalizeTransitionManifest(entry, box = null, matchedAction = null) {
     refills,
     exchange,
     supplyPoints,
+    supplyPointsAfter,
     action: matchedAction ?? null,
   };
 }
 
-function normalizeClosedReports(rawReports) {
+function normalizeTruthView(rawTruth) {
+  if (!rawTruth || typeof rawTruth !== 'object') return null;
+  const fragments = Array.isArray(rawTruth.fragments)
+    ? rawTruth.fragments
+        .filter(f => f && typeof f === 'object' && typeof f.id === 'string' && f.id)
+        .map(f => ({
+          id: f.id,
+          label: String(f.label ?? f.id),
+          runNumber: Number.isSafeInteger(f.runNumber) ? f.runNumber : null,
+          caseIndex: Number.isSafeInteger(f.caseIndex) ? f.caseIndex : null,
+          revision: Number.isSafeInteger(f.revision) ? f.revision : null,
+        }))
+    : [];
+  const flashbacks = Array.isArray(rawTruth.flashbacks)
+    ? rawTruth.flashbacks
+        .filter(fb => fb && typeof fb === 'object' && typeof fb.id === 'string' && fb.id)
+        .map(fb => ({
+          id: fb.id,
+          title: String(fb.title ?? fb.id),
+          beats: Array.isArray(fb.beats) ? fb.beats.map(b => ({ ...b })) : [],
+          fragmentId: typeof fb.fragmentId === 'string' && fb.fragmentId ? fb.fragmentId : null,
+          runNumber: Number.isSafeInteger(fb.runNumber) ? fb.runNumber : null,
+          caseIndex: Number.isSafeInteger(fb.caseIndex) ? fb.caseIndex : null,
+          revision: Number.isSafeInteger(fb.revision) ? fb.revision : null,
+        }))
+    : [];
+  const rawM = rawTruth.milestones && typeof rawTruth.milestones === 'object' ? rawTruth.milestones : {};
+  return {
+    version: Number.isSafeInteger(rawTruth.version) ? rawTruth.version : 1,
+    fragments,
+    flashbacks,
+    milestones: {
+      requiredFragmentCount: Number.isSafeInteger(rawM.requiredFragmentCount) ? rawM.requiredFragmentCount : 0,
+      allFragmentsCollected: rawM.allFragmentsCollected === true,
+      falseEndingUnlocked: rawM.falseEndingUnlocked === true,
+      falseEndingCompleted: rawM.falseEndingCompleted === true,
+      tokensUnlocked: rawM.tokensUnlocked === true,
+      ...(typeof rawM.trueEndingCompleted === 'boolean' ? { trueEndingCompleted: rawM.trueEndingCompleted } : {}),
+    },
+  };
+}
+
+function normalizeLocalConsequences(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const relation = raw.relation != null && Number.isFinite(Number(raw.relation)) ? Number(raw.relation) : null;
+  const exposure = raw.exposure != null && Number.isFinite(Number(raw.exposure)) ? Number(raw.exposure) : null;
+  if (relation == null && exposure == null) return null;
+  return { relation, exposure };
+}
+
+function normalizeClosedReports(rawReports, publicTitles) {
   if (!Array.isArray(rawReports)) return [];
   return rawReports
     .filter(rep => rep && typeof rep === 'object')
@@ -1069,18 +1173,16 @@ function normalizeClosedReports(rawReports) {
       return {
         ...rep,
         caseIndex: Number.isSafeInteger(rep.caseIndex) ? rep.caseIndex : idx,
-        caseTitle: rep.title || rep.caseTitle || rep.caseId || `第 ${idx + 1} 案`,
+        caseTitle: publicTitles?.[idx] || rep.title || rep.caseTitle || rep.caseId || `第 ${idx + 1} 案`,
         solutionLabel:
           rep.solutionLabel ||
           rep.endingLabel ||
           b?.solutionLabel ||
-          b?.solution ||
-          rep.endingId ||
           '已结案',
-        totalScore: b ? (b.total !== undefined ? b.total : b.totalScore ?? null) : null,
+        totalScore: b ? (b.total !== undefined ? b.total : b.totalScore ?? null) : rep.score ?? null,
         baseScore: b?.baseScore ?? null,
         timeAdjustment: b?.timeAdjustment ?? null,
-        elapsed: b?.elapsed ?? null,
+        elapsed: b?.elapsed ?? rep.elapsed ?? null,
         parTime: b?.parTime ?? null,
         evidence,
         evidenceSummary: summary,
@@ -1141,7 +1243,7 @@ export function canResumeV03FromHome(homeMode, viewModel, hasVerifiedSave = fals
 function buildSettlementModel(
   rawView,
   saveNamespace,
-  { box = null, normalizedActions = [], normalizedReports = [], lastTransition = null, campaignStatus = null, caseIndex = 0, totalCaseCount = null, supplyPoints = null } = {}
+  { box = null, normalizedActions = [], normalizedReports = [], lastTransition = null, campaignStatus = null, caseIndex = 0, totalCaseCount = null, supplyPoints = null, scoreTotal = null, truth = null, runNumber = null } = {}
 ) {
   const report = rawView?.report ?? null;
   const b = report?.breakdown ?? null;
@@ -1149,47 +1251,42 @@ function buildSettlementModel(
   const parTime = b?.parTime !== undefined ? b.parTime : rawView?.parTime ?? null;
   const timeLimit = rawView?.timeLimit ?? null;
   const remaining = timeLimit != null ? Math.max(0, timeLimit - elapsed) : null;
+  const passageExpired = rawView?.phase === 'failed' && rawView.confrontation?.passage && remaining === 0;
 
   const solutionValue =
     report?.solutionLabel ||
     report?.endingLabel ||
     b?.solutionLabel ||
-    b?.solution ||
-    (b?.baseTier === 'optimal' ? '优解档' : b?.baseTier === 'other' ? '常规档' : b?.baseTier) ||
-    report?.endingId ||
+    (b?.baseTier === 'optimal' ? '优解档' : b?.baseTier === 'other' ? '常规档' : null) ||
+    report?.grade ||
     (rawView?.phase === 'failed' ? '未结案' : '--');
 
-  const solutionSub = [
-    report?.endingId || null,
-    b?.baseTier ? `档位：${b.baseTier}` : null,
-  ]
-    .filter(Boolean)
-    .join(' · ') || '按后端结案记录显示';
+  const solutionSub = report?.grade ? `${report.grade} 级` : '';
 
   const baseScoreVal = b ? b.baseScore : null;
   const timeAdjVal = b ? b.timeAdjustment : null;
-  const totalVal = b ? (b.total !== undefined ? b.total : b.totalScore) : null;
+  const totalVal = b ? (b.total !== undefined ? b.total : b.totalScore) : report?.score ?? null;
 
   let timeAdjSub = '按实际耗时与基准核算';
   if (parTime != null && Number.isFinite(Number(parTime))) {
     const diff = elapsed - Number(parTime);
-    if (diff === 0) timeAdjSub = '实际耗时等于 parTime（调整 0）';
-    else if (diff < 0) timeAdjSub = `快于 parTime ${Math.abs(diff)} 时`;
-    else timeAdjSub = `慢于 parTime ${diff} 时`;
+    if (diff === 0) timeAdjSub = '实际耗时等于基准（调整 0）';
+    else if (diff < 0) timeAdjSub = `比基准快 ${Math.abs(diff)} 时`;
+    else timeAdjSub = `超出基准 ${diff} 时`;
   }
 
-  let deltaLabel = '未提供 parTime 基准';
+  let deltaLabel = '无时间基准';
   let comparisonState = 'none';
   if (parTime != null && Number.isFinite(Number(parTime))) {
     const diff = elapsed - Number(parTime);
     if (diff === 0) {
-      deltaLabel = `实际耗时 ${elapsed} 时 = parTime ${parTime} 时（差值 0）`;
+      deltaLabel = `实际耗时 ${elapsed} 时，基准 ${parTime} 时（差值 0）`;
       comparisonState = 'on_par';
     } else if (diff < 0) {
-      deltaLabel = `实际耗时 ${elapsed} 时，快于 parTime ${parTime} 时（提前 ${Math.abs(diff)} 时）`;
+      deltaLabel = `实际耗时 ${elapsed} 时，比基准快 ${parTime} 时（提前 ${Math.abs(diff)} 时）`;
       comparisonState = 'faster';
     } else {
-      deltaLabel = `实际耗时 ${elapsed} 时，超出 parTime ${parTime} 时（延迟 ${diff} 时）`;
+      deltaLabel = `实际耗时 ${elapsed} 时，超出基准 ${parTime} 时（延迟 ${diff} 时）`;
       comparisonState = 'slower';
     }
   }
@@ -1237,9 +1334,10 @@ function buildSettlementModel(
       : 'finished');
   const isAwaitingTransition =
     resolvedCampaignStatus === 'awaitingTransition' ||
-    (rawView?.phase !== 'failed' && transitionActions.length > 0);
+    (rawView?.phase !== 'failed' && resolvedCampaignStatus !== 'resupply' && resolvedCampaignStatus !== 'finished' && transitionActions.length > 0);
   const isCampaignFinished =
     resolvedCampaignStatus === 'finished' && !isAwaitingTransition;
+  const localConsequences = normalizeLocalConsequences(report?.localConsequences);
 
   const outcomeLines = [];
   const rawOutcome = report?.outcome;
@@ -1260,29 +1358,36 @@ function buildSettlementModel(
   }
   if (!outcomeLines.length) {
     outcomeLines.push(
-      rawView?.notice ||
-        (b?.policy ? `评分策略：${b.policy}${b.configId ? ' · ' + b.configId : ''}` : '结案明细由后端视图直接提供。')
+      (passageExpired && (reasonText(rawView.confrontation.returnGate?.disabledReason) || '行动时数已耗尽，未生成结案报告。')) ||
+        rawView?.notice ||
+        '调查已经结束。'
     );
   }
 
   return {
     report,
     breakdown: b,
+    localConsequences,
     caseIndex,
     totalCaseCount,
+    runNumber,
     campaignStatus: resolvedCampaignStatus,
     isAwaitingTransition,
     isCampaignFinished,
     supplyPoints,
+    scoreTotal,
+    truth,
     lastTransition,
     reports: normalizedReports,
     entryContext: {
-      entryLabel: `独立试玩入口 · v0.3${rawView?.profile ? ' · ' + rawView.profile : ''}`,
+      entryLabel: rawView?.wallet != null ? `独立试玩入口 · ${rawView.title}` :
+        `独立试玩入口 · v0.3${rawView?.profile ? ' · ' + rawView.profile : ''}`,
       saveNamespace,
-      isolationNote: '独立存档空间：读写独立于其他性格与既有三份旧档及其 :home 键，不合并旧版钱包。',
+      isolationNote: rawView?.wallet != null ? '进度与钱包保存在当前入口的独立存档槽。' :
+        '独立存档空间：读写独立于其他性格与既有三份旧档及其 :home 键，不合并旧版钱包。',
     },
     caseHeader: {
-      caseTitle: rawView?.title || rawView?.caseTitle || report?.caseId || rawView?.caseId || '外勤结案',
+      caseTitle: rawView?.publicTitle || rawView?.title || rawView?.caseTitle || report?.caseId || rawView?.caseId || '外勤结案',
       outcomeStatus:
         rawView?.phase === 'failed'
           ? '本轮中止'
@@ -1290,7 +1395,7 @@ function buildSettlementModel(
           ? '连关已收官'
           : isAwaitingTransition
           ? '结案待转场'
-          : report?.endingLabel || report?.endingId || '已结案',
+          : report?.endingLabel || '已结案',
       summary: outcomeLines.join(' '),
       outcomeLines,
     },
@@ -1306,7 +1411,7 @@ function buildSettlementModel(
         title: '起评分',
         numericValue: baseScoreVal ?? null,
         valueText: formatScoreNumber(baseScoreVal),
-        subText: b?.policy ? `策略：${b.policy}` : '后端起评分',
+        subText: '按本案解法评定',
       },
       {
         id: 'timeAdjustment',
@@ -1319,11 +1424,9 @@ function buildSettlementModel(
         id: 'totalScore',
         title: '总分',
         numericValue: totalVal ?? null,
-        valueText: formatScoreNumber(totalVal),
+        valueText: totalVal === null && report?.grade && report.score === null ? report.grade+' 级' : formatScoreNumber(totalVal),
         subText:
-          b?.cleverBonus != null
-            ? `巧解预留：${b.cleverBonus}`
-            : '无额外评级折算（前端不补算）',
+          b?.cleverBonus ? `巧解加分 ${b.cleverBonus}` : '',
       },
     ],
     timeComparison: {
@@ -1337,8 +1440,8 @@ function buildSettlementModel(
           : `实际耗时：${elapsed} 时`,
       parLabel:
         parTime != null && Number.isFinite(Number(parTime))
-          ? `基准 parTime：${parTime} 时`
-          : '基准 parTime：未配置',
+          ? `基准：${parTime} 时`
+          : '基准：未配置',
       deltaLabel,
       comparisonState,
     },
@@ -1491,6 +1594,10 @@ export function normalizeConfrontation(
       : null;
 
   const isTerminal = viewPhase === 'complete' || viewPhase === 'failed';
+  const rawPassage = rawConfrontation.passage;
+  const passage = Number.isSafeInteger(rawPassage?.remaining) && rawPassage.remaining >= 0
+    ? {open:!isTerminal && rawPassage.open === true && rawPassage.remaining > 0,remaining:rawPassage.remaining}
+    : null;
   const hasOffer = Boolean(offer);
   const hasExchange = Boolean(exchange);
   const hasReturnGate = Boolean(exchange && returnGate && !isTerminal);
@@ -1510,7 +1617,18 @@ export function normalizeConfrontation(
   const returnActionLabel = returnAction?.label || null;
   const returnActionCost = returnAction ? returnAction.cost : returnGate?.cost ?? 0;
 
-  // Return is ready ONLY after exchange succeeds, returnGate is enabled, AND the snapshot exposes the enabled action.
+  const hasAssetOffer = Boolean(offer && (offer.amount != null || Boolean(offer.unit)));
+  const hasAssetExchange = Boolean(
+    exchange &&
+      (exchange.amount != null ||
+        Boolean(exchange.unit) ||
+        Boolean(exchange.contractHolderId))
+  );
+  const replayExchangeLabel =
+    authoredStr(rawConfrontation.replayExchangeLabel) ||
+    (hasAssetExchange ? '重看交割' : '重看交涉');
+
+  // Return is ready ONLY after exchange/consent succeeds, returnGate is enabled, AND the snapshot exposes the enabled action.
   const canReturn = Boolean(
     hasExchange &&
       returnGate &&
@@ -1522,7 +1640,8 @@ export function normalizeConfrontation(
   const exchangePending = Boolean(
     !hasExchange && !isTerminal && (phase === 'offered' || phase === 'agreed' || hasOffer)
   );
-  const silverAndContractPending = exchangePending;
+  // `silverAndContractPending` only applies to monetary/asset handover negotiations, not pure consent cases.
+  const silverAndContractPending = Boolean(exchangePending && hasAssetOffer);
   const visibleInScene = Boolean(
     !isTerminal && (phase !== 'unopened' || hasOffer || hasExchange || hasReturnGate)
   );
@@ -1542,24 +1661,36 @@ export function normalizeConfrontation(
 
   if (hasExchange) {
     if (!authoredStr(rawConfrontation.statusTag)) {
-      statusTag = canReturn ? '可送还' : '已交割';
+      statusTag = canReturn ? '可送还' : hasAssetExchange ? '已交割' : '已同意';
     }
     if (!statusPill) {
-      statusPill = exchange.statusText || (canReturn ? '交割已完成 · 可送还' : '交割已完成 · 暂不可送还');
+      statusPill =
+        exchange.statusText ||
+        (hasAssetExchange
+          ? canReturn
+            ? '交割已完成 · 可送还'
+            : '交割已完成 · 暂不可送还'
+          : canReturn
+          ? '本人已同意 · 可送还'
+          : '本人已同意 · 暂不可送还');
     }
     if (!authoredStr(rawConfrontation.headline)) {
       headline = dispute?.label
-        ? `${dispute.label} · 已交割`
+        ? `${dispute.label} · ${hasAssetExchange ? '已交割' : '已同意'}`
         : offerTitle
-        ? `已交割：${offerTitle}`
-        : '已完成当面交割';
+        ? `${hasAssetExchange ? '已交割' : '已同意'}：${offerTitle}`
+        : hasAssetExchange
+        ? '已完成当面交割'
+        : '已取得本人同意';
     }
     if (!summaryLine) {
       summaryLine = exchange.summary
         ? exchange.summary
         : exchange.steps.length
         ? `现场步骤：${exchange.steps.join(' → ')}`
-        : `已当面完成交割${exchangeAmountText ? '（' + exchangeAmountText + '）' : ''}。`;
+        : hasAssetExchange
+        ? `已当面完成交割${exchangeAmountText ? '（' + exchangeAmountText + '）' : ''}。`
+        : '本人已当面同意。';
     }
     if (!guidanceLine) {
       if (canReturn) {
@@ -1571,10 +1702,12 @@ export function normalizeConfrontation(
         const posPart = returnPositionLabel ? `（需在${returnPositionLabel}）` : '';
         guidanceLine = `暂不可送还：${returnGate.disabledReason}${posPart}`;
       } else if (hasReturnGate) {
-        const posPart = returnPositionLabel ? `「${returnPositionLabel}」` : '交割现场';
-        guidanceLine = `当面交割已完成，请前往${posPart}向已同意的本人手动确认送还。`;
+        const posPart = returnPositionLabel ? `「${returnPositionLabel}」` : '协商现场';
+        guidanceLine = hasAssetExchange
+          ? `当面交割已完成，请前往${posPart}向已同意的本人手动确认送还。`
+          : `本人已当面同意，请前往${posPart}向本人手动确认送还。`;
       } else {
-        guidanceLine = '本次当面交割已入档。';
+        guidanceLine = hasAssetExchange ? '本次当面交割已入档。' : '本次当面协商已入档。';
       }
     }
   } else if (exchangePending) {
@@ -1583,7 +1716,8 @@ export function normalizeConfrontation(
       statusTag = isAgreed ? '已议定' : '协商中';
     }
     if (!statusPill) {
-      statusPill = offer?.statusText || '尚未交割 · 不可送还';
+      statusPill =
+        offer?.statusText || (hasAssetOffer ? '尚未交割 · 不可送还' : '仍在协商 · 暂不可送还');
     }
     if (!authoredStr(rawConfrontation.headline)) {
       headline = dispute?.label ? `争点：${dispute.label}` : isAgreed ? '已议定条件' : '当前条件';
@@ -1592,19 +1726,29 @@ export function normalizeConfrontation(
       const prefix = isAgreed ? '已议条件：' : '当前条件：';
       summaryLine = offer
         ? `${prefix}${offerTitle}${offer.detail ? ' — ' + offer.detail : ''}`
+        : hasAssetOffer
+        ? isAgreed
+          ? '双方已达成意向，尚未当面交割。'
+          : '已听取当前条件，尚未当面交割。'
         : isAgreed
-        ? '双方已达成意向，尚未当面交割。'
-        : '已听取当前条件，尚未当面交割。';
+        ? '双方已达成意向，尚待现场确认。'
+        : '已听取当前诉求，尚待现场协商。';
     }
     if (!guidanceLine) {
-      if (isAgreed) {
-        guidanceLine = offerActionReady
-          ? '仅达成协议，尚未当面交割，暂不可送还；完成现场交割后才可送还。'
-          : '已保留议定条件与原争点，尚未当面交割；返回现场召集后即可交割。';
+      if (hasAssetOffer) {
+        if (isAgreed) {
+          guidanceLine = offerActionReady
+            ? '仅达成协议，尚未当面交割，暂不可送还；完成现场交割后才可送还。'
+            : '已保留议定条件与原争点，尚未当面交割；返回现场召集后即可交割。';
+        } else {
+          guidanceLine = offerActionReady
+            ? '尚未当面交割，暂不可送还；可继续查证、续谈原争点，或按当前条件交割。'
+            : '已保留当前条件与原争点，尚未当面交割；查证完毕后返回现场可续谈。';
+        }
       } else {
         guidanceLine = offerActionReady
-          ? '尚未当面交割，暂不可送还；可继续查证、续谈原争点，或按当前条件交割。'
-          : '已保留当前条件与原争点，尚未当面交割；查证完毕后返回现场可续谈。';
+          ? '尚待当面协商并取得本人同意，暂不可送还；可继续查证或续谈原争点。'
+          : '已保留当前诉求与原争点，暂不可送还；查证完毕后返回现场可续谈。';
       }
     }
   }
@@ -1616,14 +1760,17 @@ export function normalizeConfrontation(
     offer,
     exchange,
     returnGate,
+    ...(passage ? {passage} : {}),
     isTerminal,
     hasOffer,
     hasExchange,
+    hasAssetExchange,
     hasReturnGate,
     offerActionReady,
     canReturn,
     exchangePending,
     silverAndContractPending,
+    replayExchangeLabel,
     visibleInScene,
     exchangeRevision: exchange?.revision ?? null,
     returnTargetLabel,
@@ -1692,7 +1839,7 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
     const dText = reasonText(a.disabledReason);
     const dCode = reasonCode(a.disabledReason);
     const isTravel = a.type === 'travel';
-    const matchedEdge = isTravel
+    const matchedEdge = isTravel && a.map !== false
       ? rawEdgeById.get(a.target) ||
         (a.edgeId ? rawEdgeById.get(a.edgeId) : null) ||
         (a.args?.edgeId ? rawEdgeById.get(a.args.edgeId) : null) ||
@@ -1703,7 +1850,7 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
     const explicitInstId = a.args?.instanceId ?? a.instanceId ?? null;
     const toolId = explicitInstId ?? a.itemId ?? a.toolId ?? a.args?.itemId ?? (a.type === 'discard' ? a.target ?? null : null);
     const toolObj =
-      (explicitInstId ? box.items.find(it => it.instanceId === explicitInstId) : null) ??
+      explicitInstId ? box.items.find(it => it.instanceId === explicitInstId) :
       (toolId ? box.items.find(it => it.instanceId === toolId || it.itemId === toolId || it.id === toolId) : null);
     const tools = Array.isArray(a.meta?.tools)
       ? a.meta.tools
@@ -1715,11 +1862,11 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
       : (a.type === 'use' || a.type === 'pairMatch') && toolObj?.consumableUses
       ? [
           {
-            label: `${toolObj.name}使用次数`,
+            label: toolObj.name + (toolObj.useLabel || '使用次数'),
             amount: 1,
             unit:
               toolObj.usesLeft != null
-                ? `次（当前剩 ${toolObj.usesLeft}${toolObj.maxUses != null ? '/' + toolObj.maxUses : ''}）`
+                ? ` ${toolObj.useUnit || '次'}（当前剩 ${toolObj.usesLeft}${toolObj.maxUses != null ? '/' + toolObj.maxUses : ''}）`
                 : '次',
           },
         ]
@@ -1738,6 +1885,7 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
     return {
       id: a.id,
       v03Type: a.type,
+      discoveryHint: a.discoveryHint,
       requiresConfirmation: a.requiresConfirmation === true,
       entry: typeof a.entry === 'string' && a.entry ? a.entry : null,
       type: a.type,
@@ -1761,7 +1909,7 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
       pairOptions,
       disabled,
       enabled: !disabled,
-      posture: disabled ? 'locked' : 'available',
+      posture: disabled ? (dCode === 'alreadyDone' ? 'completed' : 'locked') : 'available',
       disabledReason: dText,
       disabledCode: dCode,
       v03Args: a.args ?? null,
@@ -1906,7 +2054,7 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
   const phase = rawView?.report ? 'complete' : rawView?.phase ?? 'explore';
 
   const { evidence, summary: v03EvidenceSummary } = normalizeEvidenceList(rawView?.evidence);
-  const normalizedReports = normalizeClosedReports(rawView?.reports);
+  const normalizedReports = normalizeClosedReports(rawView?.reports, rawView?.publicReportTitles);
   const lastTransition = normalizeTransitionManifest(rawView?.lastTransition, box, null);
   const caseIndex = Number.isSafeInteger(rawView?.caseIndex) ? rawView.caseIndex : 0;
   const totalCaseCount =
@@ -1917,6 +2065,16 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
     rawView?.supplyPoints != null && Number.isFinite(Number(rawView.supplyPoints))
       ? Number(rawView.supplyPoints)
       : null;
+  const scoreTotal =
+    rawView?.scoreTotal != null && Number.isFinite(Number(rawView.scoreTotal))
+      ? Number(rawView.scoreTotal)
+      : null;
+  const runNumber = Number.isSafeInteger(rawView?.runNumber) ? rawView.runNumber : null;
+  const nextCaseTitle =
+    typeof rawView?.nextCaseTitle === 'string' && rawView.nextCaseTitle.trim()
+      ? rawView.nextCaseTitle.trim()
+      : null;
+  const truth = normalizeTruthView(rawView?.truth);
   const campaignStatus =
     typeof rawView?.campaignStatus === 'string' && rawView.campaignStatus
       ? rawView.campaignStatus
@@ -1938,14 +2096,29 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
   const verifiedSources = Array.isArray(rawIdentity?.verifiedSources)
     ? rawIdentity.verifiedSources
     : [];
+  const identityCandidates = Array.isArray(rawIdentity?.candidates)
+    ? rawIdentity.candidates
+        .filter(c => c && typeof c === 'object' && typeof c.id === 'string' && c.id)
+        .map(c => ({
+          id: c.id,
+          label: String(c.label ?? c.name ?? c.id),
+          detail: String(c.detail ?? ''),
+        }))
+    : [];
+  const identityMinSources = Number.isSafeInteger(rawIdentity?.minSources)
+    ? rawIdentity.minSources
+    : null;
+  const identityIncorrectCost = Number.isSafeInteger(rawIdentity?.incorrectCost)
+    ? rawIdentity.incorrectCost
+    : null;
 
-  const title = rawView?.title || rawView?.caseTitle || rawView?.caseId || 'v0.3 试玩';
+  const title = rawView?.publicTitle || rawView?.title || rawView?.caseTitle || rawView?.caseId || 'v0.3 试玩';
   const areaDescription = currentRawNode?.description || rawView?.description || '';
   const notice = noticeOverride ?? rawView?.notice ?? areaDescription;
   const headerLabel =
     totalCaseCount != null
-      ? `v0.3 ${caseIndex + 1}/${totalCaseCount}  ·  ${title}`
-      : `v0.3 试玩  ·  ${title}`;
+      ? `第 ${caseIndex + 1}/${totalCaseCount}  ·  ${title}`
+      : title;
 
   return {
     isV03: true,
@@ -1954,11 +2127,19 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
     revision: rawView?.revision ?? 0,
     caseId: rawView?.caseId ?? null,
     profile: rawView?.profile ?? null,
+    campaignVersion: Number.isSafeInteger(rawView?.campaignVersion) ? rawView.campaignVersion : null,
+    campaignId: typeof rawView?.campaignId === 'string' && rawView.campaignId ? rawView.campaignId : null,
+    campaignProfile: typeof rawView?.campaignProfile === 'string' && rawView.campaignProfile ? rawView.campaignProfile : null,
+    campaignTitle: typeof rawView?.campaignTitle === 'string' && rawView.campaignTitle ? rawView.campaignTitle : null,
     phase,
     caseIndex,
     totalCaseCount,
+    runNumber,
+    nextCaseTitle,
     campaignStatus,
     supplyPoints,
+    scoreTotal,
+    truth,
     lastTransition,
     title,
     headerLabel,
@@ -1967,7 +2148,7 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
       name: currentRawNode?.label ?? currentRawNode?.name ?? position ?? '未知地点',
       shortName: currentGraphNode?.shortName ?? position ?? '',
       description: areaDescription,
-      image: currentRawNode?.image ?? null,
+      image: currentRawNode?.image ?? rawView?.image ?? null,
     },
     areas: graphNodes.map(n => ({ id: n.id, name: n.shortName, current: n.isCurrent })),
     regionGraph: {
@@ -1981,9 +2162,11 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
     timeLimit,
     time: remaining ?? elapsed,
     moment: rawView?.moment ?? (parTime != null && elapsed >= parTime ? '临近基准' : '调查中'),
-    health: 6,
-    healthLabel: identityConfirmed ? '身份已认' : '调查中',
-    wallet: null,
+    health: rawView?.health ?? 6,
+    healthLabel: rawView?.healthLabel ?? (identityConfirmed ? '身份已认' : '调查中'),
+    wallet: rawView?.wallet ?? null,
+    award: rawView?.award ?? null,
+    paid: rawView?.paid ?? null,
     notice,
     authoredHotspots,
     actions: normalizedActions,
@@ -1996,7 +2179,11 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
     v03Identity: {
       confirmed: identityConfirmed,
       verifiedSources,
+      verifiedSourceLabels:verifiedSources.map(id => evidence.find(e => e.source === id)?.sourceLabel ?? id),
       suspectId: rawIdentity?.suspectId ?? null,
+      candidates: identityCandidates,
+      minSources: identityMinSources,
+      incorrectCost: identityIncorrectCost,
     },
     confrontation: normalizeConfrontation(rawView?.confrontation, {
       actions: normalizedActions,
@@ -2015,11 +2202,14 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
             caseIndex,
             totalCaseCount,
             supplyPoints,
+            scoreTotal,
+            truth,
+            runNumber,
           })
         : null,
     reports: normalizedReports,
     currentReport: rawView?.report ?? null,
-    budget: 0,
-    guard: null,
+    budget: rawView?.budget ?? 0,
+    guard: rawView?.guard ?? null,
   };
 }

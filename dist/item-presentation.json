@@ -1,0 +1,6 @@
+{
+  "clamp": {"useHint": "感应残响，采集后可比对人物"},
+  "I06": {"emblem": "lens", "useLabel": "相纸", "useUnit": "张"},
+  "I03": {"emblem": "drawers"},
+  "I04": {"emblem": "sampling-pads"}
+}

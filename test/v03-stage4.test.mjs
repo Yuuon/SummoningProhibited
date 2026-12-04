@@ -14,7 +14,7 @@ const expedition=['take-cup','discard-cup-1-at-Z01','read-receipt','shoot-receip
   'station-freight','take-wedge','use-wedge','compare-waybill','shoot-waybill','take-cabinet',
   'shed-post','ask-medic','ask-registrar','post-warehouse','shoot-wrist','match-wrist','match-notch','identify','wary-neutral'];
 const ledgers=['visit-intake','ask-intake','back-intake','visit-outlet','ask-outlet','back-outlet','link-rows'];
-const equipment=['visit-pump','inspect-gauge','back-pump','discuss-handoff','confirm-handoff','file-handoff'];
+const equipment=['visit-pump','inspect-gauge','back-pump','discuss-handoff','confirm-handoff','operator-handoff'];
 const itemIds=items=>items.map(i=>i.itemId);
 
 function commit(engine,state,mode) {
@@ -80,11 +80,24 @@ test('T06/T07 | branch a real filed save; same optimal handoff, separate fieldwo
     assert.ok(!lv.evidence.some(e=>['device-reading','operator-consent'].includes(e.id)));
     assert.deepEqual(lv.box,v.box);
     assert.deepEqual(lv.identity.verifiedSources,[]);
-    for(const id of ['confirm-handoff','file-handoff'])
-      assert.equal(lv.actions.find(a=>a.id===id).enabled,false);
+    const operator=lv.hotspots.find(h=>h.id==='pump-operator');
+    assert.deepEqual(operator.actions,['discuss-handoff','confirm-handoff','operator-handoff']);
+    assert.ok(!lv.hotspots.find(h=>h.id==='G01-desk').actions.includes('operator-handoff'));
+    for(const id of ['confirm-handoff','operator-handoff'])
+      assert.equal(lv.actions.find(a=>a.id===id).disabledReason.code,'evidenceRequired');
     const inspected=play(linked,equipment.slice(0,3));
-    assert.equal(api.v03View(inspected).actions.find(a=>a.id==='file-handoff').enabled,false);
-    const done=play(inspected,equipment.slice(3));
+    assert.equal(api.v03View(inspected).actions.find(a=>a.id==='operator-handoff').disabledReason.code,'evidenceRequired');
+    const consented=play(inspected,equipment.slice(3,-1));
+    const ready=api.v03View(consented);
+    assert.equal(ready.report,null);
+    const handoff=commandFor(ready,'operator-handoff');
+    assert.deepEqual(handoff.args,{targetId:'pump-operator'});
+    const wrongTarget=api.v03Dispatch(consented,{...handoff,args:{targetId:'G01-desk'}});
+    assert.equal(wrongTarget.reason.code,'invalidArgs');
+    assert.equal(wrongTarget.state,consented);
+    const result=api.v03Dispatch(consented,handoff);
+    assert.equal(result.ok,true,result.reason?.text);
+    const done=result.state;
     durations.push(done.elapsed);
     assert.equal(done.report.endingId,'file-handoff');
     assert.equal(done.report.breakdown.baseTier,'optimal');
@@ -226,7 +239,15 @@ test('G01 uses the original last-unit tool lock and terminal filing boundary',()
   // Nine units spent before the seven-unit short route makes filing land exactly on 16.
   const detour=['visit-intake','ask-intake','back-intake',...Array(3).fill(['visit-outlet','back-outlet']).flat()];
   const late=play(s,detour);
-  const failed=play(late,['compare-batch',...equipment]);
+  const ready=play(late,['compare-batch',...equipment.slice(0,-1)]);
+  const before=api.v03View(ready);
+  assert.equal(before.elapsed,before.timeLimit-1);
+  assert.equal(before.report,null);
+  const handoff=commandFor(before,'operator-handoff');
+  assert.deepEqual(handoff.args,{targetId:'pump-operator'});
+  const lastUnit=api.v03Dispatch(ready,handoff);
+  assert.equal(lastUnit.ok,true,lastUnit.reason?.text);
+  const failed=lastUnit.state;
   const v=api.v03View(failed);
   assert.equal(v.elapsed,v.timeLimit);
   assert.equal(v.phase,'failed');

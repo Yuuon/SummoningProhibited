@@ -1,3 +1,4 @@
+import {remainingUses} from './v03-adapter.mjs';
 /**
  * v0.3 WebGL UI Renderers:
  * - 6-7+ node Mesh Minimap (inside HUD `LAYOUT.map`)
@@ -185,8 +186,13 @@ function modalButton(r, b, ui, hit, id, label, { chosen = false, quiet = false, 
   if (!disabled) reg(hit, b, id, label, 'button', props);
 }
 
+function reportScoreText(rep) {
+  if (rep.grade && rep.score === null) return rep.grade+' 级 · 独立评价';
+  return (rep.grade ? rep.grade+' 级 · ' : '')+'总分 '+(rep.totalScore ?? '--');
+}
+
 export function describeV03NodeStatus(node) {
-  if (!node) return '点选节点查看状态或前往可通行邻点';
+  if (!node) return '点选地点查看路况，点相邻的通路即可前往。';
   const name = node.label || node.shortName || node.id;
   if (node.isCurrent) return `${name}：当前所在位置`;
   if (node.canTravel) {
@@ -198,7 +204,7 @@ export function describeV03NodeStatus(node) {
     return `${name}：暂不可前往 · ${node.disabledReason || '条件未满足'}`;
   }
   if (node.hasOutgoingMapEdge) {
-    return `${name}：地图通道信息（当前无可执行移动动作）`;
+    return `${name}：眼下不能从这里直接前往`;
   }
   if (node.visited) return `${name}：已访问 · 当前位置不可直达`;
   return `${name}：已揭示未访问 · 当前位置不可直达`;
@@ -437,7 +443,7 @@ export function drawV03ExpandedMapModal(r, viewModel, sceneBounds, ui = {}, hit)
     r,
     layout.panel,
     `${viewModel.title || '地区网图'} · 已揭示区域`,
-    '地区网图 · 行动权限严格以当前可用动作清单为准',
+    '点亮的邻近地点可以直接前往。',
     ui,
     hit,
     true
@@ -525,7 +531,7 @@ export function drawV03SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) 
     r,
     layout.panel,
     modalTitle,
-    `时空管理局／v0.3 ${caseProgressTag}结案明细`,
+    `时空管理局／${caseProgressTag}结案明细`,
     ui,
     hit,
     false
@@ -536,14 +542,14 @@ export function drawV03SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) 
   fill(r, iso, '#1d2730');
   stroke(r, iso, '#5f8b8e', 1.5);
   r.rect(iso.x + 1, iso.y + 1, 5, iso.h - 2, P.teal);
-  f(r, '独立试玩存档空间', iso.x + 18, iso.y + 5, { size: 13, weight: 750, color: P.teal });
-  f(r, s.entryContext.saveNamespace, iso.x + 152, iso.y + 6, {
+  f(r, '本案归档', iso.x + 18, iso.y + 5, { size: 13, weight: 750, color: P.teal });
+  f(r, s.caseHeader.caseTitle, iso.x + 152, iso.y + 6, {
     size: 12,
     color: P.blue,
     maxWidth: iso.w - 168,
     maxLines: 1,
   });
-  f(r, s.entryContext.isolationNote, iso.x + 18, iso.y + 24, {
+  f(r, '可在案卷中回看本案经过。', iso.x + 18, iso.y + 24, {
     size: 11,
     color: P.pale,
     maxWidth: iso.w - 34,
@@ -590,20 +596,11 @@ export function drawV03SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) 
   }
 
   // 3. Four-column Rating / Score section: 解法 | 起评分 | 耗时调整 | 总分 (strictly separate from supplyPoints)
-  f(r, '本案结案评分明细（四栏独立核算）', layout.scoreColumns[0].rect.x, layout.scoreHeaderY, {
+  f(r, '本案评分', layout.scoreColumns[0].rect.x, layout.scoreHeaderY, {
     size: 14,
     weight: 740,
     color: P.brass,
   });
-  const policyText = s.breakdown?.policy
-    ? `策略：${s.breakdown.policy}${s.breakdown.configId ? ' · ' + s.breakdown.configId : ''}`
-    : '按后端结案明细原样呈现';
-  f(r, policyText, layout.panel.x + layout.panel.w - 28, layout.scoreHeaderY + 1, {
-    size: 12,
-    color: P.note,
-    align: 'right',
-  });
-
   const colAccents = {
     solution: P.blue,
     baseScore: P.brass,
@@ -665,7 +662,7 @@ export function drawV03SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) 
   const tc = s.timeComparison;
   fill(r, tb, '#1c1d29');
   stroke(r, tb, '#5d4d4c', 1.5);
-  f(r, '耗时与 parTime 对比', tb.x + 18, tb.y + 8, { size: 14, weight: 740, color: P.brass });
+  f(r, '用时与基准', tb.x + 18, tb.y + 8, { size: 14, weight: 740, color: P.brass });
   f(r, tc.elapsedLabel, tb.x + 188, tb.y + 9, { size: 13, weight: 650, color: P.pale });
   f(r, tc.parLabel, tb.x + tb.w - 18, tb.y + 9, { size: 13, color: P.teal, align: 'right' });
 
@@ -684,7 +681,7 @@ export function drawV03SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) 
     r.line(parX, bar.y - 6, parX, bar.y + bar.h + 6, P.brass, 2.5);
     r.circle(parX, bar.y - 6, 3, P.brass);
     const labelX = Math.min(bar.x + bar.w - 94, Math.max(bar.x + 4, parX + 8));
-    f(r, `parTime ${tc.parTime}`, labelX, bar.y - 15, {
+    f(r, `基准 ${tc.parTime}`, labelX, bar.y - 15, {
       size: 11,
       color: P.brass,
       weight: 680,
@@ -700,22 +697,23 @@ export function drawV03SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) 
 
   // 5. Separate Supply Points & Campaign Ledger band (never mixed with the 4 score columns)
   const spb = layout.supplyBalanceBox;
+  const localHandoff = s.isAwaitingTransition && viewModel.rawV03?.continuation === 'handoff';
   fill(r, spb, '#19222b');
   stroke(r, spb, '#568085', 1.5);
   r.rect(spb.x + 1, spb.y + 1, spb.w - 2, 4, P.teal);
-  f(r, '补给点账本（与评分分开）', spb.x + 14, spb.y + 12, {
+  f(r, localHandoff ? '本次补给预算' : '补给点账本（与评分分开）', spb.x + 14, spb.y + 12, {
     size: 14,
     weight: 740,
     color: P.teal,
   });
   horizontal(r, spb.x + 12, spb.y + 34, spb.w - 24, '#364d54');
-  const spVal = s.supplyPoints != null ? `${s.supplyPoints} 点` : '--';
+  const spVal = localHandoff ? `${viewModel.budget} 点` : s.supplyPoints != null ? `${s.supplyPoints} 点` : '--';
   f(r, spVal, spb.x + 14, spb.y + 42, {
     size: 26,
     weight: 800,
     color: P.pale,
   });
-  const spStatusTag = s.isCampaignFinished
+  const spStatusTag = localHandoff ? '可用于本次兑换' : s.isCampaignFinished
     ? '连关收官余额'
     : s.isAwaitingTransition
     ? '当前已确认余额'
@@ -728,7 +726,7 @@ export function drawV03SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) 
     color: P.brass,
     align: 'right',
   });
-  f(r, '仅经确认的回程兑换入账，不计入本案四栏分数，也不合并旧版局外钱包。', spb.x + 14, spb.y + 84, {
+  f(r, localHandoff ? `局外货币 ${viewModel.wallet}` : '仅经确认的回程兑换入账，不计入本案四栏分数，也不合并旧版局外钱包。', spb.x + 14, spb.y + 84, {
     size: 11,
     color: P.note,
     maxWidth: spb.w - 28,
@@ -789,7 +787,7 @@ export function drawV03SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) 
       }
     );
   } else if (s.isAwaitingTransition && (s.transitionOptions?.length ?? 0) > 0) {
-    f(r, '关间转场待确认 · 请先预览清单再提交', clb.x + 16, clb.y + 10, {
+    f(r, localHandoff ? '选择出发方式' : '关间转场待确认 · 请先预览清单再提交', clb.x + 16, clb.y + 10, {
       size: 14,
       weight: 740,
       color: P.brass,
@@ -801,9 +799,10 @@ export function drawV03SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) 
       clb.y + 11,
       { size: 12, color: P.note, align: 'right' }
     );
-    s.transitionOptions.slice(0, 2).forEach((opt, i) => {
-      const destText = opt.targetLabel ? `→ ${opt.targetLabel}` : '';
-      const line = `${opt.label} ${destText}：带入 ${opt.keep.length} 件 · 兑换 ${opt.exchange.length} 件（+${opt.supplyPoints} 补给点）· 补满 ${opt.refills.length} 项`;
+    s.transitionOptions.slice(0, localHandoff ? 3 : 2).forEach((opt, i) => {
+      const action = localHandoff && viewModel.actions.find(a => a.id === opt.actionId);
+      const line = action ? `${opt.label} · ${action.disabled ? action.disabledReason : action.detail}` :
+        `${opt.label}：带入 ${opt.keep.length} 件 · 兑换 ${opt.exchange.length} 件（+${opt.supplyPoints} 补给点）· 补满 ${opt.refills.length} 项`;
       f(r, line, clb.x + 16, clb.y + 36 + i * 24, {
         size: 12,
         color: i === 0 ? P.pale : P.teal,
@@ -811,9 +810,9 @@ export function drawV03SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) 
         maxLines: 1,
       });
     });
-    f(
+    if (!localHandoff) f(
       r,
-      '点击下方转场按钮展开完整预览（带入物、单项/合计补给点、支给补满前后）；取消不提交，确认仅执行一次。',
+      '选择行程，查看可携带、补满或交回的物品。',
       clb.x + 16,
       clb.y + 92,
       {
@@ -826,14 +825,18 @@ export function drawV03SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) 
     );
   } else {
     f(r, '连关案卷记录', clb.x + 16, clb.y + 12, { size: 14, weight: 740, color: P.brass });
+    if (viewModel.paid && viewModel.wallet != null) {
+      f(r, '本轮入账 '+viewModel.award+' · 局外货币 '+viewModel.wallet, clb.x+clb.w-16, clb.y+12,
+        {size:14,weight:700,color:P.jade,align:'right'});
+    }
     const summaryText = reportsCount
       ? (s.reports ?? [])
           .map(
             (rep, idx) =>
-              `第 ${(rep.caseIndex ?? idx) + 1} 案 ${rep.caseTitle}：${rep.solutionLabel}（总分 ${rep.totalScore ?? '--'}）`
+              `第 ${(rep.caseIndex ?? idx) + 1} 案 ${rep.caseTitle}：${rep.solutionLabel}（${reportScoreText(rep)}）`
           )
           .join('\n')
-      : '本轮结案明细已归档于独立存档槽，不改动旧版存档键。';
+      : '本轮报告已归档。';
     f(r, summaryText, clb.x + 16, clb.y + 40, {
       size: 12,
       color: P.note,
@@ -902,13 +905,16 @@ export function drawV03TransitionPreviewModal(
   const layout = transitionPreviewLayout(sceneBounds, options);
   const confirmedBalance = s?.supplyPoints ?? viewModel?.supplyPoints ?? 0;
   const deltaPoints = active.supplyPoints ?? 0;
-  const projectedBalance = confirmedBalance + deltaPoints;
+  const projectedBalance =
+    active.supplyPointsAfter != null && Number.isFinite(Number(active.supplyPointsAfter))
+      ? Number(active.supplyPointsAfter)
+      : confirmedBalance + deltaPoints;
 
   panelFrame(
     r,
     layout.panel,
     `${active.label} · 转场清点预览`,
-    '关间交接预览 · 确认前不提交命令、不扣时间、不改存档',
+    '出发前请核对随身物品与补给点。',
     ui,
     hit,
     true
@@ -942,7 +948,7 @@ export function drawV03TransitionPreviewModal(
   stroke(r, layout.targetBadge, '#568085', 1.2);
   f(
     r,
-    `下一站：${active.targetLabel || '待定'}  ·  耗时 ${active.cost ?? 0} 时`,
+    `${active.label}  ·  耗时 ${active.cost ?? 0} 时`,
     layout.targetBadge.x + layout.targetBadge.w / 2,
     layout.targetBadge.y + 10,
     {
@@ -977,12 +983,8 @@ export function drawV03TransitionPreviewModal(
       const ry = kb.y + 38 + idx * 27;
       const usesTag =
         it.usesLeft != null
-          ? `剩 ${it.usesLeft}${it.maxUses != null ? '/' + it.maxUses : ''} 次`
+          ? `剩 ${remainingUses(it)}`
           : '非消耗';
-      const coordTag =
-        it.x != null && it.y != null
-          ? `(${it.x},${it.y})${it.rotation === 90 ? '·90°' : ''}`
-          : '';
       f(r, `${idx + 1}. ${it.label}`, kb.x + 14, ry, {
         size: 13,
         weight: 680,
@@ -990,7 +992,7 @@ export function drawV03TransitionPreviewModal(
         maxWidth: kb.w - 165,
         maxLines: 1,
       });
-      f(r, [coordTag, usesTag].filter(Boolean).join(' · '), kb.x + kb.w - 14, ry + 1, {
+      f(r, usesTag, kb.x + kb.w - 14, ry + 1, {
         size: 12,
         color: it.usesLeft != null ? P.teal : P.note,
         align: 'right',
@@ -1051,12 +1053,12 @@ export function drawV03TransitionPreviewModal(
     });
   }
 
-  // Quadrant 3: 回局兑换清单（单项补给点）(exchange)
+  // Quadrant 3: 将失去／交回兑换清单（单项补给点）(exchange)
   const eb = layout.exchangeBox;
   fill(r, eb, '#1b1d28');
   stroke(r, eb, '#554a52', 1.2);
   r.rect(eb.x + 1, eb.y + 1, eb.w - 2, 28, '#2f242c');
-  f(r, `回局兑换清单（共 ${active.exchange.length} 件）`, eb.x + 12, eb.y + 6, {
+  f(r, `交回兑换清单（共 ${active.exchange.length} 件）`, eb.x + 12, eb.y + 6, {
     size: 13,
     weight: 740,
     color: P.brass,
@@ -1133,13 +1135,7 @@ export function drawV03TransitionPreviewModal(
     color: P.brass,
     align: 'right',
   });
-  f(r, '后端按确认时刻箱内实物重新核算；与本案结案四栏评分分开记账。', pb.x + 16, pb.y + 140, {
-    size: 11,
-    color: P.note,
-    maxWidth: pb.w - 32,
-    lineHeight: 16,
-    maxLines: 2,
-  });
+  // Supply points are presented separately from the case score.
 
   // Notice bar
   const nb = layout.noticeBar;
@@ -1152,7 +1148,7 @@ export function drawV03TransitionPreviewModal(
       ? currentDialog.error
       : active.disabled && active.disabledReason
       ? `暂不可执行：${active.disabledReason}`
-      : '切换方案、查看明细或取消返回均不发送操作；确认后将写回当前独立 v0.3 存档槽。',
+      : active.detail || '请核对本次交接清单。',
     nb.x + 14,
     nb.y + 12,
     {
@@ -1169,15 +1165,9 @@ export function drawV03TransitionPreviewModal(
     disabled: !canConfirm,
     props: { actionId: active.actionId, mode: active.mode, run: callbacks.onConfirm },
   });
-  modalButton(r, layout.cancelBtn, ui, hit, 'transition-confirm-cancel', '取消返回（不提交）', {
+  modalButton(r, layout.cancelBtn, ui, hit, 'transition-confirm-cancel', '返回', {
     quiet: true,
     props: { run: callbacks.onCancel },
-  });
-  f(r, '取消不改动 revision 与余额 · 确认不二次提交', layout.hintRect.x, layout.hintRect.y, {
-    size: 12,
-    color: P.note,
-    maxWidth: layout.hintRect.w,
-    maxLines: 1,
   });
 }
 
@@ -1210,7 +1200,7 @@ export function drawV03ReportsLedgerModal(
     r,
     layout.panel,
     '连关案卷与历史证据快照',
-    '时空管理局／v0.3 历史案卷（含各案留存照片与来源属性）',
+    '时空管理局／历史案卷（含各案留存照片与来源属性）',
     ui,
     hit,
     true
@@ -1252,13 +1242,13 @@ export function drawV03ReportsLedgerModal(
       maxWidth: sb.w - 220,
       maxLines: 1,
     });
-    f(r, `总分 ${rep.totalScore ?? '--'}`, sb.x + sb.w - 16, sb.y + 12, {
+    f(r, reportScoreText(rep), sb.x + sb.w - 16, sb.y + 12, {
       size: 18,
       weight: 800,
       color: P.jade,
       align: 'right',
     });
-    const statLine = `起评分 ${rep.baseScore ?? '--'} · 耗时调整 ${rep.timeAdjustment ?? '--'} · 耗时 ${rep.elapsed ?? '--'} 时${rep.parTime != null ? ' / parTime ' + rep.parTime + ' 时' : ''}`;
+    const statLine = `起评分 ${rep.baseScore ?? '--'} · 耗时调整 ${rep.timeAdjustment ?? '--'} · 耗时 ${rep.elapsed ?? '--'} 时${rep.parTime != null ? ' / 基准 ' + rep.parTime + ' 时' : ''}`;
     f(r, statLine, sb.x + 16, sb.y + 42, { size: 13, color: P.pale, maxWidth: sb.w - 32, maxLines: 1 });
     const evSum = rep.evidenceSummary ?? { totalCount: evList.length, photoCount: 0, uniqueSourceCount: 0 };
     f(
@@ -1348,39 +1338,19 @@ function drawBoxItemEmblem(r, obj, n, active, depleted) {
   const accent = active ? P.teal : depleted ? P.dim : P.brass;
   const ix = n.x + 6;
   const iy = n.y + 5;
-  const itemId = obj.itemId || '';
-
-  if (itemId === 'I06' || (obj.consumableUses && obj.width === 1 && obj.height === 1 && itemId !== 'I04')) {
-    // Instant camera glyph
+  if (typeof obj.image === 'string' && obj.image) {
+    const assets = new URL('./assets/',import.meta.url);
+    const url = new URL('./' + obj.image,assets);
+    if (url.href.startsWith(assets.href) && r.image(url.href,ix,iy,18,16,{fit:'contain'})) return;
+  }
+  if (obj.emblem === 'lens') {
     r.rect(ix, iy + 3, 14, 9, accent);
     r.rect(ix + 3, iy + 1, 5, 2, active ? P.teal : P.dim);
     r.circle(ix + 7, iy + 7.5, 3, '#1d222e');
     r.circle(ix + 7, iy + 7.5, 1.5, active ? P.jade : P.blue);
     return;
   }
-  if (itemId === 'I04') {
-    // Twin-pad sampling strip glyph
-    r.rect(ix + 1, iy + 2, 12, 11, '#263940');
-    r.outline(ix + 1, iy + 2, 12, 11, active ? P.jade : P.teal, 1);
-    r.rect(ix + 3, iy + 4, 3, 7, P.teal);
-    r.rect(ix + 8, iy + 4, 3, 7, P.brass);
-    return;
-  }
-  if (itemId === 'I02' || obj.rotatable) {
-    // Rotatable wooden wedge glyph reflecting 0° (vertical) vs 90° (horizontal)
-    if (obj.rotation === 90) {
-      r.rect(ix, iy + 4, 18, 7, '#a5744f');
-      r.rect(ix + 12, iy + 5, 6, 5, '#c99768');
-      r.rect(ix + 2, iy + 6, 8, 2, '#5c3c29');
-    } else {
-      r.rect(ix + 2, iy + 1, 8, 16, '#a5744f');
-      r.rect(ix + 3, iy + 11, 6, 6, '#c99768');
-      r.rect(ix + 5, iy + 3, 2, 7, '#5c3c29');
-    }
-    return;
-  }
-  if (itemId === 'I03') {
-    // Twin-drawer filing cabinet (2x2)
+  if (obj.emblem === 'drawers') {
     r.rect(ix + 1, iy + 2, 22, 18, '#6f5542');
     r.outline(ix + 1, iy + 2, 22, 18, accent, 1.2);
     r.rect(ix + 4, iy + 5, 16, 5, '#46342c');
@@ -1389,21 +1359,11 @@ function drawBoxItemEmblem(r, obj, n, active, depleted) {
     r.rect(ix + 10, iy + 14, 4, 1.5, P.brass);
     return;
   }
-  if (itemId === 'I05') {
-    // Spill-proof cup inside hard case (2x2)
-    r.rect(ix + 1, iy + 2, 22, 18, '#303b49');
-    r.outline(ix + 1, iy + 2, 22, 18, P.blue, 1.2);
-    r.rect(ix + 7, iy + 6, 10, 12, '#8cb8be');
-    r.rect(ix + 6, iy + 5, 12, 3, P.brass);
-    r.rect(ix + 11, iy + 2, 2, 4, P.pale);
-    return;
-  }
-  if (itemId === 'I01' || obj.origin === 'world') {
-    // Receipt / document with wax seal
-    r.rect(ix, iy + 1, 10, 12, '#cbb58d');
-    r.rect(ix + 2, iy + 4, 6, 1.5, '#684f46');
-    r.rect(ix + 2, iy + 7, 5, 1.5, '#684f46');
-    r.circle(ix + 8, iy + 10, 2.5, '#b65b54');
+  if (obj.emblem === 'sampling-pads') {
+    r.rect(ix + 1, iy + 2, 12, 11, '#263940');
+    r.outline(ix + 1, iy + 2, 12, 11, active ? P.jade : P.teal, 1);
+    r.rect(ix + 3, iy + 4, 3, 7, P.teal);
+    r.rect(ix + 8, iy + 4, 3, 7, P.brass);
     return;
   }
   // Generic geometric emblem for any synthetic/future item
@@ -1469,7 +1429,7 @@ export function drawV03BoxItems(r, box, panelRect, ui = {}, hit) {
 
     // Top-right badge: remaining uses or size/origin
     if (obj.usesLeft != null) {
-      const usesStr = obj.maxUses != null ? `${obj.usesLeft}/${obj.maxUses}` : `×${obj.usesLeft}`;
+      const usesStr = remainingUses(obj);
       f(r, usesStr, n.x + n.w - 5, n.y + 4, {
         size: 11,
         align: 'right',
@@ -1615,7 +1575,7 @@ function drawPreviewGrid(r, gridBox, gridPad, cellSize, gridStep, tiles = []) {
     });
     const subParts = [`${tw}×${th}`];
     if (tile.rotation === 90) subParts.push('90°');
-    if (tile.usesLeft != null) subParts.push(`剩${tile.usesLeft}/${tile.maxUses ?? tile.usesLeft}`);
+    if (tile.usesLeft != null) subParts.push(`剩${remainingUses(tile)}`);
     f(r, subParts.join(' · '), b.x + b.w / 2, b.y + b.h - 18, {
       size: 10,
       align: 'center',
@@ -1814,7 +1774,7 @@ export function drawV03PickupConfirmModal(r, viewModel, currentDialog, sceneBoun
     r,
     hasPickupErr
       ? currentDialog.error
-      : action.detail || currentDialog?.target?.description || '确认后由后端原子复算背包格形；取消保留原物且不消耗时间。',
+      : action.detail || currentDialog?.target?.description || '确认后按新位置收好物品。',
     db.x + 12,
     db.y + 10,
     { size: 13, color: hasPickupErr ? P.red : P.note, maxWidth: db.w - 24, lineHeight: 18, maxLines: 3 }
@@ -1885,8 +1845,8 @@ export function drawV03PairMatchModal(r, viewModel, action, itemObj, currentDial
   r.rect(sb.x + 1, sb.y + 1, 4, sb.h - 2, P.teal);
   const usesText =
     itemObj && itemObj.usesLeft != null
-      ? `剩余次数：${itemObj.usesLeft}${itemObj.maxUses != null ? ' / ' + itemObj.maxUses : ''} 次`
-      : '次数由后端核验';
+      ? `${itemObj.useLabel || '剩余次数'}：${remainingUses(itemObj)}`
+      : '按剩余次数使用';
   const depleted = itemObj && itemObj.usesLeft != null && itemObj.usesLeft <= 0;
   f(r, usesText, sb.x + 16, sb.y + 8, {
     size: 15,
@@ -2009,7 +1969,7 @@ export function drawV03PairMatchModal(r, viewModel, action, itemObj, currentDial
     disabled: !ready,
     props: { run: callbacks.onProceed },
   });
-  modalButton(r, layout.cancelBtn, ui, hit, 'pair-cancel', '取消（不扣次）', {
+  modalButton(r, layout.cancelBtn, ui, hit, 'pair-cancel', '取消', {
     quiet: true,
     props: { run: callbacks.onCancel },
   });
@@ -2109,7 +2069,7 @@ export function drawV03UsePickerModal(r, viewModel, itemObj, entries, sceneBound
     r,
     layout.panel,
     title,
-    '现场道具使用 · 选定对象后需再次确认，取消不扣次数与时间',
+    '选好对象后，可以查看耗时并确认使用。',
     ui,
     hit,
     true
@@ -2121,8 +2081,8 @@ export function drawV03UsePickerModal(r, viewModel, itemObj, entries, sceneBound
   r.rect(sb.x + 1, sb.y + 1, 4, sb.h - 2, P.teal);
   const usesText =
     itemObj && itemObj.usesLeft != null
-      ? `剩余次数：${itemObj.usesLeft}${itemObj.maxUses != null ? ' / ' + itemObj.maxUses : ''} 次`
-      : '无次数上限';
+      ? `${itemObj.useLabel || '剩余次数'}：${remainingUses(itemObj)}`
+      : itemObj?.useHint || '可反复使用';
   const depleted = itemObj && itemObj.usesLeft != null && itemObj.usesLeft <= 0;
   f(r, usesText, sb.x + 16, sb.y + 13, {
     size: 16,
@@ -2184,7 +2144,7 @@ export function drawV03UsePickerModal(r, viewModel, itemObj, entries, sceneBound
     }
   }
 
-  modalButton(r, layout.cancelBtn, ui, hit, 'use-pick:cancel', '取消（不扣次）', { quiet: true });
+  modalButton(r, layout.cancelBtn, ui, hit, 'use-pick:cancel', '取消', { quiet: true });
 }
 
 /**

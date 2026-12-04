@@ -202,10 +202,11 @@ test('settlement model preserves explicit 0 timeAdjustment and never fabricates 
       caseId: 'campaign',
       profile: 'wary',
       endingId: 'wary-neutral',
+      endingLabel: '约医官在中立地作证，确认后送返',
       breakdown: {
         policy: 'v03-base-time',
         configId: 'trial-1',
-        solution: '约医官在中立地作证，确认后送返',
+        solution: 'wary-neutral',
         baseTier: 'other',
         baseScore: 70,
         elapsed: 13,
@@ -1138,7 +1139,7 @@ test('Stage 4 synthetic contract mock: transitionPreview, separate supplyPoints 
   assert.equal(vm.campaignStatus, 'awaitingTransition');
   assert.equal(vm.supplyPoints, 0);
   assert.equal(vm.wallet, null, 'v0.3 never mixes supplyPoints into legacy wallet');
-  assert.equal(vm.headerLabel, 'v0.3 1/2  ·  合成首案');
+  assert.equal(vm.headerLabel, '第 1/2  ·  合成首案');
 
   // 4 score columns stay strictly untouched & separate from supplyPoints
   assert.deepEqual(vm.settlement.scoreColumns.map(c => c.title), ['解法', '起评分', '耗时调整', '总分']);
@@ -1288,12 +1289,23 @@ test('Stage 4 real engine integration: Z07->G01 direct (with cabinet-1) and resu
   assert.equal(vmG01Direct.supplyPoints, 0);
   assert.equal(vmG01Direct.v03Box.items.find(i => i.instanceId === 'camera-1').usesLeft, 4);
   assert.ok(vmG01Direct.v03Box.items.some(i => i.instanceId === 'cabinet-1'));
-  // G01-desk 8-action radial menu stays inside SCENE with zero overlap
-  const g01Spot = hotspots(SAFE_SCENE, vmG01Direct, 'cabinet-1')[0];
-  assert.ok(g01Spot && g01Spot.actions.length >= 6);
-  const rad = radialMenuLayout(g01Spot, g01Spot.actions, SCENE);
-  assert.ok(rad && inside(rad.header, SCENE));
-  for (const it of rad.items) assert.ok(inside(it.rect, SCENE));
+  // Review the two field menus separately, including their locked rows.
+  const g01Spots = hotspots(SAFE_SCENE, vmG01Direct, 'cabinet-1');
+  for (const [id, expectedActions] of [
+    ['G01-desk', ['compare-batch', 'link-rows', 'visit-intake', 'visit-outlet', 'visit-pump']],
+    ['pump-operator', ['discuss-handoff', 'confirm-handoff', 'operator-handoff']],
+  ]) {
+    const spot = g01Spots.find(h => h.id === id);
+    assert.ok(spot, `${id} has a scene hotspot`);
+    assert.deepEqual(spot.actions.map(a => a.id), expectedActions);
+    const radial = radialMenuLayout(spot, spot.actions, SCENE);
+    assert.ok(radial && inside(radial.header, SCENE));
+    assert.deepEqual(radial.items.map(it => it.action.id), expectedActions);
+    for (const [i, it] of radial.items.entries()) {
+      assert.ok(inside(it.rect, SCENE));
+      for (const other of radial.items.slice(i + 1)) assert.ok(!overlaps(it.rect, other.rect));
+    }
+  }
   // Cabinet tool use exposed via getUseActionsForItem (non-consumable)
   const cabUse = getUseActionsForItem(vmG01Direct, 'cabinet-1');
   assert.equal(cabUse.length, 1);
@@ -1306,7 +1318,14 @@ test('Stage 4 real engine integration: Z07->G01 direct (with cabinet-1) and resu
   sDirect = step(sDirect, 'back-pump');
   sDirect = step(sDirect, 'discuss-handoff');
   sDirect = step(sDirect, 'confirm-handoff');
-  sDirect = step(sDirect, 'file-handoff');
+  const beforeHandoff = v03View(sDirect);
+  const handoff = hotspots(SAFE_SCENE, adaptV03View(beforeHandoff), null)
+    .find(h => h.id === 'pump-operator').actions.find(a => a.id === 'operator-handoff');
+  assert.ok(handoff.enabled && handoff.requiresConfirmation);
+  assert.equal(handoff.label, '与值班员当面完成交接');
+  assert.deepEqual(buildV03Command(beforeHandoff, handoff).args, { targetId: 'pump-operator' });
+  assert.equal(beforeHandoff.report, null);
+  sDirect = step(sDirect, 'operator-handoff');
 
   const vmG01DirectSettled = adaptV03View(v03View(sDirect));
   assert.equal(vmG01DirectSettled.campaignStatus, 'awaitingTransition');
@@ -1349,7 +1368,7 @@ test('Stage 4 real engine integration: Z07->G01 direct (with cabinet-1) and resu
   sResupply = step(sResupply, 'back-pump');
   sResupply = step(sResupply, 'discuss-handoff');
   sResupply = step(sResupply, 'confirm-handoff');
-  sResupply = step(sResupply, 'file-handoff');
+  sResupply = step(sResupply, 'operator-handoff');
 
   const vmG01ResupplySettled = adaptV03View(v03View(sResupply));
   assert.equal(vmG01ResupplySettled.settlement.breakdown.baseTier, 'optimal');
@@ -1516,7 +1535,7 @@ test('Stage 4 review P1: published Stage 3 closed save with home=idle is resumab
     'back-pump',
     'discuss-handoff',
     'confirm-handoff',
-    'file-handoff',
+    'operator-handoff',
     'transition-finalReturn',
   ]);
   const storage3 = createMockStorage({
@@ -1549,7 +1568,7 @@ test('Stage 4 review P1: published Stage 3 closed save with home=idle is resumab
     'back-pump',
     'discuss-handoff',
     'confirm-handoff',
-    'file-handoff',
+    'operator-handoff',
   ]);
   const vmG01Awaiting = adaptV03View(v03View(g01Awaiting), { saveNamespace: V03_EXPEDITION_WARY_KEY });
   assert.equal(vmG01Awaiting.caseIndex, 1);

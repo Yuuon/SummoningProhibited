@@ -1,4 +1,8 @@
 /* The visible canvas has one context: WebGL. Detached bitmap surfaces only make text textures. */
+// Keep opening quotes with the following word, and closing punctuation with the previous one.
+export function lineBreakUnits(paragraph) {
+  return paragraph.match(/(?:[「『《（【]*(?:[\p{Script=Han}\u3000-\u303f\uff00-\uffef]|[^\s\p{Script=Han}\u3000-\u303f\uff00-\uffef]+)[，。！？；：、）》】」』…]*)|\s+/gu) ?? [];
+}
 const defaults = {size:20,weight:500,color:'#fff',align:'left'};
 const family = '"PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif';
 const shaderSource = {
@@ -282,7 +286,7 @@ export function createRenderer(canvas, {width=1440,height=810,onInvalidate=()=>{
     const lines=[];
     for(const paragraph of String(value).split('\n')) {
       let part='';
-      const words=paragraph.match(/[\p{Script=Han}\u3000-\u303f\uff00-\uffef]|[^\s\p{Script=Han}\u3000-\u303f\uff00-\uffef]+|\s+/gu)||[];
+      const words=lineBreakUnits(paragraph);
       for(const unit of words) {
         if(part&&measure(part+unit,opts)>max) {lines.push(part.trimEnd());part=unit.trimStart();}
         else part+=unit;

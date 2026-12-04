@@ -1,0 +1,30 @@
+import config from './run-config.json' with {type:'json'};
+import {readCatalogPack} from './runtime-entries.mjs';
+import expedition from './v04-expedition-case.mjs';
+import housing from './v04-desire-justice-case.mjs';
+import {desireAccountRuntimePack as deed} from './v04-desire-account-runtime-case.mjs';
+import {createRoomEngine} from './run-engine.mjs';
+import {createV03SlotCoordinator} from './v03-storage.mjs';
+
+// Compatibility bindings for authored content predating the JSON catalog.
+const published = new Map([['expedition=self-interested',expedition],['desire=justice',housing],['desire=self-interested',deed]]);
+export async function roomSession() {
+  const packs = new Map();
+  for (const [ref,row] of Object.entries(config.cases)) {
+    const pack=row.catalog ? await readCatalogPack(row.catalog) : published.get(row.builtin);
+    if (!pack) throw new TypeError('未找到整轮案包：'+ref);
+    packs.set(ref,pack);
+  }
+  const engine=createRoomEngine(config,packs);
+  const saveKey='summoning-prototype-runtime:room',homeKey=saveKey+':home';
+  return {engine,saveKey,homeKey,createSlot:opts=>createV03SlotCoordinator({...opts,engine,saveKey,homeKey,
+    initializeOnBoot:false,requireSourceSnapshot:true,
+    createRun:(_engine,request,_profile,previous)=>{
+      if (previous) throw new Error('请从已有房间存档继续。');
+      const state=engine.createV03Run();
+      if (!request?.firstCommand) return state;
+      const result=engine.v03Dispatch(state,request.firstCommand);
+      if (!result.ok) throw new Error(result.reason.text);
+      return result.state;
+    }})};
+}

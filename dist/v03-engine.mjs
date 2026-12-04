@@ -5,7 +5,10 @@ import stageThree from './v03-stage3.json' with {type:'json'};
 import stageFour from './v03-stage4.json' with {type:'json'};
 import {campaignEngine} from './v03-campaign.mjs';
 import {createInventory} from './v03-inventory.mjs';
+import {createDiceEncounter} from './v03-dice-encounter.mjs';
 import {stageThreePack,stageTwoPack} from './v03-overlay.mjs';
+import {createFieldNegotiation,createFieldOfferNegotiation} from './v04-confrontation.mjs';
+import {investigationScene,prepareInvestigation,projectInvestigation} from './v04-investigation.mjs';
 
 export const V03_SAVE_KEY = 'summoning-prototype-v03:expedition:wary';
 const own = (object, key) => Object.hasOwn(object, key);
@@ -16,13 +19,17 @@ const reason = (code, text) => ({code, text});
 const defaultHints = {
   entryRequired:'先沿已开放的入口进入，再回来走这条路。',
   evidenceRequired:'先在可到访的地点调查或询问，再回来核对。',
-  identityProofRequired:'请先从独立来源核实现场特征，再确认身份。'
+  identityProofRequired:'请先从独立来源核实现场特征，再确认身份。',
+  alreadyDone:'这次调查已记入案卷。',
+  insufficientTime:'剩余时间不足以完成这项操作。',
+  invalidArgs:'操作目标不匹配。',
+  invalidPlacement:'请重新核对所选物件、位置或目标。',
 };
-const gateReason = (action, code) => reason(code, action.publicHints?.[code] ?? defaultHints[code]);
+const gateReason = (action, code, fallback = defaultHints[code]) => reason(code, action.publicHints?.[code] ?? fallback);
 const isCost = value => Number.isSafeInteger(value) && value > 0;
 
 // The save contains only JSON values. Object field order has no bearing on validity.
-function sameJSON(left, right) {
+export function sameJSON(left, right) {
   if (left === right) return true;
   if (!left || !right || typeof left !== 'object' || typeof right !== 'object' ||
       Array.isArray(left) !== Array.isArray(right)) return false;
@@ -31,7 +38,7 @@ function sameJSON(left, right) {
     keys.every(key => own(right, key) && sameJSON(left[key], right[key]));
 }
 
-export function createV03Engine(pack, previousEngine) {
+export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
   function index(rows) {
     const byId = new Map(rows.map(row => [row.id, row]));
     if (byId.size !== rows.length || rows.some(row => typeof row.id !== 'string' || !row.id)) {
@@ -41,15 +48,29 @@ export function createV03Engine(pack, previousEngine) {
   }
   const places = index(pack.nodes);
   const clues = index(pack.evidence);
+  const actors = index(pack.actors ?? []);
   const rules = [
     ...pack.actions.map(a => ({...a, type:a.type ?? 'interact', target:a.target ?? a.at})),
     ...pack.edges.map(e => ({...e, at:e.from, type:'travel', target:e.id}))
   ];
   const byId = index(rules);
+  const retiredEndings = new Map();
+  for (const rule of rules.filter(a => a.legacyEndingId !== undefined)) {
+    const alias = rule.legacyEndingId;
+    if (!rule.ending || rule.type !== 'interact' || typeof alias !== 'string' || !alias ||
+        byId.has(alias) || retiredEndings.has(alias)) throw new TypeError('Invalid historical ending: '+alias);
+    retiredEndings.set(alias,rule);
+  }
   const at = new Map(pack.nodes.map(n => [n.id, rules.filter(a => a.at === n.id)]));
   const version = pack.version ?? 'v03-stage1';
+  const encounter = pack.diceEncounter && createDiceEncounter(pack.diceEncounter,places,pack.timeLimit);
+  const counters = pack.counters;
+  if (counters && (!object(counters) || !Object.values(counters).every(Number.isSafeInteger))) {
+    throw new TypeError('Invalid initial counters');
+  }
   const camera = pack.camera;
   const inventory = pack.inventory && createInventory(pack);
+  const freePickups = inventory ? rules.filter(a => a.type === 'pickup' && a.cost === 0).length : 0;
   // Stage two has fixed authored slots. Validate them once, including the optional original.
   const reserved = new Set();
   for (const item of (inventory ? [] : [camera,pack.original?.item].filter(Boolean))) {
@@ -66,20 +87,79 @@ export function createV03Engine(pack, previousEngine) {
   if (camera && !isCost(camera.maxUses)) throw new TypeError('Invalid camera use limit');
   const identity = pack.identityRule ?? {sources:[],proof:[]};
   const policy = pack.scoringPolicy;
+  const authoredReport = Array.isArray(policy.tiers) && (!policy.tiers.length || typeof policy.report === 'function');
+  const timeScoring = ['v03-base-time','v04-base-time'].includes(policy.id) &&
+    Number.isSafeInteger(policy.base?.optimal) && Number.isSafeInteger(policy.base?.other) &&
+    policy.base.optimal > policy.base.other && Number.isSafeInteger(policy.pointsPerUnit) && policy.pointsPerUnit >= 0;
+  const endingTiers = authoredReport ? policy.tiers : Object.keys(policy.base ?? {});
   const groups = identity.sourceGroups ?? identity.sources.map(source => [source]);
+  const candidateCheck = identity.candidateCheck;
+  const byProof = candidateCheck?.anyListedProof === true;
+  const validProofMode = byProof
+    ? identity.proof.length > 0 && identity.sources.length === 0 && identity.sourceGroups === undefined
+    : identity.sources.length > 0 && groups.length > 0;
+  const canonicalProof = identity.canonicalProof;
   if (!places.has(pack.start) || !places.has(pack.settlement) || !isCost(pack.timeLimit) ||
-      !isCost(pack.parTime) || policy.id !== 'v03-base-time' ||
-      !Number.isSafeInteger(policy.base.optimal) || !Number.isSafeInteger(policy.base.other) ||
-      policy.base.optimal <= policy.base.other || !Number.isSafeInteger(policy.pointsPerUnit) ||
-      policy.pointsPerUnit < 0) throw new TypeError('Invalid case configuration');
-  if (pack.identityRule && (!identity.sources.length || unique(identity.sources).length !== identity.sources.length ||
-      !Array.isArray(groups) || !groups.length || groups.some(g => !Array.isArray(g) || !g.length ||
+      !isCost(pack.parTime) || !(authoredReport || timeScoring)) throw new TypeError('Invalid case configuration');
+  if (pack.identityRule && ((canonicalProof !== undefined && typeof canonicalProof !== 'boolean') ||
+      !validProofMode || unique(identity.sources).length !== identity.sources.length ||
+      !Array.isArray(groups) || groups.some(g => !Array.isArray(g) || !g.length ||
         g.some(source => !identity.sources.includes(source))) ||
       identity.proof.some(id => clues.get(id)?.kind !== 'fact' || clues.get(id).derivedFrom) ||
       identity.sources.some(source => !identity.proof.some(id => clues.get(id).source === source)))) {
     throw new TypeError('Invalid identity proof');
   }
+  if (candidateCheck && ((byProof ? candidateCheck.minSources !== undefined :
+      !isCost(candidateCheck.minSources) || candidateCheck.minSources > identity.sources.length) ||
+      !isCost(candidateCheck.incorrectCost) ||
+      index(candidateCheck.candidates).size < 2 ||
+      !candidateCheck.candidates.some(p => p.id === identity.suspectId))) {
+    throw new TypeError('Invalid identity candidates');
+  }
   const validEvidenceRefs = ids => Array.isArray(ids) && ids.every(id => clues.has(id));
+  const heldObjects = new Map();
+  for (const actor of actors.values()) {
+    if (!places.has(actor.at) || !validEvidenceRefs(actor.visibleIf ?? []) ||
+        (actor.holds !== undefined && !Array.isArray(actor.holds))) {
+      throw new TypeError('Invalid scene actor: ' + actor.id);
+    }
+    for (const id of actor.holds ?? []) {
+      if (typeof id !== 'string' || !id || heldObjects.has(id)) throw new TypeError('Invalid held object: ' + id);
+      heldObjects.set(id,actor.id);
+    }
+  }
+  const validHolding = holding => object(holding) && actors.has(holding.actorId) && heldObjects.has(holding.objectId);
+  const conditionKeys = ['actorPresent','holding','identified','requires','excludes','beforeInvestigation','completedAction','elapsedAtLeast','opponentDefeated'];
+  const validCondition = condition => object(condition) &&
+    Object.keys(condition).every(key => conditionKeys.includes(key)) &&
+    (!own(condition,'elapsedAtLeast') || isCost(condition.elapsedAtLeast)) &&
+    (!own(condition,'opponentDefeated') || (encounter && typeof condition.opponentDefeated === 'boolean')) &&
+    (!own(condition,'holding') || validHolding(condition.holding)) &&
+    (!own(condition,'identified') || typeof condition.identified === 'boolean') &&
+    (!own(condition,'actorPresent') || actors.has(condition.actorPresent)) &&
+    (!own(condition,'completedAction') || byId.has(condition.completedAction)) &&
+    (!own(condition,'beforeInvestigation') || typeof condition.beforeInvestigation === 'boolean') &&
+    [condition.requires,condition.excludes].every(ids => ids === undefined || validEvidenceRefs(ids));
+  const hasText = value => typeof value === 'string' && !!value.trim();
+  if (pack.fieldNotices && (!hasText(pack.intro) || !hasText(pack.fieldNotices.expired))) {
+    throw new TypeError('Invalid field notices');
+  }
+  for (const {id,textVariants} of clues.values()) {
+    if (textVariants !== undefined && (!Array.isArray(textVariants) ||
+        textVariants.some(v => !object(v) || !validCondition(v.when) || !hasText(v.text) ||
+          (v.sourceLabel !== undefined && !hasText(v.sourceLabel))))) {
+      throw new TypeError('Invalid evidence text variants: ' + id);
+    }
+  }
+  if (pack.fieldNegotiation && pack.fieldOffers) throw new TypeError('Conflicting field negotiations');
+  const field = pack.fieldOffers ?
+    createFieldOfferNegotiation(pack.fieldOffers,{
+      rules,places,actors,clues,identity:pack.identityRule,timeLimit:pack.timeLimit,tiers:policy.base,
+      validCondition,matches,actorPresent,
+    }) :
+    pack.fieldNegotiation && createFieldNegotiation(pack.fieldNegotiation,{
+      rules,places,identity:pack.identityRule,tiers:policy.base,timeLimit:pack.timeLimit,actors,actorPresent});
+  const presentation = prepareInvestigation(pack);
   const confrontation = pack.confrontation;
   const variants = confrontation?.descriptionVariants;
   if (variants !== undefined && (!Array.isArray(variants) || variants.some(v =>
@@ -88,8 +168,14 @@ export function createV03Engine(pack, previousEngine) {
     throw new TypeError('Invalid confrontation description variant');
   }
   for (const place of pack.nodes) {
+    const descriptions = place.descriptionVariants;
+    if (descriptions !== undefined && (!Array.isArray(descriptions) ||
+        descriptions.some(v => !object(v) || !validCondition(v.when) || !hasText(v.description)))) {
+      throw new TypeError('Invalid scene descriptions: ' + place.id);
+    }
     const points = pack.hotspots[place.id];
-    if (!Array.isArray(points) || (place.revealFrom ?? []).some(id => !places.has(id)) || !validEvidenceRefs(place.requires ?? []) ||
+    if (!Array.isArray(points) || (place.revealFrom ?? []).some(id => !places.has(id)) ||
+        ![place.requires,place.requiresAny].every(ids => validEvidenceRefs(ids ?? [])) ||
         points.some(p => !['visible','hidden','tool'].includes(p.mode) ||
           ![p.u,p.v].every(v => Number.isFinite(v) && v >= 0 && v <= 1) ||
           p.actions.some(id => byId.get(id)?.at !== place.id)) ||
@@ -98,19 +184,60 @@ export function createV03Engine(pack, previousEngine) {
     }
   }
   for (const a of rules) {
+    if (a.requireTarget && !pack.hotspots[a.at]?.some(p => p.id === a.target && p.actions.includes(a.id))) {
+      throw new TypeError('Missing action target: '+a.id);
+    }
+    if ((a.adjust !== undefined && (!object(a.adjust) || !counters || Object.entries(a.adjust).some(([id,n]) =>
+        !own(counters,id) || !Number.isSafeInteger(n)))) ||
+        (a.showWhenTaken !== undefined && (a.type !== 'pickup' || !hasText(a.showWhenTaken))) ||
+        (a.requiresHint !== undefined && (!a.requires?.length || typeof a.requiresHint !== 'function')) ||
+        (a.encounter !== undefined && (!encounter || !['enter','roll'].includes(a.encounter) ||
+          (a.encounter === 'roll' && !isCost(a.cost))))) throw new TypeError('Invalid field effect: '+a.id);
     if (a.publicHints !== undefined && (!object(a.publicHints) ||
         Object.entries(a.publicHints).some(([code,text]) =>
           !own(defaultHints,code) || typeof text !== 'string' || !text.trim()))) {
       throw new TypeError('Invalid public hint: ' + a.id);
     }
-    if (!places.has(a.at) || !(isCost(a.cost) || (inventory && a.type === 'discard' && a.cost === 0)) ||
+    const holding = a.visibleIfHolding;
+    if (a.publicHintVariants !== undefined && (!Array.isArray(a.publicHintVariants) ||
+        a.publicHintVariants.some(v => !object(v) || !own(defaultHints,v.code) || !validCondition(v.when) || !hasText(v.text)))) {
+      throw new TypeError('Invalid conditional public hint: ' + a.id);
+    }
+    const gate = a.blockWhen;
+    if ((a.visibleWhen !== undefined && !validCondition(a.visibleWhen)) ||
+        (a.conditionalGrants !== undefined && (!Array.isArray(a.conditionalGrants) ||
+          a.conditionalGrants.some(effect => !object(effect) || !validCondition(effect.when) || !clues.has(effect.grant)))) ||
+        (holding !== undefined && !validHolding(holding)) ||
+        (a.actorMoves !== undefined && (!Array.isArray(a.actorMoves) ||
+          a.actorMoves.some(move => !object(move) || !actors.has(move.actorId) || !places.has(move.to) ||
+            (move.when !== undefined && !validCondition(move.when))) ||
+          unique(a.actorMoves.map(move => move.actorId)).length !== a.actorMoves.length)) ||
+        (gate !== undefined && (!object(gate) || !validCondition(gate.when) ||
+          !hasText(gate.reason?.code) || !hasText(gate.reason?.text))) ||
+        (a.labelVariants !== undefined && (!Array.isArray(a.labelVariants) ||
+          a.labelVariants.some(variant => !object(variant) || !validCondition(variant.when) ||
+            !hasText(variant.label) || (variant.detail !== undefined && !hasText(variant.detail))))) ||
+        (a.entranceLabel !== undefined && (!a.entrance || !hasText(a.entranceLabel))) ||
+        (a.receiptFromEvidence !== undefined && !hasText(clues.get(a.receiptFromEvidence)?.text)) ||
+        (a.checkPrerequisitesBeforeTime !== undefined &&
+          (a.type !== 'use' || !a.instanceId || typeof a.checkPrerequisitesBeforeTime !== 'boolean')) ||
+        (a.repeat !== undefined && (typeof a.repeat !== 'boolean' || (a.repeat && !a.grant)))) {
+      throw new TypeError('Invalid scene action: ' + a.id);
+    }
+    if (!places.has(a.at) || !(isCost(a.cost) || (inventory && ['discard','pickup'].includes(a.type) && a.cost === 0) ||
+        (field && a.negotiation === 'return' && a.cost === 0) ||
+        (candidateCheck && a.identify && a.cost === 0) || (a.encounter === 'enter' && a.cost === 0)) ||
+        (a.negotiation && !field) ||
         ((a.to !== undefined || a.type === 'travel') && !places.has(a.to)) ||
         (a.departurePeriod !== undefined && !isCost(a.departurePeriod)) ||
+        (a.negotiation && !pack.hotspots[a.at].some(p => p.id === a.target && p.actions.includes(a.id))) ||
         (a.type === 'use' && !a.instanceId && (!camera || !clues.get(a.grant)?.derivedFrom)) ||
         (a.grant && !clues.has(a.grant)) ||
+        (a.rewardInstanceId !== undefined && !inventory) ||
         ![a.visibleIf,a.requires,a.requiresAny,a.alsoGrant].every(ids => validEvidenceRefs(ids ?? [])) ||
         (a.identify && !pack.identityRule) ||
-        (a.ending && (!own(policy.base, a.ending) || (pack.identityRule ? !a.afterIdentity : !a.requires?.length)))) {
+        (a.identify && candidateCheck && !candidateCheck.candidates.some(p => p.id === a.candidateId)) ||
+        (a.ending && (!endingTiers.includes(a.ending) || (pack.identityRule ? !a.afterIdentity : !a.requires?.length)))) {
       throw new TypeError('Invalid authored action: ' + a.id);
     }
   }
@@ -119,66 +246,150 @@ export function createV03Engine(pack, previousEngine) {
     const bag = inventory?.fields();
     const cameraIssued = camera && (!bag || bag.items.some(i => i.instanceId === camera.instanceId));
     return {version,...bag,...(cameraIssued ? {cameraUsesLeft:camera.maxUses} : {}),
+      ...(encounter ? {encounter:encounter.initial(seed)} : {}),...(counters ? {counters:{...counters}} : {}),
+      ...(pack.fieldNotices ? {notice:pack.intro} : {}),
       configId:pack.configId, caseId:pack.id, profile:pack.profile,
       seed:Number.isFinite(seed) ? seed >>> 0 : 0, revision:0, phase:'explore',
       position:pack.start, visited:[pack.start], elapsed:0, firstEntrance:null, evidence:[],
-      confirmed:false, report:null, history:[]};
+      confirmed:false, report:null, history:[],...(field ? {confrontation:field.initial()} : {}),
+      ...(actors.size ? {actorPositions:Object.fromEntries([...actors].map(([id,actor]) => [id,actor.at]))} : {}),
+      ...(pack.fieldOffers?.witnessedExchange ? {objectHolders:Object.fromEntries(heldObjects)} : {})};
+  }
+
+  // Project legacy fixed-slot counters from the authoritative carried instance.
+  // Run orchestration only passes the bag and never needs to know their names.
+  function enterWithItems(state,items,taken) {
+    const next={...state,items,taken};
+    if (camera) next.cameraUsesLeft=items.find(i=>i.instanceId===camera.instanceId)?.usesLeft??0;
+    return next;
   }
 
   const hasRequiredEvidence = (s,ids) => ids.every(id => s.evidence.includes(id));
+  function actorPresent(s, actor) {
+    return s.actorPositions[actor.id] === s.position && hasRequiredEvidence(s,actor.visibleIf ?? []);
+  }
+
+  function holdsFor(s, actorId) {
+    const holders = s.objectHolders ? Object.entries(s.objectHolders) : heldObjects.entries();
+    return [...holders].filter(([,id]) => id === actorId).map(([id]) => id);
+  }
+
+  function holdingHere(s, {actorId,objectId}) {
+    const holder = s.objectHolders ? s.objectHolders[objectId] : heldObjects.get(objectId);
+    return holder === actorId && actorPresent(s,actors.get(actorId));
+  }
+
+  function matches(s, condition) {
+    const {actorPresent:actorId,holding,identified,requires = [],excludes = [],beforeInvestigation,completedAction} = condition;
+    const completed = s.history.length - Number(s.phase === 'failed');
+    return (!actorId || actorPresent(s,actors.get(actorId))) &&
+      (condition.elapsedAtLeast === undefined || s.elapsed >= condition.elapsedAtLeast) &&
+      (condition.opponentDefeated === undefined || (s.encounter.enemyHealth === 0) === condition.opponentDefeated) &&
+      (!holding || holdingHere(s,holding)) &&
+      (identified === undefined || s.confirmed === identified) &&
+      hasRequiredEvidence(s,requires) && !excludes.some(id => s.evidence.includes(id)) &&
+      (!beforeInvestigation || (!s.firstEntrance && !s.evidence.length)) &&
+      (!completedAction || s.history.some((entry,i) => i < completed && (entry.id ?? entry) === completedAction));
+  }
+
+  function evidenceCopy(s, record) {
+    const {textVariants,...clue} = record;
+    const variant = textVariants?.find(v => matches(s,v.when));
+    if (!variant) return clue;
+    return {...clue,text:variant.text,...(variant.sourceLabel ? {sourceLabel:variant.sourceLabel} : {})};
+  }
 
   function knownPlace(s, n) {
     if (n.terminal) return s.position === n.id;
     return hasRequiredEvidence(s,n.requires ?? []) &&
+      (!n.requiresAny || n.requiresAny.some(id => s.evidence.includes(id))) &&
       (!n.revealFrom || n.revealFrom.some(id => s.visited.includes(id)));
   }
 
+  function acquiredProof(ids) {
+    return canonicalProof ? identity.proof.filter(id => ids.includes(id)) : ids.filter(id => identity.proof.includes(id));
+  }
+
   function proofSources(ids) {
-    return unique(ids.filter(id => identity.proof.includes(id)).map(id => clues.get(id).source));
+    return unique(acquiredProof(ids).map(id => clues.get(id).source).filter(Boolean));
   }
 
   function sufficientProof(ids) {
+    if (byProof) return acquiredProof(ids).length > 0;
     const sources = proofSources(ids);
+    if (candidateCheck) return sources.length >= candidateCheck.minSources;
     return groups.every(group => group.some(source => sources.includes(source)));
   }
 
   function inspect(s, a) {
-    if (s.phase !== 'explore' || a.at !== s.position || (a.afterIdentity && !s.confirmed) ||
+    if (s.phase !== (a.encounter === 'roll' ? 'combat' : 'explore') || a.at !== s.position || (a.afterIdentity && !s.confirmed) ||
+        (field && !field.visible(s,a)) ||
         (a.visibleIf?.some(id => !s.evidence.includes(id))) ||
+        (a.visibleWhen && !matches(s,a.visibleWhen)) ||
         (a.to && !knownPlace(s, places.get(a.to)))) return null;
+    if (a.visibleIfHolding && !holdingHere(s,a.visibleIfHolding)) return null;
     const itemAction = inventory ? inventory.inspect(s,a) : {};
     if (!itemAction) return null;
+    const reward = a.rewardInstanceId && inventory.reward(s,a.rewardInstanceId);
     const photo = a.type === 'use' && !a.instanceId;
     if (photo && inventory && !s.items.some(i => i.instanceId === camera.instanceId)) return null;
     const wait = a.departurePeriod ? (a.departurePeriod - s.elapsed % a.departurePeriod) % a.departurePeriod : 0;
     const cost = a.cost + wait;
-    let blocked = itemAction.blocked ?? null;
-    if (a.type !== 'travel' && ((a.grant && s.evidence.includes(a.grant)) || (a.identify && s.confirmed))) {
-      blocked = reason('alreadyDone','这次调查已记入案卷。');
-    } else if (photo && !s.cameraUsesLeft) {
-      blocked = reason('noUsesLeft','相机已用完本次支给的相纸。');
-    } else if ((photo || a.instanceId) && s.elapsed + cost >= pack.timeLimit) {
-      blocked = reason('insufficientTime',photo ? '剩余时间不足以完成拍摄。' : '剩余时间不足以完成这项操作。');
-    } else if (a.needsAdmission && !s.firstEntrance) {
-      blocked = gateReason(a,'entryRequired');
-    } else if (a.requires?.some(id => !s.evidence.includes(id)) ||
-               (a.requiresAny && !a.requiresAny.some(id => s.evidence.includes(id)))) {
-      blocked = gateReason(a,'evidenceRequired');
-    } else if (a.identify && !sufficientProof(s.evidence)) {
-      blocked = gateReason(a,'identityProofRequired');
+    const tooLate = (photo || a.instanceId) && !a.allowExpiry && s.elapsed + cost >= pack.timeLimit;
+    function timeReason() {
+      return gateReason(a,'insufficientTime',photo ? '剩余时间不足以完成拍摄。' : defaultHints.insufficientTime);
     }
+    function blockedReason() {
+      if (a.checkPrerequisitesBeforeTime && itemAction.blocked) return itemAction.blocked;
+      if (a.blockWhen && matches(s,a.blockWhen.when)) return {...a.blockWhen.reason};
+      if (a.type !== 'travel' && ((a.grant && !a.repeat && s.evidence.includes(a.grant)) || (a.identify && s.confirmed))) {
+        return gateReason(a,'alreadyDone');
+      }
+      if (photo && !s.cameraUsesLeft) return reason('noUsesLeft','相机已用完本次支给的相纸。');
+      if (tooLate && !a.checkPrerequisitesBeforeTime) return timeReason();
+      if (a.needsAdmission && !s.firstEntrance) return gateReason(a,'entryRequired');
+      if (a.requiresHint) {
+        const missing = a.requires.filter(id => !s.evidence.includes(id));
+        if (missing.length) return reason('evidenceRequired',a.requiresHint(missing));
+      }
+      if (a.requires?.some(id => !s.evidence.includes(id)) ||
+          (a.requiresAny && !a.requiresAny.some(id => s.evidence.includes(id)))) return gateReason(a,'evidenceRequired');
+      if (tooLate) return timeReason();
+      if (a.identify && !sufficientProof(s.evidence)) return gateReason(a,'identityProofRequired');
+      if (a.negotiation === 'return') return field.gate(s,a.target).disabledReason;
+      if (a.negotiation && field.blocked) return field.blocked(s,a);
+      return itemAction.blocked ?? reward?.blocked ?? null;
+    }
+    const gate = blockedReason();
+    const hint = gate && a.publicHintVariants?.find(v => v.code === gate.code && matches(s,v.when));
+    const blocked = hint ? {...gate,text:hint.text} : gate;
     const args = a.type === 'travel' ? {edgeId:a.id} : {};
     if (photo) Object.assign(args,{instanceId:camera.instanceId,targetId:a.target});
-    if (a.identify && !blocked) Object.assign(args, {suspectId:identity.suspectId,
-      evidenceIds:s.evidence.filter(id => identity.proof.includes(id))});
-    return {id:a.id, type:a.type, target:a.target, label:a.label, cost, enabled:!blocked,
+    if (a.identify && !blocked) {
+      const evidenceIds = acquiredProof(s.evidence);
+      Object.assign(args,{suspectId:a.candidateId ?? identity.suspectId,
+        evidenceIds:candidateCheck ? evidenceIds.slice(0,1) : evidenceIds});
+    }
+    if (a.requireTarget || a.negotiation === 'return') args.targetId = a.target;
+    const variant = a.labelVariants?.find(variant => matches(s,variant.when));
+    const label = variant?.label ?? (!s.firstEntrance && a.entranceLabel ? a.entranceLabel : a.label);
+    const detail = a.grant && blocked?.code === 'alreadyDone' && pack.fieldNotices?.recorded ?
+      pack.fieldNotices.recorded : variant?.detail ?? a.detail;
+    const requiresConfirmation = a.ending || a.identify ||
+      (a.negotiation ? field.requiresConfirmation?.(a) ?? true : a.requiresConfirmation);
+    return {id:a.id, type:a.type, target:a.target, label, cost, enabled:!blocked,
       disabledReason:blocked, args:itemAction.args ?? args,
-      ...(a.ending || a.identify ? {requiresConfirmation:true} : {}),
+      ...(requiresConfirmation ? {requiresConfirmation:true} : {}),
+      ...(a.map === false ? {map:false} : {}),
+      ...(a.entry ? {entry:a.entry} : {}),
+      ...(a.discoveryHint ? {discoveryHint:a.discoveryHint} : {}),
+      ...(detail ? {detail} : {}),
       ...(photo ? {itemId:camera.itemId,targetLabel:a.targetLabel} : {}),
       ...(itemAction.itemId ? {itemId:itemAction.itemId} : {}),
       ...(itemAction.targetLabel ? {targetLabel:itemAction.targetLabel} : {}),
       ...(itemAction.pickupPreview ? {item:itemAction.item,pickupPreview:itemAction.pickupPreview} : {}),
-      ...(itemAction.pairOptions ? {pairOptions:itemAction.pairOptions} : {})};
+      ...(itemAction.pairOptions ? {pairOptions:itemAction.pairOptions} : {}),
+      ...(reward ? {reward:{...reward.item}} : {})};
   }
 
   function v03View(s) {
@@ -187,37 +398,60 @@ export function createV03Engine(pack, previousEngine) {
     const items = inventory ? s.items.map(i => ({...i})) : camera ? [{...camera,usesLeft:s.cameraUsesLeft}] : [];
     if (!inventory && pack.original && s.evidence.includes(pack.original.heldEvidence)) items.push({...pack.original.item});
     function description(n) {
-      if (!s.confirmed || n.id !== confrontation?.at) return n.description;
-      const variant = variants?.find(v => hasRequiredEvidence(s,v.requires));
-      return variant?.description ?? confrontation.description;
+      if (n.id === s.position && n.reportDescription && s.report?.outcome?.result) return s.report.outcome.result;
+      if (s.confirmed && n.id === confrontation?.at) {
+        const variant = variants?.find(v => hasRequiredEvidence(s,v.requires));
+        return variant?.description ?? confrontation.description;
+      }
+      const localVariants = n.id === s.position ? n.descriptionVariants : undefined;
+      const variant = localVariants?.find(v => matches(s,v.when));
+      return variant?.description ?? n.description;
     }
     const nodes = pack.nodes.filter(n => knownPlace(s,n)).map(n => ({
       id:n.id, label:n.label, shortLabel:n.shortLabel, x:n.x, y:n.y, visited:s.visited.includes(n.id),
-      description:s.visited.includes(n.id) ? description(n) : '', terminal:!!n.terminal
+      description:s.visited.includes(n.id) ? description(n) : '', terminal:!!n.terminal,
+      ...(n.image ? {image:n.image} : {}),
     }));
     const visible = new Set(nodes.map(n => n.id));
-    const edges = pack.edges.filter(e => visible.has(e.from) && visible.has(e.to)).map(e => ({
+    const edges = pack.edges.filter(e => e.map !== false && visible.has(e.from) && visible.has(e.to)).map(e => ({
       id:e.id, from:e.from, to:e.to, cost:actions.find(a => a.id === e.id)?.cost ?? e.cost
     }));
-    const hotspots = pack.hotspots[s.position].map(p => ({...p, actions:p.actions.filter(id => ids.has(id))}))
+    const hotspots = pack.hotspots[s.position].map(({confirmedLabel,...p}) => ({...p,
+      label:s.confirmed && confirmedLabel ? confirmedLabel : p.label,
+      actions:p.actions.filter(id => ids.has(id))}))
       .filter(p => p.actions.length);
-    return {contractVersion:'0.3', revision:s.revision, caseId:pack.id, configId:pack.configId, profile:pack.profile,
-      title:pack.title, phase:s.phase, position:s.position, description:description(places.get(s.position)),
+    const evidence = s.evidence.map(id => {
+      const clue = evidenceCopy(s,clues.get(id));
+      return {...structuredClone(clue),derivedFrom:clue.derivedFrom ?? null,
+        capabilities:identity.proof.includes(id) ? ['identity'] : [...(clue.capabilities ?? [])]};
+    });
+    const witnessEvidence = field?.evidence?.(s);
+    if (witnessEvidence) evidence.push(witnessEvidence);
+    const fieldView = field?.project(s);
+    return {contractVersion:pack.contractVersion ?? '0.3', revision:s.revision, caseId:pack.id, configId:pack.configId, profile:pack.profile,
+      title:pack.title, publicTitle:pack.publicTitle ?? pack.title, phase:s.phase, position:s.position, description:description(places.get(s.position)),
+      ...(encounter ? {encounter:structuredClone(s.encounter)} : {}),...(counters ? {counters:{...s.counters}} : {}),
+      ...(pack.fieldNotices ? {notice:s.notice} : {}),
+      ...(pack.intro ? {intro:pack.intro} : {}),
+      ...(places.get(s.position).image ? {image:places.get(s.position).image} : {}),
       region:{id:pack.regionId,nodes,edges}, hotspots, elapsed:s.elapsed, parTime:pack.parTime,
       timeLimit:pack.timeLimit, firstEntrance:s.firstEntrance, box:{width:3,height:3,items},
-      evidence:s.evidence.map(id => {
-        const clue = clues.get(id);
-        return {...clue,derivedFrom:clue.derivedFrom ?? null,
-          capabilities:identity.proof.includes(id) ? ['identity'] : [...(clue.capabilities ?? [])]};
-      }),
-      identity:{confirmed:s.confirmed,verifiedSources:proofSources(s.evidence)}, actions,
+      evidence, identity:{confirmed:s.confirmed,verifiedSources:proofSources(s.evidence),
+        ...(field || candidateCheck || actors.has(identity.suspectId) ? {suspectId:s.confirmed ? identity.suspectId : null} : {}),
+        ...(candidateCheck ? {candidates:structuredClone(candidateCheck.candidates),
+          ...(byProof ? {} : {minSources:candidateCheck.minSources}),incorrectCost:candidateCheck.incorrectCost} : {})}, actions,
+      ...(fieldView ? {confrontation:fieldView} : {}),
+      ...(actors.size ? {sceneActors:[...actors.values()].filter(actor => actorPresent(s,actor))
+        .map(actor => ({id:actor.id,holds:holdsFor(s,actor.id)}))} : {}),
+      ...(presentation?.investigationLanes ? {investigation:projectInvestigation(s,evidence,presentation,fieldView?.phase)} : {}),
       report:s.report ? structuredClone(s.report) : null, transitionPreview:s.report ? [] : null};
   }
 
   function score(a, elapsed) {
     const baseScore = policy.base[a.ending];
     const timeAdjustment = (pack.parTime - elapsed) * policy.pointsPerUnit;
-    return {caseId:pack.id, profile:pack.profile, endingId:a.id,...(a.outcome ? {outcome:{...a.outcome}} : {}),
+    return {caseId:pack.id, profile:pack.profile, endingId:a.legacyEndingId ?? a.id,...(a.outcome ? {outcome:{...a.outcome}} : {}),
+      ...(a.endingPresentation ? structuredClone(a.endingPresentation) : {}),
       breakdown:{policy:policy.id, configId:pack.configId, solution:a.label, baseTier:a.ending,
         baseScore, elapsed, parTime:pack.parTime, timeAdjustment, total:baseScore+timeAdjustment, cleverBonus:null}};
   }
@@ -226,8 +460,21 @@ export function createV03Engine(pack, previousEngine) {
     // Stage-one trial: spending the last unit exhausts the clock before effects or filing.
     const elapsed = Math.min(pack.timeLimit,s.elapsed+cost);
     const next = {...s, elapsed, revision:s.revision+1, history:[...s.history,entry]};
-    if (elapsed === pack.timeLimit) return {...next, phase:'failed'};
-    if (a.grant) next.evidence = unique([...s.evidence,a.grant,...(a.alsoGrant ?? [])]);
+    if (elapsed === pack.timeLimit) return {...next, phase:'failed',...(pack.fieldNotices ? {notice:pack.fieldNotices.expired} : {})};
+    if (pack.fieldNotices) next.notice = a.notice;
+    if (a.adjust) {
+      next.counters = {...s.counters};
+      for (const [name,amount] of Object.entries(a.adjust)) next.counters[name] += amount;
+    }
+    if (a.encounter) encounter.apply(next,a.encounter);
+    const grants = a.grant && (!a.repeat || !s.evidence.includes(a.grant)) ? [a.grant,...(a.alsoGrant ?? [])] : [];
+    for (const {grant,when} of a.conditionalGrants ?? []) {
+      if (matches(s,when)) grants.push(grant);
+    }
+    if (grants.length) next.evidence = unique([...s.evidence,...grants]);
+    for (const {actorId,to,when} of a.actorMoves ?? []) {
+      if (!when || matches(s,when)) next.actorPositions = {...next.actorPositions,[actorId]:to};
+    }
     if (delta) {
       Object.assign(next,delta);
       if (pack.original && !next.items.some(i => i.instanceId === pack.original.item.instanceId)) {
@@ -239,14 +486,29 @@ export function createV03Engine(pack, previousEngine) {
       if (inventory) next.items = s.items.map(i => i.instanceId === camera.instanceId ? {...i,usesLeft:next.cameraUsesLeft} : i);
     }
     if (a.entrance && !s.firstEntrance) next.firstEntrance = a.entrance;
-    if (a.identify) next.confirmed = true;
-    if (a.ending) {
-      next.phase = 'complete';
-      next.report = score(a,elapsed);
+    if (a.identify) next.confirmed = !candidateCheck || a.candidateId === identity.suspectId;
+    if (a.negotiation && a.negotiation !== 'return') {
+      Object.assign(next,field.effects?.(next,a) ?? {confrontation:field.record(next,a)});
     }
-    next.position = a.ending ? pack.settlement : a.to ?? s.position;
+    const passage = field?.recordPassage?.(next,a);
+    if (passage) next.confrontation = passage;
+    if (a.to && field?.leave) next.confrontation = field.leave(next);
+    if (a.negotiation === 'return') {
+      next.phase = 'complete';
+      next.report = field.report(next,score);
+    } else if (a.ending) {
+      next.phase = 'complete';
+      next.report = authoredReport ? policy.report(a,elapsed,next) : score(a,elapsed);
+    }
+    next.position = next.phase === 'complete' ? pack.settlement : a.to ?? next.position;
     if (!s.visited.includes(next.position)) next.visited = [...s.visited,next.position];
     return next;
+  }
+
+  function sceneFor(before,after,action) {
+    const scene = presentation && investigationScene(before,after,action.id,presentation);
+    const useFeedback = scene && inventory?.useFeedback(before,after,action);
+    return useFeedback?.length ? {...scene,feedback:[...scene.feedback,...useFeedback]} : scene;
   }
 
   function v03Dispatch(s, command) {
@@ -260,18 +522,31 @@ export function createV03Engine(pack, previousEngine) {
     const optional = a.type === 'pickup' ? ['discardInstanceIds','placements'] :
       a.type === 'pairMatch' ? ['firstTargetId','secondTargetId'] : [];
     if (!object(args) || (a.type === 'travel' && args.edgeId !== a.id) ||
+        (a.identify && canonicalProof && !sameJSON(args,shown.args)) ||
+        ((a.requireTarget || a.negotiation === 'return') && args.targetId !== a.target) ||
         (a.type === 'use' && !a.instanceId && (args.instanceId !== camera.instanceId || args.targetId !== a.target)) ||
-        Object.keys(args).some(key => !own(shown.args,key) && !optional.includes(key))) return reject(reason('invalidArgs','操作目标不匹配。'));
-    if (a.identify && (args.suspectId !== identity.suspectId || !Array.isArray(args.evidenceIds) ||
+        Object.keys(args).some(key => !own(shown.args,key) && !optional.includes(key))) return reject(gateReason(a,'invalidArgs'));
+    if (a.identify && (args.suspectId !== (a.candidateId ?? identity.suspectId) || !Array.isArray(args.evidenceIds) ||
         !args.evidenceIds.every(id => s.evidence.includes(id) && identity.proof.includes(id)) ||
-        !sufficientProof(args.evidenceIds))) {
+        (candidateCheck ? args.evidenceIds.length !== 1 : !sufficientProof(args.evidenceIds)))) {
       return reject(reason('invalidProof','请使用已取得的独立现场核对记录。'));
     }
-    const delta = a.instanceId && inventory?.change(s,a,args,shown);
-    if (a.instanceId && !delta) return reject(reason('invalidArgs','请重新核对所选物件、位置或目标。'));
-    const entry = delta ? {id:a.id,args:structuredClone(args)} : a.id;
-    const state = execute(s,a,shown.cost,delta,entry);
-    return {ok:true, state, view:v03View(state), reason:null};
+    const delta = a.rewardInstanceId ? inventory.acceptReward(s,inventory.reward(s,a.rewardInstanceId)) :
+      a.instanceId && inventory?.change(s,a,args,shown);
+    if (a.instanceId && !delta) {
+      const hint = a.type === 'pickup' && args.instanceId === a.instanceId ? 'invalidPlacement' : 'invalidArgs';
+      return reject(reason('invalidArgs',a.publicHints?.[hint] ?? defaultHints.invalidPlacement));
+    }
+    const entry = a.instanceId || (a.identify && candidateCheck) ? {id:a.id,args:structuredClone(args)} : a.id;
+    const cost = a.identify && candidateCheck && a.candidateId !== identity.suspectId
+      ? candidateCheck.incorrectCost : shown.cost;
+    const state = execute(s,a,cost,delta,entry);
+    const scene = sceneFor(s,state,a);
+    const receiptId = a.receiptFromEvidence;
+    const message = receiptId !== undefined && s.evidence.includes(receiptId)
+      ? evidenceCopy(s,clues.get(receiptId)).text : pack.fieldNotices ? state.notice : a.notice;
+    return {ok:true, state, view:v03View(state), reason:null,...(scene ? {scene} : {}),
+      ...(message && state.phase !== 'failed' ? {message} : {})};
   }
 
   // Preserve published stage-two layouts, historical costs and terminal last-unit actions.
@@ -281,18 +556,29 @@ export function createV03Engine(pack, previousEngine) {
     return {...old,inventoryVersion:1,items,taken,legacyRevision:old.revision};
   }
 
-  function loadV03Save(raw) {
+  // Retired commands are accepted only by strict save replay, never by live dispatch.
+  function replayRetiredEnding(state, entry) {
+    const rule = retiredEndings.get(entry);
+    const action = rule && inspect(state,rule);
+    return action?.enabled ? execute(state,rule,action.cost,undefined,entry) : null;
+  }
+
+  function replaySave(raw, reviewRevision) {
     try {
       const candidate = typeof raw === 'string' ? JSON.parse(raw) : raw;
       if (!object(candidate) || candidate.version !== version || candidate.configId !== pack.configId ||
           !Number.isSafeInteger(candidate.seed) || candidate.seed !== (candidate.seed >>> 0) ||
-          !Array.isArray(candidate.history) || candidate.history.length > pack.timeLimit + (pack.inventory?.discardable.length ?? 0) ||
+          !Array.isArray(candidate.history) ||
+          candidate.history.length > pack.timeLimit + (encounter ? pack.timeLimit : 0) + (pack.inventory?.discardable.length ?? 0) + freePickups + Number(!!candidateCheck) ||
           candidate.history.length !== candidate.revision) return null;
       if (inventory && !own(candidate,'inventoryVersion')) {
         const old = previousEngine?.loadV03Save(candidate);
-        return old ? upgrade(old) : null;
+        return old ? {state:upgrade(old),scene:null} : null;
       }
-      let s = createV03Run(candidate.seed);
+      // A checkpoint reader proves its own opening. Only subsequent commands have
+      // revisions or review scenes; the ordinary seed-based loader remains strict.
+      let s = restoreCheckpoint ? restoreCheckpoint(candidate.checkpoint) : createV03Run(candidate.seed);
+      if (!s || s.seed !== candidate.seed || s.revision !== 0 || s.history.length !== 0) return null;
       let start = 0;
       if (own(candidate,'legacyRevision')) {
         start = candidate.legacyRevision;
@@ -308,22 +594,41 @@ export function createV03Engine(pack, previousEngine) {
         }
         s = upgrade(old);
       }
+      let scene = null;
       for (const entry of candidate.history.slice(start)) {
         const id = object(entry) ? entry.id : entry;
         const a = byId.get(id);
+        if (!a) {
+          const next = replayRetiredEnding(s,entry);
+          if (!next) return null;
+          if (next.revision === reviewRevision) scene = sceneFor(s,next,retiredEndings.get(entry));
+          s = next;
+          continue;
+        }
         const shown = a && inspect(s,a);
         if (!shown?.enabled) return null;
-        if (a.instanceId) {
-          if (!object(entry)) return null;
+        const before = s;
+        if (a.instanceId || a.rewardInstanceId || (a.identify && candidateCheck)) {
+          if ((a.instanceId || a.identify) && !object(entry)) return null;
           const result = v03Dispatch(s,{revision:s.revision,type:a.type,actionId:id,args:entry.args});
           if (!result.ok) return null;
           s = result.state;
         } else s = execute(s,a,shown.cost);
+        if (s.revision === reviewRevision) scene = sceneFor(before,s,a);
       }
-      return sameJSON(s,candidate) ? s : null;
+      return sameJSON(s,candidate) ? {state:s,scene} : null;
     } catch { return null; }
   }
-  return {createV03Run, v03View, v03Dispatch, loadV03Save};
+  function loadV03Save(raw) {
+    return replaySave(raw)?.state ?? null;
+  }
+
+  function review(state, revision) {
+    if (!presentation || !Number.isInteger(revision) || revision < 1 || revision > state?.revision) return null;
+    return replaySave(state,revision)?.scene ?? null;
+  }
+
+  return {createV03Run, enterWithItems, v03View, v03Dispatch, loadV03Save, replayRetiredEnding,...(presentation ? {review} : {})};
 }
 
 const legacyEngine = createV03Engine(expedition);

@@ -235,7 +235,8 @@
             "device-reading"
           ],
           "grant": "handoff-concern",
-          "cost": 1
+          "cost": 1,
+          "target": "pump-operator"
         },
         {
           "id": "confirm-handoff",
@@ -246,10 +247,11 @@
             "device-reading"
           ],
           "grant": "operator-consent",
-          "cost": 1
+          "cost": 1,
+          "target": "pump-operator"
         },
         {
-          "id": "file-handoff",
+          "id": "operator-handoff",
           "at": "G01",
           "label": "归档复测与本人确认的交接记录",
           "requires": [
@@ -258,7 +260,16 @@
             "operator-consent"
           ],
           "ending": "optimal",
-          "cost": 1
+          "cost": 1,
+          "legacyEndingId": "file-handoff",
+          "requireTarget": true,
+          "labelVariants": [
+            {
+              "when": {},
+              "label": "与值班员当面完成交接"
+            }
+          ],
+          "target": "pump-operator"
         }
       ],
       "hotspots": {
@@ -273,12 +284,22 @@
             "actions": [
               "compare-batch",
               "link-rows",
-              "discuss-handoff",
-              "confirm-handoff",
-              "file-handoff",
               "visit-intake",
               "visit-outlet",
               "visit-pump"
+            ]
+          },
+          {
+            "id": "pump-operator",
+            "label": "值班员",
+            "mode": "visible",
+            "kind": "worker",
+            "u": 0.72,
+            "v": 0.68,
+            "actions": [
+              "discuss-handoff",
+              "confirm-handoff",
+              "operator-handoff"
             ]
           }
         ],

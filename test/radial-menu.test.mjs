@@ -69,8 +69,8 @@ test('visible hotspots show grayed-out reasons, omit completed actions, and keep
   // Legacy v0.1 route
   let s = createRun(0, 0);
   let targets = hotspots(SAFE_SCENE, view(s), null);
-  assert.ok(!targets.some(h => h.id === 'case-table'), 'case-table absent before identity');
   const miya0 = targets.find(h => h.id === 'miya');
+  assert.ok(!miya0.actions.some(a => a.group === 'close'), 'no handoff at Miya before identity');
   const compare0 = miya0.actions.find(a => a.id === 'compare-miya');
   assert.equal(compare0.disabled, true);
   assert.equal(compare0.posture, 'locked');
@@ -100,18 +100,22 @@ test('visible hotspots show grayed-out reasons, omit completed actions, and keep
   s = step(s, ['talk-miya', 'compare-miya']);
   assert.equal(hotspots(SAFE_SCENE, view(s), 'clamp').find(h => h.id === 'miya'), undefined);
 
-  // Identified case-table exposes ideal disabled reason without hiding the hotspot
+  // The identified person exposes the blocked closing option at her own hotspot.
   s = identify(s, 'miya', 'match');
-  const table = hotspots(SAFE_SCENE, view(s), null).find(h => h.id === 'case-table');
-  const ideal = table.actions.find(a => a.id === 'ideal');
+  const identifiedSpots = hotspots(SAFE_SCENE, view(s), null);
+  assert.equal(identifiedSpots.some(h => h.id === 'case-table'), false);
+  const miya = identifiedSpots.find(h => h.id === 'miya');
+  const ideal = miya.actions.find(a => a.id === 'ideal');
   assert.equal(ideal.disabled, true);
   assert.ok(ideal.disabledReason.includes('召唤登记簿'));
   assert.deepEqual(ideal.meta.consumes, []);
 
   // Reform wary -> carry gauge -> pier old-lift visible with grayed-out unselected-tool & locked reasons
   let w = identify(step(createRun(0, 0, 'wary'), ['reform-copy', 'reform-witness']), 'eve', 'witness');
-  const reformTable = hotspots(SAFE_SCENE, view(w), null).find(h => h.id === 'case-table');
-  assert.ok(reformTable.actions.find(a => a.id === 'ideal').disabledReason.includes('伊芙的顾虑'));
+  const eve = hotspots(SAFE_SCENE, view(w), null).find(h => h.id === 'eve');
+  const reformIdeal = eve.actions.find(a => a.id === 'ideal');
+  assert.equal(reformIdeal.disabled, true);
+  assert.match(reformIdeal.disabledReason, /伊芙的顾虑/);
   w = step(w, ['assist-repair', 'continue']);
   const liftUnselected = hotspots(SAFE_SCENE, view(w), null).find(h => h.id === 'old-lift');
   assert.ok(liftUnselected, 'visible old-lift with carried gauge stays interactive when gauge unselected');
@@ -134,11 +138,14 @@ test('radialMenuLayout accommodates longest wary closure label and 2-line fallba
   // Wary closure (both locked and active) has 13-char label '隔离回路，不登记去向，送返' + '5 时'
   const waryLocked = identify(step(createRun(0, 0, 'wary'), ['reform-copy', 'reform-witness']), 'eve', 'witness');
   const waryReady = step(waryLocked, ['reform-wish', 'go-control', 'reform-condition', 'go-works']);
-  for (const state of [waryLocked, waryReady]) {
-    const table = hotspots(SAFE_SCENE, view(state), null).find(h => h.id === 'case-table');
-    const layout = radialMenuLayout(table, table.actions, SCENE);
+  for (const [state, disabled] of [[waryLocked, true], [waryReady, false]]) {
+    const eve = hotspots(SAFE_SCENE, view(state), null).find(h => h.id === 'eve');
+    const layout = radialMenuLayout(eve, eve.actions, SCENE);
     const idealItem = layout.items.find(it => it.action.id === 'ideal');
     assert.ok(idealItem && inside(idealItem.rect, SCENE));
+    assert.equal(idealItem.action.disabled, disabled);
+    assert.equal(idealItem.action.label, '隔离回路，不登记去向，送返');
+    assert.equal(idealItem.action.cost, 5);
     // 195px measured label + >=48px cost/padding reserve must fit without clipping
     assert.ok(idealItem.rect.w >= 260, 'wary closure row widens for longest label + cost column');
     assert.ok(idealItem.rect.w - 58 >= 195, 'label column leaves room for 195px label before 5 时');

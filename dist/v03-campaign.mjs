@@ -1,15 +1,39 @@
+export function validateExchangeItems(items, exchangePoints) {
+  for (const item of items) {
+    if (item.origin === 'bureau') continue;
+    const points = exchangePoints[item.itemId];
+    if (item.origin !== 'world' || !Number.isSafeInteger(points) || points < 0)
+      throw new TypeError('Invalid exchange value: '+item.itemId);
+  }
+}
+
+export function inventoryManifest(items, mode, exchangePoints) {
+  const keep=[], refills=[], exchange=[];
+  for (const item of items) {
+    const {instanceId,itemId,label,x,y,rotation,usesLeft,maxUses}=item;
+    if (mode === 'direct' || item.origin === 'bureau') {
+      keep.push({instanceId,itemId,label,x,y,rotation,usesLeft,maxUses});
+      if (mode !== 'direct' && maxUses !== null) refills.push({instanceId,label,from:usesLeft,to:maxUses});
+    } else {
+      exchange.push({instanceId,itemId,label,points:exchangePoints[itemId]});
+    }
+  }
+  return {keep,refills,exchange,supplyPoints:exchange.reduce((sum,row)=>sum+row.points,0)};
+}
+
+export function transferInventory(items, manifest) {
+  const kept=new Set(manifest.keep.map(row=>row.instanceId));
+  const refills=new Map(manifest.refills.map(row=>[row.instanceId,row.to]));
+  return items.filter(item=>kept.has(item.instanceId)).map(item=>({
+    ...item,usesLeft:refills.get(item.instanceId)??item.usesLeft
+  }));
+}
+
 // Each case owns its local rules. Only confirmed transitions move the inventory and ledger.
 export function campaignEngine(packs, engines, config, sameJSON) {
   if (!packs.length || new Set(packs.map(p=>p.configId)).size !== packs.length || !config.id)
     throw new TypeError('Invalid campaign configuration');
-  for (const pack of packs) {
-    for (const item of pack.inventory.items) {
-      if (item.origin === 'bureau') continue;
-      const points = config.exchangePoints[item.itemId];
-      if (item.origin !== 'world' || !Number.isSafeInteger(points) || points < 0)
-        throw new TypeError('Invalid exchange value: '+item.itemId);
-    }
-  }
+  for (const pack of packs) validateExchangeItems(pack.inventory.items,config.exchangePoints);
 
   function adopt(local) {
     return {...local,campaign:{id:config.id,caseIndex:0,firstCase:null,reports:[],
@@ -22,19 +46,9 @@ export function campaignEngine(packs, engines, config, sameJSON) {
   }
 
   function preview(s,mode) {
-    const keep=[], refills=[], exchange=[];
-    for (const item of s.items) {
-      const {instanceId,itemId,label,x,y,rotation,usesLeft,maxUses}=item;
-      if (mode === 'direct' || item.origin === 'bureau') {
-        keep.push({instanceId,itemId,label,x,y,rotation,usesLeft,maxUses});
-        if (mode !== 'direct' && maxUses !== null) refills.push({instanceId,label,from:usesLeft,to:maxUses});
-      } else {
-        exchange.push({instanceId,itemId,label,points:config.exchangePoints[itemId]});
-      }
-    }
     return {mode,actionId:'transition-'+mode,label:config.modes[mode],
       targetLabel:mode==='finalReturn'?config.home:packs[s.campaign.caseIndex+1].title,
-      keep,refills,exchange,supplyPoints:exchange.reduce((sum,row)=>sum+row.points,0)};
+      ...inventoryManifest(s.items,mode,config.exchangePoints)};
   }
 
   function filed(s,view) {
@@ -50,7 +64,7 @@ export function campaignEngine(packs, engines, config, sameJSON) {
     return {...view,caseIndex:c.caseIndex,totalCaseCount:packs.length,supplyPoints:c.supplyPoints,
       campaignStatus:c.finished?'finished':s.phase==='failed'?'failed':s.report?'awaitingTransition':'active',
       hotspots:options.length?[...view.hotspots,{...config.settlementHotspot,actions:options.map(p=>p.actionId)}]:view.hotspots,
-      reports,lastTransition:structuredClone(c.lastTransition),transitionPreview:s.report?options:null,
+      reports,publicReportTitles:reports.map(r=>packs[r.caseIndex].publicTitle),lastTransition:structuredClone(c.lastTransition),transitionPreview:s.report?options:null,
       actions:[...view.actions,...options.map(p=>({id:p.actionId,type:'transition',target:p.mode,label:p.label,
         targetLabel:p.targetLabel,cost:0,enabled:true,disabledReason:null,args:{mode:p.mode}}))]};
   }
@@ -58,11 +72,7 @@ export function campaignEngine(packs, engines, config, sameJSON) {
   function transition(s,mode) {
     const c=s.campaign;
     const manifest=preview(s,mode);
-    const kept=new Set(manifest.keep.map(row=>row.instanceId));
-    const refills=new Map(manifest.refills.map(row=>[row.instanceId,row.to]));
-    const items=s.items.filter(item=>kept.has(item.instanceId)).map(item=>({
-      ...item,usesLeft:refills.get(item.instanceId)??item.usesLeft
-    }));
+    const items=transferInventory(s.items,manifest);
     const finished=mode==='finalReturn';
     const caseIndex=c.caseIndex+(finished?0:1);
     const {campaign,...local}=s;
@@ -79,7 +89,7 @@ export function campaignEngine(packs, engines, config, sameJSON) {
       campaign:{...c,caseIndex,finished,firstCase:c.firstCase??local,
         supplyPoints:c.supplyPoints+manifest.supplyPoints,lastTransition:manifest,reports:[...c.reports,report]}};
     const original=packs[caseIndex].original;
-    if (finished && original && !kept.has(original.item.instanceId))
+    if (finished && original && !items.some(i=>i.instanceId===original.item.instanceId))
       state.evidence=state.evidence.filter(id=>id!==original.heldEvidence);
     return structuredClone(state);
   }
@@ -119,7 +129,12 @@ export function campaignEngine(packs, engines, config, sameJSON) {
         const view=v03View(s);
         const id=entry?.mode?'transition-'+entry.mode:entry?.id??entry;
         const a=view.actions.find(action=>action.id===id && action.enabled);
-        if (!a) return null;
+        if (!a) {
+          const next=engines[s.campaign.caseIndex].replayRetiredEnding(s,entry);
+          if (!next) return null;
+          s=next;
+          continue;
+        }
         const result=v03Dispatch(s,{revision:s.revision,type:a.type,actionId:id,args:entry?.args??a.args});
         if (!result.ok) return null;
         s=result.state;

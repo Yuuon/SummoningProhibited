@@ -42,8 +42,21 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 
 export function createV04DesireRun(seed = 0, requested = profile) {
   if (requested !== profile) throw new RangeError('未开放的欲望性格');
-  return {...currentCase.bag.fields(), ...initialRun(seed,version,configId),
-    investigationDataVersion:currentCase.investigationDataVersion, confrontation:{offerId:null,exchange:null}};
+  return startCurrent(seed,currentCase);
+}
+
+function startCurrent(seed,data) {
+  return {...data.bag.fields(), ...initialRun(seed,version,data.configId ?? configId),
+    investigationDataVersion:data.investigationDataVersion, confrontation:{offerId:null,exchange:null}};
+}
+
+export function createDesireCaseEngine(definition) {
+  const data = compile(definition);
+  return {
+    createV03Run:seed => startCurrent(seed,data),
+    v03View:state => v04DesireView(state,data),
+    v03Dispatch:(state,command) => v04DesireDispatch(state,command,data),
+  };
 }
 
 function initialRun(seed,version,configId) {
@@ -79,7 +92,7 @@ function lock(s, a) {
     return reason('contractRequired','须由勇者亲自展示手中的原契。');
   }
   if (a.type === 'use' && s.elapsed + a.cost >= timeLimit) {
-    return reason('insufficientTime','剩余时间不足以完成拍摄。');
+    return reason('insufficientTime',a.timeReason ?? '剩余时间不足以完成拍摄。');
   }
   if (a.id === 'invite-parties' || a.tier || a.negotiation) {
     if (!s.confirmed) return reason('identityRequired',current ? '请在集市向本人确认身份。' : '请先回落脚处向本人确认身份。');
@@ -242,15 +255,14 @@ function advance(s, a, args, shown, data = caseFor(s)) {
     next.escort = accompanies(s,a);
     next.attendance = {...s.attendance, hero:false, witch:false};
   }
-  if (a.grant && !has(s,a.grant)) next.evidence = [...s.evidence,a.grant];
+  if (a.grant && !has(s,a.grant)) next.evidence = [...new Set([...s.evidence,a.grant,...(a.alsoGrant ?? [])])];
   if (a.id === 'read-wrist' && has(s,'clinic-record')) next.evidence.push('clinic-match');
   if (confirmsIdentity(a)) next.confirmed = true;
   if (a.id === 'invite-parties') next.attendance = {...s.attendance, hero:true, witch:true};
   return next;
 }
 
-export function v04DesireView(s) {
-  const data = caseFor(s);
+export function v04DesireView(s, data = caseFor(s)) {
   const {nodes,edges,evidence,hotspots,places,at,byId} = data;
   const deal = s.confrontation;
   const exchange = deal?.exchange;
@@ -319,12 +331,11 @@ function validArgs(a,args,shown) {
     Object.keys(args).every(k => ['instanceId','placements','discardInstanceIds'].includes(k));
 }
 
-export function v04DesireDispatch(s, command) {
-  const reject = why => ({ok:false, state:s, view:v04DesireView(s), reason:why});
+export function v04DesireDispatch(s, command, data = caseFor(s)) {
+  const reject = why => ({ok:false, state:s, view:v04DesireView(s,data), reason:why});
   if (!object(command) || command.revision !== s.revision) return reject(reason('staleRevision','请刷新当前操作。'));
-  const data = caseFor(s);
   const a = data.byId.get(command.actionId);
-  const shown = a && actionView(s,a);
+  const shown = a && actionView(s,a,data);
   if (!shown || command.type !== shown.type) return reject(reason('unavailable','此处当前没有这项操作。'));
   if (!shown.enabled) return reject(shown.disabledReason);
   const args = command.args === undefined ? {} : command.args;
@@ -333,7 +344,7 @@ export function v04DesireDispatch(s, command) {
   }
   const state = advance(s,a,args,shown);
   if (!state) return reject(reason('invalidArgs','请核对箱中物件和落位。'));
-  const result = {ok:true, state, view:v04DesireView(state), reason:null};
+  const result = {ok:true, state, view:v04DesireView(state,data), reason:null};
   const scene = investigationScene(s,state,a.id,data);
   if (scene) result.scene = scene;
   if (state.phase !== 'failed' && a.repeat && a.grant && has(s,a.grant)) {

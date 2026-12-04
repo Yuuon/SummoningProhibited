@@ -1186,7 +1186,7 @@
         "actionId": "agree-price",
         "beats": [
           {
-            "mode": "thought",
+            "mode": "speech",
             "speakerId": "investigator",
             "speakerLabel": "调查员",
             "text": "原契约三两，他认过账页上的一两手印。辛七那张二两票，印鉴簿上查不到。"
