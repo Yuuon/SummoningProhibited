@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import {
   V04_DESIRE_SELF_INTERESTED_KEY,
   V04_DESIRE_SELF_INTERESTED_HOME_KEY,
+  V04_DESIRE_JUSTICE_KEY,
+  V04_DESIRE_JUSTICE_HOME_KEY,
   isKnownDesire,
   saveKeyForDesire,
   homeKeyForDesire,
@@ -40,8 +42,9 @@ import { createV03SlotCoordinator } from '../dist/v03-storage.mjs';
 import { minimapLayout, expandedMapLayout, overlaps, inside } from '../dist/v03-layout.mjs';
 import { SCENE, SAFE_SCENE, LAYOUT, drawHud } from '../dist/hud-gl.mjs';
 import { overlayBounds, mainMenuButton } from '../dist/ui-logic.mjs';
-import { hotspots, drawScene, pointInHotspot } from '../dist/scene-gl.mjs';
+import { hotspots, drawScene, pointInHotspot, renderedSceneObjects } from '../dist/scene-gl.mjs';
 import { knownProfile, saveKeyForProfile } from '../dist/game.mjs';
+import { resolveEntry } from '../dist/runtime-entries.mjs';
 
 const routeDeps = { isKnownExpedition, saveKeyForExpedition, knownProfile, saveKeyForProfile };
 
@@ -54,10 +57,18 @@ test('v0.4 Desire save namespace is strictly isolated from v0.1, v0.2 Reform, an
   assert.notEqual(V04_DESIRE_SELF_INTERESTED_KEY, V03_EXPEDITION_INDECISIVE_KEY);
 
   assert.equal(isKnownDesire('self-interested'), true);
-  assert.equal(isKnownDesire('justice'), false);
+  assert.equal(isKnownDesire('justice'), true);
   assert.equal(isKnownDesire('unknown'), false);
   assert.equal(saveKeyForDesire('self-interested'), V04_DESIRE_SELF_INTERESTED_KEY);
   assert.equal(homeKeyForDesire('self-interested'), V04_DESIRE_SELF_INTERESTED_HOME_KEY);
+  const justice = resolveEntry(new URL('http://localhost/?desire=justice')).entry;
+  const selfInterested = resolveEntry(new URL('http://localhost/?desire=self-interested')).entry;
+  assert.equal(justice.session.profile, 'justice');
+  assert.equal(justice.sourceKey, V04_DESIRE_JUSTICE_KEY);
+  assert.equal(saveKeyForDesire('justice'), 'summoning-prototype-v04:desire:justice');
+  assert.equal(homeKeyForDesire('justice'), V04_DESIRE_JUSTICE_HOME_KEY);
+  assert.notEqual(justice.session.saveKey, selfInterested.session.saveKey);
+  assert.notEqual(justice.session.homeKey, selfInterested.session.homeKey);
   assert.equal(saveKeyForDesire('unknown'), null);
   assert.equal(homeKeyForDesire('unknown'), null);
 });
@@ -1136,9 +1147,9 @@ test('drawHud synthesizes both v0.3 Stage 4 supplyPoints/non-consumable hints an
     text(v) { texts.push(String(v ?? '')); },
   };
 
-  // v0.3 Stage 4 with supplyPoints and non-consumable cabinet
+  // v0.3 Stage 4 keeps the budget visible and shows a tool caption on selection.
   texts.length = 0;
-  drawHud(mockR, {
+  const cabinetView = {
     isV03: true,
     title: '连关测试',
     supplyPoints: 3,
@@ -1153,9 +1164,14 @@ test('drawHud synthesizes both v0.3 Stage 4 supplyPoints/non-consumable hints an
       usedCells: 2,
       items: [{ id: 'cabinet-1', instanceId: 'cabinet-1', itemId: 'I03', name: '签柜', x: 0, y: 0, width: 2, height: 1, usesLeft: null, maxUses: null }],
     },
-  });
+  };
+  drawHud(mockR, cabinetView, { selectedItem: null });
   assert.ok(texts.some(t => t.includes('补给点 3') && t.includes('基准 7 时')), 'v0.3 Stage 4 subheader preserves supplyPoints');
-  assert.ok(texts.some(t => t.includes('签柜可用')), 'v0.3 Stage 4 non-consumable use tool hint preserved');
+  assert.deepEqual(texts.filter(t => t.startsWith('签柜')), ['签柜'], 'unselected cabinet shows only its item label');
+
+  texts.length = 0;
+  drawHud(mockR, cabinetView, { selectedItem: 'cabinet-1' });
+  assert.ok(texts.includes('签柜 · 可使用'), 'selected non-consumable cabinet shows its available use without charges');
 
   // v0.4 Desire with walletBadge and 0-uses camera:
   // footer stays blank when nothing selected, and displays name + actual state ONLY when validly selected!
@@ -1335,10 +1351,13 @@ test('v3 Desire confrontation fixtures & live firstRoute: agreed 2-tael has no e
 
   const agreedSpots = hotspots(SAFE_SCENE, vmAgreed, null);
   const agreedScale = agreedSpots.find(s => s.id === 'scale');
-  const agreedHero = agreedSpots.find(s => s.id === 'hero');
   assert.ok(agreedScale && agreedScale.actions.some(a => a.id === 'settle-two' && !a.disabled));
-  assert.ok(agreedHero && agreedHero.label === '勇者');
-  assert.equal(agreedHero.chip?.label, '勇者');
+  assert.equal(agreedSpots.some(s => s.id === 'hero'), false, 'the hero has no clickable actions before exchange');
+  const agreedHero = renderedSceneObjects(SAFE_SCENE, vmAgreed, null).find(s => s.id === 'hero');
+  assert.equal(agreedHero.label, '勇者');
+  assert.equal(agreedHero.rendered, true);
+  assert.equal(agreedHero.chip, null);
+  assert.deepEqual(agreedHero.actions, []);
   assert.equal(agreedSpots.some(s => s.actions.some(a => a.id === 'return-hero')), false);
 
   const agreedCardRec = makeMockCanvas();

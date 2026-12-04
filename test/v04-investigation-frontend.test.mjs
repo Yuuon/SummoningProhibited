@@ -66,6 +66,8 @@ import { v04SettlementLayout, drawV04SettlementModal } from '../dist/v04-ui.mjs'
 import { overlayBounds, mainMenuButton } from '../dist/ui-logic.mjs';
 import { overlaps, inside } from '../dist/v03-layout.mjs';
 
+const sceneControlIds = ['scene-play:replay', 'scene-play:skip', 'scene-play:reveal', 'scene-play:advance'];
+
 function makeRecorder() {
   const texts = [];
   const hits = [];
@@ -305,7 +307,7 @@ test('pixel NPC overhead speech bubbles anchor to NPC sprite, clamp cleanly at a
   const allText = rec.texts.map(t => t.value).join('\n');
   assert.ok(allText.includes('路人甲'));
   assert.ok(allText.includes('无资源绑定时仍正常显示标签与文本'));
-  assert.ok(allText.includes('系统反馈') && allText.includes('相纸剩余 4/5 张'));
+  assert.ok(allText.includes('现场记录') && allText.includes('相纸剩余 4/5 张'));
   // Backdrop hit blocker registered first to block underlying scene hotspots
   assert.equal(rec.hits[0].id, 'scene-play:backdrop');
   assert.equal(rec.hits[0].w, SCENE.w);
@@ -793,7 +795,7 @@ test('narrow-screen Scene Playback Bubbles (portrait-dialogue, thought, overhead
         assert.ok((t.opts?.size ?? 15) >= 14, `${vp.name} ${label} text "${t.value}" >= 14px, got ${t.opts?.size}`);
       }
       const interactive = rec.hits.filter(h => !h.hidden);
-      assert.equal(interactive.length, 3, `${vp.name} ${label} exposes replay/skip/advance`);
+      assert.deepEqual(interactive.map(h => h.id), sceneControlIds, `${vp.name} ${label} playback controls`);
       for (const h of interactive) {
         assert.ok(inside(h, vp.bounds), `${vp.name} ${label} ${h.id} inside viewport`);
         assert.ok(h.h >= 44 && h.w >= 44, `${vp.name} ${label} ${h.id} >= 44x44, got ${h.w}x${h.h}`);
@@ -1456,7 +1458,7 @@ test('settlement scene playback (initial + post-reload active rewatch) masks com
             assert.ok(layout.metrics.textSize >= 16, `${vp.name} textSize >= 16`);
             assert.ok(layout.metrics.minFontSize >= 14, `${vp.name} minFontSize >= 14`);
             const ctrlHits = recW.hits.filter(h => !h.hidden);
-            assert.equal(ctrlHits.length, 3);
+            assert.deepEqual(ctrlHits.map(h => h.id), sceneControlIds);
             for (const h of ctrlHits) {
               assert.ok(h.w >= 44 && h.h >= 44, `${vp.name} control ${h.id} >= 44x44`);
             }
@@ -1625,7 +1627,7 @@ test('S3 I06 camera scenes (shoot-ledger, shoot-contract, show-ledger-photo) and
             assert.ok((t.opts?.size ?? 14) >= 14, `${sc.name} ${vp.name} text "${t.value}" >= 14px`);
           }
           const interactive = rec.hits.filter(h => !h.hidden);
-          assert.equal(interactive.length, 3);
+          assert.deepEqual(interactive.map(h => h.id), sceneControlIds);
           for (const h of interactive) {
             assert.ok(h.w >= 44 && h.h >= 44, `${sc.name} ${vp.name} control ${h.id} >= 44x44`);
           }
@@ -2243,7 +2245,7 @@ test('mobile portrait rotate guard blocks ONLY mobile touch portrait during v04-
   assert.equal(rec.hits[0].id, 'rotate-guard:backdrop');
   assert.equal(rec.hits[0].hidden, true);
   assert.ok(rec.texts.some(t => t.value.includes('横屏')));
-  assert.ok(rec.texts.some(t => t.value.includes('第 3 / 5 拍')));
+  assert.ok(rec.texts.some(t => t.value === '已暂留：第 3 / 5 句'));
 });
 
 test('Astra regression 1: bubble anchoring uses rendered characters (hidden with actions -> NO tail; visible with zero actions -> HAS tail)', () => {
