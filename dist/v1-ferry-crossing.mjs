@@ -28,8 +28,8 @@ const fieldPoints = {
   store:[{id:'warehouse-echo',label:'召唤残响',description:'回声夹使手推车附近的召唤残响显形。',kind:'crate',u:.60,v:.65,mode:'tool',actions:['scan-echo']}],
 };
 const fieldActions = [
-  {id:'inspect-sign',label:'阅读渡口告示',cost:2,grant:'sign',detail:'查看现场记录。'},
-  {id:'talk-shipwright',label:'与修船人交谈',cost:2,grant:'wish',detail:'了解当事人的说法。'},
+  {id:'inspect-sign',label:'阅读渡口告示',group:'inspect',cost:2,grant:'sign',detail:'查看现场记录。'},
+  {id:'talk-shipwright',label:'与修船人交谈',group:'talk',cost:2,grant:'wish',detail:'了解当事人的说法。'},
   {id:'scan-echo',label:'对召唤痕迹使用回声夹',cost:2,grant:'echo',instanceId:'clamp',
     targetLabel:'召唤痕迹',detail:'记录现场痕迹。'},
   ...Object.entries(ferry.people).map(([id,p]) => ({
@@ -58,7 +58,7 @@ export function ferryCrossingPack(profile,carried) {
     const dest = ferry.places[to].name;
     const path = {id:'go-'+to,from,to,label:'前往'+dest,cost:near ? 1 : 4,
       detail:near ? '使用手提箱里的工具走仓房近门。' : '没有近门工具，沿栈桥绕行。',notice:'已到达'+dest+'。'};
-    const wait = {id:'wait-'+from,at:from,label:'原地等候',cost:1,detail:'让当地时间推进。',
+    const wait = {id:'wait-'+from,at:from,label:'原地等候',cost:1,wait:true,detail:'让当地时间推进。',
       notice:'你停了一会儿，看看周围动静。'};
     edges.push(path);
     actions.push(wait);

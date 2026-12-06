@@ -33,6 +33,7 @@ function presentAction(a, selectedItem) {
   return a;
 }
 function getActions(obj, view, selectedItem) {
+  if(view.fieldOptionsByTarget) return view.fieldOptionsByTarget.get(obj.id) ?? [];
   const matched = (view.actions ?? []).filter(a => obj.actions.includes(a.id));
   if (obj.mode === 'tool' || obj.mode === 'hidden') {
     return matched.filter(a =>
@@ -48,13 +49,13 @@ function hittable(obj, actions) {
   // Tool-revealed and hidden objects require an immediately executable action;
   // visible hotspots stay interactive whenever they have available or meaningfully locked actions.
   if (obj.mode === 'tool' || obj.mode === 'hidden') {
-    return actions.some(a => !a.disabled);
+    return actions.some(a => a.status ? a.status==='execute' : !a.disabled);
   }
   return actions.length > 0;
 }
-function markerMode(obj, actions) {
+function markerMode(obj, actions, selectedItem) {
   if (obj.mode !== 'visible') return obj.mode;
-  return actions.some(a => a.group === 'item' && !a.disabled) ? 'tool' : 'visible';
+  return actions.some(a => a.group === 'item' && !a.disabled && (!a.status || a.itemId===selectedItem)) ? 'tool' : 'visible';
 }
 function singleTravelAction(view, actions) {
   return view?.isV04 && actions.length === 1 && actions[0].v03Type === 'travel' && !actions[0].disabled && actions[0].cost > 0
@@ -160,7 +161,7 @@ export function hotspots(bounds, view, selectedItem) {
     const chip = hotspotChip(obj, actions, view, cx, top, unit);
     const hitRects = chip && chip.w > body.w ? [body, {x:chip.x, y:chip.y, w:chip.w, h:chip.h}] : [body];
     found.push({id:obj.id, ...body, chip, hitRects,
-      label:obj.label,description:obj.description,actions,mode:markerMode(obj,actions),
+      label:obj.label,description:obj.description,actions,mode:markerMode(obj,actions,selectedItem),
       spriteKind:obj.kind??null,
       ...(obj.speakerId?{speakerId:obj.speakerId}:{}),
       ...(obj.stageGroup?{stageGroup:obj.stageGroup}:{}),

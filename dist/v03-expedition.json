@@ -182,7 +182,7 @@
       "from": "Z03",
       "to": "Z04",
       "id": "shed-post",
-      "publicHints": {"evidenceRequired": "可以先问问眼前的接货人，确认该往哪边走。"},
+      "publicHints": {"evidenceRequired": {"text": "可以先问问眼前的接货人，确认该往哪边走。", "requirement": "还缺能核实这条路的联据。"}},
       "label": "沿路标去旧关卡",
       "cost": 1,
       "requires": ["waybill"]
@@ -219,7 +219,7 @@
       "from": "Z05",
       "to": "Z04",
       "id": "warehouse-post",
-      "publicHints": {"entryRequired": "先从地图上标出的入口进入，再回来走这条路。"},
+      "publicHints": {"entryRequired": {"text": "先从地图上标出的入口进入，再回来走这条路。", "requirement": "须先从正式入口进入过旧关卡。"}},
       "label": "返回旧关卡",
       "cost": 1,
       "needsAdmission": true
@@ -372,7 +372,7 @@
     {
       "at": "Z01",
       "id": "ask-courier",
-      "publicHints": {"evidenceRequired": "先看看座椅旁的回执，再向信使核实。"},
+      "publicHints": {"evidenceRequired": {"text": "先看看座椅旁的回执，再向信使核实。", "requirement": "还缺回执上的编号与日期。"}},
       "label": "请信使现场核验封印与交接",
       "cost": 2,
       "requires": ["receipt"],
@@ -395,7 +395,7 @@
     {
       "at": "Z02A",
       "id": "check-window",
-      "publicHints": {"evidenceRequired": "先向门卫登记，再到窗口查询。"},
+      "publicHints": {"evidenceRequired": {"text": "先向门卫登记，再到窗口查询。", "requirement": "还缺来访登记。"}},
       "label": "核查签收窗口",
       "cost": 1,
       "requires": ["gate-log"],
@@ -434,7 +434,7 @@
     {
       "at": "Z05",
       "id": "match-wrist",
-      "publicHints": {"evidenceRequired": "可以先记下左腕的特征，再问问谁亲眼见过这处伤。"},
+      "publicHints": {"evidenceRequired": {"text": "可以先记下左腕的特征，再问问谁亲眼见过这处伤。", "requirement": "还缺亲眼见过左腕伤处的人所作的描述。"}},
       "label": "当面核对包扎的左腕",
       "cost": 1,
       "requires": ["medic"],
@@ -443,7 +443,7 @@
     {
       "at": "Z05",
       "id": "match-notch",
-      "publicHints": {"evidenceRequired": "记住眼前的缺口，去问问有没有人亲眼见过这件物品。"},
+      "publicHints": {"evidenceRequired": {"text": "记住眼前的缺口，去问问有没有人亲眼见过这件物品。", "requirement": "还缺亲眼见过这件物品的人所作的描述。"}},
       "label": "当面核对异界物缺口",
       "cost": 1,
       "requires": ["registrar"],
@@ -460,7 +460,7 @@
     {
       "at": "Z05",
       "id": "compare-chains",
-      "publicHints": {"evidenceRequired": "先找经手人核实封件的交接经过，再回来对照。"},
+      "publicHints": {"evidenceRequired": {"text": "先找经手人核实封件的交接经过，再回来对照。", "requirement": "须有封件交接和亲历者的两处核实记录。"}},
       "label": "说明官面送件与私下引介的分别",
       "cost": 1,
       "target": "Z06A",

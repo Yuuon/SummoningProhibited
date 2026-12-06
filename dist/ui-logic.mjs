@@ -27,12 +27,12 @@ const textUnits=s=>{
   for(const ch of String(s??'')) u+=ch.codePointAt(0)>0x2e7f?1:.58;
   return u;
 };
-export function radialMenuLayout(target, actions=[], bounds=SCENE) {
+export function radialMenuLayout(target, actions=[], bounds=SCENE, {compact=false,categories=false}={}) {
   const list=Array.isArray(actions)?actions:[];
   const n=list.length;
   if(!target||n===0) return null;
-  const margin=16;
-  const headerH=28, headerGap=8, reasonH=44, reasonGap=8;
+  const margin=compact?8:16;
+  const headerH=28, headerGap=compact?4:8, reasonH=categories?0:44, reasonGap=categories?0:8;
   const anchor={x:target.x+target.w/2, y:target.y+target.h/2};
   const availH=Math.max(120,bounds.h-margin*2-headerH-headerGap-reasonH-reasonGap);
   const rowMetrics=list.map(a=>{
@@ -41,16 +41,17 @@ export function radialMenuLayout(target, actions=[], bounds=SCENE) {
     const costReserve=costText?Math.ceil(textUnits(costText)*13.5)+34:24;
     return {labelW,costReserve,neededW:labelW+costReserve};
   });
-  const maxNeededW=Math.max(248,...rowMetrics.map(m=>m.neededW));
+  const minWidth=compact?124:248;
+  const maxNeededW=Math.max(minWidth,...rowMetrics.map(m=>m.neededW));
   const preliminaryBulge=n>=3?44:0;
-  const maxBtnW=Math.min(304,Math.max(140,bounds.w-margin*2-preliminaryBulge));
-  const btnW=clamp(maxNeededW,Math.min(248,maxBtnW),maxBtnW);
+  const maxBtnW=Math.min(compact?166:304,Math.max(compact?124:140,bounds.w-margin*2-preliminaryBulge));
+  const btnW=clamp(maxNeededW,Math.min(minWidth,maxBtnW),maxBtnW);
   const needsWrap=rowMetrics.some(m=>m.neededW>btnW);
-  let gap=8;
-  let btnH=needsWrap?52:42;
+  let gap=compact?4:8;
+  let btnH=compact?44:needsWrap?52:42;
   if(n*btnH+(n-1)*gap>availH) {
     gap=n>1?clamp(Math.floor((availH-n*30)/(n-1)),4,8):8;
-    btnH=clamp(Math.floor((availH-(n-1)*gap)/n),24,needsWrap?52:42);
+    if (!compact) btnH=clamp(Math.floor((availH-(n-1)*gap)/n),24,needsWrap?52:42);
   }
   const step=btnH+gap;
   const listH=n*btnH+(n-1)*gap;
@@ -108,7 +109,7 @@ export function radialMenuLayout(target, actions=[], bounds=SCENE) {
 // A repeated click stays on empty space even after full-page navigation.
 const menuSlots={
   menu:{resume:[26,154,326,48],settings:[380,154,326,48],abandon:[26,234,326,48],'save-home':[380,234,326,48],legacy:[26,370,326,48]},
-  settings:{'reduced-motion':[26,190,326,48],typewriter:[380,190,326,48],back:[26,316,210,48]},
+  settings:{'reduced-motion':[26,190,326,48],typewriter:[380,190,326,48],hints:[26,252,326,48],back:[26,316,210,48]},
   abandon:{confirm:[26,235,244,48],cancel:[292,235,220,48]},
   home:{continue:[26,277,324,51],'reform-justice':[26,207,324,51],'reform-wary':[380,207,324,51],new:[26,277,324,51],alternate:[380,277,324,51],'expedition-wary':[26,347,324,48],'expedition-indecisive':[380,347,324,48],'desire-self-interested':[26,412,324,48],'desire-justice':[380,412,324,48],'expedition-self-interested':[26,476,324,48],'campaign-justice':[380,476,324,48],settings:[26,542,168,44]}
 };

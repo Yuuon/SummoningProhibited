@@ -94,6 +94,9 @@ function runtimeDesireStage(pack) {
     hotspots:{...pack.hotspots,[action.at]:points.map(point =>
       point.id === hotspot ? {...point,actions:[...point.actions,action.id]} : point)},
     investigation:{...pack.investigation,
+      evidenceDialogueCuts:{...pack.investigation.evidenceDialogueCuts,[action.id]:{
+        'ledger-read':[0,2],'seal-checked':[1,2],
+      }},
       investigationBeats:{...pack.investigation.investigationBeats,[action.id]:warrantBeats}},
   };
 }

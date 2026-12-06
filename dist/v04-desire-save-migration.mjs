@@ -17,7 +17,8 @@ function itemFields({useUnit,useLabel,...fields}) {
   return fields;
 }
 
-function actionFields({disabledReason,detail = '',item,...fields}) {
+// The field chooser adds presentation metadata to the verified action projection.
+function actionFields({disabledReason,detail = '',item,fieldChoice,...fields}) {
   return {...fields,detail,disabledCode:disabledReason?.code,item:item && itemFields(item)};
 }
 

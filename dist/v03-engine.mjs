@@ -1,3 +1,4 @@
+import {collectFieldRecord,createFieldHistory,describeFieldChoice,fieldChoiceKey} from './field-actions.mjs';
 import expedition from './v03-expedition.json' with {type: 'json'};
 
 import stageTwo from './v03-stage2.json' with {type:'json'};
@@ -8,14 +9,16 @@ import {createInventory} from './v03-inventory.mjs';
 import {createDiceEncounter} from './v03-dice-encounter.mjs';
 import {stageThreePack,stageTwoPack} from './v03-overlay.mjs';
 import {createFieldNegotiation,createFieldOfferNegotiation} from './v04-confrontation.mjs';
-import {investigationScene,prepareInvestigation,projectInvestigation} from './v04-investigation.mjs';
+import {collectEvidenceDialogue, forgetRemovedEvidenceDialogue,investigationScene,prepareInvestigation,projectInvestigation,withSceneContext} from './v04-investigation.mjs';
 
 export const V03_SAVE_KEY = 'summoning-prototype-v03:expedition:wary';
 const own = (object, key) => Object.hasOwn(object, key);
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const unique = values => [...new Set(values)];
-const reason = (code, text) => ({code, text});
-// Only public wording goes in a lock reason. Evidence details are projected from the player's case file.
+const reason = (code, message) => typeof message === 'string' ? {code,text:message} : {
+  code,text:message.text,...(message.requirement ? {requirement:message.requirement} : {}),
+};
+// When the full reason offers a route to a clue, requirement is its public prerequisite alone.
 const defaultHints = {
   entryRequired:'先沿已开放的入口进入，再回来走这条路。',
   evidenceRequired:'先在可到访的地点调查或询问，再回来核对。',
@@ -141,6 +144,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     (!own(condition,'beforeInvestigation') || typeof condition.beforeInvestigation === 'boolean') &&
     [condition.requires,condition.excludes].every(ids => ids === undefined || validEvidenceRefs(ids));
   const hasText = value => typeof value === 'string' && !!value.trim();
+  const validRequirement = message => message.requirement === undefined || hasText(message.requirement);
   if (pack.fieldNotices && (!hasText(pack.intro) || !hasText(pack.fieldNotices.expired))) {
     throw new TypeError('Invalid field notices');
   }
@@ -159,7 +163,10 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     }) :
     pack.fieldNegotiation && createFieldNegotiation(pack.fieldNegotiation,{
       rules,places,identity:pack.identityRule,tiers:policy.base,timeLimit:pack.timeLimit,actors,actorPresent});
+  const passageAction = (pack.fieldNegotiation?.returnRule ??
+    pack.fieldOffers?.witnessedExchange?.returnRule)?.passage?.openActionId;
   const presentation = prepareInvestigation(pack);
+  const actionOrder = new Map(rules.map((rule, order) => [rule.id,order]));
   const confrontation = pack.confrontation;
   const variants = confrontation?.descriptionVariants;
   if (variants !== undefined && (!Array.isArray(variants) || variants.some(v =>
@@ -194,13 +201,15 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
         (a.encounter !== undefined && (!encounter || !['enter','roll'].includes(a.encounter) ||
           (a.encounter === 'roll' && !isCost(a.cost))))) throw new TypeError('Invalid field effect: '+a.id);
     if (a.publicHints !== undefined && (!object(a.publicHints) ||
-        Object.entries(a.publicHints).some(([code,text]) =>
-          !own(defaultHints,code) || typeof text !== 'string' || !text.trim()))) {
+        Object.entries(a.publicHints).some(([code,message]) =>
+          !own(defaultHints,code) || !(hasText(message) ||
+            (object(message) && hasText(message.text) && validRequirement(message)))))) {
       throw new TypeError('Invalid public hint: ' + a.id);
     }
     const holding = a.visibleIfHolding;
     if (a.publicHintVariants !== undefined && (!Array.isArray(a.publicHintVariants) ||
-        a.publicHintVariants.some(v => !object(v) || !own(defaultHints,v.code) || !validCondition(v.when) || !hasText(v.text)))) {
+        a.publicHintVariants.some(v => !object(v) || !own(defaultHints,v.code) ||
+          !validCondition(v.when) || !hasText(v.text) || !validRequirement(v)))) {
       throw new TypeError('Invalid conditional public hint: ' + a.id);
     }
     const gate = a.blockWhen;
@@ -216,7 +225,8 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
           !hasText(gate.reason?.code) || !hasText(gate.reason?.text))) ||
         (a.labelVariants !== undefined && (!Array.isArray(a.labelVariants) ||
           a.labelVariants.some(variant => !object(variant) || !validCondition(variant.when) ||
-            !hasText(variant.label) || (variant.detail !== undefined && !hasText(variant.detail))))) ||
+            !hasText(variant.label) || (variant.fieldNode !== undefined && !hasText(variant.fieldNode)) ||
+            (variant.detail !== undefined && !hasText(variant.detail))))) ||
         (a.entranceLabel !== undefined && (!a.entrance || !hasText(a.entranceLabel))) ||
         (a.receiptFromEvidence !== undefined && !hasText(clues.get(a.receiptFromEvidence)?.text)) ||
         (a.checkPrerequisitesBeforeTime !== undefined &&
@@ -335,6 +345,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     if (photo && inventory && !s.items.some(i => i.instanceId === camera.instanceId)) return null;
     const wait = a.departurePeriod ? (a.departurePeriod - s.elapsed % a.departurePeriod) % a.departurePeriod : 0;
     const cost = a.cost + wait;
+    const variant = a.labelVariants?.find(variant => matches(s,variant.when));
     const tooLate = (photo || a.instanceId) && !a.allowExpiry && s.elapsed + cost >= pack.timeLimit;
     function timeReason() {
       return gateReason(a,'insufficientTime',photo ? '剩余时间不足以完成拍摄。' : defaultHints.insufficientTime);
@@ -342,7 +353,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     function blockedReason() {
       if (a.checkPrerequisitesBeforeTime && itemAction.blocked) return itemAction.blocked;
       if (a.blockWhen && matches(s,a.blockWhen.when)) return {...a.blockWhen.reason};
-      if (a.type !== 'travel' && ((a.grant && !a.repeat && s.evidence.includes(a.grant)) || (a.identify && s.confirmed))) {
+      if (a.type !== 'travel' && ((a.grant && !a.repeat && !variant?.fieldNode && s.evidence.includes(a.grant)) || (a.identify && s.confirmed))) {
         return gateReason(a,'alreadyDone');
       }
       if (photo && !s.cameraUsesLeft) return reason('noUsesLeft','相机已用完本次支给的相纸。');
@@ -362,7 +373,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     }
     const gate = blockedReason();
     const hint = gate && a.publicHintVariants?.find(v => v.code === gate.code && matches(s,v.when));
-    const blocked = hint ? {...gate,text:hint.text} : gate;
+    const blocked = hint ? reason(gate.code,hint) : gate;
     const args = a.type === 'travel' ? {edgeId:a.id} : {};
     if (photo) Object.assign(args,{instanceId:camera.instanceId,targetId:a.target});
     if (a.identify && !blocked) {
@@ -371,13 +382,15 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
         evidenceIds:candidateCheck ? evidenceIds.slice(0,1) : evidenceIds});
     }
     if (a.requireTarget || a.negotiation === 'return') args.targetId = a.target;
-    const variant = a.labelVariants?.find(variant => matches(s,variant.when));
     const label = variant?.label ?? (!s.firstEntrance && a.entranceLabel ? a.entranceLabel : a.label);
     const detail = a.grant && blocked?.code === 'alreadyDone' && pack.fieldNotices?.recorded ?
       pack.fieldNotices.recorded : variant?.detail ?? a.detail;
     const requiresConfirmation = a.ending || a.identify ||
       (a.negotiation ? field.requiresConfirmation?.(a) ?? true : a.requiresConfirmation);
-    return {id:a.id, type:a.type, target:a.target, label, cost, enabled:!blocked,
+    const fieldChoice = describeFieldChoice(a,variant,presentation,actionOrder.get(a.id));
+    if (a.id === passageAction) fieldChoice.repeatable = true;
+    return {id:a.id, type:a.type, target:a.target, label, cost, enabled:!blocked, fieldChoice,
+      ...(a.group ? {group:a.group} : {}),
       disabledReason:blocked, args:itemAction.args ?? args,
       ...(requiresConfirmation ? {requiresConfirmation:true} : {}),
       ...(a.map === false ? {map:false} : {}),
@@ -506,12 +519,45 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
   }
 
   function sceneFor(before,after,action) {
-    const scene = presentation && investigationScene(before,after,action.id,presentation);
+    const oldWitness = field?.evidence?.(before);
+    const newWitness = field?.evidence?.(after);
+    const acquired = newWitness && newWitness.id !== oldWitness?.id ? [newWitness.id] : [];
+    const scene = presentation && investigationScene(before,after,action.id,presentation,acquired);
     const useFeedback = scene && inventory?.useFeedback(before,after,action);
-    return useFeedback?.length ? {...scene,feedback:[...scene.feedback,...useFeedback]} : scene;
+    return useFeedback?.length ? withSceneContext(scene,{feedback:[...scene.feedback,...useFeedback]}) : scene;
   }
 
-  function v03Dispatch(s, command) {
+  function fieldRecord(before, after, shown, args, scene) {
+    if (after.phase === 'failed' || shown.entry === 'case-file') return null;
+    const feedback = scene ? [] : inventory?.useFeedback(before,after,byId.get(shown.id)) ?? [];
+    if (shown.fieldChoice.repeatable && !scene && !feedback.length) return null;
+    const points = pack.hotspots[before.position].filter(p => p.actions.includes(shown.id));
+    const target = points.find(p => p.id === args?.targetId) ??
+      points.find(p => p.id === shown.target) ?? (points.length === 1 ? points[0] : null);
+    const oldWitness = field?.evidence?.(before);
+    const newWitness = field?.evidence?.(after);
+    let playback = scene;
+    if (scene && (!scene.backdrop?.description || !scene.backdrop?.hotspots || !scene.backdrop?.image)) {
+      const prior = v03View(before);
+      playback = withSceneContext(scene,{backdrop:{
+        description:prior.description,
+        ...(prior.image ? {image:prior.image} : {}),
+        hotspots:prior.hotspots.filter(point=>point.mode==='visible'),
+        ...scene.backdrop,
+      }});
+    }
+    return {
+      key:fieldChoiceKey(shown), revision:after.revision,
+      action:{id:shown.id,label:shown.label,fieldChoice:shown.fieldChoice},
+      position:before.position, positionLabel:places.get(before.position).label, targetId:target?.id ?? null,
+      targetLabel:target && (before.confirmed ? target.confirmedLabel ?? target.label : target.label),
+      scene:playback ?? null, feedback,
+      acquired:[...after.evidence.filter(id => !before.evidence.includes(id)),
+        ...(newWitness && newWitness.id !== oldWitness?.id ? [newWitness.id] : [])],
+    };
+  }
+
+  function v03Dispatch(s, command, {recordField = false} = {}) {
     const reject = why => ({ok:false, state:s, view:v03View(s), reason:why});
     if (!object(command) || command.revision !== s.revision) return reject(reason('staleRevision','请刷新当前操作。'));
     const a = byId.get(command.actionId);
@@ -546,6 +592,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     const message = receiptId !== undefined && s.evidence.includes(receiptId)
       ? evidenceCopy(s,clues.get(receiptId)).text : pack.fieldNotices ? state.notice : a.notice;
     return {ok:true, state, view:v03View(state), reason:null,...(scene ? {scene} : {}),
+      ...(recordField ? {fieldRecord:fieldRecord(s,state,shown,args,scene)} : {}),
       ...(message && state.phase !== 'failed' ? {message} : {})};
   }
 
@@ -579,7 +626,8 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
       // revisions or review scenes; the ordinary seed-based loader remains strict.
       let s = restoreCheckpoint ? restoreCheckpoint(candidate.checkpoint) : createV03Run(candidate.seed);
       if (!s || s.seed !== candidate.seed || s.revision !== 0 || s.history.length !== 0) return null;
-      let start = 0;
+      const fieldHistory = reviewRevision === 'field' ? createFieldHistory() : null;
+      let start = 0, legacyScene = null;
       if (own(candidate,'legacyRevision')) {
         start = candidate.legacyRevision;
         if (!previousEngine || !Number.isSafeInteger(start) || start < 0 || start > candidate.revision) return null;
@@ -588,13 +636,20 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
           const view = previousEngine.v03View(old);
           const action = view.actions.find(a => a.id === id);
           if (!action?.enabled) return null;
-          const replay = previousEngine.v03Dispatch(old,{revision:old.revision,type:action.type,actionId:id,args:action.args});
+          const replay = previousEngine.v03Dispatch(old,{revision:old.revision,type:action.type,actionId:id,args:action.args},
+            {recordField:!!fieldHistory});
           if (!replay.ok) return null;
+          if (replay.state.revision === reviewRevision) legacyScene = replay.scene ?? null;
+          if (fieldHistory) {
+            forgetRemovedEvidenceDialogue(fieldHistory.evidence,old.evidence,replay.state.evidence);
+            collectEvidenceDialogue(fieldHistory.evidence,replay.scene);
+            collectFieldRecord(fieldHistory,replay.fieldRecord);
+          }
           old = replay.state;
         }
         s = upgrade(old);
       }
-      let scene = null;
+      let scene = legacyScene;
       for (const entry of candidate.history.slice(start)) {
         const id = object(entry) ? entry.id : entry;
         const a = byId.get(id);
@@ -608,15 +663,24 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
         const shown = a && inspect(s,a);
         if (!shown?.enabled) return null;
         const before = s;
+        let actionScene;
         if (a.instanceId || a.rewardInstanceId || (a.identify && candidateCheck)) {
           if ((a.instanceId || a.identify) && !object(entry)) return null;
           const result = v03Dispatch(s,{revision:s.revision,type:a.type,actionId:id,args:entry.args});
           if (!result.ok) return null;
           s = result.state;
+          actionScene = result.scene ?? null;
         } else s = execute(s,a,shown.cost);
-        if (s.revision === reviewRevision) scene = sceneFor(before,s,a);
+        if (s.revision === reviewRevision || fieldHistory) {
+          actionScene ??= sceneFor(before,s,a);
+          if (fieldHistory) {
+            forgetRemovedEvidenceDialogue(fieldHistory.evidence,before.evidence,s.evidence);
+            collectEvidenceDialogue(fieldHistory.evidence,actionScene);
+            collectFieldRecord(fieldHistory,fieldRecord(before,s,shown,entry.args ?? shown.args,actionScene));
+          } else scene = actionScene;
+        }
       }
-      return sameJSON(s,candidate) ? {state:s,scene} : null;
+      return sameJSON(s,candidate) ? {state:s,scene,fieldHistory} : null;
     } catch { return null; }
   }
   function loadV03Save(raw) {
@@ -624,11 +688,11 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
   }
 
   function review(state, revision) {
-    if (!presentation || !Number.isInteger(revision) || revision < 1 || revision > state?.revision) return null;
+    if (!Number.isInteger(revision) || revision < 1 || revision > state?.revision) return null;
     return replaySave(state,revision)?.scene ?? null;
   }
 
-  return {createV03Run, enterWithItems, v03View, v03Dispatch, loadV03Save, replayRetiredEnding,...(presentation ? {review} : {})};
+  return {createV03Run, enterWithItems, v03View, v03Dispatch, loadV03Save, replayRetiredEnding,fieldRecord,review, reviewField:state => replaySave(state,'field')?.fieldHistory ?? createFieldHistory()};
 }
 
 const legacyEngine = createV03Engine(expedition);
@@ -719,4 +783,13 @@ export function loadV03Save(raw, expectedProfile) {
     }
     return engine.loadV03Save(state);
   } catch { return null; }
+}
+
+
+export function reviewField(state) {
+  return engineFor(state)?.reviewField(state) ?? createFieldHistory();
+}
+
+export function review(state,revision) {
+  return engineFor(state)?.review?.(state,revision) ?? null;
 }

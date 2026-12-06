@@ -27,7 +27,7 @@ export function prepareInvestigation(pack) {
   return {...data,declaredBeats:scripts};
 }
 
-export function investigationScene(before, after, actionId, data) {
+export function investigationScene(before, after, actionId, data, extraAcquisitions = []) {
   if (after.phase === 'failed') return null;
   const {investigationBackdrops,investigationBeats,investigationBeatVariants,
     investigationFeedback,investigationSpeakerLabel,investigationThoughtSpeaker} = data;
@@ -41,8 +41,53 @@ export function investigationScene(before, after, actionId, data) {
   }));
   const source = investigationBackdrops?.[actionId];
   const backdrop = typeof source === 'function' ? source(before,after) : source;
-  return {version:1, revision:after.revision, actionId, beats, feedback:investigationFeedback?.(before,after,actionId) ?? [],
+  const scene = {version:1, revision:after.revision, actionId, beats, feedback:investigationFeedback?.(before,after,actionId) ?? [],
     ...(backdrop ? {backdrop:structuredClone(backdrop)} : {})};
+  const acquired = [...after.evidence.filter(id => !before.evidence.includes(id)),...extraAcquisitions];
+  return associateEvidenceDialogue(scene,acquired,data.evidenceDialogueCuts?.[actionId]);
+}
+
+const dialogueSources = new WeakMap();
+
+// Cuts are authored, zero-based, end-exclusive beat ranges. Without cuts the
+// verified acquiring event can establish only a shared source for its new cards.
+export function associateEvidenceDialogue(scene, acquired, cuts) {
+  if (!scene || !acquired.length) return scene;
+  const evidenceDialogue = [...new Set(acquired)].flatMap(id => {
+    const range = cuts ? Object.hasOwn(cuts,id) && cuts[id] : [0,scene.beats.length];
+    if (!Array.isArray(range) || range.length !== 2) return [];
+    const [start,end] = range;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > scene.beats.length) return [];
+    if (!scene.beats.slice(start,end).some(beat => beat.mode === 'speech')) return [];
+    return [{id,start,end}];
+  });
+  if (evidenceDialogue.length) dialogueSources.set(scene,evidenceDialogue);
+  return scene;
+}
+
+export function withSceneContext(scene, context) {
+  if (!scene) return scene;
+  const result = {...scene,...context};
+  const sources = dialogueSources.get(scene);
+  if (sources) dialogueSources.set(result,sources);
+  return result;
+}
+
+export function collectEvidenceDialogue(reviews, scene) {
+  const sources = dialogueSources.get(scene) ?? [];
+  for (const {id,start,end} of sources) {
+    if (reviews.has(id)) continue;
+    const shared = sources.some(other => other.id !== id && start === other.start && end === other.end);
+    // Feedback and backdrops may describe events beyond the clip and aren't replayed.
+    reviews.set(id,{scene:{version:scene.version,revision:scene.revision,actionId:scene.actionId,
+      beats:scene.beats.slice(start,end),feedback:[]},shared});
+  }
+}
+
+export function forgetRemovedEvidenceDialogue(reviews, beforeIds = [], afterIds = []) {
+  for (const id of beforeIds) {
+    if (!afterIds.includes(id)) reviews.delete(id);
+  }
 }
 
 export function projectInvestigation(state, entries, data, stage = null) {

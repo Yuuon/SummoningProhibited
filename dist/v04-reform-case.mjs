@@ -48,7 +48,7 @@ export function reformPack(profile, wording = {}) {
         const publicHints = required && wording.requiresEvidence ? {
           evidenceRequired:wording.requiresEvidence(required.map(id => source.evidence[id].title)),
         } : undefined;
-        actions.push({...action,grant:a.evidence,detail,notice:clue.text,...(publicHints ? {publicHints} : {}),
+        actions.push({...action,group:a.group,grant:a.evidence,detail,notice:clue.text,...(publicHints ? {publicHints} : {}),
           ...(a.itemId ? {type:'use',instanceId:a.itemId,allowExpiry:true} : {})});
         if (a.itemId) targets.push({id:point.id,at,label:a.target,protocol:'summoning-echo'});
       } else {

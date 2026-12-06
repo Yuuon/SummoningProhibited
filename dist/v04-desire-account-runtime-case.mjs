@@ -57,7 +57,8 @@ const sceneRules = {
   'inspect-clinic-record':{visibleWhen:{excludes:['wrist-tag']}},
   'confirm-identity':{
     identify:true,visibleWhen:{actorPresent:holder},requires:[],
-    publicHints:{identityProofRequired:'须当面辨貌，并到医棚核实目击经过与双联诊签。'},
+    publicHints:{identityProofRequired:{text:'须当面辨貌，并到医棚核实目击经过与双联诊签。',
+      requirement:'须当面辨貌，并核实目击经过与双联诊签。'}},
   },
 };
 const actions = authored.interactions

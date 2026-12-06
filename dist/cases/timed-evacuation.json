@@ -154,6 +154,7 @@
   "actions": [
     {
       "id": "read-arrival-stub",
+      "category": "inspect",
       "at": "north-landing",
       "target": "arrival-clerk",
       "label": "核对召唤环留根",
@@ -164,6 +165,7 @@
     },
     {
       "id": "check-with-keeper",
+      "category": "talk",
       "at": "north-landing",
       "target": "sluice-keeper",
       "label": "请闸工调班后当面核对",
@@ -175,6 +177,7 @@
     },
     {
       "id": "read-watch-log",
+      "category": "inspect",
       "at": "gate-office",
       "target": "watch-board",
       "label": "核对值班簿的签字与包号",
@@ -193,7 +196,10 @@
       "requiresConfirmation": true,
       "identify": true,
       "publicHints": {
-        "identityProofRequired": "查召唤环留根，再向闸工核对布包或去值班房查签字簿。"
+        "identityProofRequired": {
+          "text": "查召唤环留根，再向闸工核对布包或去值班房查签字簿。",
+          "requirement": "须核对召唤环留根，并另有一份独立的包号核验。"
+        }
       }
     },
     {
@@ -232,6 +238,7 @@
     },
     {
       "id": "wait-one-hour",
+      "wait": true,
       "at": "north-landing",
       "target": "sluice-keeper",
       "label": "留在渡口等 1 行动时",

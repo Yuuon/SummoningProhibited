@@ -1,3 +1,5 @@
+import {collectFieldRecord,createFieldHistory} from './field-actions.mjs';
+import {collectEvidenceDialogue,forgetRemovedEvidenceDialogue} from './v04-investigation.mjs';
 export function validateExchangeItems(items, exchangePoints) {
   for (const item of items) {
     if (item.origin === 'bureau') continue;
@@ -94,10 +96,10 @@ export function campaignEngine(packs, engines, config, sameJSON) {
     return structuredClone(state);
   }
 
-  function v03Dispatch(s,command) {
+  function v03Dispatch(s,command,{recordField=false}={}) {
     const reject=(code,text)=>({ok:false,state:s,view:v03View(s),reason:{code,text}});
     if (command?.revision !== s.revision) return reject('staleRevision','请刷新当前操作。');
-    let state;
+    let state, scene, fieldRecord;
     if (command.type==='transition') {
       const mode=command.args?.mode;
       if (!choices(s).includes(mode) || command.actionId!=='transition-'+mode)
@@ -105,16 +107,16 @@ export function campaignEngine(packs, engines, config, sameJSON) {
       if (Object.keys(command.args).length!==1) return reject('invalidArgs','转场仅接受所选方式。');
       state=transition(s,mode);
     } else {
-      const result=engines[s.campaign.caseIndex].v03Dispatch(s,command);
+      const result=engines[s.campaign.caseIndex].v03Dispatch(s,command,{recordField});
       if (!result.ok) return {...result,view:v03View(s)};
-      state=result.state;
+      ({state,scene,fieldRecord}=result);
     }
-    return {ok:true,state,view:v03View(state),reason:null};
+    return {ok:true,state,view:v03View(state),reason:null,...(scene ? {scene} : {}),...(fieldRecord ? {fieldRecord} : {})};
   }
 
   // Positive local action costs, bounded zero-cost discards, and one transition per case.
   const eventLimit=packs.reduce((n,p)=>n+p.timeLimit+p.inventory.discardable.length+1,0);
-  function loadV03Save(raw) {
+  function replay(raw,reviewRevision) {
     try {
       const candidate=typeof raw==='string'?JSON.parse(raw):raw;
       const {campaign:c,...local}=candidate;
@@ -124,7 +126,10 @@ export function campaignEngine(packs, engines, config, sameJSON) {
       // All later events replay in the outer revision domain, including both returns.
       const first=engines[0].loadV03Save(c.firstCase??local);
       if (!first || (c.firstCase && (!first.report || first.revision>=local.revision))) return null;
-      let s=adopt(first);
+      let s=adopt(first), scene=null;
+      const fieldHistory=reviewRevision === 'field' ?
+        (c.caseIndex === 0 ? engines[0].reviewField(first) : createFieldHistory()) : null;
+      if (Number.isInteger(reviewRevision) && reviewRevision<=first.revision) scene=engines[0].review(first,reviewRevision);
       for (const entry of local.history.slice(first.revision)) {
         const view=v03View(s);
         const id=entry?.mode?'transition-'+entry.mode:entry?.id??entry;
@@ -135,12 +140,22 @@ export function campaignEngine(packs, engines, config, sameJSON) {
           s=next;
           continue;
         }
-        const result=v03Dispatch(s,{revision:s.revision,type:a.type,actionId:id,args:entry?.args??a.args});
+        const result=v03Dispatch(s,{revision:s.revision,type:a.type,actionId:id,args:entry?.args??a.args},{recordField:!!fieldHistory});
         if (!result.ok) return null;
+        const before=s;
         s=result.state;
+        if (s.revision===reviewRevision) scene=result.scene??null;
+        if (fieldHistory && s.campaign.caseIndex===c.caseIndex) {
+          forgetRemovedEvidenceDialogue(fieldHistory.evidence,before.evidence,s.evidence);
+          collectEvidenceDialogue(fieldHistory.evidence,result.scene);
+          collectFieldRecord(fieldHistory,result.fieldRecord);
+        }
       }
-      return sameJSON(s,candidate)?s:null;
+      return sameJSON(s,candidate)?{state:s,scene,fieldHistory}:null;
     } catch { return null; }
   }
-  return {adopt,createV03Run:(seed=0)=>adopt(engines[0].createV03Run(seed)),v03View,v03Dispatch,loadV03Save};
+  return {adopt,createV03Run:(seed=0)=>adopt(engines[0].createV03Run(seed)),v03View,v03Dispatch,
+    loadV03Save:raw=>replay(raw)?.state??null,
+    review:(state,revision)=>replay(state,revision)?.scene??null,
+    reviewField:state=>replay(state,'field')?.fieldHistory??createFieldHistory()};
 }

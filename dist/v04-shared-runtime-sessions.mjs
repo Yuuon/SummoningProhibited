@@ -94,6 +94,6 @@ export function reformRuntimeSessionForProfile(profile) {
     return proof.state;
   }
   const executor = {createV03Run:seed => start(seed),loadV03Save:reader.load,
-    v03Dispatch:reader.advance,v03View:reader.view,review:reader.review};
+    v03Dispatch:reader.advance,v03View:reader.view,review:reader.review,reviewField:reader.reviewField};
   return {...session('case:reform',profile,executor,(_engine,seed,_profile,previous) => start(seed,previous?.wallet)),convert};
 }

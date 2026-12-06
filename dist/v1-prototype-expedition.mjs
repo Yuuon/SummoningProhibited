@@ -45,11 +45,15 @@ function convert(checkpoint) {
 
 const readTarget = raw => typeof raw === 'string' ? parseSnapshot(raw) : {ok:true,value:raw};
 const expedition = createHandoffContinuation({
-  convert,restore:restoreFirst,advance:field.v03Dispatch,view:field.v03View,fieldStatus,archivedView:filedClockView,
+  convert,restore:restoreFirst,advance:field.v03Dispatch,
+  reviewField(s) {
+    const {openingWallet,wallet,checkpoint,...native} = s;
+    return field.reviewField(native);
+  },view:field.v03View,fieldStatus,archivedView:filedClockView,
 },ferryHandoff,ferryCrossingPack,investigationWording.expired,readTarget);
 
 // Both layouts start here. Import is a separate, source-bound operation.
 export const prototypeExpeditionRuntime = {
-  createV03Run,loadV03Save:expedition.load,v03Dispatch:expedition.advance,v03View:expedition.view,review:expedition.review,
+  createV03Run,loadV03Save:expedition.load,v03Dispatch:expedition.advance,v03View:expedition.view,review:expedition.review,reviewField:expedition.reviewField,
   convert:expedition.convert,
 };

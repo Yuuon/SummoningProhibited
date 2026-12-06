@@ -421,6 +421,10 @@ export function createRenderer(canvas, {width=1440,height=810,onInvalidate=()=>{
       scaleY:projectionMode==='viewport'?1:viewCss.h/height,
       offsetX:projectionMode==='viewport'?0:viewCss.x,
       offsetY:projectionMode==='viewport'?0:viewCss.y,
+      pixelScaleX:projectionMode==='viewport'?canvas.width/projSize.width:view.w/width,
+      pixelScaleY:projectionMode==='viewport'?canvas.height/projSize.height:view.h/height,
+      pixelOffsetX:projectionMode==='viewport'?0:view.x,
+      pixelOffsetY:projectionMode==='viewport'?0:view.y,
     };
   }
   function end() { flush(); clearClip(); }

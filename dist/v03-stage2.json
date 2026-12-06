@@ -150,7 +150,7 @@
           "requires": ["receipt-original"],
           "grant": "original-seal",
           "publicHints": {
-            "evidenceRequired": "请带来原件，或回驿站请信使核实封印。"
+            "evidenceRequired": {"text": "请带来原件，或回驿站请信使核实封印。", "requirement": "此项核实需要回执原件。"}
           }
         },
         {

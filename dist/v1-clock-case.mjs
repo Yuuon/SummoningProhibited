@@ -49,11 +49,11 @@ export function clockCasePack(seed) {
   }));
   const actions = [
     ...layouts[layout],
-    {id:'talk-official',at:'square',label:'与执政官交谈',cost:2,grant:'official'},
-    {id:'talk-miya',at:'square',label:'与弥娅交谈',cost:2,grant:'wish'},
-    {id:'talk-ino',at:'square',label:'与伊诺交谈',cost:2,grant:'badge'},
+    {id:'talk-official',at:'square',label:'与执政官交谈',cost:2,group:'talk',grant:'official'},
+    {id:'talk-miya',at:'square',label:'与弥娅交谈',cost:2,group:'talk',grant:'wish'},
+    {id:'talk-ino',at:'square',label:'与伊诺交谈',cost:2,group:'talk',grant:'badge'},
     {id:'press',at:'square',label:'当众逼问执政官',detail:'更直接的问法，可能引来旁人关注。',cost:2,
-      grant:'official',repeat:true,adjust:{exposure:2,relation:-1},
+      group:'talk',grant:'official',repeat:true,adjust:{exposure:2,relation:-1},
       notice:'看热闹的人转过身来。执政官确认是他发起召唤，但对以后的交涉没了耐心。'},
     {id:'take-key',at:'office',label:'拾取铜纹钥',detail:'可携带到下一关，或交给管理局。',cost:1,
       type:'pickup',instanceId:'key',allowExpiry:true,showWhenTaken:'铜纹钥已放入手提箱。',notice:'铜纹钥已放入手提箱。'},
@@ -79,7 +79,7 @@ export function clockCasePack(seed) {
           wording.confirmed(candidate.label) : wrong});
       file.actions.push(id);
     }
-    const wait = {id:'wait-'+at,at,target:file.id,label:'原地等候',cost:1,detail:'让当地时间推进。',
+    const wait = {id:'wait-'+at,at,target:file.id,label:'原地等候',cost:1,wait:true,detail:'让当地时间推进。',
       notice:'你停了一会儿，看看周围动静。'};
     actions.push(wait);
     file.actions.push(wait.id);
@@ -156,6 +156,7 @@ export const prototypeRuntime = {
     return {...result,view:fieldView(result.view),reason:result.ok ? null :
       selectionFeedback(pack.identityRule,s,rules.get(command?.actionId),command?.args,result.reason)};
   },
+  reviewField(s) { return mode(s.seed).engine.reviewField(s); },
   loadV03Save(raw) {
     try {
       const s = typeof raw === 'string' ? JSON.parse(raw) : raw;

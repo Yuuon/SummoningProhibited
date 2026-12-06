@@ -45,9 +45,9 @@ const actions = [
   action('inspect-arrival-fold',arch,trace,'沿石面折缝拓取第一枚鞋印',{grant:'arrival-imprint'}),
   action('hear-guide',station,guide,'问向导在道口亲眼看见了什么',{grant:'guide-witness'}),
   atTraveler('match-sole','把道口鞋印与他的左鞋比一比',{
-    requires:['arrival-imprint'],grant:'sole-verified',publicHints:{evidenceRequired:'先到界门道口拓下第一枚鞋印。'}}),
+    requires:['arrival-imprint'],grant:'sole-verified',publicHints:{evidenceRequired:{text:'先到界门道口拓下第一枚鞋印。',requirement:'还缺第一枚鞋印的拓样。'}}}),
   atTraveler('match-cloth','把向导的灰布与他的袖口拼一拼',{
-    requires:['guide-witness'],grant:'cloth-verified',publicHints:{evidenceRequired:'先到接应站向受助向导问明经过，借到灰布。'}}),
+    requires:['guide-witness'],grant:'cloth-verified',publicHints:{evidenceRequired:{text:'先到接应站向受助向导问明经过，借到灰布。',requirement:'还缺向导见证的经过和灰布。'}}}),
   atTraveler('confirm-traveler','提交两项比对，确认误入者',{
     identify:true,publicHints:{identityProofRequired:'须把道口鞋印与向导留下的灰布分别比对到眼前人。'}}),
   atTraveler('hear-handoff','问他离开之前还惦记着谁',{

@@ -50,9 +50,9 @@ const actions = [
   oldAction('ask-medic'),
   oldAction('ask-registrar'),
   {...oldAction('match-wrist'), target:guest,
-    publicHints:{evidenceRequired:'去旧关卡请亲手包扎过的医官描述左腕特征。'}},
+    publicHints:{evidenceRequired:{text:'去旧关卡请亲手包扎过的医官描述左腕特征。',requirement:'还缺亲历者对左腕包扎特征的描述。'}}},
   {...oldAction('match-notch'), target:guest,
-    publicHints:{evidenceRequired:'去旧关卡请亲眼见过异界物的登记员描述缺口。'}},
+    publicHints:{evidenceRequired:{text:'去旧关卡请亲眼见过异界物的登记员描述缺口。',requirement:'还缺亲眼见过异界物的人对缺口的描述。'}}},
   atGuest('confirm-identity','当面提交两份独立核验',{identify:true,
     publicHints:{identityProofRequired:'请先当面对照医官描述的左腕和登记员记下的实物缺口。'},
     publicHintVariants:[
