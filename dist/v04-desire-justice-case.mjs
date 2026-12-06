@@ -63,15 +63,15 @@ const actions = [
   action('read-delivery-book',office,'courier','查送件人的当晚原记',{grant:'delivery-entry'}),
   action('read-head-lease',office,'lease-clerk','按房号调阅原租契',{
     requires:['arrears-notice'],grant:'head-lease',
-    publicHints:{evidenceRequired:'先到瓦檐旅舍核对收征联，取得欠款房号。'}}),
+    publicHints:{evidenceRequired:{text:'先到瓦檐旅舍核对收征联，取得欠款房号。',requirement:'须先从收征联核实欠款房号。'}}}),
   action('verify-surety',office,'lease-clerk','核查包租行的保证登记',{
     visibleIf:['head-lease'],grant:'surety-verified'}),
   withGuest('match-hand','请代书人摊开右手',{
     requires:['lodging-entry'],grant:'hand-verified',
-    publicHints:{evidenceRequired:'先到瓦檐旅舍查值夜人亲笔的到场记录。'}}),
+    publicHints:{evidenceRequired:{text:'先到瓦檐旅舍查值夜人亲笔的到场记录。',requirement:'还缺值夜人亲笔的到场记录。'}}}),
   withGuest('match-clip','请代书人出示随身铜夹',{
     requires:['delivery-entry'],grant:'clip-verified',
-    publicHints:{evidenceRequired:'去租务所门口找送件人查原拓。'}}),
+    publicHints:{evidenceRequired:{text:'去租务所门口找送件人查原拓。',requirement:'还缺送件人记录的原拓。'}}}),
   withGuest('confirm-identity','当面提交两份到场核验',{identify:true}),
   withGuest('hear-protection','问他回去前要办妥什么',{
     afterIdentity:true,negotiation:'open',grant:'protection-demand'}),
@@ -100,11 +100,13 @@ const edge = (from,to,id,label,extra = {}) => ({from:from.id,to:to.id,id,label,c
 const edges = [
   edge(market,lodging,'market-lodging','沿檐廊去瓦檐旅舍',{
     entrance:'lodging',requiresAny:['petition-lead','delivery-entry'],
-    publicHints:{evidenceRequired:'在代书摊看住客的落款，或沿送件人的记录找到瓦檐旅舍。'}}),
+    publicHints:{evidenceRequired:{text:'在代书摊看住客的落款，或沿送件人的记录找到瓦檐旅舍。',
+      requirement:'还缺能通往瓦檐旅舍的记录。'}}}),
   edge(lodging,market,'lodging-market','回市集代书摊'),
   edge(market,office,'market-rent-office','到租务所找送件人',{
     entrance:'rent-office',requiresAny:['witch-denial','arrears-notice'],
-    publicHints:{evidenceRequired:'在市集问魔女去哪里查收件，或从旅舍的催缴告示查到租务所。'}}),
+    publicHints:{evidenceRequired:{text:'在市集问魔女去哪里查收件，或从旅舍的催缴告示查到租务所。',
+      requirement:'还缺能通往租务所的记录。'}}}),
   edge(office,market,'rent-office-market','回市集代书摊'),
 ];
 

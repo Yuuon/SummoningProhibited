@@ -1103,7 +1103,7 @@ export function buildPlaybackBackdropView(liveView, player, { priorBackdrop = nu
     liveView.currentReport != null ||
     player.afterSceneDialog?.kind === 'complete';
 
-  if (!isTerminalView) {
+  if (!isTerminalView && !player.historicalField) {
     // Active explore scene: keep live hotspots & investigation actions intact; merge case-declared
     // backdrop hotspots by ID (updating visual label/coords/props while preserving live actions).
     const baseHotspots = Array.isArray(liveView.authoredHotspots)
@@ -1202,7 +1202,8 @@ export function buildPlaybackBackdropView(liveView, player, { priorBackdrop = nu
     currentReport: null,
     settlement: null,
     area: {
-      ...(liveView.area ?? { id: liveView.position ?? 'scene', name: liveView.title ?? '外勤现场' }),
+      ...(player.historicalField ? {id:'field-record'} :
+        liveView.area ?? {id:liveView.position ?? 'scene',name:liveView.title ?? '外勤现场'}),
       description: neutralDescription,
       ...(declaredImage ? { image: declaredImage } : {}),
     },
@@ -1405,7 +1406,8 @@ export function advanceScenePlayer(
     anchor,
   });
   if (intent === 'reveal' && snap.pageFullyRevealed) return {status:'shown',player};
-  if (intent !== 'advance' && !snap.pageFullyRevealed) {
+  if (intent === 'advance' && !snap.pageFullyRevealed) return {status:'ignored-unrevealed',player};
+  if (!snap.pageFullyRevealed) {
     return {
       status: 'completed-line',
       player: {
@@ -2113,7 +2115,7 @@ function drawBubbleInteriorContent(r, spec, { isThought = false } = {}) {
       alpha,
     });
   } else if (spec.isCurrent && spec.isReplay) {
-    f(r, '重看', b.x + b.w - padX, pillRect.y + Math.floor((pillH - tagSize * 1.25) / 2), {
+    f(r, '回顾', b.x + b.w - padX, pillRect.y + Math.floor((pillH - tagSize * 1.25) / 2), {
       size: tagSize,
       color: '#346b5a',
       weight: 700,
@@ -2171,20 +2173,22 @@ export function drawSpeechBubble(r, spec) {
  * Explicit Interface 2: White-background Pixel 9-Slice Thought Bubble with cloud-stepped pixel corners
  * and descending pixel thought dot chain.
  */
-export function drawThoughtBubble(r, spec) {
-  if (!r || !spec?.rect) return;
-  const fillColor = spec.isHistory ? BUBBLE_PALETTE.thoughtHistFill : BUBBLE_PALETTE.thoughtFill;
-  drawPixelNineSliceBox(r, spec.rect, {
+export function drawThoughtBubbleFrame(r, rect, { dots, alpha = 1, isHistory = false } = {}) {
+  const fillColor = isHistory ? BUBBLE_PALETTE.thoughtHistFill : BUBBLE_PALETTE.thoughtFill;
+  drawPixelNineSliceBox(r, rect, {
     fillColor,
     trimColor: BUBBLE_PALETTE.thoughtTrim,
     borderColor: BUBBLE_PALETTE.thoughtBorder,
-    alpha: spec.alpha ?? 1,
+    alpha,
     cornerStyle: 'thought',
     pixelSize: 2,
   });
-  if (Array.isArray(spec.thoughtDots) && spec.thoughtDots.length) {
-    drawPixelThoughtDots(r, spec.thoughtDots, spec.alpha ?? 1);
-  }
+  drawPixelThoughtDots(r, dots, alpha);
+}
+
+export function drawThoughtBubble(r, spec) {
+  if (!r || !spec?.rect) return;
+  drawThoughtBubbleFrame(r, spec.rect, { dots:spec.thoughtDots, alpha:spec.alpha ?? 1, isHistory:spec.isHistory });
   drawBubbleInteriorContent(r, spec, { isThought: true });
 }
 
@@ -2759,25 +2763,6 @@ function computeSceneStageGeometry(
       )
     : null;
 
-  const ctrlH = narrow ? NARROW_MIN_HIT_SIZE : 36;
-  const ctrlBtnGap = narrow ? 6 : 8;
-  const replayW = narrow ? 64 : 74;
-  const skipW = narrow ? 64 : 74;
-  const advW = narrow ? 120 : 124;
-  const revealW = narrow ? 78 : 94;
-  const minCtrlBarW = replayW + skipW + revealW + advW + ctrlBtnGap * 3 + (narrow ? 12 : 120);
-  const preferredCtrlLeft = leftPortraitVisibleRect
-    ? leftPortraitVisibleRect.x + leftPortraitVisibleRect.w + (narrow ? 6 : 14)
-    : stageSafe.x;
-  const ctrlBarX = stageSafe.x + stageSafe.w - preferredCtrlLeft >= minCtrlBarW ? preferredCtrlLeft : stageSafe.x;
-  const ctrlBarW = Math.max(replayW + skipW + revealW + advW + ctrlBtnGap * 3 + 8, stageSafe.x + stageSafe.w - ctrlBarX);
-  const ctrlBarY = stageSafe.y + stageSafe.h - ctrlH;
-  const controlsRect = rr(ctrlBarX, ctrlBarY, ctrlBarW, ctrlH);
-  const advRect = rr(controlsRect.x + controlsRect.w - advW, ctrlBarY, advW, ctrlH);
-  const revealRect = rr(advRect.x - ctrlBtnGap - revealW, ctrlBarY, revealW, ctrlH);
-  const skipRect = rr(revealRect.x - ctrlBtnGap - skipW, ctrlBarY, skipW, ctrlH);
-  const replayRect = rr(skipRect.x - ctrlBtnGap - replayW, ctrlBarY, replayW, ctrlH);
-
   const stageAnchors = Array.isArray(renderedObjects) ? renderedObjects : worldHotspots ?? [];
   const sceneObstacles = [];
   const renderedCharacters = [];
@@ -2815,22 +2800,24 @@ function computeSceneStageGeometry(
   } else if (anchor?.protectedBounds) {
     sceneObstacles.push(anchor.protectedBounds);
   }
-  sceneObstacles.push(proj.rect(rr(16, 17, 300, 72)));
   if (leftHeadRect) sceneObstacles.push(leftHeadRect);
   if (rightFaceRect) sceneObstacles.push(rightFaceRect);
 
   let feedbackRect = null;
   const headerBottom = Math.max(stageSafe.y, proj.point(0, 80).y);
   let bubbleTopLimit = headerBottom;
-  let bubbleBottomLimit = controlsRect.y - (narrow ? 6 : 10);
+  const stageBottom = stageSafe.y + stageSafe.h;
+  let bubbleBottomLimit = stageBottom;
   if (hasFeedback) {
     const fbText = (feedback ?? []).join(' ｜ ');
-    const fbW = ctrlBarW;
+    const portraitRight = leftPortraitVisibleRect ? leftPortraitVisibleRect.x + leftPortraitVisibleRect.w + 10 : stageSafe.x;
+    const fbX = clamp(portraitRight,stageSafe.x,stageSafe.x + Math.max(0,stageSafe.w - 230));
+    const fbW = stageSafe.x + stageSafe.w - fbX;
     const fbFont = narrow ? 14 : 13;
     const fbLines = estimateWrappedLines(fbText, fbFont, Math.max(140, fbW - 108));
     const fbH = narrow ? (fbLines > 1 ? 52 : 40) : 34;
-    const botCand = rr(ctrlBarX, Math.max(stageSafe.y, controlsRect.y - 6 - fbH), fbW, fbH);
-    const topCand = rr(ctrlBarX, headerBottom, fbW, fbH);
+    const botCand = rr(fbX, Math.max(stageSafe.y, stageBottom - fbH), fbW, fbH);
+    const topCand = rr(fbX, headerBottom, fbW, fbH);
     const botOverlap = sceneObstacles.reduce((acc, ob) => acc + rectOverlapArea(botCand, ob), 0);
     const topOverlap = sceneObstacles.reduce((acc, ob) => acc + rectOverlapArea(topCand, ob), 0);
     if (botOverlap === 0 || botOverlap <= topOverlap) {
@@ -2848,7 +2835,6 @@ function computeSceneStageGeometry(
   // hardObstacles are non-negotiable (characters, chips, protected props, portrait faces, HUD).
   const hardObstacles = [
     ...sceneObstacles,
-    controlsRect,
     ...(feedbackRect ? [feedbackRect] : []),
   ];
   const softPortraitObstacles = leftPortraitVisibleRect ? [leftPortraitVisibleRect] : [];
@@ -2867,8 +2853,6 @@ function computeSceneStageGeometry(
     rightPortraitRect,
     rightPortraitVisibleRect,
     rightFaceRect,
-    controlsRect,
-    controls: { reveal: revealRect, advance: advRect, skip: skipRect, replay: replayRect },
     feedbackRect,
     bubbleStage,
     stageAnchors,
@@ -3200,8 +3184,6 @@ export function sceneOverlayLayout(
     rightPortraitRect,
     rightPortraitVisibleRect,
     rightFaceRect,
-    controlsRect,
-    controls,
     feedbackRect,
     bubbleStage,
     stageAnchors,
@@ -3327,7 +3309,7 @@ export function sceneOverlayLayout(
       padX,
       headerH,
       headerGap,
-      padBottom,
+      padBottom: padBottom + (isCurrent ? 18 : 0),
       minW: Math.min(bubbleMinW, maxWForSpec),
       maxW: maxWForSpec,
       extraHeaderRight,
@@ -3700,6 +3682,11 @@ export function sceneOverlayLayout(
   const bubbles = bestSolution?.bubbles ?? [];
   const cur = bestSolution?.currentEntry ?? bubbles[bubbles.length - 1] ?? null;
   const bubbleRect = cur?.rect ?? rr(bubbleStage.x, bubbleStage.y, 260, 88);
+  const projection = r?.getProjection?.();
+  const inputWidth = NARROW_MIN_HIT_SIZE / (projection?.scaleX || 1);
+  const inputHeight = NARROW_MIN_HIT_SIZE / (projection?.scaleY || 1);
+  const advanceRect = rr(bubbleRect.x + bubbleRect.w - inputWidth, bubbleRect.y + bubbleRect.h - inputHeight,
+    inputWidth,inputHeight);
   const tail = cur?.tail ?? null;
   const thoughtDots = cur?.thoughtDots ?? [];
 
@@ -3710,7 +3697,6 @@ export function sceneOverlayLayout(
       const bjBoxes = [bubbles[j].rect, ...(bubbles[j].tailBounds ? [bubbles[j].tailBounds] : []), ...(bubbles[j].dotsBounds ? [bubbles[j].dotsBounds] : [])];
       if (biBoxes.some(a => bjBoxes.some(b => rectsOverlap(a, b)))) zeroBubbleOverlap = false;
     }
-    if (biBoxes.some(a => rectsOverlap(a, controlsRect))) zeroBubbleOverlap = false;
     if (feedbackRect && biBoxes.some(a => rectsOverlap(a, feedbackRect))) zeroBubbleOverlap = false;
     if (biBoxes.some(a => sceneObstacles.some(ob => rectsOverlap(a, ob)))) zeroBubbleOverlap = false;
   }
@@ -3720,7 +3706,6 @@ export function sceneOverlayLayout(
     ...bubbles.map(b => b.targetRect),
     ...bubbles.filter(b => b.tailBounds).map(b => b.tailBounds),
     ...bubbles.filter(b => b.dotsBounds).map(b => b.dotsBounds),
-    ...Object.values(controls),
     ...(feedbackRect ? [feedbackRect] : []),
   ];
   const clampedInsideCanvas = rectsToCheck.every(rc => inside(rc, stageSafe));
@@ -3746,19 +3731,17 @@ export function sceneOverlayLayout(
     bubbles,
     groupBounds: bestSolution?.groupBounds ?? bubbleRect,
     bubbleRect,
+    advanceRect,
     tail,
     thoughtDots,
     feedbackRect,
-    controlsRect,
-    controls,
     metrics: {
       speakerBadgeSize: badgeFontSize,
       textSize: curFontSize,
       historyTextSize: histFontSize,
-      buttonSize: narrow ? 14 : 13,
       feedbackSize: narrow ? 14 : 13,
       minFontSize: Math.min(badgeFontSize, histFontSize, narrow ? 14 : 12),
-      minControlHeight: controlsRect.h,
+      minControlHeight: NARROW_MIN_HIT_SIZE,
     },
     zeroBubbleOverlap,
     allFramesClean: !!bestSolution?.allClean,
@@ -3798,6 +3781,20 @@ function drawFullBodyRightPortrait(r, rect, info, { dimmed = false } = {}) {
       maxLines: 1,
     });
   }
+}
+
+function drawBubbleAdvanceMark(r, marker, { closes, shift, highlighted }) {
+  const { pixelScaleX = 1, pixelScaleY = 1, pixelOffsetX = 0, pixelOffsetY = 0 } = r.getProjection?.() ?? {};
+  const pixel = Math.max(1, Math.round(2 * Math.min(pixelScaleX, pixelScaleY)));
+  const x = Math.round(pixelOffsetX + (marker.x + marker.w - 27) * pixelScaleX) + pixel * shift;
+  const y = Math.round(pixelOffsetY + (marker.y + marker.h - 21) * pixelScaleY);
+  const ink = highlighted ? '#a34c20' : '#553b2f';
+  const row = (dx, dy, w, h = 1) => r.rect(
+    (x + dx * pixel - pixelOffsetX) / pixelScaleX, (y + dy * pixel - pixelOffsetY) / pixelScaleY,
+    w * pixel / pixelScaleX, h * pixel / pixelScaleY, ink
+  );
+  if (closes) row(0, 1, 5, 5);
+  else [1, 2, 3, 4, 3, 2, 1].forEach((width, i) => row(0, i, width));
 }
 
 export function drawV04SceneOverlay(
@@ -3859,18 +3856,17 @@ export function drawV04SceneOverlay(
   // Soft scrim keeping characters, nameplates, and right HUD rail clearly visible
   r.rect(sceneBounds.x, sceneBounds.y, sceneBounds.w, sceneBounds.h, '#0d0c14', 0.26);
 
-  // Full-screen blocker registered FIRST so NO underlying scene hotspot, minimap, or HUD can be clicked!
+  // Leave the field behind the bubbles inert during playback.
   hit?.({
     x: sceneBounds.x,
     y: sceneBounds.y,
     w: sceneBounds.w,
     h: sceneBounds.h,
     id: 'scene-play:backdrop',
-    label: '显示整句',
+    label: '',
     kind: 'scene-backdrop',
     hidden: true,
     tabSkip: true,
-    run: () => callbacks.onReveal?.(),
   });
 
   // SINGLE left protagonist full-body portrait (at exact HUD LAYOUT.left, never duplicated!)
@@ -3930,59 +3926,34 @@ export function drawV04SceneOverlay(
     });
   }
 
-  // Fixed Playback Control Bar (beat progress + replay / skip / advance)
-  const cb = layout.controlsRect;
-  fill(r, cb, '#191724', 0.92);
-  stroke(r, cb, '#5b484a', 1);
-
-  const counterText = `${snap.beatIndex + 1}/${snap.beatCount}`;
-  const availLeft = layout.controls.replay.x - cb.x - 10;
-  if (availLeft >= 48) {
-    const cy = cb.y + Math.floor(cb.h / 2);
-    const counterSize = isNarrow ? 14 : 13;
-    f(r, isNarrow ? counterText : `第 ${snap.beatIndex + 1} / ${snap.beatCount} 句`, cb.x + 12, cy - Math.round(counterSize * 0.68), {
-      size: counterSize,
-      color: P.note,
-      weight: 680,
-      maxWidth: availLeft - 8,
-      maxLines: 1,
+  const bubble = layout.bubbleRect;
+  const marker = layout.advanceRect;
+  const closes = snap.isLastPage && snap.isLastBeat;
+  hit?.({
+    ...bubble,
+    hitRects: [
+      rr(bubble.x,bubble.y,bubble.w,marker.y - bubble.y),
+      rr(bubble.x,marker.y,marker.x - bubble.x,marker.h),
+    ],
+    id: 'scene-play:reveal',
+    label: '显示整句',
+    run: callbacks.onReveal,
+  });
+  // The marker owns its corner even while typing, so a press there cannot turn into
+  // an advance if the typewriter completes between pointer down and pointer up.
+  hit?.({
+    ...marker,
+    id: 'scene-play:advance',
+    label: !snap.pageFullyRevealed ? '显示整句' : closes ? '收起对白' : snap.isLastPage ? '下一句' : '下一页',
+    revealOnly: !snap.pageFullyRevealed,
+    run: snap.pageFullyRevealed ? callbacks.onAdvance : callbacks.onReveal,
+  });
+  {
+    drawBubbleAdvanceMark(r, marker, {
+      closes: closes && snap.pageFullyRevealed, shift: reducedMotion || closes || !snap.pageFullyRevealed ? 0 : [0, 1, 2, 1][Math.floor(nowMs / 150) % 4],
+      highlighted: ui.hover === 'scene-play:advance' || ui.focus === 'scene-play:advance',
     });
-    if (!isNarrow && availLeft >= 190) {
-      const dotStart = cb.x + 104;
-      const dotStep = snap.beatCount > 6 ? 12 : 16;
-      for (let i = 0; i < snap.beatCount && dotStart + i * dotStep < layout.controls.replay.x - 12; i++) {
-        const isCur = i === snap.beatIndex;
-        const isDone = i < snap.beatIndex;
-        r.circle(dotStart + i * dotStep, cy, isCur ? 4.5 : 3, isCur ? P.brass : isDone ? P.jade : '#544a58');
-      }
-    }
   }
-
-  const btnFont = isNarrow ? 14 : 13;
-  drawBtn(r, layout.controls.replay, ui, hit, 'scene-play:replay', '重看', {
-    quiet: true,
-    size: btnFont,
-    run: () => callbacks.onReplay?.(),
-  });
-  drawBtn(r, layout.controls.skip, ui, hit, 'scene-play:skip', '跳过', {
-    quiet: true,
-    size: btnFont,
-    run: () => callbacks.onSkip?.(),
-  });
-  drawBtn(r, layout.controls.reveal, ui, hit, 'scene-play:reveal', '显示整句', {
-    quiet: true, size: btnFont, run: () => callbacks.onReveal?.(),
-  });
-  const advLabel = !snap.isLastPage
-    ? `下一页 (${snap.pageIndex + 1}/${snap.pageCount})`
-    : snap.isLastBeat
-    ? '继续'
-    : '下一句';
-  drawBtn(r, layout.controls.advance, ui, hit, 'scene-play:advance', advLabel, {
-    chosen: snap.pageFullyRevealed,
-    accent: snap.presentationStyle === 'thought' ? 'teal' : null,
-    size: isNarrow ? 14 : 13,
-    run: () => callbacks.onAdvance?.(),
-  });
 
   return { snap, layout };
 }
@@ -4253,9 +4224,9 @@ export function createInitialBoardDialogState(investigation) {
   };
 }
 
-const PROMPT_BOARD_REPRESENTATIVE_LIMIT = 3;
+const BOARD_REPRESENTATIVE_LIMIT = 3;
 
-function partitionLaneStacks(stacks, laneLead, linkCountByCard, maxCount = PROMPT_BOARD_REPRESENTATIVE_LIMIT) {
+function partitionLaneStacks(stacks, laneLead, linkCountByCard, maxCount = BOARD_REPRESENTATIVE_LIMIT) {
   if (!Array.isArray(stacks) || stacks.length <= maxCount) {
     return { primaryStacks: Array.isArray(stacks) ? [...stacks] : [], extraStacks: [] };
   }
@@ -4332,6 +4303,22 @@ function drawBoardDetailFullBtn(r, rect, ui, hit, card, callbacks, size = 12) {
   });
 }
 
+function drawBoardReplayBtn(r, rect, ui, hit, model, card, callbacks) {
+  if (!rect || !card) return;
+  const review = model.evidenceReviews.get(card.id);
+  drawBtn(r, rect, ui, hit, 'board:review-evidence', review.shared ? '回顾同段对白' : '回顾对白', {
+    accent: 'teal',
+    size: rect.h >= 44 ? 14 : 13,
+    run: () => callbacks.onReplayEvidence?.(card.id),
+  });
+}
+
+function remoteIdentityStatus(boardModel) {
+  const lead = boardModel.leadByLane.get('identity');
+  const status = '当前地点无可用的身份提交动作。不可跨地点提交。';
+  return boardModel.showHints && lead?.id === 'submit-identity' ? lead.text + ' ' + status : status;
+}
+
 /**
  * Build a strictly read-only Clue Board view model from `investigation` (v1) + runtime context.
  * Works identically on the 3 S0 fixtures (`test/fixtures/v04-investigation.json`) AND live engine views.
@@ -4392,7 +4379,7 @@ export function buildInvestigationBoardModel(rawInvestigation, runtime = {}) {
     const laneStacks = stacksByLane.get(lane.id) ?? [];
     lanePartitionByLane.set(
       lane.id,
-      partitionLaneStacks(laneStacks, leadByLane.get(lane.id) ?? null, linkCountByCard, PROMPT_BOARD_REPRESENTATIVE_LIMIT)
+      partitionLaneStacks(laneStacks, leadByLane.get(lane.id) ?? null, linkCountByCard)
     );
   }
 
@@ -4527,8 +4514,9 @@ export function buildInvestigationBoardModel(rawInvestigation, runtime = {}) {
     identityConfirmed,
     verifiedSources,
     verifiedSourceLabels,
-    canReplay: !!runtime.canReplay,
-    replayRevision: runtime.replayRevision ?? null,
+    showHints: runtime.showHints === true,
+    evidenceReviews: new Map([...(runtime.evidenceReviews ?? [])].filter(([id]) =>
+      acquiredCardIds?.has(id))),
   };
 }
 
@@ -4597,9 +4585,6 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
 
   // Header controls
   const closeBtn = rr(panel.x + panel.w - 132, panel.y + 14, 114, 36);
-  const replayBtn = boardModel.canReplay
-    ? rr(closeBtn.x - 126, panel.y + 14, 116, 36)
-    : null;
 
   const filterButtons = [];
   const filters = [
@@ -4612,7 +4597,7 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
   let fx = panel.x + 486;
   for (const flt of filters) {
     const fw = clamp(chipWidth(flt.label, 13, 24, 96, 152), 96, 152);
-    const maxRight = (replayBtn ? replayBtn.x : closeBtn.x) - 12;
+    const maxRight = closeBtn.x - 12;
     if (fx + fw <= maxRight) {
       filterButtons.push({ ...flt, rect: rr(fx, panel.y + 16, fw, 32) });
       fx += fw + 8;
@@ -4673,36 +4658,33 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
     const laneHeaderRect = rr(lx + 1, lanesTop + 1, laneW - 2, 34);
 
     const lead = boardModel.leadByLane.get(lane.id) ?? null;
-    const prompt = isPromptMode ? boardModel.promptByLane?.get(lane.id) ?? null : null;
-    const promptRect = isPromptMode && prompt ? rr(lx + 10, lanesTop + 40, laneW - 20, 94) : null;
+    const prompt = isPromptMode && boardModel.showHints ? boardModel.promptByLane.get(lane.id) ?? null : null;
+    const promptRect = isPromptMode && prompt ? rr(lx + 10, lanesTop + 39, laneW - 20, 53) : null;
     const leadRect = isPromptMode
       ? lead && promptRect
         ? promptRect
         : null
-      : lead
-      ? rr(lx + 10, lanesTop + 40, laneW - 20, 70)
+      : lead && boardModel.showHints
+      ? rr(lx + 10, lanesTop + 40, laneW - 20, 54)
       : null;
 
     const stacks = boardModel.stacksByLane.get(lane.id) ?? [];
-    const partition = isPromptMode
-      ? boardModel.lanePartitionByLane?.get(lane.id) ?? { primaryStacks: stacks, extraStacks: [] }
-      : { primaryStacks: stacks, extraStacks: [] };
+    const partition = boardModel.lanePartitionByLane.get(lane.id);
     const extraStacks = partition.extraStacks ?? [];
     const extraCardCount = extraStacks.reduce((acc, s) => acc + s.cards.length, 0);
-    const moreExpanded =
-      isPromptMode && extraStacks.length > 0 && isLaneMoreExpanded(lane.id, expandedSet, uiState);
-    const activeStacks = isPromptMode && !moreExpanded ? partition.primaryStacks : stacks;
+    const moreExpanded = extraStacks.length > 0 && isLaneMoreExpanded(lane.id, expandedSet, uiState);
+    const activeStacks = moreExpanded ? stacks : partition.primaryStacks;
     const entries = buildLaneVisibleEntries(activeStacks, expandedSet);
 
     const moreToggleRect =
-      isPromptMode && extraStacks.length > 0
-        ? rr(lx + 10, lanesTop + lanesH - 40, laneW - 20, 32)
+      extraStacks.length > 0
+        ? rr(lx + 10, lanesTop + lanesH - shelfHeight - 40, laneW - 20, 32)
         : null;
 
     const cols =
       visibleLanes.length === 1
         ? 3
-        : isPromptMode && moreExpanded && entries.length > 4
+        : moreExpanded && entries.length > 4
         ? 3
         : 2;
     const rows = 2;
@@ -4961,8 +4943,11 @@ export function v04BoardLayout(sceneBounds, boardModel, uiState = {}) {
     isAcquiredBoardCard(boardModel, selectedCard) && composeBoardCardFullText(boardModel, selectedCard)
       ? rr(detailMainBox.x + detailMainBox.w - 88, detailMainBox.y + 10, 76, 26)
       : null;
+  const replayBtn = boardModel.evidenceReviews.has(selectedCardId)
+    ? rr((detailFullBtn?.x ?? detailMainBox.x + detailMainBox.w - 4) - 104, detailMainBox.y + 10, 96, 26)
+    : null;
   const derivedJumpBtn = origCard
-    ? rr((detailFullBtn ? detailFullBtn.x - 8 : detailMainBox.x + detailMainBox.w - 12) - 182, detailMainBox.y + 10, 182, 26)
+    ? rr((replayBtn?.x ?? detailFullBtn?.x ?? detailMainBox.x + detailMainBox.w - 4) - 138, detailMainBox.y + 10, 130, 26)
     : null;
 
   // Keep the selected evidence body above its read-only sections without overflowing detailMainBox.
@@ -5147,13 +5132,6 @@ export function drawV04InvestigationBoard(
       run: () => callbacks.onLaneFilter?.(fb.id),
     });
   }
-  if (layout.replayBtn) {
-    drawBtn(r, layout.replayBtn, ui, hit, 'board:replay-scene', '重看现场', {
-      accent: 'teal',
-      size: 13,
-      run: () => callbacks.onReplayScene?.(),
-    });
-  }
   drawBtn(r, layout.closeBtn, ui, hit, 'modal-close', '返回现场', {
     quiet: true,
     size: 14,
@@ -5200,7 +5178,7 @@ export function drawV04InvestigationBoard(
       });
     }
     const countLabel =
-      isPromptMode && ll.extraStackCount > 0 && !ll.moreExpanded
+      ll.extraStackCount > 0 && !ll.moreExpanded
         ? `共 ${ll.totalCardCount} 份材料`
         : `${ll.totalCardCount} 卡 / ${ll.totalStackCount} 源`;
     f(r, countLabel, ll.headerRect.x + ll.headerRect.w - (ll.totalPages > 1 ? 124 : 14), ll.headerRect.y + 9, {
@@ -5235,55 +5213,7 @@ export function drawV04InvestigationBoard(
       stroke(r, pr, over || anchorSelected ? P.brass : '#c9985e', over || anchorSelected ? 2 : 1.3);
       r.rect(pr.x + 1, pr.y + 1, 5, pr.h - 2, ll.lane.id === 'identity' ? P.jade : P.brass);
 
-      const qPill = rr(pr.x + 12, pr.y + 8, 62, 22);
-      fill(r, qPill, '#3a2d24');
-      stroke(r, qPill, P.brass, 1);
-      f(r, '当前问题', qPill.x + qPill.w / 2, qPill.y + 3, {
-        size: 11,
-        color: P.brass,
-        weight: 720,
-        align: 'center',
-      });
-      const qTextX = qPill.x + qPill.w + 8;
-      f(r, ll.prompt.question || ll.lane.label, qTextX, pr.y + 9, {
-        size: 14,
-        color: P.pale,
-        weight: 720,
-        maxWidth: pr.x + pr.w - qTextX - 10,
-        maxLines: 1,
-      });
-
-      const hPill = rr(pr.x + 12, pr.y + 36, 62, 22);
-      fill(r, hPill, '#1d3238');
-      stroke(r, hPill, P.teal, 1);
-      f(r, '行动提示', hPill.x + hPill.w / 2, hPill.y + 3, {
-        size: 11,
-        color: P.teal,
-        weight: 720,
-        align: 'center',
-      });
-      const keywordX = hPill.x + hPill.w + 8;
-      if (ll.lead?.anchor?.keyword) {
-        const kwText = `#${ll.lead.anchor.keyword}`;
-        const kwW = chipWidth(kwText, 11, 12, 42, pr.x + pr.w - keywordX - 10);
-        const kwPill = rr(keywordX, pr.y + 36, kwW, 22);
-        fill(r, kwPill, '#2c2536');
-        stroke(r, kwPill, P.brass, 1);
-        f(r, kwText, kwPill.x + kwPill.w / 2, kwPill.y + 3, {
-          size: 11,
-          color: P.brass,
-          weight: 700,
-          align: 'center',
-        });
-      }
-      f(r, ll.prompt.hint || ll.lead?.text || '', pr.x + 12, pr.y + 60, {
-        size: 13,
-        color: P.note,
-        weight: 600,
-        maxWidth: pr.w - 24,
-        lineHeight: 15,
-        maxLines: 2,
-      });
+      drawBoardPrompt(r, pr, ll.prompt, 13);
 
       if (anchorCardId) {
         hit?.({
@@ -5305,7 +5235,7 @@ export function drawV04InvestigationBoard(
       const pill = rr(lr.x + 12, lr.y + 10, 62, 22);
       fill(r, pill, '#3b2e23');
       stroke(r, pill, P.brass, 1);
-      f(r, '待查提示', pill.x + pill.w / 2, pill.y + 3, { size: 11, color: P.brass, weight: 720, align: 'center' });
+      f(r, '行动提示', pill.x + pill.w / 2, pill.y + 3, { size: 11, color: P.brass, weight: 720, align: 'center' });
 
       const kwText = `#${ll.lead.anchor.keyword}`;
       const kwW = chipWidth(kwText, 11, 14, 46, lr.w - pill.w - 30);
@@ -5470,8 +5400,7 @@ export function drawV04InvestigationBoard(
       }
     }
 
-    // Collapsible "更多材料" bar in promptMode when lane has additional stacks beyond representative cards
-    if (isPromptMode && ll.moreToggleRect) {
+    if (ll.moreToggleRect) {
       const moreId = `board:more:${ll.lane.id}`;
       const previewStr =
         !ll.moreExpanded && ll.extraPreviewTitles.length
@@ -5548,8 +5477,8 @@ export function drawV04InvestigationBoard(
 
     const titleRight = layout.derivedJumpBtn
       ? layout.derivedJumpBtn.x - 10
-      : layout.detailFullBtn
-      ? layout.detailFullBtn.x - 10
+      : layout.replayBtn || layout.detailFullBtn
+      ? (layout.replayBtn ?? layout.detailFullBtn).x - 10
       : db.x + db.w - 18;
     f(r, sc.title, kb.x + kb.w + 10, db.y + 10, {
       size: 17,
@@ -5588,6 +5517,7 @@ export function drawV04InvestigationBoard(
       );
     }
     drawBoardDetailFullBtn(r, layout.detailFullBtn, ui, hit, sc, callbacks, 12);
+    drawBoardReplayBtn(r, layout.replayBtn, ui, hit, boardModel, sc, callbacks);
 
     const detailText = layout.selectedCardText || (!layout.detailSectionRects.length && sc.summary);
     if (detailText) {
@@ -5963,12 +5893,7 @@ export function drawV04InvestigationBoard(
         });
       }
     } else {
-      const idLead = boardModel.leadByLane.get('identity');
-      const remoteMsg =
-        idLead?.id === 'submit-identity'
-          ? `${idLead.text} 当前地点不在本人处，不可跨地点提交。`
-          : '当前地点无可用的公开身份提交动作。请前往对应地点当面核实后再提交（支持随时阅读线索板，不可跨地点提交）。';
-      f(r, remoteMsg, ib.x + 14, ib.y + 64, {
+      f(r, remoteIdentityStatus(boardModel), ib.x + 14, ib.y + 64, {
         size: 12,
         color: P.muted,
         maxWidth: ib.w - 28,
@@ -6008,35 +5933,15 @@ export function resolveNarrowLaneId(boardModel, uiState = {}) {
   return (withCards ?? lanes[0]).id;
 }
 
-function computeNarrowPromptBox(x, y, w, prompt, lead) {
-  const qText = String(prompt?.question || '').trim();
-  const hText = String(prompt?.hint || lead?.text || '').trim();
-  const kwText = lead?.anchor?.keyword ? `#${lead.anchor.keyword}` : '';
-  const pillW = 46;
-  const kwW = kwText ? chipWidth(kwText, 14, 14, 52, w - 22) : 0;
-  const keywordBelow = kwW > w - pillW - 150;
-  const qMaxW = Math.max(110, w - 10 - pillW - 8 - (kwW && !keywordBelow ? kwW + 8 : 0) - 10);
-  const hMaxW = Math.max(120, w - 10 - pillW - 8 - 10);
-  const qLines = qText ? clamp(estimateWrappedLines(qText, 16, qMaxW), 1, 2) : 0;
-  const hLines = hText ? clamp(estimateWrappedLines(hText, 16, hMaxW), 1, 2) : 0;
-  const qRowH = qLines > 0 ? Math.max(24, qLines * 21) : 0;
-  const hRowH = hLines > 0 ? Math.max(24, hLines * 21) : 0;
-  const rowGap = qRowH > 0 && hRowH > 0 ? 5 : 0;
-  const h = Math.max(44, 7 + qRowH + rowGap + (keywordBelow ? 27 : 0) + hRowH + 7);
-  return {
-    rect: rr(x, y, w, h),
-    qText,
-    hText,
-    kwText,
-    pillW,
-    kwW,
-    keywordBelow,
-    qMaxW,
-    hMaxW,
-    qRowH,
-    hRowH,
-    rowGap,
-  };
+function drawBoardPrompt(r, rect, {question, hint}, size) {
+  for (const [i,label,text] of [[0,'当前问题',question],[1,'行动提示',hint]]) {
+    if (!text) continue;
+    const y = rect.y + 6 + i * 22;
+    f(r, label, rect.x + 10, y, {size,color:i===0?P.brass:P.teal,weight:700});
+    f(r, text, rect.x + 10 + size * 4 + 9, y, {
+      size,color:P.pale,weight:600,maxWidth:rect.w - size * 4 - 29,maxLines:1,
+    });
+  }
 }
 
 /**
@@ -6142,9 +6047,7 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
         lane,
         id: lane.id,
         label: `${lane.label} (${cnt})`,
-        hasLead: isPromptMode
-          ? Boolean(boardModel.promptByLane?.has(lane.id) || boardModel.leadByLane.has(lane.id))
-          : boardModel.leadByLane.has(lane.id),
+        hasLead: boardModel.showHints && (boardModel.promptByLane.has(lane.id) || boardModel.leadByLane.has(lane.id)),
         rect: rr(ox + padX + idx * (tabW + tabGap), tabY, tabW, 44),
       };
     });
@@ -6162,9 +6065,7 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
         lane,
         id: lane.id,
         label: `${lane.label} (${cnt})`,
-        hasLead: isPromptMode
-          ? Boolean(boardModel.promptByLane?.has(lane.id) || boardModel.leadByLane.has(lane.id))
-          : boardModel.leadByLane.has(lane.id),
+        hasLead: boardModel.showHints && (boardModel.promptByLane.has(lane.id) || boardModel.leadByLane.has(lane.id)),
         rect: rr(tabsStartX + idx * (tabW + tabGap), oy + 3, tabW, 44),
       };
     });
@@ -6178,10 +6079,9 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
   const stacks = activeLane ? boardModel.stacksByLane.get(activeLane.id) ?? [] : [];
   const entries = buildLaneVisibleEntries(stacks, expandedSet);
   const activeLead = activeLane ? boardModel.leadByLane.get(activeLane.id) ?? null : null;
-  const activePrompt = isPromptMode && activeLane ? boardModel.promptByLane?.get(activeLane.id) ?? null : null;
+  const activePrompt = isPromptMode && activeLane && boardModel.showHints ? boardModel.promptByLane.get(activeLane.id) ?? null : null;
 
   // Compute Column / Region Boxes
-  let promptBox = null;
   let promptRect = null;
   let leadRect = null;
   let cardPanelRect = null;
@@ -6196,11 +6096,10 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
     let cursorY = bodyTop;
     if (activeSubView === 'board') {
       if (isPromptMode && activePrompt) {
-        promptBox = computeNarrowPromptBox(ox + padX, cursorY, innerW, activePrompt, activeLead);
-        promptRect = promptBox.rect;
+        promptRect = rr(ox + padX, cursorY, innerW, 54);
         leadRect = activeLead && promptRect ? promptRect : null;
         cursorY += promptRect.h + 6;
-      } else if (!isPromptMode && activeLead) {
+      } else if (!isPromptMode && activeLead && boardModel.showHints) {
         const leadLines = clamp(estimateWrappedLines(activeLead.text, 16, innerW - 24), 1, 2);
         const leadH = 34 + leadLines * 22 + 10;
         leadRect = rr(ox + padX, cursorY, innerW, leadH);
@@ -6241,11 +6140,10 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
 
     let leftY = bodyTop;
     if (isPromptMode && activePrompt) {
-      promptBox = computeNarrowPromptBox(leftX, leftY, leftW, activePrompt, activeLead);
-      promptRect = promptBox.rect;
+      promptRect = rr(leftX, leftY, leftW, 54);
       leadRect = activeLead && promptRect ? promptRect : null;
       leftY += promptRect.h + 6;
-    } else if (!isPromptMode && activeLead) {
+    } else if (!isPromptMode && activeLead && boardModel.showHints) {
       const leadLines = clamp(estimateWrappedLines(activeLead.text, 16, leftW - 24), 1, 2);
       const leadH = 32 + leadLines * 21 + 8;
       leadRect = rr(leftX, leftY, leftW, leadH);
@@ -6491,32 +6389,23 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
         )
       : null;
 
-  // Bottom Touchable Action Bar Buttons (`身份核实`, `重看现场`, `返回现场`), all 44px tall, zero overlap
+  const hasReview = activeSubView === 'board' && boardModel.evidenceReviews.has(selectedCardId);
   let identityToggleBtn;
   let replayBtn = null;
   let closeBtn;
   const btnGap = 8;
   if (portrait) {
-    if (boardModel.canReplay) {
-      const bw = Math.floor((innerW - btnGap * 2) / 3);
-      identityToggleBtn = rr(ox + padX, footerBtnY, bw, 44);
-      replayBtn = rr(identityToggleBtn.x + bw + btnGap, footerBtnY, bw, 44);
-      closeBtn = rr(replayBtn.x + bw + btnGap, footerBtnY, innerW - bw * 2 - btnGap * 2, 44);
-    } else {
-      const bw = Math.floor((innerW - btnGap) / 2);
-      identityToggleBtn = rr(ox + padX, footerBtnY, bw, 44);
-      closeBtn = rr(identityToggleBtn.x + bw + btnGap, footerBtnY, innerW - bw - btnGap, 44);
-    }
+    const bw = Math.floor((innerW - btnGap * (hasReview ? 2 : 1)) / (hasReview ? 3 : 2));
+    identityToggleBtn = rr(ox + padX, footerBtnY, bw, 44);
+    if (hasReview) replayBtn = rr(identityToggleBtn.x + bw + btnGap, footerBtnY, bw, 44);
+    const closeX = (replayBtn ?? identityToggleBtn).x + bw + btnGap;
+    closeBtn = rr(closeX, footerBtnY, ox + vw - padX - closeX, 44);
   } else {
-    const closeW = 114;
-    const replayW = 114;
-    const idW = 118;
-    closeBtn = rr(ox + vw - padX - closeW, footerBtnY, closeW, 44);
-    if (boardModel.canReplay) {
-      replayBtn = rr(closeBtn.x - btnGap - replayW, footerBtnY, replayW, 44);
-      identityToggleBtn = rr(replayBtn.x - btnGap - idW, footerBtnY, idW, 44);
-    } else {
-      identityToggleBtn = rr(closeBtn.x - btnGap - idW, footerBtnY, idW, 44);
+    closeBtn = rr(ox + vw - padX - 114, footerBtnY, 114, 44);
+    identityToggleBtn = rr(closeBtn.x - btnGap - 118, footerBtnY, 118, 44);
+    if (hasReview && detailHeaderRect) {
+      const right = detailFullBtn?.x ?? detailHeaderRect.x + detailHeaderRect.w - 4;
+      replayBtn = rr(right - 108, detailHeaderRect.y + Math.floor((detailHeaderRect.h - 44) / 2), 102, 44);
     }
   }
 
@@ -6558,7 +6447,6 @@ export function v04NarrowBoardLayout(sceneBounds, boardModel, uiState = {}) {
     laneTabs,
     prompt: activePrompt,
     promptRect,
-    promptBox,
     lead: activeLead,
     leadRect,
     cardPanelRect,
@@ -6682,9 +6570,8 @@ export function drawV04NarrowInvestigationBoard(
   }
 
   // Active Lane Prompt Banner (promptMode: draws question + hint even without anchor card; binds hit ONLY when anchored)
-  if (layout.promptMode && layout.prompt && layout.promptRect && layout.promptBox) {
+  if (layout.promptMode && layout.prompt && layout.promptRect) {
     const pr = layout.promptRect;
-    const pb = layout.promptBox;
     const anchorCardId =
       layout.lead?.anchor?.cardId && boardModel.cardsById.has(layout.lead.anchor.cardId)
         ? layout.lead.anchor.cardId
@@ -6695,66 +6582,13 @@ export function drawV04NarrowInvestigationBoard(
     stroke(r, pr, over ? P.brass : '#c9985e', over ? 2 : 1.4);
     r.rect(pr.x + 1, pr.y + 1, 5, pr.h - 2, layout.activeLaneId === 'identity' ? P.jade : P.brass);
 
-    let rowY = pr.y + 7;
-    if (pb.qText) {
-      const qPill = rr(pr.x + 10, rowY, pb.pillW, 22);
-      fill(r, qPill, '#3a2d24');
-      stroke(r, qPill, P.brass, 1);
-      f(r, '问题', qPill.x + qPill.w / 2, qPill.y + 2, {
-        size: 14,
-        color: P.brass,
-        weight: 720,
-        align: 'center',
-      });
-      if (pb.kwText && pb.kwW > 0) {
-        const kwPill = pb.keywordBelow
-          ? rr(pr.x + 10, rowY + pb.qRowH, pb.kwW, 22)
-          : rr(pr.x + pr.w - 10 - pb.kwW, rowY, pb.kwW, 22);
-        fill(r, kwPill, '#1d3238');
-        stroke(r, kwPill, P.teal, 1);
-        f(r, pb.kwText, kwPill.x + kwPill.w / 2, kwPill.y + 2, {
-          size: 14,
-          color: P.teal,
-          weight: 700,
-          align: 'center',
-        });
-      }
-      f(r, pb.qText, qPill.x + qPill.w + 8, rowY + 1, {
-        size: 16,
-        color: P.pale,
-        weight: 720,
-        maxWidth: pb.qMaxW,
-        lineHeight: 21,
-        maxLines: 2,
-      });
-      rowY += pb.qRowH + pb.rowGap + (pb.keywordBelow ? 27 : 0);
-    }
-
-    if (pb.hText) {
-      const hPill = rr(pr.x + 10, rowY, pb.pillW, 22);
-      fill(r, hPill, '#1d3238');
-      stroke(r, hPill, P.teal, 1);
-      f(r, '提示', hPill.x + hPill.w / 2, hPill.y + 2, {
-        size: 14,
-        color: P.teal,
-        weight: 720,
-        align: 'center',
-      });
-      f(r, pb.hText, hPill.x + hPill.w + 8, rowY + 1, {
-        size: 16,
-        color: P.note,
-        weight: 620,
-        maxWidth: pb.hMaxW,
-        lineHeight: 21,
-        maxLines: 2,
-      });
-    }
+    drawBoardPrompt(r, pr, layout.prompt, 14);
 
     if (anchorCardId && layout.lead) {
       hit?.({
         ...pr,
         id: leadBtnId,
-        label: pb.hText || pb.qText,
+        label: layout.prompt.hint || layout.prompt.question,
         kind: 'board-lead',
         run: () => callbacks.onSelectCard?.(anchorCardId),
       });
@@ -6771,7 +6605,7 @@ export function drawV04NarrowInvestigationBoard(
     const pill = rr(lr.x + 10, lr.y + 6, 74, 24);
     fill(r, pill, '#3b2e23');
     stroke(r, pill, P.brass, 1);
-    f(r, '待查提示', pill.x + pill.w / 2, pill.y + 3, { size: 14, color: P.brass, weight: 720, align: 'center' });
+    f(r, '行动提示', pill.x + pill.w / 2, pill.y + 3, { size: 14, color: P.brass, weight: 720, align: 'center' });
 
     const kwText = `#${layout.lead.anchor.keyword}`;
     const kwW = chipWidth(kwText, 14, 16, 56, lr.w - pill.w - 30);
@@ -6975,8 +6809,9 @@ export function drawV04NarrowInvestigationBoard(
         weight: 720,
         align: 'center',
       });
-      const titleRight = layout.detailFullBtn
-        ? layout.detailFullBtn.x - 8
+      const headerAction = (!portrait && layout.replayBtn) || layout.detailFullBtn;
+      const titleRight = headerAction
+        ? headerAction.x - 8
         : portrait && layout.detailScrollUpBtn
         ? layout.detailScrollUpBtn.x - 8
         : dh.x + dh.w - 10;
@@ -6989,6 +6824,7 @@ export function drawV04NarrowInvestigationBoard(
         maxLines: 1,
       });
       drawBoardDetailFullBtn(r, layout.detailFullBtn, ui, hit, sc, callbacks, 14);
+      if (!portrait) drawBoardReplayBtn(r, layout.replayBtn, ui, hit, boardModel, sc, callbacks);
 
       if (typeof r.pushClip === 'function') r.pushClip(dvp.x, dvp.y, dvp.w, dvp.h);
       const baseY = dvp.y - layout.detailScrollY;
@@ -7239,12 +7075,7 @@ export function drawV04NarrowInvestigationBoard(
         });
       }
     } else {
-      const idLead = boardModel.leadByLane.get('identity');
-      const remoteMsg =
-        idLead?.id === 'submit-identity'
-          ? `${idLead.text} 当前地点不在本人处，不可跨地点提交。`
-          : '当前地点无可用的公开身份提交动作。请前往对应地点当面核实后再提交（支持随时阅读线索板，不可跨地点提交）。';
-      f(r, remoteMsg, ib.x + 14, ib.y + 88, {
+      f(r, remoteIdentityStatus(boardModel), ib.x + 14, ib.y + 88, {
         size: 15,
         color: P.muted,
         maxWidth: ib.w - 28,
@@ -7349,13 +7180,7 @@ export function drawV04NarrowInvestigationBoard(
     size: 14,
     run: () => callbacks.onNarrowSubView?.(layout.activeSubView === 'identity' ? 'board' : 'identity'),
   });
-  if (layout.replayBtn) {
-    drawBtn(r, layout.replayBtn, ui, hit, 'board:replay-scene', '重看现场', {
-      accent: 'teal',
-      size: 14,
-      run: () => callbacks.onReplayScene?.(),
-    });
-  }
+  if (portrait) drawBoardReplayBtn(r, layout.replayBtn, ui, hit, boardModel, layout.selectedCard, callbacks);
   drawBtn(r, layout.closeBtn, ui, hit, 'modal-close', '返回现场', {
     quiet: true,
     size: 14,
@@ -7385,21 +7210,25 @@ export function v04NarrowSettingsLayout(sceneBounds) {
   const closeBtn = rr(panel.x + panel.w - pad - 68, panel.y + 12, 68, 44);
   let reducedMotionBtn;
   let typewriterBtn;
+  let hintsBtn;
   let backBtn;
 
   if (portrait) {
     const bw = panel.w - pad * 2;
-    const by0 = panel.y + 168;
-    reducedMotionBtn = rr(panel.x + pad, by0, bw, 52);
-    typewriterBtn = rr(panel.x + pad, by0 + 66, bw, 52);
-    backBtn = rr(panel.x + pad, by0 + 132, bw, 52);
+    const by0 = panel.y + 154;
+    reducedMotionBtn = rr(panel.x + pad, by0, bw, 44);
+    typewriterBtn = rr(panel.x + pad, by0 + 52, bw, 44);
+    hintsBtn = rr(panel.x + pad, by0 + 104, bw, 44);
+    backBtn = rr(panel.x + pad, by0 + 156, bw, 44);
   } else {
     const gap = 16;
     const bw = Math.floor((panel.w - pad * 2 - gap) / 2);
-    const by0 = panel.y + 150;
+    const by0 = panel.y + 134;
     reducedMotionBtn = rr(panel.x + pad, by0, bw, 52);
     typewriterBtn = rr(panel.x + pad + bw + gap, by0, bw, 52);
-    backBtn = rr(panel.x + pad, panel.y + panel.h - pad - 48, 210, 48);
+    const bottom = panel.y + panel.h - pad - 48;
+    backBtn = rr(panel.x + pad, bottom, Math.min(210,bw), 48);
+    hintsBtn = rr(panel.x + pad + bw + gap, bottom, bw, 48);
   }
 
   return {
@@ -7409,6 +7238,7 @@ export function v04NarrowSettingsLayout(sceneBounds) {
     closeBtn,
     reducedMotionBtn,
     typewriterBtn,
+    hintsBtn,
     backBtn,
     metrics: {
       kickerSize: 14,
@@ -7428,7 +7258,7 @@ export function drawV04NarrowSettingsModal(
   settings = { reducedMotion: false, typewriter: true },
   ui = {},
   hit,
-  { error = null, onToggleMotion, onToggleTypewriter, onClose } = {}
+  { error = null, onToggleMotion, onToggleTypewriter, onToggleHints, onClose } = {}
 ) {
   const layout = v04NarrowSettingsLayout(sceneBounds);
   const { panel } = layout;
@@ -7499,6 +7329,10 @@ export function drawV04NarrowSettingsModal(
       run: () => onToggleTypewriter?.(),
     }
   );
+  drawBtn(r, layout.hintsBtn, ui, hit, 'settings-hints',
+    `低难度提示：${settings.lowDifficultyHints ? '开' : '关'}`, {
+      chosen: !!settings.lowDifficultyHints, size: 16, run: () => onToggleHints?.(),
+    });
   drawBtn(r, layout.backBtn, ui, hit, 'settings-back', '返回', {
     quiet: true,
     size: 16,

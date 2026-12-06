@@ -239,9 +239,8 @@ function suitcasePanel(r,v,ui,hit,theme) {
       });
     }
 
-    for(const [kind,label,width] of [['use','选对象',60],['pair','配对',52]]) {
-      if(!suitcaseToolChoices(v,kind,selectedObj?.id).length) continue;
-      headerBtns.push({id:'v03:'+kind+'-picker',label,kind:kind+'-picker',accent:'teal',w:width});
+    if(suitcaseToolChoices(v,'pair',selectedObj?.id).length) {
+      headerBtns.push({id:'v03:pair-picker',label:'配对',kind:'pair-picker',accent:'teal',w:52});
     }
 
     if(headerBtns.length>0) {
@@ -512,10 +511,6 @@ function umbrella(r,ui,hit,theme){
 }
 export function drawHud(r,v,ui={},hit,now=0) {
   const theme=themeFor(v,ui);
-  const name=v.title||'外勤现场';
-  r.rect(16,17,296,32,'#181821',.85);
-  f(r,v.headerLabel||('外勤 '+String((v.caseIndex??0)+1).padStart(2,'0')+' / 02  ·  '+name),25,22,
-    {size:18,color:P.pale,weight:660,maxWidth:281});
   const v03SubHeader = v.isV03
     ? v.supplyPoints != null
       ? (v.parTime != null ? `补给点 ${v.supplyPoints} · 基准 ${v.parTime} 时` : `补给点 ${v.supplyPoints}`)

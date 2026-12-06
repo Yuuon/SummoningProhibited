@@ -101,6 +101,21 @@ export function createReformCheckpointReader(profile) {
     return {...native,actions,wallet:state.wallet,notice};
   }
 
+  function reviewField(state) {
+    const records = engine.reviewField(state);
+    const read = readSource(state.checkpoint);
+    if (!read.ok) return records;
+    // The only noninitial opening accepted here is the exact poster command.
+    // Its checkpoint verifies the action but has no historical scene revision.
+    const poster = engine.v03View(engine.createV03Run(state.seed)).actions.find(a => a.id === 'reform-poster');
+    const opening = verify(state.checkpoint,read).state;
+    if (opening && poster && !sameJSON(read.source,read.initial)) {
+      const before = engine.createV03Run(state.seed);
+      records.records.unshift(engine.fieldRecord(before,opening,poster,poster.args,null));
+    }
+    return records;
+  }
+
   function review(state,revision) {
     return validSuffix(state) ? engine.review(state,revision) : null;
   }
@@ -115,6 +130,6 @@ export function createReformCheckpointReader(profile) {
   function archivedView(source,items) {
     return engine.v03View(filedCheckpointField(engine,pack,source,items));
   }
-  return createHandoffContinuation({convert,restore,advance,review,view,fieldStatus,archivedView,acceptFiledField:true},
+  return createHandoffContinuation({convert,restore,advance,review,reviewField,view,fieldStatus,archivedView,acceptFiledField:true},
     ferryHandoff,ferryCrossingPack,investigationWording.expired,parseSnapshot);
 }

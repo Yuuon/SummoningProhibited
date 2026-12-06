@@ -1,3 +1,5 @@
+import {collectFieldRecord,createFieldHistory} from './field-actions.mjs';
+import { collectEvidenceDialogue, forgetRemovedEvidenceDialogue, withSceneContext } from './v04-investigation.mjs';
 import {inventoryManifest,transferInventory,validateExchangeItems} from './v03-campaign.mjs';
 import {sameJSON} from './v03-engine.mjs';
 import {campaignDefinition,legacyCampaignDefinition} from './v04-campaign-data.mjs';
@@ -209,7 +211,7 @@ function campaignRules(config) {
     return {...s,truth:{...s.truth,fragments,flashbacks}};
   }
 
-  function step(s,input,restart = begin,replaying = false) {
+  function step(s,input,restart = begin,replaying = false,recordField = false) {
     if (!object(input) || input.revision !== s.revision) {
       return {reason:{code:'staleRevision',text:'请刷新当前操作。'}};
     }
@@ -250,7 +252,7 @@ function campaignRules(config) {
     const token = lookup(stage.tokenActions,actionId);
     const blocked = tokenBlock(s,actionId,token);
     if (blocked) return {reason:blocked};
-    const result = stage.engine.v03Dispatch(s.local,{...command,revision:s.local.revision});
+    const result = stage.engine.v03Dispatch(s.local,{...command,revision:s.local.revision},{recordField});
     if (!result.ok) return {reason:result.reason};
     const local = result.state;
     const complete = local.phase === 'complete';
@@ -264,9 +266,12 @@ function campaignRules(config) {
     if (!failed && token?.kind === 'collect') next.collectedTokens = [...s.collectedTokens,token.tokenId];
     if (failed) next = recordTruth(next,null,config.failureFlashbackId);
     else if (fragmentId) next = recordTruth(next,fragmentId,config.fragments[fragmentId].flashbackId);
-    return {state:next,message:result.message,
-      scene:result.scene ? {...result.scene,revision:next.revision,caseIndex:s.caseIndex,
-        caseId:result.view.caseId,configId:result.view.configId,runNumber:s.runNumber} : null};
+    const context = {revision:next.revision,caseIndex:s.caseIndex,
+      caseId:result.view.caseId,configId:result.view.configId,runNumber:s.runNumber};
+    const scene = withSceneContext(result.scene,context) ?? null;
+    return {state:next,message:result.message,scene,
+      ...(result.fieldRecord ? {fieldRecord:{...result.fieldRecord,revision:next.revision,
+        scene:withSceneContext(result.fieldRecord.scene,context)}} : {})};
   }
 
   function eventLimit(profile) {
@@ -303,7 +308,7 @@ function campaignRuntime(config,legacyConfig) {
   }
 
   // Rebuild from the opening. Only this history path enables retired, replay-only choices.
-  function* historySteps(saved,profile) {
+  function* historySteps(saved,profile,recordField=false) {
     if (!object(saved) || (saved.version !== config.version && (!legacy || saved.version !== legacyConfig.version)) ||
         saved.campaignId !== config.id || (profile !== undefined && saved.profile !== profile) ||
         !Object.hasOwn(config.routes,saved.profile) ||
@@ -319,7 +324,7 @@ function campaignRuntime(config,legacyConfig) {
     yield {state,scene:null};
     for (const command of saved.history) {
       const boundary = state.revision === upgradeIndex;
-      const result = rulesFor(state).step(state,command,boundary ? upgrade : undefined,true);
+      const result = rulesFor(state).step(state,command,boundary ? upgrade : undefined,true,recordField);
       if (!result.state || !sameJSON(result.state.history.at(-1),command)) return;
       state = result.state;
       yield result;
@@ -331,11 +336,18 @@ function campaignRuntime(config,legacyConfig) {
       const saved = typeof raw === 'string' ? JSON.parse(raw) : raw;
       let state;
       let scene = null;
-      for (const step of historySteps(saved,profile)) {
+      const fieldHistory = reviewRevision === 'field' ? createFieldHistory() : null;
+      for (const step of historySteps(saved,profile,!!fieldHistory)) {
+        const before = state;
         state = step.state;
         if (state.revision === reviewRevision) scene = step.scene ?? null;
+        if (fieldHistory && state.runNumber === saved.runNumber && state.caseIndex === saved.caseIndex) {
+          forgetRemovedEvidenceDialogue(fieldHistory.evidence,before?.local?.evidence,state.local?.evidence);
+          collectEvidenceDialogue(fieldHistory.evidence,step.scene);
+          collectFieldRecord(fieldHistory,step.fieldRecord);
+        }
       }
-      return state && sameJSON(saved,state) ? {state,scene} : null;
+      return state && sameJSON(saved,state) ? {state,scene,fieldHistory} : null;
     } catch {
       return null;
     }
@@ -343,6 +355,7 @@ function campaignRuntime(config,legacyConfig) {
 
   const engine = {createV03Run:current.createV03Run,v03View,v03Dispatch,
     loadV03Save:(raw,profile) => replay(raw,profile)?.state ?? null,
+    reviewField:state => replay(state,state?.profile,'field')?.fieldHistory ?? createFieldHistory(),
     v04Review:(state,revision) => Number.isInteger(revision) && revision >= 1 && revision <= state?.revision
       ? replay(state,state.profile,revision)?.scene ?? null : null,
   };

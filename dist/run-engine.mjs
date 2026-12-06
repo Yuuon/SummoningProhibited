@@ -1,3 +1,5 @@
+import {collectFieldRecord,createFieldHistory} from './field-actions.mjs';
+import { collectEvidenceDialogue, forgetRemovedEvidenceDialogue, withSceneContext } from './v04-investigation.mjs';
 import {createV03Engine,sameJSON} from './v03-engine.mjs';
 import {packings,validPlacements} from './v03-packing.mjs';
 import {inventoryManifest,transferInventory,validateExchangeItems} from './v03-campaign.mjs';
@@ -124,11 +126,11 @@ export function createRoomEngine(config,packs) {
       ((s.phase==='room' && s.pendingSeed===undefined && ['select','upgrade','launch'].includes(c.actionId)) ||
        (s.phase==='settlement' && c.actionId==='home'));
   }
-  function reduce(s,c,replaying) {
+  function reduce(s,c,replaying,recordField) {
     if (c?.revision!==s.revision) return null;
     if (c.type!=='run') {
       if (s.phase!=='field') return null;
-      const result = localEngine(s).v03Dispatch(s.field,{...c,revision:s.field.revision});
+      const result = localEngine(s).v03Dispatch(s.field,{...c,revision:s.field.revision},{recordField});
       if (!result.ok) return {reason:result.reason};
       const field = result.state;
       let next = {...s,field,bag:field.items,health:field.encounter?.health??s.health};
@@ -144,7 +146,7 @@ export function createRoomEngine(config,packs) {
         next = {...next,reports:[...s.reports,field.report],
           phase:s.index+1===s.plan.stages.length?'settlement':'between'};
       } else if (field.phase==='failed') next.phase='settlement';
-      return {state:next,scene:result.scene,message:result.message};
+      return {state:next,scene:result.scene,fieldRecord:result.fieldRecord,message:result.message};
     }
     const params=c.args??{};
     const oldLaunch=replaying && c.actionId==='launch' && s.pendingSeed===undefined && c.draw===undefined;
@@ -218,34 +220,44 @@ export function createRoomEngine(config,packs) {
     }
     return null;
   }
-  function apply(s,c,ledger=null) {
+  function apply(s,c,ledger=null,recordField=false) {
     const validDraw=c?.draw===undefined || (needsDraw(s,c) && natural(c.draw) && c.draw<=0xffffffff);
-    const result=validDraw ? reduce(s,c,ledger!==null) : null;
+    const result=validDraw ? reduce(s,c,ledger!==null,recordField) : null;
     if (!result?.state) return {ok:false,state:s,reason:result?.reason??{code:'unavailable',text:'当前不能执行这项操作。'}};
     const revision=s.revision+1;
     const history=ledger??s.history.slice();
     history.push(ledger?c:structuredClone(c));
     const state={...result.state,revision,history};
     if (state.phase==='room' && c.draw!==undefined) state.pendingSeed=c.draw;
-    return {ok:true,state,message:result.message,scene:result.scene && {...result.scene,revision}};
+    return {ok:true,state,message:result.message,scene:withSceneContext(result.scene,{revision}),
+      ...(result.fieldRecord ? {fieldRecord:{...result.fieldRecord,revision,
+        scene:withSceneContext(result.fieldRecord.scene,{revision})}} : {})};
   }
   function replay(raw, until) {
     const saved=typeof raw==='string'?JSON.parse(raw):raw;
     if (saved?.version!==config.version || !Array.isArray(saved.history) || saved.revision!==saved.history.length) return null;
     let state=createV03Run(),scene=null;
     const ledger=[];
+    const fieldHistory=until==='field'?createFieldHistory():null;
     for (const command of saved.history) {
-      const result=apply(state,command,ledger);
+      const before=state;
+      const result=apply(state,command,ledger,!!fieldHistory);
       if (!result.ok) return null;
       state=result.state;
       if (until===state.revision) scene=result.scene??null;
+      if (fieldHistory && state.round===saved.round && state.index===saved.index) {
+        forgetRemovedEvidenceDialogue(fieldHistory.evidence,before.field?.evidence,state.field?.evidence);
+        collectEvidenceDialogue(fieldHistory.evidence,result.scene);
+        collectFieldRecord(fieldHistory,result.fieldRecord);
+      }
     }
-    return sameJSON(saved,state)?{state,scene}:null;
+    return sameJSON(saved,state)?{state,scene,fieldHistory}:null;
   }
   return {createV03Run,v03View,v03Dispatch(s,c) {
     const command=needsDraw(s,c) ? {...c,draw:crypto.getRandomValues(new Uint32Array(1))[0]} : c;
     const result=apply(s,command);
     return {...result,view:v03View(result.state)};
   },loadV03Save(raw) {try{return replay(raw)?.state??null;}catch{return null;}},
-    review(s,revision){return replay(s,revision)?.scene??null;}};
+    review(s,revision){return replay(s,revision)?.scene??null;},
+    reviewField(s){return (s?.field && replay(s,'field')?.fieldHistory) || createFieldHistory();}};
 }

@@ -1,3 +1,5 @@
+import {createFieldHistory} from './field-actions.mjs';
+import {withSceneContext} from './v04-investigation.mjs';
 import {selectionFeedback,investigationWording} from './v1-journal.mjs';
 import {createV03Engine,sameJSON} from './v03-engine.mjs';
 import {payout,supplyBudget} from './v1-settlement.mjs';
@@ -170,12 +172,34 @@ export function createHandoffContinuation(opening,policy,buildCrossing,expiredNo
       reason:selectionFeedback(pack.identityRule,s.field,rules.get(command.actionId),command.args,result.reason)};
     const next = assemble(s.first,choice,result.state);
     const projected = view(next);
-    return {...result,state:next,view:projected,message:projected.notice};
+    return {...result,state:next,view:projected,message:projected.notice,
+      ...(result.scene ? {scene:withSceneContext(result.scene,{revision:next.revision})} : {})};
   }
   function review(state,revision) {
     const s = restore(state);
-    if (!s || s.first?.archived) return null;
-    return opening.review?.(s.first ?? s,revision) ?? null;
+    if (!s) return null;
+    if (s.field && revision > s.revision-s.field.revision) {
+      const engine = crossing(s.first,policy.choices.find(c => c.id === s.handoff)).engine;
+      return withSceneContext(engine.review(s.field,revision-s.revision+s.field.revision),{revision}) ?? null;
+    }
+    return s.first?.archived ? null : opening.review?.(s.first ?? s,revision) ?? null;
   }
-  return {...(opening.convert ? {convert} : {}),load,view,advance,review};
+  function reviewField(state) {
+    const s = restore(state);
+    if (!s) return createFieldHistory();
+    if (!s.field) return s.first?.archived ? createFieldHistory() :
+      opening.reviewField?.(s.first ?? s) ?? createFieldHistory();
+    const engine = crossing(s.first,policy.choices.find(c => c.id === s.handoff)).engine;
+    const history = engine.reviewField(s.field);
+    const offset = s.revision-s.field.revision;
+    for (const record of history.records) {
+      record.revision += offset;
+      record.scene = withSceneContext(record.scene,{revision:record.revision}) ?? null;
+    }
+    for (const clip of history.evidence.values()) {
+      clip.scene = withSceneContext(clip.scene,{revision:clip.scene.revision+offset});
+    }
+    return history;
+  }
+  return {...(opening.convert ? {convert} : {}),load,view,advance,review,reviewField};
 }

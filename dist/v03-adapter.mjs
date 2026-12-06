@@ -774,6 +774,7 @@ export function getUseActionsForItem(viewModel, itemId) {
         out.push({
           key: `${act.id}::${t.id}`,
           action: act,
+          targetId: t.id,
           extraArgs,
           label: t.label || act.label,
           targetLabel: t.label || act.meta?.target || act.label,
@@ -1837,6 +1838,7 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
   const normalizedActions = rawActions.map(a => {
     const disabled = a.enabled === false || a.disabled === true;
     const dText = reasonText(a.disabledReason);
+    const requirement = a.disabledReason?.requirement;
     const dCode = reasonCode(a.disabledReason);
     const isTravel = a.type === 'travel';
     const matchedEdge = isTravel && a.map !== false
@@ -1885,6 +1887,7 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
     return {
       id: a.id,
       v03Type: a.type,
+      fieldChoice: a.fieldChoice,
       discoveryHint: a.discoveryHint,
       requiresConfirmation: a.requiresConfirmation === true,
       entry: typeof a.entry === 'string' && a.entry ? a.entry : null,
@@ -1910,7 +1913,8 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
       disabled,
       enabled: !disabled,
       posture: disabled ? (dCode === 'alreadyDone' ? 'completed' : 'locked') : 'available',
-      disabledReason: dText,
+      disabledReason: requirement ?? dText,
+      ...(requirement ? {disabledGuidance:dText} : {}),
       disabledCode: dCode,
       v03Args: a.args ?? null,
       meta: {
