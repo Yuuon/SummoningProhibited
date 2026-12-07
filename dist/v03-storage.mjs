@@ -421,7 +421,19 @@ export function createV03SlotCoordinator({
     }
   };
 
+  function checkHomeMarker(diskRaw,diskHome,status) {
+    if ([null,'saved','idle'].includes(diskHome)) return null;
+    snapshotRead = true;
+    expectedRawSave = diskRaw;
+    expectedHomeMode = diskHome;
+    hasVerifiedSave = false;
+    return {status,saveStatus:'invalid',homeMode:diskHome,hasVerifiedSave:false,readOnly:true,
+      error:'本地存档的主页标记损坏，已保留存档正文和标记。请从备份恢复后选择「重新读取」。'};
+  }
+
   const recoverFromDisk = (diskRaw, diskHome, { actionLabel = '操作', prevRevision = null } = {}) => {
+    const invalidHome = checkHomeMarker(diskRaw,diskHome,'conflict-corrupt');
+    if (invalidHome) return invalidHome;
     snapshotRead = true;
     if (diskRaw === null) {
       expectedRawSave = diskRaw;
@@ -493,6 +505,8 @@ export function createV03SlotCoordinator({
           return { status: 'storage-unavailable', saveStatus: 'read-error', error: snap.error, rawError: snap.rawError };
         }
         const { rawSave: diskRaw, homeMode: diskHome } = snap;
+        const invalidHome = checkHomeMarker(diskRaw,diskHome,'corrupt');
+        if (invalidHome) return invalidHome;
         if (diskRaw !== null) {
           const verified = verifySave(diskRaw);
           if (!verified) {
@@ -587,6 +601,8 @@ export function createV03SlotCoordinator({
           };
         }
         const { rawSave: diskRaw, homeMode: diskHome } = snap;
+        const invalidHome = checkHomeMarker(diskRaw,diskHome,'corrupt');
+        if (invalidHome) return invalidHome;
         if (diskRaw !== null) {
           const verified = verifySave(diskRaw);
           if (verified) {
@@ -858,7 +874,7 @@ export function createV03SlotCoordinator({
     },
 
     // An explicit new run can replace a verified run, never an unreadable one.
-    resetRun({ seed = 0, prevRevision = null } = {}) {
+    resetRun({ seed = 0, prevRevision = null, requireVerified = false } = {}) {
       return runLockedMutation(persist => {
         const store = getStorage();
         const snap = readSlotSnapshot(store, saveKey, homeKey);
@@ -866,16 +882,19 @@ export function createV03SlotCoordinator({
           return { status: 'storage-unavailable', saveStatus: 'read-error', error: snap.error, rawError: snap.rawError };
         }
         const { rawSave: diskRaw, homeMode: diskHome } = snap;
+        const invalidHome = checkHomeMarker(diskRaw,diskHome,'conflict-corrupt');
+        if (invalidHome) return invalidHome;
         if (!snapshotRead || diskRaw !== expectedRawSave || diskHome !== expectedHomeMode) {
           return recoverFromDisk(diskRaw, diskHome, { actionLabel: '重新开始', prevRevision });
         }
         const verified = verifySave(diskRaw);
-        if (diskRaw !== null && !verified) {
+        if (!verified && (diskRaw !== null || requireVerified)) {
           return recoverFromDisk(diskRaw, diskHome, { actionLabel: '重新开始', prevRevision });
         }
-        let fresh;
+        let fresh, rawView;
         try {
           fresh = createSlotRun(seed, profile, verified);
+          rawView = engine.v03View(fresh);
         } catch (err) {
           return {
             status: 'engine-error',
@@ -904,7 +923,7 @@ export function createV03SlotCoordinator({
         return {
           status: 'ok',
           state: fresh,
-          rawView: engine.v03View(fresh),
+          rawView,
           homeMode: null,
           hasVerifiedSave: true,
         };

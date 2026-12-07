@@ -75,6 +75,8 @@ export const justiceDesireSession = nativeSession('case:desire',justicePack.prof
 export const prototypeRuntimeSession = {
   ...session('case:clock','prototype',{...prototypeExpeditionRuntime,createV03Run:seed=>prototypeExpeditionRuntime.createV03Run(seed)},
     (_engine,seed,_profile,previous) => prototypeExpeditionRuntime.createV03Run(seed,previous?.wallet)),
+  // At the handoff, the clock case moves under first.
+  replaySeed:state => (state.first ?? state).seed,
   convert:(rawSave,homeMode) => prototypeExpeditionRuntime.convert({saveKey:prototypeSourceKey,rawSave,homeMode}),
 };
 
