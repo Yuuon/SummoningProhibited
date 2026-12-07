@@ -8,7 +8,7 @@ import {createV03SlotCoordinator} from './v03-storage.mjs';
 
 // Compatibility bindings for authored content predating the JSON catalog.
 const published = new Map([['expedition=self-interested',expedition],['desire=justice',housing],['desire=self-interested',deed]]);
-export async function roomSession({preview=false}={}) {
+export async function roomSession({preview=false,saveKey=preview?'summoning-prototype-runtime:room:script-pool-preview':'summoning-prototype-runtime:room'}={}) {
   const local = preview ? await import('./run-pool-preview.mjs') : null;
   const config = local ? {...publishedConfig,...local.previewConfig} : publishedConfig;
   const packs = new Map();
@@ -18,12 +18,11 @@ export async function roomSession({preview=false}={}) {
     packs.set(ref,pack);
   }
   const engine=createRoomEngine(config,packs);
-  const saveKey=preview?'summoning-prototype-runtime:room:script-pool-preview':'summoning-prototype-runtime:room';
   const homeKey=saveKey+':home';
   return {engine,saveKey,homeKey,createSlot:opts=>createV03SlotCoordinator({...opts,engine,saveKey,homeKey,
     initializeOnBoot:false,requireSourceSnapshot:true,
     createRun:(_engine,request,_profile,previous)=>{
-      if (previous && !preview) throw new Error('请从已有房间存档继续。');
+      if (previous && (!preview || opts?.persistence)) throw new Error('请从已有房间存档继续。');
       const state=engine.createV03Run();
       if (!request?.firstCommand) return state;
       const result=engine.v03Dispatch(state,request.firstCommand);

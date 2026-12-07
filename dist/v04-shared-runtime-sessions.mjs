@@ -26,8 +26,8 @@ function session(path,profile,executor,createRun,saveKey=namespace+':'+path+':'+
   });
   const homeKey = saveKey+':home';
   return Object.freeze({saveKey,homeKey,profile,engine,
-    createSlot:({storage,locks} = {}) => createV03SlotCoordinator({
-      saveKey,homeKey,profile,engine,createRun,storage,locks,initializeOnBoot:false,requireSourceSnapshot:true,
+    createSlot:options => createV03SlotCoordinator({
+      ...options,saveKey,homeKey,profile,engine,createRun,initializeOnBoot:false,requireSourceSnapshot:true,
     }),
   });
 }

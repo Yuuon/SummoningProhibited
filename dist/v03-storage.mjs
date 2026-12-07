@@ -283,6 +283,7 @@ export function createV03SlotCoordinator({
   profile,
   engine,
   createRun,
+  persistence,
   storage,
   locks,
   initializeOnBoot = true,
@@ -303,7 +304,7 @@ export function createV03SlotCoordinator({
   let hasVerifiedSave = false;
   let lastLockFailed = false;
 
-  const getStorage = () => getDefaultStorage(storage);
+  const getStorage = () => persistence?.storage ?? getDefaultStorage(storage);
   const verifySave = rawSave => {
     if (rawSave === null || rawSave === '') return null;
     const state = engine.loadV03Save(rawSave, profile);
@@ -402,9 +403,9 @@ export function createV03SlotCoordinator({
     return retried.needSource ? protectImport('import-invalid','迁移来源已更换，请重新读取。') : retried;
   }
 
-  const runLockedMutation = async (fn) => {
+  const runLockedMutation = async (fn, operation, approval) => {
     try {
-      const res = await withGuardedTarget(fn);
+      const res = await (persistence ? persistence.mutate(operation,approval,fn) : withGuardedTarget(fn));
       lastLockFailed = false;
       return res;
     } catch (err) {
@@ -496,7 +497,8 @@ export function createV03SlotCoordinator({
      * is for the home screen. It cannot be used to commit an action.
      */
     boot() {
-      return withGuardedTarget(persist => {
+      const read = persistence ? persistence.boot : withGuardedTarget;
+      return read(persist => {
         lastLockFailed = false;
         const store = getStorage();
         const snap = readSlotSnapshot(store, saveKey, homeKey);
@@ -659,6 +661,7 @@ export function createV03SlotCoordinator({
       sourceCaseIndex = null,
       sourceCampaignStatus = null,
       actionLabel = '确认',
+      approval,
     }) {
       if (requireSourceSnapshot && (sourceRawSave === undefined || sourceHomeMode === undefined)) {
         return Promise.resolve({
@@ -746,7 +749,7 @@ export function createV03SlotCoordinator({
           rawView: nextRawView,
           dispatchResult: res,
         };
-      });
+      }, 'command', approval);
     },
 
     pauseToHome({ prevRevision = null } = {}) {
@@ -780,7 +783,7 @@ export function createV03SlotCoordinator({
         }
         expectedHomeMode = 'saved';
         return { status: 'ok', homeMode: 'saved' };
-      });
+      }, 'pause');
     },
 
     finishToHomeIdle({ prevRevision = null } = {}) {
@@ -814,7 +817,7 @@ export function createV03SlotCoordinator({
         }
         expectedHomeMode = 'idle';
         return { status: 'ok', homeMode: 'idle' };
-      });
+      }, 'finish');
     },
 
     continueFromHome({ prevRevision = null } = {}) {
@@ -870,11 +873,11 @@ export function createV03SlotCoordinator({
           homeMode: null,
           hasVerifiedSave: true,
         };
-      });
+      }, 'resume');
     },
 
     // An explicit new run can replace a verified run, never an unreadable one.
-    resetRun({ seed = 0, prevRevision = null, requireVerified = false } = {}) {
+    resetRun({ seed = 0, prevRevision = null, requireVerified = false, approval } = {}) {
       return runLockedMutation(persist => {
         const store = getStorage();
         const snap = readSlotSnapshot(store, saveKey, homeKey);
@@ -927,7 +930,7 @@ export function createV03SlotCoordinator({
           homeMode: null,
           hasVerifiedSave: true,
         };
-      });
+      }, 'reset', approval);
     },
 
     abandonRun({ prevRevision = null } = {}) {
@@ -947,7 +950,7 @@ export function createV03SlotCoordinator({
         }
         let cleared;
         try {
-          cleared = createSlotRun(0, profile, verified);
+          cleared = persistence ? verified : createSlotRun(0, profile, verified);
         } catch (err) {
           return {
             status: 'engine-error',
@@ -980,7 +983,7 @@ export function createV03SlotCoordinator({
           homeMode: 'idle',
           hasVerifiedSave: true,
         };
-      });
+      }, 'abandon');
     },
 
     verifyBeforeLeave({ prevRevision = null } = {}) {
@@ -1013,7 +1016,7 @@ export function createV03SlotCoordinator({
           };
         }
         return { status: 'ok' };
-      });
+      }, 'verify');
     },
   };
 }

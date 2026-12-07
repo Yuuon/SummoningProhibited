@@ -1,6 +1,6 @@
 # 异世界召唤？禁止！
 
-时空管理局外勤调查游戏。主菜单新增《改革：泵站的新规》的两种试玩版本，结案后衔接《渡口的误召》。原型 0.1 的《钟楼借来的客人》及原存档仍可使用。
+时空管理局外勤调查游戏。可从房间出征，也可在主菜单选择随机五关、单案调查和四案出征。
 
 ## 启动
 
@@ -12,27 +12,20 @@ python3 -m http.server 8091 --bind 127.0.0.1 --directory dist
 
 在浏览器访问 <http://127.0.0.1:8091/>。进度保存在该浏览器与该地址的本地存储中。切换浏览器或端口不会带过去。
 
-## 路径路由与存档隔离
+## 入口与存档
 
-所有模式共用同一入口路径（`/`）与单张 WebGL 画布，通过互斥查询参数选择案件、后端引擎与独立本地存储命名空间：
+裸 URL 打开自己的房间，`#trials` 打开主菜单。单案、出征和随机五关的查询参数及别名由 `dist/runtime-entries.mjs` 登记，`#prototype` 打开《钟楼与渡口》。
 
-| URL 选择参数 | 模式与引擎 | 主存档键（`:home` 同前缀） |
-| --- | --- | --- |
-| 裸 URL（无查询参数，如 `/`） | 原型 0.1（`dist/game.mjs`） | `summoning-prototype-v01` |
-| `?reform=justice` / `?reform=wary` | v0.2《改革》试玩（`dist/game.mjs`） | `summoning-prototype-v01:reform:<profile>` |
-| `?expedition=wary` / `?expedition=indecisive` | v0.3《征战》连关试玩（`dist/v03-engine.mjs`） | `summoning-prototype-v03:expedition:<profile>` |
-| `?desire=self-interested` | v0.4《欲望》利己线试玩（`dist/v04-desire.mjs`） | `summoning-prototype-v04:desire:self-interested` |
-
-- **严格防串写（fail closed）**：任何未识别的 selector 键／值，或多种 selector 同时出现、同一 selector 重复出现（如 `?desire=self-interested&expedition=wary`、`?expedition=wary&expedition=indecisive`、`?case=desire`），都会作为歧义／无效路由拒绝进入，停留在主菜单提示错误且**不写入默认存档键或任何既有存档**。
-- **跨标签页锁与只读保护**：v0.3《征战》与 v0.4《欲望》共用按当前选定 `SAVE_KEY` 隔离的 Web Locks 协调器（`dist/v03-storage.mjs`）与显式陈旧冲突恢复流程；浏览器不支持或禁用 Web Locks 时进入只读保护，不得绕过锁覆盖本地存档。
-- **公共设置键**：仅减少光效动画设置共享 `summoning-prototype-v01:settings`，各案件存档键与 `:home` 标记互不混写。
+- 同源各标签页共用一局进行中进度。主菜单的「继续当前对局」带入口名。进入其他入口可以查看，开始新局时需要确认是否放弃旧局。
+- 空房间和已确认的结案记录可随时查看。锁签后的整备、关间补给和待确认的结算仍属于当前对局。
+- 浏览器发现旧版进度时，需先确认「清空旧进度并开始」。设置继续使用 `summoning-prototype-v01:settings`。新存档由同一把 Web Lock 保护，写入失败可重新读取。
 
 ## 试玩 v0.2
 
 - 在主菜单选择「试办改革 · 正义感」或「试办改革 · 多疑」。两版的案底相同，但被召唤者的顾虑、可核实的材料和最佳收尾不同。
 - 该案须有两处独立来源支持身份判断。案卷显示材料类型与来历，转述不作证，原件和同源副印只计一次。
 - 送返之外的一部分处理会影响下一案的工具选择。若想比较两种性格，结案后可返回主菜单切换。
-- 若正在调查原型 0.1，先存返主菜单，再选试玩即可。原存档和两种试玩分别保存；三个模式的案件进度和局外货币互不覆盖。
+- 若正在调查《钟楼与渡口》，可以先存返主菜单，再查看其他试玩入口。
 
 ## 操作
 

@@ -157,6 +157,11 @@ export function createRoomEngine(config,packs) {
     const g = gear.get(id);
     const level=levelOf(s,id);
     const ok = state => ({state});
+    if (c.actionId==='withdraw') {
+      const {pendingSeed,bureauHold,...roomState}=s;
+      return ok({...roomState,phase:'room',plan:null,field:null,index:0,bag:[],points:0,flags:[],
+        departureFlags:[],reports:[],health:null});
+    }
     if (s.phase==='room') {
       if (c.actionId==='select' && g) {
         const selected = s.selected.includes(id) ? s.selected.filter(i=>i!==id) : [...s.selected,id];
