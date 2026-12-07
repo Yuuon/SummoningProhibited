@@ -43,7 +43,7 @@ function prepareCase(pack,config) {
   };
 }
 export function createRoomEngine(config,packs) {
-  const planner = compileItinerary(config.itinerary,new Set(packs.keys()));
+  const planner = compileItinerary(config.itinerary,new Set(packs.keys()),config.cases);
   const engines = new Map([...packs].map(([ref,pack])=>[ref,prepareCase(pack,config)]));
   const progressEvents = new Map();
   for (const [ref,pack] of packs) {
