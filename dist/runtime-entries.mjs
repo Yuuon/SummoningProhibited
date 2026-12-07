@@ -11,13 +11,18 @@ function entry(selector,label,sourceKey,session,options={}) {
 }
 const profiles = {wary:'多疑',justice:'正义感',indecisive:'没主见','self-interested':'利己'};
 export const roomEntry = Object.freeze({room:true,label:'自己的房间'});
-const poolPreviewEntry = Object.freeze({room:true,poolPreview:true,selector:'runtime-preview=script-pool',label:'随机五关试玩'});
+const poolPreviewEntry = Object.freeze({room:true,poolPreview:true,selector:'trial=script-pool',label:'随机五关试玩'});
 const prototype = entry('', '钟楼与渡口',prototypeSourceKey,prototypeRuntimeSession,{alternate:true});
+
+export function poolTrialEntryFor(url) {
+  return url.pathname === '/sp/' ? poolPreviewEntry : null;
+}
 
 function catalogAliases(aliases) {
   if (!Array.isArray(aliases)) return [];
   return [...new Set(aliases.filter(alias => typeof alias === 'string' &&
-    /^[a-z0-9-]+=[a-z0-9-]+$/.test(alias) && !/^(case|runtime-preview)=/.test(alias)))];
+    /^[a-z0-9-]+=[a-z0-9-]+$/.test(alias) && !/^(case|runtime-preview)=/.test(alias) &&
+    alias!==poolPreviewEntry.selector))];
 }
 
 // The catalog is data. Only the selected case needs its pack and executor.
@@ -73,8 +78,11 @@ export const entries = Object.freeze([
 export function resolveEntry(url,defaultEntry=null) {
   const params = new URLSearchParams(url.search);
   const localPreview = ['localhost','127.0.0.1','[::1]'].includes(url.hostname) && url.pathname === '/index.html';
-  if (localPreview && !url.hash && params.size === 1 && params.get('runtime-preview') === 'script-pool')
-    return {entry:poolPreviewEntry};
+  if (!url.hash && params.size === 1) {
+    const poolTrial = poolTrialEntryFor(url);
+    if (poolTrial && params.toString() === poolTrial.selector) return {entry:poolTrial};
+    if (localPreview && params.get('runtime-preview') === 'script-pool') return {entry:poolPreviewEntry};
+  }
   const preview = localPreview && params.getAll('runtime-preview').length === 1 && params.get('runtime-preview') === 'shared';
   if (preview) params.delete('runtime-preview');
   if (!params.size) return {entry:preview || url.hash === '#prototype' ? prototype : url.hash === '#trials' ? null : defaultEntry};
