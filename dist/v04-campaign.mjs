@@ -18,7 +18,7 @@ const boundaryDetails = {
   restart:'开始一轮新出征，保留已记录的真相进度。',
 };
 
-function campaignRules(config) {
+function campaignRules(config,allowAbandon) {
   const routes = new Map(Object.entries(config.routes).map(([profile,order]) => [
     profile,order.map(id => config.stages[id]),
   ]));
@@ -99,6 +99,7 @@ function campaignRules(config) {
         return stage?.restart || archivedRestart ? ['restart'] : [];
       }
       case 'finished':
+      case 'abandoned':
       case 'failed': return ['restart'];
       default: return [];
     }
@@ -217,6 +218,11 @@ function campaignRules(config) {
     }
     const {type,actionId,args = {},revision} = input;
     const command = {type,actionId,args,revision};
+    if (allowAbandon && type==='withdraw' && actionId==='withdraw-run' && object(args) && !Object.keys(args).length &&
+        !['finished','abandoned'].includes(s.status)) {
+      const checkpoint = {...begin(s,s.runNumber),status:'abandoned'};
+      return {state:commit(s,checkpoint,command)};
+    }
     if (type === 'transition') {
       const mode = args?.mode;
       if (!boundaryChoices(s,replaying).includes(mode) || actionId !== 'transition-'+mode) {
@@ -280,14 +286,14 @@ function campaignRules(config) {
     const intermediate = Object.values(config.falseEnding?.stages ?? {}).filter(stage =>
       Object.values(stage.choices ?? {}).some(next => next !== 'completed' && next !== 'withdrawn'));
     const ending = config.falseEnding ? config.falseEnding.timeLimit+2+intermediate.length : 0;
-    return ending+2*route.length+route.reduce((sum,stage) => sum+stage.eventLimit,0);
+    return ending+2*route.length+Number(!!allowAbandon)+route.reduce((sum,stage) => sum+stage.eventLimit,0);
   }
   return {createV03Run,v03View,step,begin,eventLimit};
 }
 
-function campaignRuntime(config,legacyConfig) {
-  const current = campaignRules(config);
-  const legacy = legacyConfig && campaignRules(legacyConfig);
+function campaignRuntime(config,legacyConfig,allowAbandon=false) {
+  const current = campaignRules(config,allowAbandon);
+  const legacy = legacyConfig && campaignRules(legacyConfig,allowAbandon);
   const rulesFor = s => legacy && s.version === legacyConfig.version ? legacy : current;
   const v03View = s => rulesFor(s).v03View(s);
 
@@ -362,8 +368,8 @@ function campaignRuntime(config,legacyConfig) {
   return {engine,historySteps};
 }
 
-export function createCampaignEngine(config,legacyConfig) {
-  return campaignRuntime(config,legacyConfig).engine;
+export function createCampaignEngine(config,legacyConfig,allowAbandon=false) {
+  return campaignRuntime(config,legacyConfig,allowAbandon).engine;
 }
 
 // Offline comparison needs every checkpoint. Ordinary sessions expose only the engine.

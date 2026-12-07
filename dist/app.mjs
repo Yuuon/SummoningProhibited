@@ -1,8 +1,8 @@
 import {archiveOptions,createFieldHistory,fieldCategory,fieldChoiceKey,fieldOptions} from './field-actions.mjs';
 import {actionListLayout,drawActionList,drawActionRing} from './field-action-ui.mjs';
 import {prototypeSourceKey} from './v1-field-data.mjs';
-import {entries,entryURL,resolveEntry,roomEntry,poolTrialEntryFor,loadRegisteredEntry} from './runtime-entries.mjs';
-import {openRegisteredSlot} from './runtime-slot-entry.mjs';
+import {entries,entrySaveKey,entryURL,resolveEntry,roomEntry,poolTrialEntryFor,loadRegisteredEntry} from './runtime-entries.mjs';
+import {ACTIVE_SAVE_KEY,activeEntry,createActiveSaveStore} from './runtime-slot-entry.mjs';
 import { createRenderer } from './webgl.mjs';
 import { SCENE, SAFE_SCENE, LAYOUT, drawHud, drawDialoguePortrait, drawMainMenu, computeRecentClueLayout, resolveSuitcaseSelectedCaption } from './hud-gl.mjs';
 import { drawScene, pointInHotspot, renderedSceneObjects } from './scene-gl.mjs';
@@ -13,7 +13,6 @@ import {
   suitcaseToolChoices,
   getRearrangeActions,
   getTransitionOption,
-  canResumeV03FromHome,
   buildPickupCommandArgs,
   findAlternatePickupRotation,
   resolvePreviewGridItems,
@@ -103,15 +102,20 @@ const canvas = document.getElementById('game');
 const COLORS = { cream:'#f9e7cb', brass:'#edbf82', line:'#9c7350', cut:'#5b4442', muted:'#cbb8a8', paper:'#272331', ink:'#181721', shadow:'#100f15' };
 const W=1440, H=810;
 
+const resumeHash=/^#resume-(\d+)(-prototype)?$/.exec(location.hash);
+const resumeRevision=resumeHash ? Number(resumeHash[1]) : null;
+if(resumeHash) history.replaceState(null,'',resumeHash[2]?'#prototype':location.pathname+location.search);
 const selectedRoute=()=>resolveEntry(new URL(location.href),roomEntry);
 const route=selectedRoute();
 let entry;
 try { entry=await loadRegisteredEntry(route.entry); }
 catch (err) { route.error='无法载入所选案包。'+err.message; }
 window.addEventListener('hashchange',()=>{
-  if(selectedRoute().entry!==route.entry) location.reload();
+  if(location.hash.startsWith('#resume-') || selectedRoute().entry!==route.entry) location.reload();
 });
-const activeSlot=entry ? openRegisteredSlot(entry) : null;
+const activeSaves=createActiveSaveStore();
+const activeSlot=entry ? activeSaves.forEntry(entry) : null;
+let saveOverview=null;
 let slotEntry=null;
 const isV04CampaignRoute=Boolean(entry?.campaign);
 const SAVE_KEY=entry?.session.saveKey ?? null;
@@ -191,6 +195,7 @@ function isMobilePortraitGuardActive() {
 }
 function useViewportOverlayFor(current) {
   if(!current) return false;
+  if(saveDialogKinds.has(current.kind)) return true;
   if(current.kind==='home'&&entry) return true;
   const vp=activeViewportBounds();
   if(!isNarrowViewport(vp)) return false;
@@ -290,7 +295,7 @@ function formatRejectReason(reason, fallback='该行动未能执行。') {
   return reasonText(reason)||fallback;
 }
 function retrySlotBoot() {
-  if(activeSlot) runV03SlotOp(()=>readSlotEntry());
+  runV03SlotOp(()=>readSlotEntry());
 }
 function toMenu() {
   location.assign(entryURL(location,null));
@@ -385,15 +390,12 @@ function openFlashbackReplay(flashbackId, returnDialog=null) {
   return true;
 }
 function applyV03ConflictOutcome(res) {
-  sessionScenes.clear();
-  sessionExchangeRevisions.clear();
-  if(res.branches) {
-    slotEntry={boot:res};
-    state=null; last=null; homeMode=null; item=null; radial=null; hudHidden=false;
-    v03HasVerifiedSave=false; saveAvailable=false; v03Status=res.status;
-    change({kind:'home',error:res.error});
+  if(res.status==='conflict-active') {
+    showSaveConflict();
     return;
   }
+  sessionScenes.clear();
+  sessionExchangeRevisions.clear();
   if(res.status==='conflict-recovered') {
     state=res.state;
     homeMode=res.homeMode??null;
@@ -436,7 +438,7 @@ function applyV03ConflictOutcome(res) {
     });
   }
 }
-function reset(seed, returnDialog=null) {
+function reset(seed, returnDialog=null, approval) {
   if(!v03Engine) return;
   if(!v03Slot) return;
   const {replay,...home}=returnDialog??{};
@@ -446,8 +448,10 @@ function reset(seed, returnDialog=null) {
       seed,
       prevRevision:last?.revision??null,
       requireVerified:!!replay,
+      approval,
     });
     if(res.status==='ok') {
+      saveOverview=activeSlot.current();
       sessionScenes.clear();
       sessionExchangeRevisions.clear();
       state=res.state;
@@ -462,8 +466,9 @@ function reset(seed, returnDialog=null) {
       change(phaseDialog());
       return;
     }
+    if(handleStartOutcome(res,returnDialog,token=>reset(seed,returnDialog,token),approval)) return;
     if(replay) {
-      if(res.status.startsWith('conflict-')) await readSlotEntry(res.error??res.message);
+      if(res.status.startsWith('conflict-')) applyV03ConflictOutcome(res);
       else replayError(res.error);
       return;
     }
@@ -485,6 +490,7 @@ function reset(seed, returnDialog=null) {
 }
 function pauseToHome(back, {fromMenu=true}={}) {
   if(!v03Slot) return;
+  if(!ownsActive()) { toMenu(); return; }
   runV03SlotOp(async ()=>{
     const res=await v03Slot.pauseToHome({prevRevision:last?.revision??null});
     if(res.status==='ok') {
@@ -492,8 +498,7 @@ function pauseToHome(back, {fromMenu=true}={}) {
       saveAvailable=true;
       item=null; hudHidden=false; radial=null;
       mapFeedbackNodeId=null; mapFeedbackText=null;
-      if(entry.poolPreview) await readSlotEntry();
-      else toMenu();
+      toMenu();
       return;
     }
     if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
@@ -505,6 +510,7 @@ function pauseToHome(back, {fromMenu=true}={}) {
 }
 function finishToHomeIdle(back) {
   if(!v03Slot) return;
+  if(!ownsActive()) { toMenu(); return; }
   runV03SlotOp(async ()=>{
     const res=await v03Slot.finishToHomeIdle({prevRevision:last?.revision??null});
     if(res.status==='ok') {
@@ -521,36 +527,36 @@ function finishToHomeIdle(back) {
     change({kind:'result',title:res.status==='lock-unavailable'?'只读模式：未能返回主菜单':'未能返回主菜单',text:res.error||'没能更新本地存档。',returnDialog:back??phaseDialog()});
   });
 }
-function continueRun(home) {
-  if(!v03Slot) return;
-  runV03SlotOp(async ()=>{
-    const res=await v03Slot.continueFromHome({prevRevision:last?.revision??null});
-    if(res.status==='ok') {
-      sessionScenes.clear();
-      sessionExchangeRevisions.clear();
-      state=res.state;
-      homeMode=null;
-      v03HasVerifiedSave=true;
-      v03Status='ready';
-      v03Error=null;
-      saveAvailable=true;
-      last=adaptContractView(res.rawView);
-
-      change(phaseDialog());
-      return;
-    }
-    if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
-    saveAvailable=false;
-    if(res.status==='lock-unavailable') v03Status='read-only';
-    change({...home,error:res.error||'没能更新本地存档。请检查浏览器设置。'});
-  });
+async function continueRun() {
+  const res=await v03Slot.continueFromHome({prevRevision:last?.revision??null});
+  if(res.status==='ok') {
+    saveOverview=activeSlot.current();
+    state=res.state;
+    homeMode=null;
+    v03HasVerifiedSave=true;
+    v03Status='ready';
+    v03Error=null;
+    saveAvailable=true;
+    last=adaptContractView(res.rawView);
+    change(phaseDialog());
+    return;
+  }
+  if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
+  saveAvailable=false;
+  if(res.status==='lock-unavailable') v03Status='read-only';
+  showSaveFailure('未能继续当前对局',res.error,{kind:'home'});
 }
-function abandonRun(back) {
+function abandonRun(back, {replay=false}={}) {
   if(!v03Engine) return;
   if(!v03Slot) return;
   runV03SlotOp(async ()=>{
+    if(replay && (!entry.poolPreview || !ownsActive() || back.replay.expectedRaw!==activeSlot.current()?.raw)) {
+      showSaveConflict(back);
+      return;
+    }
     const res=await v03Slot.abandonRun({prevRevision:last?.revision??null});
     if(res.status==='ok') {
+      if(replay) { await readSlotEntry(null,true); return; }
       sessionScenes.clear();
       sessionExchangeRevisions.clear();
       state=res.state;
@@ -568,6 +574,7 @@ function abandonRun(back) {
     if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
     saveAvailable=false;
     if(res.status==='lock-unavailable') v03Status='read-only';
+    if(replay) { showSaveFailure('未能重玩',res.error,back); return; }
     change({kind:'menu',back,error:res.error||'没能保存更改。'});
   });
 }
@@ -742,7 +749,9 @@ function confirmTransitionExecute(current) {
   commitV03(live,{label:opt?.label??live.label},mode?{mode}:null,current);
 }
 function dismiss() {
-  if(dialog?.kind==='home'&&dialog.replay) cancelReplay(dialog);
+  if(saveDialogKinds.has(dialog?.kind)) change(dialog.back??{kind:'home'});
+  else if(dialog?.kind==='home'&&dialog.replay) cancelReplay(dialog);
+  else if(dialog?.kind==='home'&&dialog.page) change({kind:'home'});
   else if(dialog?.kind==='menu') closeMenu(dialog);
   else if(dialog?.kind==='settings'||dialog?.kind==='abandon')change(dialog.returnTo);
   else if(dialog?.kind==='field-choices') returnToRing(dialog);
@@ -968,7 +977,7 @@ function resolvePostCommitFeedback({
   };
 }
 
-function commitV03(action, obj=null, extraArgs=null, sourceDialog=null) {
+function commitV03(action, obj=null, extraArgs=null, sourceDialog=null, approval) {
   if(!v03Engine||!v03Slot||!last?.rawV03) {
     if(sourceDialog&&'committed' in sourceDialog) sourceDialog.committed=false;
     return;
@@ -991,9 +1000,11 @@ function commitV03(action, obj=null, extraArgs=null, sourceDialog=null) {
       sourceHomeMode,
       sourceCaseIndex,
       sourceCampaignStatus,
+      approval,
       actionLabel:action?.v03Type==='transition'?'转场确认':'行动确认',
     });
     if(res.status==='ok') {
+      saveOverview=activeSlot.current();
       radial=null;
       state=res.state;
       saveAvailable=true;
@@ -1076,6 +1087,9 @@ function commitV03(action, obj=null, extraArgs=null, sourceDialog=null) {
       }
       return;
     }
+    if(res.status==='active-blocked' && sourceDialog) sourceDialog.committed=false;
+    if(handleStartOutcome(res,sourceDialog??phaseDialog(),
+      token=>commitV03(action,obj,extraArgs,sourceDialog,token),approval)) return;
     if(res.status.startsWith('conflict-')) {
       applyV03ConflictOutcome(res);
       return;
@@ -1326,9 +1340,10 @@ function doHud(h) {
     }
     return;
   }
-  if(h.id==='v03:restart') { reset(0,dialog); return; }
+  if(h.id==='v03:restart') { openReplay({kind:'home'},currentReplaySeed(),'replay'); return; }
   if(h.id==='v03:finish-home') {
-    if(last?.isV04Campaign||last?.settlement?.isAwaitingTransition) {
+    if((last?.isV04Campaign && !['finished','failed'].includes(last.campaignStatus)) ||
+        last?.settlement?.isAwaitingTransition) {
       pauseToHome(dialog,{fromMenu:false});
     } else {
       finishToHomeIdle(dialog);
@@ -1598,6 +1613,11 @@ function reportReadingScale() {
 function popup(current, world=[], overlayBoundsRect=SCENE) {
   if(!current)return;
   const k=current.kind;
+  if(saveDialogKinds.has(k)) {
+    hits=[];
+    drawSaveDialog(current,overlayBoundsRect);
+    return;
+  }
   if(k==='home'&&entry) {
     hits=[];
     drawSlotEntry(current,overlayBoundsRect);
@@ -2006,9 +2026,10 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
   } else if(k==='menu') {
     para(current.error??'现场已暂停。返回调查不会消耗行动时间。',x,y+14,w,21,current.error?'#efb6a8':COLORS.muted);
     button(mainMenuButton(k,'resume'),'返回调查','menu-resume',()=>closeMenu(current),{quiet:true});
-    button(mainMenuButton(k,'save-home'),entry?.poolPreview?'保存并返回试玩入口':'保存并返回主菜单','menu-save-home',()=>pauseToHome(current.back));
+    button(mainMenuButton(k,'save-home'),'保存并返回主菜单','menu-save-home',()=>pauseToHome(current.back));
     button(mainMenuButton(k,'settings'),'设置','menu-settings',()=>change({kind:'settings',returnTo:current}),{quiet:true});
-    button(mainMenuButton(k,'abandon'),'放弃本轮','menu-abandon',()=>change({kind:'abandon',returnTo:current}),{quiet:true,disabled:!!last?.run||last?.phase==='complete'||last?.phase==='failed'});
+    button(mainMenuButton(k,'abandon'),'放弃本轮','menu-abandon',()=>change({kind:'abandon',returnTo:current,focusId:'abandon-cancel'}),
+      {quiet:true,disabled:!ownsActive()||last?.phase==='complete'||last?.phase==='failed'});
     para('H 显示／隐藏界面 · G 展开地区图 · Esc 关闭当前浮窗',x,y+231,w,18,COLORS.muted);
     if(isV04CampaignRoute&&last?.truth) {
       const frags=last.truth.fragments??[];
@@ -2034,12 +2055,7 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
       'settings-hints',()=>toggleSetting(current,'lowDifficultyHints'),{chosen:settings.lowDifficultyHints});
     button(mainMenuButton(k,'back'),'返回','settings-back',dismiss,{quiet:true});
   } else if(k==='abandon') {
-    para(
-      isV04CampaignRoute
-        ? '此操作将重置当前出征独立存档槽（含当前轮次与槽内记录），不影响旧版存档与各单案试玩槽位。若只希望开启下一轮并保留真相，请在结案或失败页使用「开始下一轮出征」。'
-        : '本轮进度将重置，其他存档保留。',
-      x,y+16,w,22
-    );
+    para('放弃当前对局，保留已经取得的永久进度。',x,y+16,w,22);
     button(mainMenuButton(k,'confirm'),'确认放弃本轮','abandon-confirm',()=>abandonRun(current.returnTo.back));
     button(mainMenuButton(k,'cancel'),'取消','abandon-cancel',dismiss,{quiet:true});
   } else if(k==='weapon') {
@@ -2244,7 +2260,7 @@ function paint(now) {
       hitCoordSpace='viewport';
     }
     popup(dialog,world,vpOverlay?activeViewportBounds():SCENE);
-    const suppressMainMenu=isFieldList(dialog)||
+    const suppressMainMenu=isFieldList(dialog)||saveDialogKinds.has(dialog.kind)||
       ['home','run-panel','settings','abandon','v03-loading','v03-unavailable','v03-corrupt-save','expanded-map','tool-choice','pair-match-picker','rearrange-box','v03-transition-preview','v03-reports-ledger','v04-scene','recent-clue-full','v04-false-ending'].includes(dialog.kind) ||
       (dialog.kind==='journal'&&last?.isV04&&last?.investigation?.version===1) ||
       (last?.isV03&&dialog.confirmMode==='pickup') ||
@@ -2269,7 +2285,10 @@ function paint(now) {
   r.end();
   syncCanvasTouchAction();
   inputReady=!r.lost&&!r.gl?.isContextLost();
-  if(entry&&(dialog?.kind==='home'||(entry.poolPreview&&dialog?.kind==='run-panel'))) {
+  if(saveDialogKinds.has(dialog?.kind)) {
+    const accessible=[dialog.title,dialog.text,...hits.map(h=>h.label)].join(' · ');
+    if(canvas.getAttribute('aria-label')!==accessible) canvas.setAttribute('aria-label',accessible);
+  } else if(entry&&(dialog?.kind==='home'||(entry.poolPreview&&dialog?.kind==='run-panel'))) {
     const summary=dialog.replay?replayPrompt(dialog.replay):slotProgress();
     const accessible=[entry.label,summary,dialog.error,...hits.map(h=>h.label)].filter(Boolean).join(' · ');
     if(canvas.getAttribute('aria-label')!==accessible) canvas.setAttribute('aria-label',accessible);
@@ -3049,7 +3068,9 @@ window.addEventListener('keydown',e=>{
   }
   if(isMobilePortraitGuardActive()) { e.preventDefault(); return; }
   const k=e.key.toLowerCase();
-  const blockBgShortcuts=isFieldList(dialog)||dialog?.kind==='recent-clue-full'||!!dialog?.replay;
+  const inSaveDialog=saveDialogKinds.has(dialog?.kind);
+  if((inSaveDialog||dialog?.kind==='home') && (e.ctrlKey||e.metaKey||e.altKey||e.isComposing||e.keyCode===229)) return;
+  const blockBgShortcuts=isFieldList(dialog)||dialog?.kind==='recent-clue-full'||!!dialog?.replay||inSaveDialog;
   if(!blockBgShortcuts&&k==='h'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
     hudHidden=!hudHidden; hits=[]; clearFocus(); canvas.style.cursor='default'; queue();
   } else if(!blockBgShortcuts&&k==='m'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey)openMenu();
@@ -3079,6 +3100,9 @@ window.addEventListener('keydown',e=>{
     const dir=e.key.endsWith('Down')?step:-step;
     if(!scrollNarrowBoard('detail',dir)) scrollNarrowBoard('cards',dir);
   }
+  else if(inSaveDialog && ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) {
+    e.preventDefault(); keyStep(['ArrowUp','ArrowLeft'].includes(e.key)?-1:1);
+  }
   else if(e.key==='Tab'){e.preventDefault();keyStep(e.shiftKey?-1:1);}
   else if(e.key==='Enter'||e.key===' '){
     if(e.repeat){e.preventDefault();return;}
@@ -3089,61 +3113,111 @@ window.addEventListener('keydown',e=>{
 });
 canvas.addEventListener('webglcontextlost',()=>{invalidateNarrowBoardPointer(narrowPointerState);lastNarrowBoardLayout=null;syncCanvasTouchAction();inputReady=false;hits=[];clearFocus();canvas.style.cursor='default';});
 
-async function readSlotEntry(error=null,openActive=false) {
-  // The coordinator verifies the live source of an activated import before publishing its target.
-  slotEntry=null;
-  try {
-    slotEntry=await activeSlot.inspect();
-    const {boot}=slotEntry;
-    v03HasVerifiedSave=boot.status==='ok'&&boot.hasVerifiedSave;
-    homeMode=boot.homeMode??null;
-    state=v03HasVerifiedSave?boot.state:null;
-    last=state?adaptContractView(boot.rawView):null;
-    v03Status=boot.status==='ok'?'ready':boot.status;
-    saveAvailable=boot.status==='ok';
-    if(entry.room && (!entry.poolPreview||openActive) && boot.status==='ok' && homeMode===null &&
-        (!v03HasVerifiedSave || last?.run?.phase==='room')) {
-      last=adaptContractView(boot.rawView);
-      change(phaseDialog());
+const saveDialogKinds=new Set(['active-switch','legacy-reset','save-conflict','save-failed']);
+const ownsActive=()=>Boolean(entry && saveOverview?.data?.active?.key===entrySaveKey(entry));
+const currentReplaySeed=()=>state ? entry.session.replaySeed?.(state)??0 : 0;
+
+function showSaveConflict(back=null) {
+  change({kind:'save-conflict',title:'进度已在其他窗口更新',text:'请重新读取当前对局。',
+    back,focusId:'save-reload'});
+}
+function showSaveFailure(title,text,back) {
+  change({kind:'save-failed',title,text:text||'保存失败，原对局仍可继续。',back,focusId:'save-reload'});
+}
+function showLegacyReset(current,renewScope=false) {
+  const pending=current.purge && !renewScope;
+  const text=renewScope?'旧进度已变化。确认后将清空当前检测到的旧游戏进度，设置会保留。':
+    pending?'上次清理未完成。可以继续清理已确认的旧进度，设置会保留。':
+    '每次只保留一个进行中的对局。开始前将清空本游戏的旧进度，设置会保留。';
+  change({kind:'legacy-reset',current,renewScope,title:'存档规则已更新',text,
+    confirmLabel:pending?'继续清理旧进度':'清空旧进度并开始',
+    back:{kind:'home',legacyBlocked:true},focusId:'save-cancel'});
+}
+function handleStartOutcome(res,back,start,approval) {
+  if(res.status==='active-blocked') {
+    change({kind:'active-switch',current:res.current,start,back,focusId:'save-cancel',
+      title:'已有进行中的对局',text:'当前：'+activeEntry(res.current).label+'\n切换将放弃当前对局的未结算进度。'});
+  } else if(res.status==='cleanup-required') {
+    showLegacyReset(activeSaves.inspect());
+  } else if(approval!==undefined && res.status!=='ok') {
+    if(res.status.startsWith('conflict-')) showSaveConflict(back);
+    else showSaveFailure('未能切换新对局',res.error??res.reason?.text,back);
+  } else return false;
+  return true;
+}
+
+function resumeCurrent(current) {
+  runV03SlotOp(async ()=>{
+    const live=activeSaves.inspect();
+    const owner=activeEntry(live);
+    if(!owner || live.raw!==current.raw) { showSaveConflict(dialog); return; }
+    if(entry && entrySaveKey(entry)===entrySaveKey(owner)) {
+      await readSlotEntry(live.data.revision);
       return;
     }
-    if(openActive&&v03HasVerifiedSave&&homeMode===null) {
-      change(phaseDialog());
-      return;
-    }
-    change({kind:'home',error:error??boot.error});
-  } catch(err) {
-    state=null; last=null; v03HasVerifiedSave=false; saveAvailable=false;
-    change({kind:'home',error:err.message||'无法读取存档，请重试。'});
+    const url=new URL(entryURL(location,owner));
+    url.hash='resume-'+live.data.revision+(owner.alternate?'-prototype':'');
+    location.assign(url.href);
+  });
+}
+
+function openTrials() { toMenu(); }
+
+async function readSlotEntry(wantedRevision=null,openPreviewRoom=false) {
+  const overview=activeSaves.inspect();
+  saveOverview=overview;
+  state=null; last=null; homeMode=null; v03HasVerifiedSave=false; slotEntry=null;
+  item=null; radial=null; hudHidden=false;
+  sessionScenes.clear(); sessionExchangeRevisions.clear();
+  if(overview.status) {
+    saveAvailable=false;
+    change({kind:'home',error:overview.error});
+    return;
   }
+  if(overview.purge || overview.legacy.length) { showLegacyReset(overview); return; }
+  if(!activeSlot) { change({kind:'home',error:route.error}); return; }
+  const boot=await v03Slot.boot();
+  slotEntry=boot;
+  if(boot.status==='cleanup-required') { showLegacyReset(activeSaves.inspect()); return; }
+  saveOverview=boot.current??overview;
+  v03HasVerifiedSave=boot.status==='ok'&&boot.hasVerifiedSave;
+  homeMode=boot.homeMode??null;
+  state=v03HasVerifiedSave?boot.state:null;
+  last=boot.status==='ok'&&(v03HasVerifiedSave||entry.room)?adaptContractView(boot.rawView):null;
+  v03Status=boot.status==='ok'?'ready':boot.status;
+  saveAvailable=boot.status==='ok';
+  if(wantedRevision!==null) {
+    if(!ownsActive() || saveOverview.data.revision!==wantedRevision) { showSaveConflict(); return; }
+    if(!v03HasVerifiedSave) { change({kind:'home',error:boot.error}); return; }
+    if(homeMode==='saved') { await continueRun(); return; }
+    const live=activeSaves.inspect();
+    if(live.raw!==saveOverview.raw) { showSaveConflict(); return; }
+    change(phaseDialog());
+    return;
+  }
+  if(boot.status==='ok' && entry.room && (entry.poolPreview
+    ? openPreviewRoom && !ownsActive() : !activeEntry(saveOverview))) {
+    change(phaseDialog());
+    return;
+  }
+  change({kind:'home',error:boot.error});
 }
 
-function downloadSave(text,name) {
-  const href=URL.createObjectURL(new Blob([text],{type:'application/json'}));
-  const link=document.createElement('a');
-  link.href=href; link.download=name; link.click();
-  setTimeout(()=>URL.revokeObjectURL(href),1000);
-}
-
-function openTrials() {
-  const url=new URL(entryURL(location,null));
-  url.hash='trials';
-  location.assign(url.href);
-}
-
-function submitRun(actionId,args,current) {
+function submitRun(actionId,args,current,approval) {
   const snap=pickSourceMeta(current)??captureSourceMeta();
   runV03SlotOp(async()=>{
     const command={type:'run',actionId,args,revision:snap.sourceRevision};
     const res=v03HasVerifiedSave
-      ? await v03Slot.commitCommand({...snap,buildCommand:()=>command})
-      : await v03Slot.resetRun({seed:{firstCommand:command}});
+      ? await v03Slot.commitCommand({...snap,approval,buildCommand:()=>command})
+      : await v03Slot.resetRun({seed:{firstCommand:command},approval});
+    if(handleStartOutcome(res,current,token=>submitRun(actionId,args,current,token),approval)) return;
     if(res.status.startsWith('conflict-')) { applyV03ConflictOutcome(res); return; }
     if(res.status!=='ok') {
       change({...current,error:res.error??res.reason?.text??'本次操作未能保存。'});
       return;
     }
     state=res.state;
+    saveOverview=activeSlot.current();
     v03HasVerifiedSave=true;
     v03Status='ready'; saveAvailable=true; homeMode=null;
     last=adaptContractView(res.rawView);
@@ -3194,7 +3268,11 @@ function drawRunPanel(current) {
     if((page+1)*3<run.equipment.length) control('next','下一页',180,297,()=>change({...current,page:page+1}),false,160);
     control(room?'launch':'advance',room?(entry.poolPreview?'出发':'开始新一轮'):'整备完毕，出发',0,364,
       ()=>send(room?'launch':'advance'));
-    if(room&&!entry.poolPreview) control('trials','试玩入口',285,364,openTrials);
+    if(room && run.lastSettlement?.reports.length) control('last-report','查看上轮结案记录',0,280,()=>{
+      const text=run.lastSettlement.reports.map((report,i)=>
+        '第 '+(i+1)+' 关 · '+(report.breakdown?.solution??'已送还')+' · '+(report.breakdown?.total??'—')+' 分').join('\n');
+      change({kind:'recent-clue-full',title:'上轮结案记录',text,scrollY:0,returnDialog:current,returnLabel:'返回'});
+    });
   } else {
     const reports=run.reports;
     const report=reports.at(-1);
@@ -3214,13 +3292,20 @@ function drawRunPanel(current) {
       control('resupply','回管理局补给',285,364,()=>send('resupply'));
     }
   }
-  if(entry.poolPreview) control('preview-entry','返回试玩入口',570,364,retrySlotBoot,false,174);
+  control('trials','返回主菜单',570,364,openTrials,false,174);
   if(current.error) para(current.error,x,y+420,w,16,'#efb6a8');
 }
 
 function replayPrompt({layout}) {
-  if(layout) return `确认以「${layout}」从头开始当前存档？`;
-  return entry.poolPreview?'确认重玩？清空独立试玩档，回到出发准备。':'确认重玩？当前选中的单案存档将从头开始。';
+  if(layout) return '确认以「'+layout+'」从头开始？';
+  if(entry.poolPreview) return '放弃本轮，回到出发准备？已结算进度会保留。';
+  return '确认重玩？本轮调查将从头开始。';
+}
+
+function openReplay(current,seed,id,layout) {
+  const replay={seed,layout,trigger:'preview-'+id};
+  if(entry.poolPreview) replay.expectedRaw=saveOverview.raw;
+  change({...current,replay,focusId:'preview-replay-cancel'});
 }
 
 function cancelReplay(current) {
@@ -3229,125 +3314,165 @@ function cancelReplay(current) {
 }
 
 function slotProgress() {
-  if(!v03HasVerifiedSave) return entry.poolPreview && slotEntry?.boot.status==='ok'?'未开始 · 共 5 关':'';
-  if(entry.poolPreview) {
-    const {phase,stage,count,failed,lastSettlement}=last.run;
-    if(phase==='settlement') return failed?`行动时间耗尽 · 第 ${stage} / ${count} 关`:`已完成 · 共 ${count} 关`;
-    if(phase==='room') return (lastSettlement?.finished?'已完成 · ':'出发准备 · ')+`共 ${count} 关`;
-    return `进行中 · 第 ${stage} / ${count} 关`;
+  if(!v03HasVerifiedSave) return entry.poolPreview && slotEntry?.status==='ok'?'未开始 · 共 5 关':'';
+  if(ownsActive()) {
+    if(last.run?.phase==='settlement') return '进行中 · 待确认结算';
+    if(last.run) return last.run.phase==='room'?'进行中 · 出发准备':
+      `进行中 · 第 ${last.run.stage} / ${last.run.count} 关`;
+    return ['complete','failed'].includes(last.phase)?'进行中 · 待确认结果':'进行中';
   }
-  if(entry.room||entry.campaign) return '';
-  if(last.phase==='failed') return '调查失败';
-  if(last.phase==='complete') return '已结案';
-  return '进行中';
+  if(last.run) return last.run.lastSettlement?'结案后记录 · 局外货币 '+last.run.wallet:'出发准备';
+  if(last.campaignStatus==='abandoned')
+    return '已记录真相碎片 '+(last.truth?.fragments?.length??0)+' 条';
+  return '结案后记录';
 }
 
 function drawSlotEntry(current,vp) {
-  const {boot,expected,canUseCurrent}=slotEntry??{};
-  const old=expected?.source;
-  const hasOriginal=!v03HasVerifiedSave&&old?.rawSave!=null;
-  const blank=boot?.status==='ok'&&!boot.hasVerifiedSave&&(entry.sourceKey
-    ? expected?.target.rawSave===null&&expected.target.homeMode===null
-    : boot.saveStatus==='missing'&&boot.homeMode===null);
-  const resumable=canResumeV03FromHome(homeMode,last,v03HasVerifiedSave);
-  const note=canUseCurrent?'首次备份后旧档已改变。可保留首次备份，另存并导入当前旧档。':hasOriginal?(isV04CampaignRoute?'可导入旧出征存档，继续调查、转场或结局演出。':'可将旧档导入独立存档槽。'):'';
   const actions=[];
-  const reopen=()=>runV03SlotOp(()=>readSlotEntry(null,true));
-  const continuing=entry.poolPreview?'继续试玩':'继续调查';
-  if(resumable) actions.push(['continue',continuing,()=>continueRun(current)]);
-  else if(v03HasVerifiedSave&&homeMode===null) actions.push(['continue',continuing,reopen]);
-  else if(v03HasVerifiedSave&&homeMode==='idle'&&phaseDialog())
+  const owner=activeEntry(saveOverview);
+  const continuing=()=>resumeCurrent(saveOverview);
+  const valid=slotEntry?.status==='ok'&&!current.legacyBlocked;
+  const blank=valid&&!v03HasVerifiedSave;
+  const archived=valid&&v03HasVerifiedSave&&!ownsActive();
+  const replaySeed=currentReplaySeed();
+  const report=saveOverview?.data?.records[entrySaveKey(entry)]?.report;
+  if(owner) actions.push(['continue','继续当前对局 · '+owner.label,continuing]);
+  if(valid && entry.room && !ownsActive())
+    actions.push(['new','查看出发准备',()=>change(phaseDialog())]);
+  if(archived && !entry.room && state?.status!=='abandoned')
     actions.push(['report','查看结案报告',()=>change(phaseDialog())]);
-  const confirm=(seed,id,layout)=>change({...current,replay:{seed,layout,trigger:'preview-'+id},focusId:'preview-replay-cancel'});
-  const restartable=v03HasVerifiedSave && homeMode==='idle' && !resumable;
-  const replaySeed=v03HasVerifiedSave ? entry.session.replaySeed?.(state) ?? 0 : 0;
-  if(v03HasVerifiedSave&&!entry.campaign&&(!entry.room||entry.poolPreview)) {
-    if(restartable&&!entry.room) actions.push(['new','开始新一轮',()=>confirm(replaySeed,'new')]);
-    else actions.push(['replay','重玩',()=>confirm(replaySeed,'replay')]);
+  if(archived && report) actions.push(['report','查看结案报告',()=>openArchivedReport(report,current)]);
+  if(valid && v03HasVerifiedSave && !entry.campaign && !entry.room) {
+    const id=archived?'new':'replay';
+    actions.push([id,archived?'开始新一轮':'重玩',()=>openReplay(current,replaySeed,id)]);
   }
-  if(blank&&entry.poolPreview) actions.push(['new','开始随机五关',reopen]);
-  if(!entry.room&&(blank||(restartable&&entry.campaign))) {
-    actions.push(['new',restartable?'开始新一轮':hasOriginal?'另开独立新档':'开始调查',()=>reset(0,current)]);
+  if(valid && v03HasVerifiedSave && entry.poolPreview && ownsActive())
+    actions.push(['replay','重玩',()=>openReplay(current,null,'replay')]);
+  if(!entry.room && blank) actions.push(['new','开始调查',()=>reset(0,current)]);
+  if(archived && entry.campaign && state?.status==='abandoned') {
+    actions.push(['new','开始下一轮出征',()=>{
+      const action=currentAction('transition-restart');
+      if(action) commitV03(action,{label:action.label},{mode:'restart'},current);
+    }]);
   }
-  if((blank||restartable) && entry.alternate) {
+  if((blank||archived) && entry.alternate) {
     const seed=replaySeed%2===0?1:0;
     const layout=seed?'证物换位版':'原版证物布局';
-    actions.push(['alternate',layout,()=>restartable?confirm(seed,'alternate',layout):reset(seed,current)]);
+    actions.push(['alternate',layout,()=>archived?openReplay(current,seed,'alternate',layout):reset(seed,current)]);
   }
-  if(hasOriginal && (blank||boot.status==='import-pending')) actions.push([
-    canUseCurrent?'import-current':'import',canUseCurrent?'备份并导入当前旧档':'导入或重试旧档',
-    ()=>runV03SlotOp(async()=>{const error=await activeSlot.importSource(expected,canUseCurrent); await readSlotEntry(error);},
-      err=>change({kind:'home',error:err.message}))]);
-  if(hasOriginal) actions.push(['export','导出旧档',()=>downloadSave(old.rawSave,'summoning-save.json')]);
-  if(boot?.branches) {
-    for(const [key,label] of [['source','导出旧槽进度'],['target','导出迁后进度']]) {
-      const branch=boot.branches[key];
-      if(branch) actions.push(['export-'+key,label,()=>downloadSave(JSON.stringify(branch),'summoning-'+key+'.json')]);
-    }
-  }
-  actions.push(['retry','重新读取',retrySlotBoot],
-    ['menu',entry.room&&!entry.poolPreview?'试玩入口':'返回主菜单',entry.room?openTrials:toMenu]);
-  const panelW=Math.min(732,vp.w-24), panelH=156+Math.ceil(actions.length/2)*56;
+  actions.push(['retry','重新读取',retrySlotBoot],['menu','返回主菜单',toMenu]);
+  const panelW=Math.min(790,vp.w-24), panelH=150+Math.ceil(actions.length/2)*56;
   const bounds=RECT((vp.w-panelW)/2,Math.max(6,(vp.h-panelH)/2),panelW,panelH);
   const x=bounds.x+26,y=bounds.y+92,w=bounds.w-52;
   r.rect(0,0,vp.w,vp.h,'#100e16',.72);
-  panel(bounds,entry.label,entry.poolPreview?'独立试玩':'时空管理局／外勤档案',false);
-  const text=current.replay ? replayPrompt(current.replay) : [slotProgress(),current.error||note].filter(Boolean).join(' · ');
+  panel(bounds,entry.label,entry.poolPreview?'共五关':'时空管理局／外勤档案',false);
+  const text=current.replay ? replayPrompt(current.replay) :
+    [slotProgress(),current.error||(owner&&!ownsActive()?'已有进行中的对局 · '+owner.label:'')].filter(Boolean).join(' · ');
   para(text,x,y,w,17,!current.replay&&current.error?'#efb6a8':COLORS.muted);
   const shown=current.replay ? [
     ['replay-cancel','取消',()=>cancelReplay(current)],
-    ['replay-confirm','确认重玩',()=>reset(current.replay.seed,current)],
+    ['replay-confirm','确认重玩',()=>entry.poolPreview?abandonRun(current,{replay:true}):reset(current.replay.seed,current)],
   ] : actions;
-  const width=Math.min(220,(w-12)/2);
-  shown.forEach(([id,label,run],i)=>button(RECT(x+(i%2)*(width+12),y+64+Math.floor(i/2)*56,width,44),
+  const width=(w-12)/2;
+  shown.forEach(([id,label,run],i)=>button(RECT(x+(i%2)*(width+12),y+54+Math.floor(i/2)*56,width,44),
     label,'preview-'+id,run,{quiet:current.replay?i===0:i>0,disabled:v03Busy}));
 }
-async function listSavedEntries(current) {
-  change({kind:'home',page:'saves',pending:true});
-  const page=dialog;
-  const rows=await Promise.all(entries.map(async item=>{
-    try {
-      const target=localStorage.getItem(item.saveKey??item.session.saveKey);
-      if(target===null && (!item.sourceKey || localStorage.getItem(item.sourceKey)===null)) return null;
-      const {boot}=await openRegisteredSlot(await loadRegisteredEntry(item)).inspect();
-      const suffix=boot.status!=='ok' ? '恢复' : boot.hasVerifiedSave ? '存档' : '旧档';
-      return {item,label:item.label+' · '+suffix};
-    } catch { return {item,label:item.label+' · 读取异常'}; }
-  }));
-  if(dialog===page) change({...current,page:'saves',rows:rows.filter(Boolean)});
+
+function openArchivedReport(raw,back) {
+  const snapshot=v03Engine.loadV03Save(raw);
+  if(!['finished','failed'].includes(snapshot?.status)) {
+    showSaveFailure('无法读取结案报告','结案记录未通过核验。',back);
+    return;
+  }
+  const report=v03Engine.v03View(snapshot);
+  const text=(report.reports??[]).map(row=>[row.title,row.outcome?.result,
+    row.breakdown?.total==null?null:'得分 '+row.breakdown.total].filter(Boolean).join(' · ')).join('\n');
+  change({kind:'recent-clue-full',title:'出征结案报告',text:text||(report.phase==='failed'?'行动时间耗尽':'本轮已结案'),
+    scrollY:0,returnDialog:back,returnLabel:'返回'});
+}
+
+function drawSaveDialog(current,vp) {
+  const width=Math.min(700,vp.w-24), height=290;
+  const bounds=RECT((vp.w-width)/2,Math.max(6,(vp.h-height)/2),width,height);
+  const x=bounds.x+26,y=bounds.y+87,w=bounds.w-52;
+  r.rect(0,0,vp.w,vp.h,'#100e16',.76);
+  panel(bounds,current.title,undefined,false);
+  para(current.text,x,y,w,17);
+  const controls=[];
+  if(current.kind==='active-switch') {
+    controls.push(['continue','继续当前对局',()=>resumeCurrent(current.current)],
+      ['confirm','放弃并开始新对局',()=>current.start(current.current.data.revision)]);
+  } else if(current.kind==='legacy-reset') {
+    controls.push(['confirm',current.confirmLabel,()=>runV03SlotOp(async ()=>{
+      const res=await activeSaves.purgeLegacy(current.current,{renewScope:current.renewScope});
+      if(res.status==='ok') await readSlotEntry();
+      else if(res.status==='conflict-active') showSaveConflict(current.back);
+      else if(res.status==='legacy-changed') showLegacyReset(res.current,true);
+      else showSaveFailure('未能清空旧进度',res.error,current.back);
+    },err=>showSaveFailure('未能清空旧进度',err.message,current.back))]);
+  } else controls.push(['reload','重新读取',reloadSaveView]);
+  controls.push(['cancel','取消',dismiss]);
+  controls.forEach(([id,label,run],i)=>button(RECT(x,y+64+i*43,Math.min(w,420),38),label,'save-'+id,run,
+    {quiet:id==='cancel',disabled:v03Busy}));
+}
+
+function reloadSaveView() {
+  runV03SlotOp(async ()=>{
+    const live=activeSaves.inspect();
+    if(entry && ownsActive() && activeEntry(live) && live.data.active.key!==entrySaveKey(entry)) {
+      toMenu();
+      return;
+    }
+    await readSlotEntry();
+  });
 }
 
 function drawEntryMenu(current,x,y,w) {
   const buttons=[];
   const choose=(id,label,run)=>buttons.push({id,label,run});
+  const go=item=>location.assign(entryURL(location,item));
   const back=()=>change({kind:'home'});
-  if(current.error) {
-    para(current.error,x,y+12,w,20,'#efb6a8');
-    choose('back','返回主菜单',toMenu);
-  } else if(!current.page) {
-    choose('room','自己的房间',toMenu);
-    choose('campaign','四案出征',()=>change({kind:'home',page:'campaign'}));
-    choose('saves','继续存档',()=>listSavedEntries(current));
-    choose('cases','单案调查',()=>change({kind:'home',page:'cases'}));
-    choose('settings','设置',()=>change({kind:'settings',returnTo:current}));
+  if(!current.page) {
+    if(current.error) para(current.error,x,y+12,w,17,'#efb6a8');
+    const owner=activeEntry(saveOverview);
+    if(owner) choose('continue','继续当前对局 · '+owner.label,()=>resumeCurrent(saveOverview));
+    choose('room',roomEntry.label,()=>go(roomEntry));
     const poolTrial=poolTrialEntryFor(new URL(location.href));
-    if(poolTrial) choose(poolTrial.selector,poolTrial.label,()=>location.assign(entryURL(location,poolTrial)));
+    if(poolTrial) choose(poolTrial.selector,poolTrial.label,()=>go(poolTrial));
+    choose('cases','单案调查',()=>change({kind:'home',page:'cases',focusId:'entry-back'}));
+    choose('campaign','四案出征',()=>change({kind:'home',page:'campaign',focusId:'entry-back'}));
+    choose('settings','设置',()=>change({kind:'settings',returnTo:current}));
+    if(current.error||current.legacyBlocked) choose('retry','重新读取',retrySlotBoot);
   } else {
-    const rows=current.page==='saves' ? current.rows??[] :
-      entries.filter(item=>Boolean(item.campaign)===(current.page==='campaign')).map(item=>({item,label:item.label}));
-    para(current.page==='saves' ? (current.pending?'正在读取存档':rows.length?'选择存档':'暂无存档') :
-      current.page==='campaign'?'选择出征性格':'选择案件',x,y+12,w,21);
+    const owner=activeEntry(saveOverview);
+    const rows=entries.filter(item=>Boolean(item.campaign)===(current.page==='campaign'));
+    para(current.page==='campaign'?'选择出征性格':'选择案件',x,y+12,w,21);
     const offset=current.offset??0;
     const visible=rows.length>8 ? rows.slice(offset,offset+6) : rows;
-    for(const {item,label} of visible) choose(item.selector || 'prototype',label,()=>location.assign(entryURL(location,item)));
-    if(offset>0) choose('prev','上一页',()=>change({...current,offset:offset-6}));
-    if(rows.length>8 && offset+6<rows.length) choose('next','下一页',()=>change({...current,offset:offset+6}));
+    for(const item of visible) {
+      const id=entrySaveKey(item);
+      const suffix=owner && entrySaveKey(owner)===id ? ' · 进行中' :
+        saveOverview?.data?.records[id] ? ' · 结案后记录' : '';
+      choose(item.selector || 'prototype',item.label+suffix,()=>go(item));
+    }
+    if(offset>0) choose('prev','上一页',()=>change({...current,offset:offset-6,focusId:'entry-back'}));
+    if(rows.length>8 && offset+6<rows.length) choose('next','下一页',()=>change({...current,offset:offset+6,focusId:'entry-back'}));
     choose('back','返回主菜单',back);
   }
   buttons.forEach(({id,label,run},i)=>button(RECT(x+(i%2)*345,y+78+Math.floor(i/2)*56,324,46),
     label,'entry-'+id,run,{quiet:i>0}));
 }
 
-if(activeSlot) retrySlotBoot();
+window.addEventListener('storage',event=>{
+  if(event.key!==ACTIVE_SAVE_KEY || v03Busy || saveDialogKinds.has(dialog?.kind) || dialog?.replay) return;
+  const live=activeSaves.inspect();
+  if(live.raw===saveOverview?.raw) return;
+  if(!entry) {
+    if(!live.status && !live.purge && !live.legacy.length) { saveOverview=live; queue(); }
+    else retrySlotBoot();
+  } else if(ownsActive() && dialog?.kind!=='home') showSaveConflict();
+  else if(dialog?.kind==='home') retrySlotBoot();
+});
+runV03SlotOp(()=>readSlotEntry(resumeRevision));
 
 if(r){canvas.focus({preventScroll:true});queue();}

@@ -7,7 +7,7 @@ import {sameActionChoices,sameDesireCaseState} from './v04-desire-save-migration
 const four = createSharedRuntimeCampaignDefinition(desireAccountRuntimePack);
 const three = createSharedRuntimeCampaignDefinition(desireAccountRuntimePack,{threeCase:true});
 // Imports and target slots share these replay rules, including the historical three-case order.
-export const createConvertedCampaignEngine = () => createCampaignEngine(four,three);
+export const createConvertedCampaignEngine = () => createCampaignEngine(four,three,true);
 
 const sourceCheckpoints = createCampaignHistoryReader(campaignDefinition,legacyCampaignDefinition);
 const targetCheckpoints = createCampaignHistoryReader(four,three);
