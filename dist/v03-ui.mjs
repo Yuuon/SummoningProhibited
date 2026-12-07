@@ -1827,7 +1827,7 @@ export function drawV03PairMatchModal(r, viewModel, action, itemObj, currentDial
     r,
     layout.panel,
     title,
-    '双端比对 · 仅列出已接触的合格取样点，确认合法配对后才扣一次',
+    '双端比对 · 仅列出已接触的合格取样点，配对成功后扣一次',
     ui,
     hit,
     true
@@ -1956,7 +1956,7 @@ export function drawV03PairMatchModal(r, viewModel, action, itemObj, currentDial
   const hintMsg = action?.disabled && action.disabledReason
     ? action.disabledReason
     : ready
-    ? `已选定「${firstOpt.label}」与「${secondOpt.label}」。点击下一步确认后才扣 1 次。`
+    ? `已选定「${firstOpt.label}」与「${secondOpt.label}」。`
     : '照片不具备实物残留取样资格。请分别选定两处已亲自接触的不同采样端点。';
   f(r, hintMsg, hb.x + 14, hb.y + 13, {
     size: 13,
@@ -1965,7 +1965,7 @@ export function drawV03PairMatchModal(r, viewModel, action, itemObj, currentDial
     maxLines: 1,
   });
 
-  modalButton(r, layout.proceedBtn, ui, hit, 'pair-proceed', '下一步：确认配对', {
+  modalButton(r, layout.proceedBtn, ui, hit, 'pair-proceed', '提交配对', {
     disabled: !ready,
     props: { run: callbacks.onProceed },
   });

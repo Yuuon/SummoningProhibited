@@ -5841,8 +5841,8 @@ export function drawV04InvestigationBoard(
           : !selectedAct
           ? '请先在上方选中确认对象（本地操作不耗时），再提交两处核验。'
           : evNames.length
-          ? `拟提交核验：${evNames.join('、')}（二次确认后耗时 ${act.cost || 1} 时）`
-          : act.detail || '将在二次确认后提交当前公开的身份核验动作。';
+          ? `拟提交核验：${evNames.join('、')}（耗时 ${act.cost ?? 0} 时）`
+          : act.detail || '提交当前公开的身份核验。';
         f(r, statusText, ib.x + 14, hintY, {
           size: 12,
           color: act.disabled ? P.red : !selectedAct ? P.amber : P.note,
@@ -7024,8 +7024,8 @@ export function drawV04NarrowInvestigationBoard(
         : !selectedAct
         ? '请先点击上方选中确认对象（不耗时），再提交两处核验。'
         : evNames.length
-        ? `拟提交核验：${evNames.join('、')}（确认后耗时 ${act.cost || 1} 时）`
-        : act.detail || '将在二次确认后提交当前公开的身份核验动作。';
+        ? `拟提交核验：${evNames.join('、')}（耗时 ${act.cost ?? 0} 时）`
+        : act.detail || '提交当前公开的身份核验。';
       f(r, statusText, ib.x + 14, hintY, {
         size: 15,
         color: act.disabled ? P.red : !selectedAct ? P.amber : P.note,
