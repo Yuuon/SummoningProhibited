@@ -3,6 +3,7 @@ import {actionListLayout,drawActionList,drawActionRing} from './field-action-ui.
 import {prototypeSourceKey} from './v1-field-data.mjs';
 import {entries,entrySaveKey,entryURL,resolveEntry,roomEntry,poolTrialEntryFor,loadRegisteredEntry} from './runtime-entries.mjs';
 import {ACTIVE_SAVE_KEY,activeEntry,createActiveSaveStore} from './runtime-slot-entry.mjs';
+import {isEndingRouteChoice} from './v04-false-ending.mjs';
 import { createRenderer } from './webgl.mjs';
 import { SCENE, SAFE_SCENE, LAYOUT, drawHud, drawDialoguePortrait, drawMainMenu, computeRecentClueLayout, resolveSuitcaseSelectedCaption } from './hud-gl.mjs';
 import { drawScene, pointInHotspot, renderedSceneObjects } from './scene-gl.mjs';
@@ -625,6 +626,27 @@ function actionUsable(a) {
   const live=a&&currentAction(a.id);
   return !!live && (live.group!=='item' || last.v03Box?.items.some(it=>it.id===live.itemId || it.instanceId===live.itemId));
 }
+function isIdentitySubmission(action) {
+  return action?.v03Type==='identify' || (action?.v03Type==='interact' && action.entry==='case-file');
+}
+function submitIdentity(action, target, args, sourceDialog) {
+  const live=action&&currentAction(action.id);
+  if(inputAllowed() && isIdentitySubmission(live) && actionUsable(live)) {
+    commitV03(live,target,args,sourceDialog);
+  }
+}
+function canPickupDirectly(action) {
+  const raw=last.rawV03?.actions?.find(a=>a.id===action.id);
+  const held=last.rawV03?.box?.items;
+  const incoming=raw?.pickupPreview?.item??raw?.item;
+  const placements=raw?.pickupPreview?.placements;
+  if(!action.pickupPreview?.fits || !Array.isArray(held) ||
+    !held.every(item=>item?.rotation===0 || item?.rotation===90) ||
+    !incoming || !validPlacements([...held,incoming],placements)) return false;
+  const tiles=resolvePreviewGridItems(last.v03Box,action,placements);
+  return !tiles.some(tile=>!tile.isNew && (tile.moved || tile.rotated)) &&
+    !findAlternatePickupRotation(last.v03Box,action,placements);
+}
 function selectFieldAction(target, action, returnRadial=null, returnDialog=null, sourceMeta=null) {
   if(!inputAllowed()||!actionUsable(action)) return;
   const live=currentAction(action.id);
@@ -632,75 +654,63 @@ function selectFieldAction(target, action, returnRadial=null, returnDialog=null,
       readFieldHistory().records.some(record=>record.position===last.position &&
         record.key===fieldChoiceKey(live))) return;
   const snapMeta=pickSourceMeta(sourceMeta)??captureSourceMeta();
-  if(live.entry==='case-file' && ((last.isV04 && last.investigation?.version===1) || live.v03Args?.suspectId)) {
+  if(live.entry==='case-file' && isIdentitySubmission(live)) {
     showJournal({selectedIdentifyId:live.id,sourceMeta:snapMeta});
     return;
   }
-  if(live.v03Type==='use') {
-    const [use]=fieldUses(target,live);
-    if (!use) return;
-    if (live.requiresConfirmation) openConfirm(target,live,returnRadial,returnDialog,use.extraArgs,snapMeta);
-    else commitV03(live,target,use.extraArgs,returnDialog??snapMeta);
-    return;
-  }
-  let directPickup=false;
-  if(live.v03Type==='pickup' && live.pickupPreview?.fits) {
-    const raw=last.rawV03?.actions?.find(a=>a.id===live.id);
-    const held=last.rawV03?.box?.items;
-    const incoming=raw?.pickupPreview?.item??raw?.item;
-    const placements=raw?.pickupPreview?.placements;
-    if(Array.isArray(held) && held.every(item=>item?.rotation===0 || item?.rotation===90) &&
-      incoming && validPlacements([...held,incoming],placements)) {
-      const tiles=resolvePreviewGridItems(last.v03Box,live,placements);
-      directPickup=!tiles.some(tile=>!tile.isNew && (tile.moved || tile.rotated)) &&
-        !findAlternatePickupRotation(last.v03Box,live,placements);
+  const source=returnDialog??snapMeta;
+  // These are the field command types with an interaction defined by the framework.
+  switch(live.v03Type) {
+    case 'interact':
+    case 'identify':
+    case 'travel':
+    case 'wait':
+      commitV03(live,target,null,source);
+      return;
+    case 'use': {
+      const [use]=fieldUses(target,live);
+      if(use) commitV03(live,target,use.extraArgs,source);
+      return;
     }
+    case 'pairMatch':
+      change({
+        kind:'pair-match-picker',
+        actionId:live.id,
+        itemId:live.itemId,
+        firstTargetId:null,
+        secondTargetId:null,
+        returnRadial,
+        returnDialog,
+        ...snapMeta,
+      });
+      return;
+    case 'pickup':
+      if(canPickupDirectly(live)) commitV03(live,target,buildPickupCommandArgs(live),source);
+      else openConfirm(target,live,{returnRadial,returnDialog,sourceMeta:snapMeta});
+      return;
+    case 'discard':
+      openConfirm(target,live,{returnRadial,returnDialog,sourceMeta:snapMeta});
   }
-  const direct=['interact','travel','wait'].includes(live.v03Type) || directPickup;
-  if(!direct || live.requiresConfirmation || live.meta?.consumes?.length) {
-    openConfirm(target,live,returnRadial,returnDialog,null,snapMeta);
-    return;
-  }
-  const args=live.v03Type==='pickup'?buildPickupCommandArgs(live):null;
-  commitV03(live,target,args,returnDialog??snapMeta);
 }
-function openConfirm(target, action, returnRadial=null, returnDialog=null, extraArgs=null, sourceMeta=null) {
+const transitionMode=action=>action.v03Args?.mode??action.target??null;
+function confirmationMode(action) {
+  if(action?.v03Type==='discard') return 'discard';
+  if(action?.v03Type==='pickup' && action.pickupPreview) return 'pickup';
+  if(last?.isV04Campaign && action?.entry==='campaign') {
+    if(action.v03Type==='transition' && transitionMode(action)==='restart') return 'restart';
+    if(action.v03Type==='interact' && last.campaignStatus==='finished' && !last.falseEnding) return 'ending-entry';
+    if(action.v03Type==='interact' && last.campaignStatus==='falseEnding' &&
+      isEndingRouteChoice(last.falseEnding?.stage,action.id)) return 'ending-route';
+  }
+  return null;
+}
+function openConfirm(target, action, {returnRadial=null,returnDialog=null,sourceMeta=null}={}) {
   if(!actionUsable(action)) return;
   const live=currentAction(action.id);
+  const confirmMode=confirmationMode(live);
+  if(!confirmMode) return;
   const snapMeta=pickSourceMeta(sourceMeta)??captureSourceMeta();
-  if(last?.isV03 && live.v03Type==='pairMatch' && !extraArgs) {
-    change({
-      kind:'pair-match-picker',
-      actionId:live.id,
-      itemId:live.itemId,
-      firstTargetId:null,
-      secondTargetId:null,
-      returnRadial,
-      returnDialog,
-      ...snapMeta,
-    });
-    return;
-  }
-  if(last?.isV03 && live.v03Type==='pickup' && live.pickupPreview) {
-    const pv=live.pickupPreview;
-    const defaultDiscard=!pv.fits&&pv.discardOptions.length>0?0:null;
-    change({
-      kind:'confirm',
-      confirmMode:'pickup',
-      target,
-      action:live,
-      actionId:live.id,
-      selectedDiscardIndex:defaultDiscard,
-      returnRadial,
-      returnDialog,
-      extraArgs:null,
-      committed:false,
-      error:null,
-      ...snapMeta,
-    });
-    return;
-  }
-  const confirmMode=last?.isV03&&live.v03Type==='discard'?'discard':'standard';
+  const preview=confirmMode==='pickup'?live.pickupPreview:null;
   change({
     kind:'confirm',
     confirmMode,
@@ -709,7 +719,8 @@ function openConfirm(target, action, returnRadial=null, returnDialog=null, extra
     actionId:live.id,
     returnRadial,
     returnDialog,
-    extraArgs,
+    ...(preview ? {selectedDiscardIndex:!preview.fits&&preview.discardOptions.length>0?0:null} : {}),
+    ...(confirmMode==='ending-route' ? {endingStage:last.falseEnding.stage} : {}),
     committed:false,
     error:null,
     ...snapMeta,
@@ -723,10 +734,14 @@ function cancelConfirm(current) {
 }
 function confirmExecute(current) {
   if(!inputAllowed()||current.committed) return;
+  if(current.confirmMode==='ending-route') {
+    if(current!==dialog) return;
+    if(current.endingStage!==last?.falseEnding?.stage) { change(phaseDialog()); return; }
+  }
   const live=currentAction(current.actionId);
-  if(!actionUsable(live)) { cancelConfirm(current); return; }
-  let finalArgs=current.extraArgs??null;
-  if(last?.isV03 && current.confirmMode==='pickup' && live.pickupPreview) {
+  if(!actionUsable(live)||confirmationMode(live)!==current.confirmMode) { cancelConfirm(current); return; }
+  let finalArgs=current.confirmMode==='restart'?{mode:transitionMode(live)}:null;
+  if(current.confirmMode==='pickup') {
     const pv=live.pickupPreview;
     if(!pv.fits && (current.selectedDiscardIndex==null || !pv.discardOptions?.[current.selectedDiscardIndex])) {
       return;
@@ -989,6 +1004,7 @@ function commitV03(action, obj=null, extraArgs=null, sourceDialog=null, approval
   const sourceHomeMode=sourceDialog&&sourceDialog.sourceHomeMode!==undefined?sourceDialog.sourceHomeMode:fallbackMeta.sourceHomeMode;
   const sourceCaseIndex=sourceDialog&&sourceDialog.sourceCaseIndex!==undefined?sourceDialog.sourceCaseIndex:fallbackMeta.sourceCaseIndex;
   const sourceCampaignStatus=sourceDialog&&sourceDialog.sourceCampaignStatus!==undefined?sourceDialog.sourceCampaignStatus:fallbackMeta.sourceCampaignStatus;
+  const selection=['field-choices','journal','pair-match-picker'].includes(sourceDialog?.kind)?sourceDialog:null;
   const started=runV03SlotOp(async ()=>{
     const res=await v03Slot.commitCommand({
       buildCommand:diskRawView=>{
@@ -1106,7 +1122,7 @@ function commitV03(action, obj=null, extraArgs=null, sourceDialog=null, approval
           kind:'result',
           title:res.status==='lock-unavailable'?'只读模式：未能写入存档':action?.v03Type==='transition'?'转场未能保存':'未能保存进度',
           text:res.error,
-          returnDialog:sourceDialog?.kind==='field-choices'?sourceDialog:phaseDialog(),
+          returnDialog:selection??phaseDialog(),
           dismissToReturnDialog:true,
         });
       }
@@ -1131,7 +1147,7 @@ function commitV03(action, obj=null, extraArgs=null, sourceDialog=null, approval
     const errText=formatRejectReason(res.reason,'该行动未能执行。');
     last=adaptContractView(res.rawView??v03Engine.v03View(state),{noticeOverride:errText});
     change({kind:'result',title:action?.v03Type==='transition'?'转场未执行':'行动未执行',text:errText,
-      returnDialog:sourceDialog?.kind==='field-choices'?sourceDialog:phaseDialog(),dismissToReturnDialog:true});
+      returnDialog:selection??phaseDialog(),dismissToReturnDialog:true});
   }, err=>{
     if(sourceDialog&&['v03-transition-preview','confirm','rearrange-box'].includes(sourceDialog.kind)) {
       sourceDialog.committed=false;
@@ -1142,7 +1158,7 @@ function commitV03(action, obj=null, extraArgs=null, sourceDialog=null, approval
         kind:'result',
         title:action?.v03Type==='transition'?'转场未能保存':'未能保存进度',
         text:err?.message||'未能写入本地存档，当前进度未改动。',
-        returnDialog:sourceDialog?.kind==='field-choices'?sourceDialog:phaseDialog(),
+        returnDialog:selection??phaseDialog(),
         dismissToReturnDialog:true,
       });
     }
@@ -1266,10 +1282,7 @@ function doHud(h) {
             label:boxItem?.name||discardAct.label,
             description:'确认后将该物件从 3×3 手提箱中移除（现场库存不会重新刷新）；取消将保留原物且不消耗行动时间。',
           },
-          discardAct,
-          null,
-          null,
-          null
+          discardAct
         );
       }
     }
@@ -1364,16 +1377,19 @@ function doHud(h) {
   if(h.id.startsWith('v04:ending:')&&last?.isV04Campaign) {
     const action=currentAction(h.actionId);
     if(action?.entry==='campaign'&&action.v03Type==='interact') {
-      selectFieldAction({label:action.label},action,null,dialog,pickSourceMeta(dialog));
+      const target={label:action.label};
+      if(confirmationMode(action)) openConfirm(target,action,{returnDialog:dialog,sourceMeta:dialog});
+      else selectFieldAction(target,action,null,dialog,dialog);
     }
     return;
   }
   if(h.id.startsWith('v03:transition:')&&h.actionId) {
     const a=currentAction(h.actionId);
     if(a&&a.v03Type==='transition') {
-      const mode=a.v03Args?.mode??a.target??null;
+      const mode=transitionMode(a);
       const snapMeta=pickSourceMeta(dialog)??captureSourceMeta();
-      const hasRawPreview=Array.isArray(last?.rawV03?.transitionPreview) &&
+      const hasRawPreview=['direct','resupply','finalReturn'].includes(mode) &&
+        Array.isArray(last?.rawV03?.transitionPreview) &&
         last.rawV03.transitionPreview.some(p=>p&&(p.actionId===a.id||(mode&&p.mode===mode)));
       if(hasRawPreview&&last.settlement) {
         const opt=getTransitionOption(last,a.id);
@@ -1385,18 +1401,13 @@ function doHud(h) {
           error:null,
           ...snapMeta,
         });
-      } else {
-        const targetLabel=mode==='restart'
-          ? `第 ${(last?.runNumber??1)+1} 轮出征`
-          : a.label;
-        openConfirm(
-          {label:targetLabel,description:a.detail||`确认后执行「${a.label}」。`},
-          a,
-          null,
-          dialog??phaseDialog(),
-          mode?{mode}:null,
-          snapMeta
-        );
+      } else if(confirmationMode(a)==='restart') {
+        openConfirm({label:`第 ${(last?.runNumber??1)+1} 轮出征`},a,
+          {returnDialog:dialog??phaseDialog(),sourceMeta:snapMeta});
+      } else if((mode==='depart' && last.isV04Campaign && a.entry==='campaign' && last.campaignStatus==='resupply') ||
+        (last.rawV03?.continuation==='handoff' && ['carry','refill','exchange'].includes(mode))) {
+        // These choices already show their consequences on the handoff screen.
+        commitV03(a,{label:a.label},{mode},dialog??snapMeta);
       }
     }
     return;
@@ -1408,7 +1419,7 @@ function doHud(h) {
   const id=h.actionId??(h.id.startsWith('action:')?h.id.slice(7):'');
   if(!id) return;
   const a=currentAction(id); if(!a)return;
-  if(id==='wait') openConfirm({label:'行动钟',description:'暂留原处，时间会继续向前走。'},a,null);
+  if(h.kind==='wait') selectFieldAction({label:'行动钟'},a);
   else if(a.group==='navigate') selectFieldAction({label:a.label,description:a.detail},a,null);
 }
 function readFieldHistory() {
@@ -1565,7 +1576,7 @@ function drawJournal(a,d){
       });
       const selected=choices.find(action=>action.v03Args.suspectId===d.suspect);
       button(RECT(x+w-submitWidth,a.y+432,submitWidth,38),'提交身份与当前证据','identify-confirm',
-        ()=>openConfirm({label:idInfo.candidates.find(c=>c.id===d.suspect).label},selected,null,d,
+        ()=>submitIdentity(selected,{label:idInfo.candidates.find(c=>c.id===d.suspect).label},
           {suspectId:d.suspect,evidenceIds:[proof.id]},d),{disabled:!proof || !selected || selected.disabled});
       para(summaryText,x,a.y+477,w,15,COLORS.brass);
     } else para(summaryText,x,a.y+434,w,15,COLORS.brass);
@@ -1776,23 +1787,8 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
       onSelectProof:proofId=>change({...current,selectedProofId:proofId}),
       onIdentifySubmit:(action,extraArgs=null)=>{
         if(!action||action.disabled) return;
-        const evIds=Array.isArray(extraArgs?.evidenceIds)
-          ? extraArgs.evidenceIds
-          : Array.isArray(action.v03Args?.evidenceIds)
-          ? action.v03Args.evidenceIds
-          : [];
-        const evNames=evIds.map(eid=>boardModel?.cardsById?.get(eid)?.title??eid);
-        const detail=action.detail||(evNames.length
-          ? `向「${action.targetHotspotLabel||action.label}」提交核验记录（${evNames.join('、')}）；取消不消耗行动时间。`
-          : '确认后提交当前公开的身份核验动作；取消不消耗行动时间。');
-        openConfirm(
-          {label:action.candidateLabel||action.targetHotspotLabel||action.label||'提交身份核验',description:detail},
-          action,
-          null,
-          {...current},
-          extraArgs,
-          pickSourceMeta(current)
-        );
+        const label=action.candidateLabel||action.targetHotspotLabel||action.label;
+        submitIdentity(action,{label},extraArgs,current);
       },
       onOpenFullText:card=>{
         if(!card||!boardModel?.cardsById?.has(card.id)) return;
@@ -1862,17 +1858,8 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
           const fOpt=opts.first.find(o=>o.id===current.firstTargetId);
           const sOpt=opts.second.find(o=>o.id===current.secondTargetId);
           if(!fOpt||!sOpt||fOpt.disabled||sOpt.disabled) return;
-          openConfirm(
-            {
-              label:`${fOpt.label} ↔ ${sOpt.label}`,
-              description:`使用「${itemObj?.name||livePair.toolName||'取样片'}」比对「${fOpt.label}」与「${sOpt.label}」。确认合法配对后扣 1 次，取消不扣次数与时间。`,
-            },
-            livePair,
-            current.returnRadial??null,
-            current.returnDialog??{...current},
-            buildPairMatchCommandArgs(livePair,current.firstTargetId,current.secondTargetId),
-            pickSourceMeta(current)
-          );
+          const args=buildPairMatchCommandArgs(livePair,current.firstTargetId,current.secondTargetId);
+          commitV03(livePair,{label:`${fOpt.label} ↔ ${sOpt.label}`},args,current);
         },
         onCancel:()=>cancelConfirm(current),
       }
@@ -2071,40 +2058,18 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
     const layout=confirmLayout(current);
     const targetName=live?.meta?.target||obj?.label||'现场';
     const costLabel=(live?.cost??0)>0?live.cost+' 行动时间':'不消耗行动时间';
-    const tools=live?.meta?.tools??[];
-    const consumes=live?.meta?.consumes??[];
-    const toolLabel=tools.length
-      ? (consumes.length?'使用工具：':'使用工具（不消耗）：')+tools.join('、')
-      : '使用工具：无';
-    const consumeLabel='物品消耗：'+(consumes.length
-      ?consumes.map(c=>c.amount!=null?`${c.label} × ${c.amount}${c.unit??''}`:c.label).join('、')
-      :live?.v03Type==='discard'
-      ?`移除「${targetName}」（现场库存不刷新）`
-      :'无');
+    const discarding=current.confirmMode==='discard';
     sRect(RECT(x,y-4,w,92),'#1e1c27');
     oRect(RECT(x,y-4,w,92),COLORS.cut,1);
     r.text('目标：'+targetName,x+14,y+6,tOptions(16,COLORS.cream,650,{maxWidth:w-180,maxLines:1}));
     r.text('耗时：'+costLabel,x+w-14,y+6,tOptions(16,COLORS.brass,700,{align:'right'}));
-    r.text(toolLabel,x+14,y+34,tOptions(15,tools.length?'#8eeadb':COLORS.muted,600,{maxWidth:w-28,maxLines:1}));
-    r.text(consumeLabel,x+14,y+60,tOptions(15,consumes.length||live?.v03Type==='discard'?'#efb6a8':COLORS.muted,600,{maxWidth:w-28,maxLines:1}));
-    const evArgIds=Array.isArray(current.extraArgs?.evidenceIds)
-      ? current.extraArgs.evidenceIds
-      : Array.isArray(live?.v03Args?.evidenceIds)
-      ? live.v03Args.evidenceIds
-      : [];
-    const evArgNames=evArgIds.length
-      ? evArgIds.map(eid=>(last?.evidence??[]).find(e=>e.id===eid)?.title??eid)
-      : [];
-    const defaultConfirmHint=live?.v03Type==='use'||live?.v03Type==='pairMatch'
-      ? (consumes.length?'确认后使用该道具；取消不扣次数与时间。':'确认后使用该道具（不消耗次数）；取消不消耗时间。')
-      : live?.v03Type==='discard'
-      ? '确认后将移除该物件；取消保留原物，不消耗时间。'
-      : evArgNames.length
-      ? `持已核验记录（${evArgNames.join('、')}）向「${targetName}」提交确认；取消不消耗时间。`
-      : '确认后执行本项现场行动；取消不消耗时间。';
-    const selectedProof=live?.entry==='case-file' && current.extraArgs?.suspectId && evArgNames.length
-      ? '向「'+targetName+'」提交「'+evArgNames.join('、')+'」。'+(live.detail??'') : null;
-    const confirmText=current.error||selectedProof||live?.detail||obj?.description||defaultConfirmHint;
+    if(discarding) {
+      r.text(`物品消耗：移除「${targetName}」（现场库存不刷新）`,x+14,y+34,
+        tOptions(15,'#efb6a8',600,{maxWidth:w-28,maxLines:1}));
+    } else if(current.confirmMode==='ending-route') {
+      r.text('确定后将锁定本轮结局走向。',x+14,y+34,tOptions(15,COLORS.brass,600));
+    }
+    const confirmText=current.error||live?.detail||obj?.description||`确认后执行「${live.label}」。`;
     const confirmSize=current.error||confirmText.length>62?15:17;
     r.text(
       confirmText,
@@ -2430,7 +2395,7 @@ if(typeof globalThis!=='undefined') {
         usesLeft:it.usesLeft,
         maxUses:it.maxUses,
       })),
-      confirmMode:dialog?.kind==='confirm'?dialog.confirmMode??'standard':null,
+      confirmMode:dialog?.kind==='confirm'?dialog.confirmMode:null,
       transitionOptions:last.settlement?.transitionOptions?.map(o=>({
         mode:o.mode,
         actionId:o.actionId,

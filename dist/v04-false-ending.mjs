@@ -15,6 +15,13 @@ export const recognitionDefinition = {
   },
 };
 
+export function isEndingRouteChoice(stage,actionId) {
+  const choices = recognitionDefinition.stages[stage]?.choices;
+  if (!choices || !Object.hasOwn(choices,actionId)) return false;
+  const destination = choices[actionId];
+  return destination === 'cooperation' || destination === 'summoner';
+}
+
 // Older callers can still ask for the published action list without a campaign definition.
 const publishedChoices = {
   enemies:{summoner:true,seal:true},
