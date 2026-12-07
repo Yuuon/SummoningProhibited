@@ -3682,11 +3682,6 @@ export function sceneOverlayLayout(
   const bubbles = bestSolution?.bubbles ?? [];
   const cur = bestSolution?.currentEntry ?? bubbles[bubbles.length - 1] ?? null;
   const bubbleRect = cur?.rect ?? rr(bubbleStage.x, bubbleStage.y, 260, 88);
-  const projection = r?.getProjection?.();
-  const inputWidth = NARROW_MIN_HIT_SIZE / (projection?.scaleX || 1);
-  const inputHeight = NARROW_MIN_HIT_SIZE / (projection?.scaleY || 1);
-  const advanceRect = rr(bubbleRect.x + bubbleRect.w - inputWidth, bubbleRect.y + bubbleRect.h - inputHeight,
-    inputWidth,inputHeight);
   const tail = cur?.tail ?? null;
   const thoughtDots = cur?.thoughtDots ?? [];
 
@@ -3731,7 +3726,6 @@ export function sceneOverlayLayout(
     bubbles,
     groupBounds: bestSolution?.groupBounds ?? bubbleRect,
     bubbleRect,
-    advanceRect,
     tail,
     thoughtDots,
     feedbackRect,
@@ -3783,18 +3777,16 @@ function drawFullBodyRightPortrait(r, rect, info, { dimmed = false } = {}) {
   }
 }
 
-function drawBubbleAdvanceMark(r, marker, { closes, shift, highlighted }) {
+function drawBubbleAdvanceMark(r, bubble, { shift, highlighted }) {
   const { pixelScaleX = 1, pixelScaleY = 1, pixelOffsetX = 0, pixelOffsetY = 0 } = r.getProjection?.() ?? {};
   const pixel = Math.max(1, Math.round(2 * Math.min(pixelScaleX, pixelScaleY)));
-  const x = Math.round(pixelOffsetX + (marker.x + marker.w - 27) * pixelScaleX) + pixel * shift;
-  const y = Math.round(pixelOffsetY + (marker.y + marker.h - 21) * pixelScaleY);
+  const x = Math.round(pixelOffsetX + (bubble.x + bubble.w - 27) * pixelScaleX) + pixel * shift;
+  const y = Math.round(pixelOffsetY + (bubble.y + bubble.h - 21) * pixelScaleY);
   const ink = highlighted ? '#a34c20' : '#553b2f';
-  const row = (dx, dy, w, h = 1) => r.rect(
-    (x + dx * pixel - pixelOffsetX) / pixelScaleX, (y + dy * pixel - pixelOffsetY) / pixelScaleY,
-    w * pixel / pixelScaleX, h * pixel / pixelScaleY, ink
-  );
-  if (closes) row(0, 1, 5, 5);
-  else [1, 2, 3, 4, 3, 2, 1].forEach((width, i) => row(0, i, width));
+  [1, 2, 3, 4, 3, 2, 1].forEach((width, i) => r.rect(
+    (x - pixelOffsetX) / pixelScaleX, (y + i * pixel - pixelOffsetY) / pixelScaleY,
+    width * pixel / pixelScaleX, pixel / pixelScaleY, ink
+  ));
 }
 
 export function drawV04SceneOverlay(
@@ -3927,30 +3919,17 @@ export function drawV04SceneOverlay(
   }
 
   const bubble = layout.bubbleRect;
-  const marker = layout.advanceRect;
   const closes = snap.isLastPage && snap.isLastBeat;
   hit?.({
     ...bubble,
-    hitRects: [
-      rr(bubble.x,bubble.y,bubble.w,marker.y - bubble.y),
-      rr(bubble.x,marker.y,marker.x - bubble.x,marker.h),
-    ],
-    id: 'scene-play:reveal',
-    label: '显示整句',
-    run: callbacks.onReveal,
-  });
-  // The marker owns its corner even while typing, so a press there cannot turn into
-  // an advance if the typewriter completes between pointer down and pointer up.
-  hit?.({
-    ...marker,
     id: 'scene-play:advance',
     label: !snap.pageFullyRevealed ? '显示整句' : closes ? '收起对白' : snap.isLastPage ? '下一句' : '下一页',
     revealOnly: !snap.pageFullyRevealed,
     run: snap.pageFullyRevealed ? callbacks.onAdvance : callbacks.onReveal,
   });
-  {
-    drawBubbleAdvanceMark(r, marker, {
-      closes: closes && snap.pageFullyRevealed, shift: reducedMotion || closes || !snap.pageFullyRevealed ? 0 : [0, 1, 2, 1][Math.floor(nowMs / 150) % 4],
+  if (snap.pageFullyRevealed) {
+    drawBubbleAdvanceMark(r, bubble, {
+      shift: reducedMotion ? 0 : [0, 1, 2, 1][Math.floor(nowMs / 150) % 4],
       highlighted: ui.hover === 'scene-play:advance' || ui.focus === 'scene-play:advance',
     });
   }

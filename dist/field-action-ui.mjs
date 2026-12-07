@@ -83,7 +83,8 @@ export function actionListLayout(r,bounds,options,{archive=false,faces=[]}={}) {
   let cursor=0;
   const rows=options.map(option=>{
     const lines=wrapBubbleText(option.label,width-50,size,{weight:650,measure:r.measure});
-    const tag=option.status==='review'?'已读 · 回顾':
+    const tag=option.redacted?'':
+      option.status==='review'?'已读 · 回顾':
       option.status==='unavailable'?'已执行 · 无回顾':
       option.status==='locked'?'条件不足':option.cost>0?option.cost+' 时':'';
     const context = option.context ?? (option.status==='execute' &&
@@ -147,7 +148,7 @@ export function drawActionList(r,bounds,layout,{archive,category,options,scrollY
     const id='field:option:'+option.key;
     const b=rect(viewport.x,y,viewport.w-10,h);
     const dim=option.status==='locked'||option.status==='unavailable';
-    const active=hover===id||focus===id;
+    const active=!option.redacted&&(hover===id||focus===id);
     drawPixelNineSliceBox(r,b,{...bubble,fillColor:dim?'#d7ced0':thought?'#e1f0e9':'#f8eee2',
       borderColor:active?'#a75c38':dim?'#7f7077':'#775745'});
     if (option.status==='review') drawReplayMark(r,b.x+13,b.y+16);
@@ -159,7 +160,7 @@ export function drawActionList(r,bounds,layout,{archive,category,options,scrollY
     if (hitBottom-hitY>=44) {
       bind({...rect(b.x,hitY,b.w,hitBottom-hitY),id,label:[option.label,tag].filter(Boolean).join(' · '),
         kind:archive?'field-record':'field-purpose',actionId:option.id,keepFocus:true,
-        disabled:dim,disabledReason:option.disabledReason,run:()=>callbacks.select(option,id)});
+        disabled:dim,tabSkip:option.redacted,disabledReason:option.disabledReason,run:()=>callbacks.select(option,id)});
     }
   }
   r.popClip();

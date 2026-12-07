@@ -1,7 +1,7 @@
 import {archiveOptions,createFieldHistory,fieldCategory,fieldChoiceKey,fieldOptions} from './field-actions.mjs';
 import {actionListLayout,drawActionList,drawActionRing} from './field-action-ui.mjs';
 import {prototypeSourceKey} from './v1-field-data.mjs';
-import {entries,entryURL,resolveEntry,roomEntry,loadRegisteredEntry} from './runtime-entries.mjs';
+import {entries,entryURL,resolveEntry,roomEntry,poolTrialEntryFor,loadRegisteredEntry} from './runtime-entries.mjs';
 import {openRegisteredSlot} from './runtime-slot-entry.mjs';
 import { createRenderer } from './webgl.mjs';
 import { SCENE, SAFE_SCENE, LAYOUT, drawHud, drawDialoguePortrait, drawMainMenu, computeRecentClueLayout, resolveSuitcaseSelectedCaption } from './hud-gl.mjs';
@@ -1450,7 +1450,7 @@ function drawFieldList(current,world,bounds) {
   const options=archive ? fieldArchive() : (target?.actions??[]).filter(option=>
     fieldCategory(option)===current.category);
   const annotated=options.map(option=>{
-    if(option.key!==current.inspectedKey) return option;
+    if(option.redacted||option.key!==current.inspectedKey) return option;
     const reason=(settings.lowDifficultyHints && option.disabledGuidance) || option.disabledReason;
     return {...option,context:reason};
   });
@@ -1463,7 +1463,7 @@ function drawFieldList(current,world,bounds) {
   },bind,{
     back:()=>returnToRing(current),close:()=>change(archive?current.returnDialog:null),
     select:(option,id)=>{
-      if(dialog!==current) return;
+      if(dialog!==current||option.redacted) return;
       const back={...current,focusId:id};
       if(option.status==='review') {
         if(option.record.scene) openFieldReview(option.record.scene,current,id,true);
@@ -1573,11 +1573,12 @@ function buildLiveBoardModel() {
     evidenceReviews:readFieldHistory().evidence,
   });
 }
-function handleSceneAdvance(current,intent) {
+function handleSceneAdvance(current,intent,minIntervalMs) {
   if(current!==dialog||current?.kind!=='v04-scene'||isMobilePortraitGuardActive()) return;
   const bounds=useViewportOverlayFor(current)?activeViewportBounds():SCENE;
   const res=advanceScenePlayer(current,performance.now(),{
     intent,
+    minIntervalMs,
     typewriter:settings.typewriter,
     reducedMotion:settings.reducedMotion,
     sceneBounds:bounds,
@@ -2312,7 +2313,8 @@ function keyStep(dir) {
   const visible=hits.filter(h=>!h.hidden&&!h.tabSkip);
   if(!visible.length)return;
   if(isFieldList(dialog) && lastFieldListLayout) {
-    const {rows,viewport,maxScroll}=lastFieldListLayout;
+    const {viewport,maxScroll}=lastFieldListLayout;
+    const rows=lastFieldListLayout.rows.filter(row=>!row.option.redacted);
     const controls=visible.filter(h=>h.id==='field:back'||h.id==='field:close').map(h=>h.id);
     const ids=[...controls,...rows.map(row=>'field:option:'+row.option.key)];
     const old=ids.indexOf(keyboard);
@@ -2944,6 +2946,7 @@ canvas.addEventListener('pointerdown',e=>{
   const res=handleNarrowBoardPointerDown(narrowPointerState,{
     pointerId:e.pointerId,pt,hitId:blocked?null:h?.id,zone,isPrimary:e.isPrimary!==false,
   });
+  // A tap that starts while typing can only reveal, even if the page fills before release.
   if(res.started) narrowPointerState.gesture.revealOnly=h?.revealOnly;
   if(res.multiTouch) hover=null;
 });
@@ -3026,9 +3029,27 @@ canvas.addEventListener('wheel',e=>{
 },{passive:false});
 window.addEventListener('keydown',e=>{
   if(!inputAllowed())return;
+  if(dialog?.kind==='v04-scene') {
+    if(e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey||e.repeat||e.isComposing||e.keyCode===229) return;
+    const printable=[...e.key].length===1;
+    if(e.shiftKey&&!printable&&e.key!=='Tab') return;
+    const ordinary=printable ||
+      ['Enter','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Backspace','Delete','Insert','Home','End','PageUp','PageDown'].includes(e.key);
+    if(!ordinary&&e.key!=='Tab'&&e.key!=='Escape') return;
+    e.preventDefault();
+    if(isMobilePortraitGuardActive()) return;
+    if(e.key==='Tab') keyStep(e.shiftKey?-1:1);
+    else if(e.key==='Escape') dismiss();
+    else {
+      const bubble=hits.find(hit=>hit.id==='scene-play:advance');
+      // Repeat events are filtered above. Only pointer taps need the time guard.
+      if(bubble) handleSceneAdvance(dialog,bubble.revealOnly?'reveal':'advance',0);
+    }
+    return;
+  }
   if(isMobilePortraitGuardActive()) { e.preventDefault(); return; }
   const k=e.key.toLowerCase();
-  const blockBgShortcuts=isFieldList(dialog)||dialog?.kind==='v04-scene'||dialog?.kind==='recent-clue-full'||!!dialog?.replay;
+  const blockBgShortcuts=isFieldList(dialog)||dialog?.kind==='recent-clue-full'||!!dialog?.replay;
   if(!blockBgShortcuts&&k==='h'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
     hudHidden=!hudHidden; hits=[]; clearFocus(); canvas.style.cursor='default'; queue();
   } else if(!blockBgShortcuts&&k==='m'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey)openMenu();
@@ -3062,14 +3083,7 @@ window.addEventListener('keydown',e=>{
   else if(e.key==='Enter'||e.key===' '){
     if(e.repeat){e.preventDefault();return;}
     const h=hits.find(k=>k.id===keyboard);
-    if (dialog?.kind==='v04-scene') {
-      e.preventDefault();
-      const marker=hits.find(hit=>hit.id==='scene-play:advance');
-      if (e.key===' ') handleSceneAdvance(dialog,'reveal');
-      else if (h) {
-        if (!h.disabled) fire(h);
-      } else if (marker) fire(marker);
-    } else if(h){e.preventDefault();fire(h);}
+    if(h){e.preventDefault();fire(h);}
   }
   else if(e.key==='Escape')dismiss();
 });
@@ -3145,7 +3159,7 @@ function drawRunPanel(current) {
   const room=run.phase==='room', supply=run.phase==='supply', settled=run.phase==='settlement';
   const title=room?entry.label:supply?'管理局补给':settled?(run.failed?'行动时间耗尽':'本轮出征完成'):'关间交接';
   const bounds=RECT(310,108,820,580);
-  panel(bounds,title,room?(entry.poolPreview?'本地试玩 · 共五关':'出发准备'):`本轮出征 · 第 ${run.stage} / ${run.count} 关`,false);
+  panel(bounds,title,room?(entry.poolPreview?'独立试玩 · 共五关':'出发准备'):`本轮出征 · 第 ${run.stage} / ${run.count} 关`,false);
   const x=bounds.x+38,y=bounds.y+104,w=bounds.w-76;
   const showReport=(report,i)=>{
     const {solution,elapsed,total}=report.breakdown??{};
@@ -3206,7 +3220,7 @@ function drawRunPanel(current) {
 
 function replayPrompt({layout}) {
   if(layout) return `确认以「${layout}」从头开始当前存档？`;
-  return entry.poolPreview?'确认重玩？清空本地试玩档，回到出发准备。':'确认重玩？当前选中的单案存档将从头开始。';
+  return entry.poolPreview?'确认重玩？清空独立试玩档，回到出发准备。':'确认重玩？当前选中的单案存档将从头开始。';
 }
 
 function cancelReplay(current) {
@@ -3277,7 +3291,7 @@ function drawSlotEntry(current,vp) {
   const bounds=RECT((vp.w-panelW)/2,Math.max(6,(vp.h-panelH)/2),panelW,panelH);
   const x=bounds.x+26,y=bounds.y+92,w=bounds.w-52;
   r.rect(0,0,vp.w,vp.h,'#100e16',.72);
-  panel(bounds,entry.label,entry.poolPreview?'本地试玩':'时空管理局／外勤档案',false);
+  panel(bounds,entry.label,entry.poolPreview?'独立试玩':'时空管理局／外勤档案',false);
   const text=current.replay ? replayPrompt(current.replay) : [slotProgress(),current.error||note].filter(Boolean).join(' · ');
   para(text,x,y,w,17,!current.replay&&current.error?'#efb6a8':COLORS.muted);
   const shown=current.replay ? [
@@ -3316,6 +3330,8 @@ function drawEntryMenu(current,x,y,w) {
     choose('saves','继续存档',()=>listSavedEntries(current));
     choose('cases','单案调查',()=>change({kind:'home',page:'cases'}));
     choose('settings','设置',()=>change({kind:'settings',returnTo:current}));
+    const poolTrial=poolTrialEntryFor(new URL(location.href));
+    if(poolTrial) choose(poolTrial.selector,poolTrial.label,()=>location.assign(entryURL(location,poolTrial)));
   } else {
     const rows=current.page==='saves' ? current.rows??[] :
       entries.filter(item=>Boolean(item.campaign)===(current.page==='campaign')).map(item=>({item,label:item.label}));
