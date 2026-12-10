@@ -2,11 +2,13 @@ import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {basename,join,resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {catalogSession} from '../../dist/v04-shared-runtime-sessions.mjs';
+import {obligationScopes} from '../../dist/world-obligations.mjs';
 import {digest,json,sha256} from './producer.mjs';
 
 const eventFor={talk:'talked',observe:'observed',sign:'signed',verify:'identified',negotiate:'opened',
   raise:'refused',offer:'agreed',return:'returned',dispatch:'relief-dispatched',takeover:'relief-on-post',
-  check:'compared',present:'compared',transfer:'transferred',read:'researched',ask:'researched',relocate:'relocated'};
+  check:'compared',present:'compared',transfer:'transferred',read:'researched',ask:'researched',relocate:'relocated',
+  releaseObligation:'obligation-released'};
 const investigationKeys=['investigationLanes','investigationCards','investigationLeads','investigationLinks'];
 
 export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
@@ -21,7 +23,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const {identityRule,fieldNegotiation,investigation}=source;
   const subject=identityRule.suspectId;
   const {opening,returnRule,agreements,copy}=fieldNegotiation;
-  const {field,materialInputs}=mapping;
+  const {field,materialInputs,partial}=mapping;
   const actors=field?source.actors??[]:[];
   const actorOrigins=new Map(actors.map(actor=>[actor.id,actor.at]));
   const facts=new Map(source.evidence.map(fact=>[fact.id,fact]));
@@ -42,7 +44,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const topics=[], relocations=[], materialChecks=[];
   const choices={}, scenes=[], receipts={}, endings=[];
   const mappedActions={}, mappedEdges={};
-  let undertaking, relief, transfer, identity;
+  let undertaking, relief, transfer, identity, obligation, omitted;
   for(const [index,action] of source.actions.entries()) {
     const [verb,sourceId]=mapping.actions[index];
     const path='/actions/'+index;
@@ -59,8 +61,10 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       offer:['afterIdentity','negotiation','category','requires'],return:['afterIdentity','negotiation'],
       dispatch:['category','requires','grant'],takeover:['category','requires','grant'],
       check:['category','requires','grant'],present:['category','requires','grant','afterIdentity'],transfer:['category','requires','grant'],
-      read:['category','grant','requires'],ask:['category','grant','requires'],relocate:['category','requires','grant','actorMoves']};
-    const withConditions=field&&['read','ask','relocate','raise','offer','verify','present'].includes(verb);
+      read:['category','grant','requires'],ask:['category','grant','requires','afterIdentity'],
+      relocate:['category','requires','grant','actorMoves'],releaseObligation:['category','requires','grant','afterIdentity'],
+      omit:['category','requires','grant']};
+    const withConditions=field&&['read','ask','relocate','raise','offer','verify','present','releaseObligation','omit'].includes(verb);
     for(const name of Object.keys(action)) check(common.includes(name)||fields[verb].includes(name)||
       withConditions&&(name==='visibleWhen'||name==='visibleIf'&&['verify','read','ask'].includes(verb)),
     path+'/'+name,'动作含未映射字段');
@@ -71,14 +75,19 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     if(withConditions) {
       for(const name of Object.keys(visibleWhen)) check(name==='excludes'&&verb!=='verify'||
         name==='actorPresent'&&['read','ask','verify','offer'].includes(verb)||
-        materialInputs&&name==='completedAction'&&['raise','present'].includes(verb),path+'/visibleWhen/'+name,'未映射条件');
+        name==='completedAction'&&['raise','present','ask','releaseObligation'].includes(verb),path+'/visibleWhen/'+name,'未映射条件');
       check(Array.isArray(visibleIf)&&visibleIf.every(fact=>facts.has(fact)),path+'/visibleIf','未知前置事实');
       check(Array.isArray(excludes)&&excludes.every(fact=>facts.has(fact)),path+'/visibleWhen/excludes','未知排除事实');
       check(actorPresent===undefined||actorOrigins.has(actorPresent),path+'/visibleWhen/actorPresent','未知在场人物');
     }
     if(completedAction!==undefined||verb==='present') check(completedAction===opening.id&&
       target===subject&&at===returnRule.position&&afterIdentity===true,path+'/visibleWhen/completedAction','须完成原本人开谈');
+    if(afterIdentity!==undefined&&['ask','releaseObligation'].includes(verb)) {
+      check(afterIdentity===false||afterIdentity===true&&target===subject&&at===returnRule.position,
+        path+'/afterIdentity','身份条件须绑定现场本人');
+    }
     const presence=actorPresent===undefined?{}:{present:[id(actorPresent)]};
+    const openingPointer=completedAction?path+'/visibleWhen/completedAction':null;
     if(['verify','negotiate','offer','return'].includes(verb)) check(target===subject&&at===returnRule.position&&
       (verb==='verify'?identify===true:afterIdentity===true),path,'现场本人身份或条件不符');
     const when={event:eventFor[verb],target:local};
@@ -96,7 +105,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         check(field&&grant&&action.category===(verb==='ask'?'talk':'inspect'),path,'调查主题类型不符');
         when.variant=id(grant);
         topics.push({id:when.variant,target:local,at:id(at),kind:verb,records:[id(grant)],requires:requires.map(id),
-          ...(visibleIf.length?{visibleWith:visibleIf.map(id)}:{}),...(excludes.length?{hideWith:excludes.map(id)}:{}),...presence});
+          ...(visibleIf.length?{visibleWith:visibleIf.map(id)}:{}),...(excludes.length?{hideWith:excludes.map(id)}:{}),...presence,
+          ...(completedAction?{requiresOpened:true}:{}),...(afterIdentity?{requiresIdentity:true}:{})});
         break;
       case 'relocate': {
         const moves=action.actorMoves;
@@ -151,6 +161,24 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           excludes:excludes.map(id),requiresOpened:true,resultFact:when.variant,cost:action.cost});
         break;
       }
+      case 'releaseObligation': {
+        const relation=mapping.obligation;
+        check(field&&relation?.action===sourceId&&!obligation&&obligationScopes.includes(relation.scope),path,'缺唯一、有效的源关系范围');
+        check(action.category===(target===subject?'talk':'inspect'),path+'/category','解除须绑定原现场交互');
+        check(facts.get(grant)?.kind==='fact'&&facts.get(grant).source===target,path+'/grant','解除事实须来自原现场');
+        obligation={relationId:id(relation.relationId),scope:relation.scope,at:id(at),target:local,requires:requires.map(id),
+          excludes:excludes.map(id),requiresOpened:Boolean(completedAction),requiresIdentity:afterIdentity===true,
+          resultFact:id(grant),cost:action.cost};
+        when.acquired=obligation.resultFact;
+        break;
+      }
+      case 'omit':
+        check(field&&mapping.obligation&&partial?.action===sourceId&&partial.resultFact===grant&&!omitted&&
+          action.category==='inspect'&&requires.includes(obligation?.resultFact)&&facts.get(grant)?.kind==='fact'&&
+          facts.get(grant).source===target,path,'局部对照所缺的后续裁决须有原节点');
+        omitted={id:sourceId,path,result:path+'/grant',requires:path+'/requires',excludes:path+'/visibleWhen/excludes',
+          beats:'/investigation/investigationBeats/'+sourceId,reason:partial.reason};
+        continue;
       case 'transfer':
         check(mapping.transfer&&!transfer&&facts.get(grant)?.kind==='fact'&&requires.includes(mapping.transfer.allocation.warrant),
           path,'兑付须引用原核拨与实收事实');
@@ -175,13 +203,14 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         check(negotiation==='agree'&&agreement?.tier==='optimal'&&candidate.agreements.includes(sourceId)&&
           (!mapping.undertaking||undertaking&&requires.map(id).includes(undertaking.receiptFact))&&
           (!mapping.relief||relief?.postAt&&requires.map(id).includes(relief.onPostFact))&&
-          (!mapping.transfer||transfer&&requires.map(id).includes(transfer.receipt)),
+          (!mapping.transfer||transfer&&requires.map(id).includes(transfer.receipt))&&
+          (!mapping.obligation||obligation&&requires.includes(partial?.resultFact??obligation.resultFact)),
         path,'同意缺少原包授权或前置步骤');
         when.offer=id(sourceId);
         offers.push({id:when.offer,requires:requires.map(id),visibleWith:[],
           ...(field?{excludes:excludes.map(id),...presence}:{}),
           ...(undertaking?{undertaking:undertaking.id}:{}),...(relief?{relief:relief.unit}:{}),
-          ...(transfer?{transfer:transfer.id}:{})});
+          ...(transfer?{transfer:transfer.id}:{}),...(obligation?{obligation:obligation.relationId}:{})});
         receipts[when.offer]=agreement.receipt;
         endings.push({when:{event:'returned',target:id(subject),basis:'voluntary',offer:when.offer},
           label:agreement.offer.label,...agreement.outcome,handoverSteps:[...agreement.receipt.steps,copy.returnedStep]});
@@ -193,7 +222,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         break;
     }
     const runtimeId=[['check','present'].includes(verb)?'compare':verb,local,
-      verb==='raise'?id(grant):verb==='check'?id(requires[0]):when.offer??when.variant].filter(Boolean).join(':');
+      verb==='raise'?id(grant):verb==='check'?id(requires[0]):verb==='releaseObligation'?obligation.relationId:
+        when.offer??when.variant].filter(Boolean).join(':');
     const beats=investigation.investigationBeats[sourceId];
     const backdrop=investigation.investigationBackdrops?.[sourceId];
     check(Array.isArray(beats)&&beats.length>0||field&&['verify','return'].includes(verb)&&beats===undefined&&!backdrop,path,'缺原短拍');
@@ -201,16 +231,21 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       story:'/story/nodes/'+scenes.length}:{}),...(backdrop?{backdrop:'/investigation/investigationBackdrops/'+sourceId}:{}),
       ...(verb==='present'?{materials:materialInputs[sourceId].map(id=>path+'/requires/'+requires.indexOf(id)),
         dependencies:requires.flatMap((id,i)=>materialInputs[sourceId].includes(id)?[]:[path+'/requires/'+i]),
-        opening:path+'/visibleWhen/completedAction',result:path+'/grant'}:{})};
+        opening:path+'/visibleWhen/completedAction',result:path+'/grant'}:{}),
+      ...(mapping.obligation?{...Object.fromEntries(['at','target','cost','requires','afterIdentity']
+        .filter(name=>Object.hasOwn(action,name)).map(name=>[name,path+'/'+name])),
+        ...(action.visibleWhen?.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),...(openingPointer?{opening:openingPointer}:{}),
+        ...(verb==='releaseObligation'?{relationId:obligation.relationId,scope:obligation.scope,result:path+'/grant'}:{})}:{})};
     choices[runtimeId]={label,...(detail?{detail}:{})};
     if(beats) scenes.push({when,lines:beats.map(([speaker,text,mode])=>({speaker:id(speaker),text,...(mode?{mode}:{})})),
       ...(backdrop?{backdrop:{...backdrop,hotspots:backdrop.hotspots.map(point=>({...point,id:targetId(point.id)}))}}:{})});
     sourceActions.set(sourceId,action);
   }
-  check(!field||identity&&(materialInputs?relocations.length===0&&materialChecks.length>0&&
-    materialChecks.length===Object.keys(materialInputs).length:relocations.length===1&&actorOrigins.size>0),
-  '/actions','缺现场身份或本批限定的行动映射');
-  if(materialInputs) check(offers.every(offer=>offer.requires.some(id=>materialChecks.some(rule=>rule.resultFact===id))),
+  check(!field||identity,'/actions','缺现场身份映射');
+  check(!materialInputs||materialChecks.length>0&&materialChecks.length===Object.keys(materialInputs).length,
+    '/actions','缺现场材料核对映射');
+  check(Boolean(obligation)===Boolean(mapping.obligation)&&Boolean(omitted)===Boolean(partial),'/actions','缺契约关系或局部边界映射');
+  if(materialInputs&&!obligation) check(offers.every(offer=>offer.requires.some(id=>materialChecks.some(rule=>rule.resultFact===id))),
     '/fieldNegotiation/agreements','同意须引用本人的现场核对结论');
   check(Boolean(undertaking)===Boolean(mapping.undertaking)&&Boolean(relief?.postAt)===Boolean(mapping.relief)&&
     Boolean(transfer)===Boolean(mapping.transfer)&&offers.length===1,'/fieldNegotiation','现场处置与映射不符');
@@ -278,8 +313,12 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     [id(ref),{...speaker,...(speaker.anchorId?{anchorId:targetId(speaker.anchorId)}:{})}]));
   // These fixed inputs already use valid evidence IDs, including inside board links.
   check(source.evidence.every(fact=>id(fact.id)===fact.id),'/evidence','证据标识须与案卷引用一致');
-  const packId=source.id+'-comparison';
+  const packId=source.id+(partial?'-obligation-partial':'-comparison');
   const weight=source.scoringPolicy.pointsPerUnit;
+  const fieldwork=field?{topics,...(!obligation||actors.length||relocations.length?{
+    actors:actors.map(actor=>({id:id(actor.id),layouts:actorLayouts.get(id(actor.id))??[],
+      ...(actor.visibleIf?{visibleWith:actor.visibleIf.map(id)}:{})})),routes:[],anchors,relocations,
+  }:{})}:null;
   const pack={
     id:packId,configId:packId,version:packId+'-1',profile:source.profile,title:source.title,regionId:source.regionId,
     ...(typeof source.publicTitle==='string'&&source.publicTitle.trim()?{publicTitle:source.publicTitle}:{}),
@@ -289,8 +328,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       parTime:source.parTime,timeWeight:weight,best:{basis:'voluntary',offer:offers[0].id,timeWeight:weight}},
     world:{entities,links,inventory:[],...(undertaking?{undertaking}:{}),...(relief?{relief}:{}),
       ...(transfer?{transfer}:{}),refusals,negotiation:{offers,...(identity?{identity}:{}),...(materialInputs?{materialChecks}:{})},
-      ...(field?{fieldwork:{actors:actors.map(actor=>({id:id(actor.id),layouts:actorLayouts.get(id(actor.id))??[],
-        ...(actor.visibleIf?{visibleWith:actor.visibleIf.map(id)}:{})})),routes:[],topics,anchors,relocations}}:{}),
+      ...(fieldwork?{fieldwork}:{}),...(obligation?{obligations:[obligation]}:{}),
       identitySources:identityRule.sources.length,identityProof:identityRule.proof.map(id),
       facts:source.evidence.map(fact=>({...fact,...(identityRule.proof.includes(fact.id)?{identifies:id(subject)}:{})})),
       returnSites:[{at:id(returnRule.position),policy:'voluntary'}]},
@@ -298,9 +336,9 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       investigation:Object.fromEntries(investigationKeys.map(key=>[key,investigation[key]]))},
   };
   try { catalogSession(pack); } catch(error) { throw new Error(`${row}/world：${error.message}`,{cause:error}); }
-  const sourceMap={kind:'isolated-comparison',row,cells:mapping.cells,
+  const sourceMap={kind:partial?'partial-obligation-witness':'isolated-comparison',row,cells:mapping.cells,
     source:{file:candidate.file,sha256:candidate.sha256,version:source.version,id:source.id,configId:source.configId},
-    target:{caseId:packId,selector:'case='+packId},
+    target:partial?{caseId:packId}:{caseId:packId,selector:'case='+packId},
     actions:mappedActions,edges:mappedEdges,layouts,
     locations:Object.fromEntries(source.nodes.map((node,index)=>[id(node.id),'/nodes/'+index])),
     identity:'/identityRule',speakers:'/investigation/investigationSpeakers',
@@ -308,13 +346,14 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     agreements:{[offers[0].id]:'/fieldNegotiation/agreements/'+candidate.agreements[0]},
     ...(field?{projections,actors:Object.fromEntries(actors.map(({id},i)=>[id,'/actors/'+i])),
       evidence:Object.fromEntries(source.evidence.map(({id},i)=>[id,'/evidence/'+i]))}:{}),
-    ...(materialInputs?{
+    ...(materialInputs||obligation?{
       cards:Object.fromEntries(Object.keys(investigation.investigationCards).map(id=>[id,'/investigation/investigationCards/'+id])),
       relations:Object.fromEntries(investigation.investigationLinks.map(({id},i)=>[id,'/investigation/investigationLinks/'+i])),
     }:{}),
+    ...(omitted?{omitted:[omitted]}:{}),
     ...(mapping.draftDifferences?{draftDifferences:mapping.draftDifferences}:{}),
   };
-  return {pack,sourceMap,registration:{id:packId,label:pack.publicTitle??pack.title,localPreview:true}};
+  return {pack,sourceMap,registration:partial?null:{id:packId,label:pack.publicTitle??pack.title,localPreview:true}};
 }
 
 export async function writeCandidateComparisons(root,out,mappings) {
@@ -340,7 +379,7 @@ export async function emitCandidateComparisons(out,comparisons) {
       packSha256,readerVersion:'1',bundleSha256:digest({packSha256,sourceMap}),path});
     outputs[path]=pack;
     outputs['source-maps/'+pack.id+'.json']=sourceMap;
-    registration.push(entry);
+    if(entry) registration.push(entry);
   }
   await mkdir(out);
   for(const sub of ['cases','source-maps']) await mkdir(join(out,sub));

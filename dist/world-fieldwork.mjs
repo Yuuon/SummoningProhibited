@@ -1,7 +1,8 @@
-export function createWorldFieldwork(rule,{assert,only,index,records,facts,places,entities,links,items,atPlace,positionOf,timeLimit}) {
+export function createWorldFieldwork(rule,{assert,only,index,records,facts,places,entities,links,items,atPlace,positionOf,
+  subject,openedBySubject,timeLimit}) {
   if(rule===undefined) return null;
   assert(only(rule,['actors','routes','topics','gear','photos','anchors','relocations']));
-  const actors=index(rule.actors), topics=index(rule.topics), routes=index(rule.routes);
+  const actors=index(rule.actors??[]), topics=index(rule.topics), routes=index(rule.routes??[]);
   const anchors=index(rule.anchors??[]), relocations=index(rule.relocations??[]);
   const {gear}=rule;
   const factList=list=>records(list??[]);
@@ -31,10 +32,12 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
       (move.escort===undefined||typeof move.escort==='boolean'))&&
     (row.blocked===undefined||only(row.blocked,['actor','requires'])&&actors.has(row.blocked.actor)&&records(row.blocked.requires))));
   assert([...topics.values()].every(row=>only(row,['id','target','at','kind','records','requires','visibleWith','hideWith',
-    'holding','additional','repeat','present'])&&entities.has(row.target)&&places.has(row.at)&&
+    'holding','additional','repeat','present','requiresOpened','requiresIdentity'])&&entities.has(row.target)&&places.has(row.at)&&
     ['read','ask'].includes(row.kind)&&records(row.records)&&row.records.length>0&&
     factList(row.requires)&&factList(row.visibleWith)&&factList(row.hideWith)&&holding(row.holding)&&
     (row.present===undefined||actorList(row.present))&&
+    (row.requiresOpened===undefined||row.requiresOpened===true&&row.requiresIdentity===true)&&
+    (row.requiresIdentity===undefined||row.requiresIdentity===true&&row.target===subject)&&
     (row.repeat===undefined||typeof row.repeat==='boolean')&&
     (row.additional===undefined||only(row.additional,['requires','records'])&&records(row.additional.requires)&&records(row.additional.records))));
   assert(gear===undefined||only(gear,['target','at','item'])&&entities.get(gear.target)?.at===gear.at&&items.has(gear.item));
@@ -61,6 +64,7 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
     }
     for(const topic of topics.values()) if(topic.target===target&&topic.at===s.position&&has(s,topic.visibleWith)&&
       (topic.present??[]).every(id=>present(s,id))&&
+      (!topic.requiresIdentity||s.verified===subject)&&(!topic.requiresOpened||openedBySubject(s))&&
       !(topic.hideWith??[]).some(id=>s.evidence.includes(id))&&holds(s,topic.holding)) {
       const additional=topic.additional&&has(s,topic.additional.requires)?topic.additional.records:[];
       const collected=[...topic.records,...additional];
