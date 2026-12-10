@@ -26,6 +26,8 @@ const verbs = {
   offer:{label:'当面提出方案',category:'talk',cost:1},
   sign:{label:'现场办理签收',category:'talk'},
   raise:{label:'当面提出此说法',category:'talk',cost:1},
+  dispatch:{label:'现场调派接班',category:'talk'},
+  takeover:{label:'核实现场接管',category:'talk'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -52,7 +54,7 @@ export function createSystemExploration(definition) {
   const pack=structuredClone(definition);
   const {world,evaluation,legacySave,story={}}=pack;
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','handoff','negotiation',
-    'identityProof','undertaking','refusals'])&&
+    'identityProof','undertaking','refusals','relief'])&&
     Array.isArray(world.returnSites));
   const places=index(pack.nodes), entities=index(world.entities), facts=index(world.facts);
   const links=index(world.links), items=index(world.inventory);
@@ -60,7 +62,7 @@ export function createSystemExploration(definition) {
   const travellers=[...entities.values()].filter(e=>person(e)&&e.summoned===true);
   const sites=new Map(world.returnSites.map(site=>[site.at,site]));
   const subject=travellers[0]?.id;
-  const {handoff,negotiation,identityProof,undertaking}=world;
+  const {handoff,negotiation,identityProof,undertaking,relief}=world;
   requireWorld(negotiation===undefined||handoff===undefined&&only(negotiation,['opening','offers']));
   const offers=negotiation?index(negotiation.offers):new Map();
   const receiptRequired=!!(handoff||negotiation);
@@ -135,6 +137,24 @@ export function createSystemExploration(definition) {
     !facts.get(undertaking.receiptFact).identifies&&
     entities.get(undertaking.signer).evidenceSource===facts.get(undertaking.receiptFact).source&&
     [...entities.values()].filter(e=>e.evidenceSource===facts.get(undertaking.receiptFact).source).length===1);
+  requireWorld(relief===undefined||negotiation&&only(relief,['unit','dispatchAt','dispatcher','dispatchRequires',
+    'dispatchFact','dispatchCost','postAt','postTarget','takeoverRequires','onPostFact','takeoverCost'])&&
+    key(relief.unit)&&relief.dispatchAt!==relief.postAt&&relief.dispatchFact!==relief.onPostFact&&
+    records(relief.dispatchRequires)&&records(relief.takeoverRequires)&&
+    !relief.dispatchRequires.some(id=>id===relief.dispatchFact||id===relief.onPostFact)&&
+    relief.takeoverRequires.includes(relief.dispatchFact)&&!relief.takeoverRequires.includes(relief.onPostFact));
+  const reliefSteps=relief?[
+    {verb:'dispatch',event:'relief-dispatched',target:relief.dispatcher,at:relief.dispatchAt,
+      requires:relief.dispatchRequires,fact:relief.dispatchFact,cost:relief.dispatchCost},
+    {verb:'takeover',event:'relief-on-post',target:relief.postTarget,at:relief.postAt,
+      requires:relief.takeoverRequires,fact:relief.onPostFact,cost:relief.takeoverCost},
+  ]:[];
+  requireWorld(reliefSteps.every(step=>{
+    const actor=entities.get(step.target), fact=facts.get(step.fact);
+    return positive(step.cost)&&person(actor??{})&&actor.id!==subject&&actor.at===step.at&&
+      fact?.kind==='fact'&&!fact.identifies&&actor.evidenceSource===fact.source&&
+      [...entities.values()].filter(e=>e.evidenceSource===fact.source).length===1;
+  }));
   requireWorld(!refusals.size||negotiation&&[...refusals.values()].every(topic=>
     only(topic,['id','target','requires','afterIdentity','claim'])&&person(entities.get(topic.target)??{})&&
     records(topic.requires)&&typeof topic.afterIdentity==='boolean'&&
@@ -142,12 +162,15 @@ export function createSystemExploration(definition) {
   if(negotiation) {
     const agreementFacts=[negotiation.opening,...[...offers.values()].map(offer=>offer.consent)].filter(id=>id!==undefined);
     const derived=[...agreementFacts,...[...comparisons,...checks].map(pair=>pair.result),
-      ...[...refusals.values()].map(topic=>topic.claim),...(undertaking?[undertaking.receiptFact]:[])];
+      ...[...refusals.values()].map(topic=>topic.claim),...(undertaking?[undertaking.receiptFact]:[]),
+      ...reliefSteps.map(step=>step.fact)];
     requireWorld((negotiation.opening===undefined||facts.has(negotiation.opening))&&offers.size>0&&
-      [...offers.values()].every(offer=>only(offer,['id','requires','consent','visibleWith','undertaking'])&&records(offer.requires)&&
+      [...offers.values()].every(offer=>only(offer,['id','requires','consent','visibleWith','undertaking','relief'])&&records(offer.requires)&&
         (offer.visibleWith===undefined||records(offer.visibleWith))&&
         (offer.undertaking===undefined||undertaking?.id===offer.undertaking&&offer.requires.includes(undertaking.receiptFact))&&
         (!undertaking||!offer.requires.includes(undertaking.receiptFact)||offer.undertaking===undertaking.id)&&
+        (offer.relief===undefined||relief?.unit===offer.relief&&offer.requires.includes(relief.onPostFact))&&
+        (!relief||!offer.requires.includes(relief.onPostFact)||offer.relief===relief.unit)&&
         offer.requires.every(id=>facts.get(id).kind==='fact'&&!agreementFacts.includes(id))&&
         (offer.consent===undefined||facts.get(offer.consent)?.kind==='fact'&&!facts.get(offer.consent).identifies))&&
       new Set(derived).size===derived.length&&!direct.some(id=>derived.includes(id))&&
@@ -177,7 +200,7 @@ export function createSystemExploration(definition) {
   const speakers=story.speakers??{};
   const outcomes=['moved','observed','talked','focused','identified','persuaded','confronted','secured',
     'withdrawn','operated','waited','used','compared','requested','reserved','received','acknowledged','opened','agreed','returned',
-    'signed','refused'];
+    'signed','refused','relief-dispatched','relief-on-post'];
   const validWhen=when=>only(when,['event','target','outcome','basis','facts','acquired','offer'])&&
     outcomes.includes(when.event)&&(when.target===undefined||entities.has(when.target))&&records(when.facts??[])&&
     (when.acquired===undefined||facts.has(when.acquired))&&
@@ -228,6 +251,7 @@ export function createSystemExploration(definition) {
       visited:[pack.start],selected:null,verified:null,evidence:[],people:{},passages:{},
       ...(receiptRequired ? {consentReceipt:null} : {}),
       ...(undertaking ? {undertakingReceipt:null} : {}),
+      ...(relief ? {reliefRecords:{dispatch:null,takeover:null}} : {}),
       inventory:Object.fromEntries([...items].map(([id,item])=>[id,item.uses])),history:[],report:null};
   }
 
@@ -275,9 +299,24 @@ export function createSystemExploration(definition) {
       event.facts?.includes(undertaking.receiptFact)&&s.evidence.includes(undertaking.receiptFact);
   }
 
+  function reliefRecorded(s,step) {
+    const record=s.reliefRecords[step.verb];
+    const event=s.history[(record?.revision??0)-1]?.event;
+    return record?.unit===relief.unit&&record.at===step.at&&record.targetId===step.target&&
+      record.source===facts.get(step.fact).source&&event?.type===step.event&&event.target===step.target&&
+      event.unit===relief.unit&&event.at===step.at&&event.facts?.includes(step.fact)&&s.evidence.includes(step.fact);
+  }
+
+  function reliefOnPost(s) {
+    const [dispatch,post]=reliefSteps;
+    return reliefRecorded(s,dispatch)&&reliefRecorded(s,post)&&
+      s.reliefRecords.takeover.dispatchRevision===s.reliefRecords.dispatch.revision&&
+      s.reliefRecords.takeover.revision>s.reliefRecords.dispatch.revision;
+  }
+
   const negotiationStarted=s=>negotiation.opening===undefined ?
     s.history.some(({event})=>event.type==='opened'&&event.target===subject) : s.evidence.includes(negotiation.opening);
-  const offerReady=(s,offer)=>hasFacts(s,offer.requires)&&(!offer.undertaking||signed(s));
+  const offerReady=(s,offer)=>hasFacts(s,offer.requires)&&(!offer.undertaking||signed(s))&&(!offer.relief||reliefOnPost(s));
   function returnBlock(s,entity) {
     if(s.verified!==entity.id||entity.id!==subject) return '尚未核实该对象身份。';
     const site=sites.get(s.position);
@@ -306,7 +345,7 @@ export function createSystemExploration(definition) {
   function candidates(s) {
     if(s.phase!=='explore') return [];
     const picks=[];
-    function add(verb,target,{label,link,item,blocked,reply,comparison,proof,offer,topic,completed=false}={}) {
+    function add(verb,target,{label,link,item,blocked,reply,comparison,proof,offer,topic,reliefStep,completed=false}={}) {
       const spec=verbs[verb], id=[verb,target,item?.id??comparison?.material??offer?.id??topic?.id].filter(Boolean).join(':');
       const args=link?{edgeId:link.id}:item?{targetId:target,instanceId:item.id}:{targetId:target};
       if(comparison) args.materialId=comparison.material;
@@ -314,10 +353,11 @@ export function createSystemExploration(definition) {
       if(offer) args.offerId=offer.id;
       if(topic) args.topicId=topic.id;
       if(verb==='sign') args.undertakingId=undertaking.id;
+      if(reliefStep) args.unit=relief.unit;
       const alreadyRead=completed||reply&&!reply.acquired.length&&hasReadReply(s,entities.get(target),reply);
       const presentation=Object.hasOwn(labels,id)?labels[id]:null;
-      picks.push({verb,id,type:spec.type??'interact',target,args,reply,comparison,offer,topic,
-        cost:alreadyRead?0:link?.cost??(verb==='receive'?handoff.cost:verb==='sign'?undertaking.cost:spec.cost),
+      picks.push({verb,id,type:spec.type??'interact',target,args,reply,comparison,offer,topic,reliefStep,
+        cost:alreadyRead?0:link?.cost??reliefStep?.cost??(verb==='receive'?handoff.cost:verb==='sign'?undertaking.cost:spec.cost),
         label:presentation?.label??label??spec.label,enabled:!blocked&&!alreadyRead,
         ...(presentation?.detail?{detail:presentation.detail}:{}),
         disabledReason:alreadyRead?{code:'alreadyDone',text:'这段问话已记录，可回顾。'}:
@@ -407,6 +447,11 @@ export function createSystemExploration(definition) {
     }
     if(id===undertaking?.signer) add('sign',id,{completed:!!s.undertakingReceipt,
       blocked:hasFacts(s,undertaking.requires)?null:'尚缺办理签收所需的材料。'});
+    for(const step of reliefSteps) if(id===step.target&&s.position===step.at) {
+      const ready=hasFacts(s,step.requires)&&(step.verb==='dispatch'||reliefRecorded(s,reliefSteps[0]));
+      add(step.verb,id,{reliefStep:step,completed:!!s.reliefRecords[step.verb],
+        blocked:ready?null:'尚缺本次调派或现场核验的依据。'});
+    }
     for(const topic of refusals.values()) if(topic.target===id&&(!topic.afterIdentity||s.verified===id)) {
       add('raise',id,{topic,completed:s.evidence.includes(topic.claim),
         blocked:hasFacts(s,topic.requires)?null:'尚缺提出此说法所需的材料。'});
@@ -615,6 +660,18 @@ export function createSystemExploration(definition) {
         event.type='refused';
         message=learn([choice.topic.claim]);
         break;
+      case 'dispatch':
+      case 'takeover': {
+        const step=choice.reliefStep;
+        event.type=step.event;
+        event.unit=relief.unit;
+        event.at=s.position;
+        message=learn([step.fact]);
+        const record={unit:relief.unit,at:s.position,targetId:target,source:facts.get(step.fact).source,
+          revision:next.revision,...(verb==='takeover'?{dispatchRevision:s.reliefRecords.dispatch.revision}:{})};
+        next.reliefRecords={...s.reliefRecords,[verb]:record};
+        break;
+      }
       case 'return': {
         event.type='returned';
         event.basis=receiptRequired||previous==='consented'?'voluntary':'controlled';
@@ -685,7 +742,7 @@ export function createSystemExploration(definition) {
         .map(n=>({...n,visited:s.visited.includes(n.id)||n.id===s.position})),
       edges:[...links.values()].filter(link=>visible.has(link.from)&&visible.has(link.to))
         .map(({id,from,to,cost})=>({id,from,to,cost}))},
-      hotspots,actions:choices.map(({verb,reply,comparison,offer,topic,...choice})=>choice),
+      hotspots,actions:choices.map(({verb,reply,comparison,offer,topic,reliefStep,...choice})=>choice),
       box:{width:3,height:3,items:[...items.values()].map(item=>({instanceId:item.id,itemId:item.visual,
         name:item.label,label:item.label,x:item.x,y:item.y,width:1,height:1,usesLeft:s.inventory[item.id],maxUses:item.uses}))},
       evidence,identity:{confirmed:!!s.verified,suspectId:s.verified,
@@ -694,6 +751,7 @@ export function createSystemExploration(definition) {
       ...(receiptRequired?{consentReceipt:s.consentReceipt?{
         ...structuredClone(negotiation?story.receipts?.[s.consentReceipt.offerId]:story.receipt),...s.consentReceipt}:null}:{}),
       ...(undertaking?{undertakingReceipt:s.undertakingReceipt?{...s.undertakingReceipt}:null}:{}),
+      ...(relief?{reliefRecords:structuredClone(s.reliefRecords)}:{}),
       resultOnly:true,report:s.report?structuredClone(s.report):null};
   }
 
