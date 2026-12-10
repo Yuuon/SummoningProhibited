@@ -3,5 +3,10 @@
     "id": "timed-evacuation",
     "label": "限时撤离 · 夜渡口",
     "aliases": ["evacuation=cautious"]
+  },
+  {
+    "id": "royal-mandate-r05-field-pilot",
+    "label": "王道 · 外宾驿馆（自由推进试点）",
+    "localPreview": true
   }
 ]

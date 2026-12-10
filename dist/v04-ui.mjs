@@ -138,6 +138,7 @@ export function v04SettlementLayout(
     readingScale = null,
     handoverPage = 0,
     measure = null,
+    resultOnly = false,
   } = {}
 ) {
   const hasHandover = Array.isArray(handoverSteps) && handoverSteps.length > 0;
@@ -229,9 +230,10 @@ export function v04SettlementLayout(
   cursorY += 22;
 
   const colGap = 14;
-  const colW = Math.floor((w - colGap * 3) / 4);
+  const columns = resultOnly ? ['totalScore'] : ['solution', 'baseScore', 'timeAdjustment', 'totalScore'];
+  const colW = Math.floor((w - colGap * (columns.length - 1)) / columns.length);
   const scoreH = 108;
-  const scoreColumns = ['solution', 'baseScore', 'timeAdjustment', 'totalScore'].map((id, i) => ({
+  const scoreColumns = columns.map((id, i) => ({
     id,
     rect: rr(x + i * (colW + colGap), cursorY, colW, scoreH),
   }));
@@ -359,7 +361,7 @@ export function drawV04SettlementModal(
     canReplayExchange: !!canReplayExchange,
     isCampaign,
     reportsCount,
-    flashbacks, readingScale, handoverPage, measure:r.measure,
+    flashbacks, readingScale, handoverPage, measure:r.measure, resultOnly:s.resultOnly,
   });
 
   const tokenStrip = panelFrame(
@@ -518,12 +520,13 @@ export function drawV04SettlementModal(
     });
   }
 
-  // 4. Four-column score breakdown
-  f(r, '结案评分明细', layout.scoreColumns[0].rect.x, layout.scoreHeaderY, {
-    size: 14,
-    weight: 740,
-    color: P.brass,
-  });
+  if (!s.resultOnly) {
+    f(r, '结案评分明细', layout.scoreColumns[0].rect.x, layout.scoreHeaderY, {
+      size: 14,
+      weight: 740,
+      color: P.brass,
+    });
+  }
   const colAccents = {
     solution: P.blue,
     baseScore: P.brass,
@@ -600,9 +603,9 @@ export function drawV04SettlementModal(
   const tc = s.timeComparison;
   fill(r, tb, '#1c1d29');
   stroke(r, tb, '#5d4d4c', 1.5);
-  f(r, '用时与基准', tb.x + 18, tb.y + 10, { size: 14, weight: 740, color: P.brass });
+  f(r, s.resultOnly ? '行动时钟' : '用时与基准', tb.x + 18, tb.y + 10, { size: 14, weight: 740, color: P.brass });
   f(r, tc.elapsedLabel, tb.x + 190, tb.y + 11, { size: 13, weight: 650, color: P.pale });
-  f(r, tc.parLabel, tb.x + tb.w - 18, tb.y + 11, { size: 13, color: P.teal, align: 'right' });
+  if (!s.resultOnly) f(r, tc.parLabel, tb.x + tb.w - 18, tb.y + 11, { size: 13, color: P.teal, align: 'right' });
 
   const bar = layout.timeBar;
   fill(r, bar, '#131520');
@@ -626,7 +629,7 @@ export function drawV04SettlementModal(
     });
   }
 
-  f(r, tc.deltaLabel, tb.x + 18, tb.y + 73, {
+  f(r, s.resultOnly ? `剩余预算 ${tc.remainingTime} 时` : tc.deltaLabel, tb.x + 18, tb.y + 73, {
     size: 12,
     color: overPar ? P.red : P.note,
     maxWidth: tb.w - 36,

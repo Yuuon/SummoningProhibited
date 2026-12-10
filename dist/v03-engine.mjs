@@ -9,6 +9,7 @@ import {createInventory} from './v03-inventory.mjs';
 import {createDiceEncounter} from './v03-dice-encounter.mjs';
 import {stageThreePack,stageTwoPack} from './v03-overlay.mjs';
 import {createFieldNegotiation,createFieldOfferNegotiation} from './v04-confrontation.mjs';
+import {createFieldProgression} from './field-progression.mjs';
 import {collectEvidenceDialogue, forgetRemovedEvidenceDialogue,investigationScene,prepareInvestigation,projectInvestigation,withSceneContext} from './v04-investigation.mjs';
 
 export const V03_SAVE_KEY = 'summoning-prototype-v03:expedition:wary';
@@ -165,6 +166,12 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
       rules,places,identity:pack.identityRule,tiers:policy.base,timeLimit:pack.timeLimit,actors,actorPresent});
   const passageAction = (pack.fieldNegotiation?.returnRule ??
     pack.fieldOffers?.witnessedExchange?.returnRule)?.passage?.openActionId;
+  if ((pack.fieldProgression && (!pack.fieldNegotiation || !timeScoring)) ||
+      (!pack.fieldProgression && rules.some(a => a.progression))) throw new TypeError('Invalid field progression configuration');
+  const progression = pack.fieldProgression && createFieldProgression(pack.fieldProgression,{
+    rules,places,hotspots:pack.hotspots,identity:pack.identityRule,validCondition,matches,
+    isPresent:(s,id) => !actors.has(id) || actorPresent(s,actors.get(id)),
+  });
   const presentation = prepareInvestigation(pack);
   const actionOrder = new Map(rules.map((rule, order) => [rule.id,order]));
   const confrontation = pack.confrontation;
@@ -235,6 +242,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
       throw new TypeError('Invalid scene action: ' + a.id);
     }
     if (!places.has(a.at) || !(isCost(a.cost) || (inventory && ['discard','pickup'].includes(a.type) && a.cost === 0) ||
+        (progression && a.progression === 'return' && a.cost === 0) ||
         (field && a.negotiation === 'return' && a.cost === 0) ||
         (candidateCheck && a.identify && a.cost === 0) || (a.encounter === 'enter' && a.cost === 0)) ||
         (a.negotiation && !field) ||
@@ -262,6 +270,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
       seed:Number.isFinite(seed) ? seed >>> 0 : 0, revision:0, phase:'explore',
       position:pack.start, visited:[pack.start], elapsed:0, firstEntrance:null, evidence:[],
       confirmed:false, report:null, history:[],...(field ? {confrontation:field.initial()} : {}),
+      ...(progression ? {progression:progression.initial()} : {}),
       ...(actors.size ? {actorPositions:Object.fromEntries([...actors].map(([id,actor]) => [id,actor.at]))} : {}),
       ...(pack.fieldOffers?.witnessedExchange ? {objectHolders:Object.fromEntries(heldObjects)} : {})};
   }
@@ -337,6 +346,9 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
         (a.visibleIf?.some(id => !s.evidence.includes(id))) ||
         (a.visibleWhen && !matches(s,a.visibleWhen)) ||
         (a.to && !knownPlace(s, places.get(a.to)))) return null;
+    if (progression && ((a.identify && !sufficientProof(s.evidence)) ||
+        (a.negotiation && progression.busy(s)) ||
+        (a.progression && !progression.visible(s,a)))) return null;
     if (a.visibleIfHolding && !holdingHere(s,a.visibleIfHolding)) return null;
     const itemAction = inventory ? inventory.inspect(s,a) : {};
     if (!itemAction) return null;
@@ -367,6 +379,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
           (a.requiresAny && !a.requiresAny.some(id => s.evidence.includes(id)))) return gateReason(a,'evidenceRequired');
       if (tooLate) return timeReason();
       if (a.identify && !sufficientProof(s.evidence)) return gateReason(a,'identityProofRequired');
+      if (a.progression) return progression.blocked(s,a);
       if (a.negotiation === 'return') return field.gate(s,a.target).disabledReason;
       if (a.negotiation && field.blocked) return field.blocked(s,a);
       return itemAction.blocked ?? reward?.blocked ?? null;
@@ -386,12 +399,15 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     const detail = a.grant && blocked?.code === 'alreadyDone' && pack.fieldNotices?.recorded ?
       pack.fieldNotices.recorded : variant?.detail ?? a.detail;
     const requiresConfirmation = a.ending || a.identify ||
-      (a.negotiation ? field.requiresConfirmation?.(a) ?? true : a.requiresConfirmation);
+      (a.negotiation ? field.requiresConfirmation?.(a) ?? true : a.progression === 'return' || a.requiresConfirmation);
     const fieldChoice = describeFieldChoice(a,variant,presentation,actionOrder.get(a.id));
     if (a.id === passageAction) fieldChoice.repeatable = true;
+    if (a.progression && a.progression !== 'return') fieldChoice.repeatable = true;
+    if (a.progression === 'return') fieldChoice.publicBlocked = true;
     return {id:a.id, type:a.type, target:a.target, label, cost, enabled:!blocked, fieldChoice,
       ...(a.group ? {group:a.group} : {}),
       disabledReason:blocked, args:itemAction.args ?? args,
+      ...(progression && (a.progression === 'return' || a.negotiation === 'return') ? {fieldReturn:true} : {}),
       ...(requiresConfirmation ? {requiresConfirmation:true} : {}),
       ...(a.map === false ? {map:false} : {}),
       ...(a.entry ? {entry:a.entry} : {}),
@@ -441,28 +457,39 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     const witnessEvidence = field?.evidence?.(s);
     if (witnessEvidence) evidence.push(witnessEvidence);
     const fieldView = field?.project(s);
+    const fieldProgress = progression?.project(s);
     return {contractVersion:pack.contractVersion ?? '0.3', revision:s.revision, caseId:pack.id, configId:pack.configId, profile:pack.profile,
       title:pack.title, publicTitle:pack.publicTitle ?? pack.title, phase:s.phase, position:s.position, description:description(places.get(s.position)),
       ...(encounter ? {encounter:structuredClone(s.encounter)} : {}),...(counters ? {counters:{...s.counters}} : {}),
       ...(pack.fieldNotices ? {notice:s.notice} : {}),
       ...(pack.intro ? {intro:pack.intro} : {}),
       ...(places.get(s.position).image ? {image:places.get(s.position).image} : {}),
-      region:{id:pack.regionId,nodes,edges}, hotspots, elapsed:s.elapsed, parTime:pack.parTime,
+      region:{id:pack.regionId,nodes,edges}, hotspots, elapsed:s.elapsed, parTime:progression ? null : pack.parTime,
       timeLimit:pack.timeLimit, firstEntrance:s.firstEntrance, box:{width:3,height:3,items},
       evidence, identity:{confirmed:s.confirmed,verifiedSources:proofSources(s.evidence),
         ...(field || candidateCheck || actors.has(identity.suspectId) ? {suspectId:s.confirmed ? identity.suspectId : null} : {}),
         ...(candidateCheck ? {candidates:structuredClone(candidateCheck.candidates),
           ...(byProof ? {} : {minSources:candidateCheck.minSources}),incorrectCost:candidateCheck.incorrectCost} : {})}, actions,
       ...(fieldView ? {confrontation:fieldView} : {}),
+      ...(fieldProgress ? {fieldProgress,resultOnly:true,
+        ...(s.phase === 'explore' && fieldProgress.feedback ? {notice:fieldProgress.feedback} : {})} : {}),
       ...(actors.size ? {sceneActors:[...actors.values()].filter(actor => actorPresent(s,actor))
         .map(actor => ({id:actor.id,holds:holdsFor(s,actor.id)}))} : {}),
       ...(presentation?.investigationLanes ? {investigation:projectInvestigation(s,evidence,presentation,fieldView?.phase)} : {}),
-      report:s.report ? structuredClone(s.report) : null, transitionPreview:s.report ? [] : null};
+      report:s.report ? publicReport(s.report) : null, transitionPreview:s.report ? [] : null};
+  }
+
+  function publicReport(report) {
+    if (!progression) return structuredClone(report);
+    const {breakdown,...result} = report;
+    return structuredClone({...result,score:breakdown.total});
   }
 
   function score(a, elapsed) {
     const baseScore = policy.base[a.ending];
-    const timeAdjustment = (pack.parTime - elapsed) * policy.pointsPerUnit;
+    let timeAdjustment = (pack.parTime - elapsed) * policy.pointsPerUnit;
+    if (progression) timeAdjustment = a.ending === 'optimal' ? 0 :
+      Math.min(timeAdjustment,policy.base.optimal - baseScore - 1);
     return {caseId:pack.id, profile:pack.profile, endingId:a.legacyEndingId ?? a.id,...(a.outcome ? {outcome:{...a.outcome}} : {}),
       ...(a.endingPresentation ? structuredClone(a.endingPresentation) : {}),
       breakdown:{policy:policy.id, configId:pack.configId, solution:a.label, baseTier:a.ending,
@@ -506,9 +533,16 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     const passage = field?.recordPassage?.(next,a);
     if (passage) next.confrontation = passage;
     if (a.to && field?.leave) next.confrontation = field.leave(next);
+    if (a.progression) next.progression = progression.record(s,next,a);
+    if (a.to && progression) next.progression = progression.leave(next);
     if (a.negotiation === 'return') {
       next.phase = 'complete';
       next.report = field.report(next,score);
+      if (progression) next.report.returnAuthorization = {kind:'voluntary',consent:true,
+        target:next.confrontation.receipt.recipientId};
+    } else if (a.progression === 'return') {
+      next.phase = 'complete';
+      next.report = progression.result(next,a,score);
     } else if (a.ending) {
       next.phase = 'complete';
       next.report = authoredReport ? policy.report(a,elapsed,next) : score(a,elapsed);
@@ -529,7 +563,9 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
 
   function fieldRecord(before, after, shown, args, scene) {
     if (after.phase === 'failed' || shown.entry === 'case-file') return null;
-    const feedback = scene ? [] : inventory?.useFeedback(before,after,byId.get(shown.id)) ?? [];
+    const action = byId.get(shown.id);
+    const feedback = scene ? [] : action.progression && action.progression !== 'return'
+      ? [after.progression.feedback] : inventory?.useFeedback(before,after,action) ?? [];
     if (shown.fieldChoice.repeatable && !scene && !feedback.length) return null;
     const points = pack.hotspots[before.position].filter(p => p.actions.includes(shown.id));
     const target = points.find(p => p.id === args?.targetId) ??
@@ -589,7 +625,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     const state = execute(s,a,cost,delta,entry);
     const scene = sceneFor(s,state,a);
     const receiptId = a.receiptFromEvidence;
-    const message = receiptId !== undefined && s.evidence.includes(receiptId)
+    const message = a.progression ? state.progression.feedback : receiptId !== undefined && s.evidence.includes(receiptId)
       ? evidenceCopy(s,clues.get(receiptId)).text : pack.fieldNotices ? state.notice : a.notice;
     return {ok:true, state, view:v03View(state), reason:null,...(scene ? {scene} : {}),
       ...(recordField ? {fieldRecord:fieldRecord(s,state,shown,args,scene)} : {}),

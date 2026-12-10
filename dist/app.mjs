@@ -1,7 +1,7 @@
 import {archiveOptions,createFieldHistory,fieldCategory,fieldChoiceKey,fieldOptions} from './field-actions.mjs';
 import {actionListLayout,drawActionList,drawActionRing} from './field-action-ui.mjs';
 import {prototypeSourceKey} from './v1-field-data.mjs';
-import {entries,entrySaveKey,entryURL,resolveEntry,roomEntry,poolTrialEntryFor,loadRegisteredEntry} from './runtime-entries.mjs';
+import {entriesFor,entrySaveKey,entryURL,resolveEntry,roomEntry,poolTrialEntryFor,loadRegisteredEntry} from './runtime-entries.mjs';
 import {ACTIVE_SAVE_KEY,activeEntry,createActiveSaveStore} from './runtime-slot-entry.mjs';
 import {isEndingRouteChoice} from './v04-false-ending.mjs';
 import { createRenderer } from './webgl.mjs';
@@ -658,6 +658,10 @@ function selectFieldAction(target, action, returnRadial=null, returnDialog=null,
     showJournal({selectedIdentifyId:live.id,sourceMeta:snapMeta});
     return;
   }
+  if(live.fieldReturn) {
+    openConfirm(target,live,{returnRadial,returnDialog,sourceMeta:snapMeta});
+    return;
+  }
   const source=returnDialog??snapMeta;
   // These are the field command types with an interaction defined by the framework.
   switch(live.v03Type) {
@@ -694,6 +698,7 @@ function selectFieldAction(target, action, returnRadial=null, returnDialog=null,
 }
 const transitionMode=action=>action.v03Args?.mode??action.target??null;
 function confirmationMode(action) {
+  if(action?.fieldReturn) return 'field-return';
   if(action?.v03Type==='discard') return 'discard';
   if(action?.v03Type==='pickup' && action.pickupPreview) return 'pickup';
   if(last?.isV04Campaign && action?.entry==='campaign') {
@@ -2506,6 +2511,7 @@ if(typeof globalThis!=='undefined') {
               handoverSteps:last.settlement.handoverSteps,
               readingScale:reportReadingScale(),handoverPage:dialog?.handoverPage,measure:r.measure,
               notes:last.settlement.notes,
+              resultOnly:last.settlement.resultOnly,
               canReplayScene:last.phase==='complete'&&!!resolveReviewableScene(last.revision,{expectedCaseIndex:last.caseIndex,expectedRunNumber:last.runNumber}),
               canReplayExchange:Boolean(
                 last.phase==='complete' &&
@@ -3410,7 +3416,7 @@ function drawEntryMenu(current,x,y,w) {
     if(current.error||current.legacyBlocked) choose('retry','重新读取',retrySlotBoot);
   } else {
     const owner=activeEntry(saveOverview);
-    const rows=entries.filter(item=>Boolean(item.campaign)===(current.page==='campaign'));
+    const rows=entriesFor(new URL(location.href)).filter(item=>Boolean(item.campaign)===(current.page==='campaign'));
     para(current.page==='campaign'?'选择出征性格':'选择案件',x,y+12,w,21);
     const offset=current.offset??0;
     const visible=rows.length>8 ? rows.slice(offset,offset+6) : rows;

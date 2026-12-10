@@ -1247,6 +1247,7 @@ function buildSettlementModel(
   { box = null, normalizedActions = [], normalizedReports = [], lastTransition = null, campaignStatus = null, caseIndex = 0, totalCaseCount = null, supplyPoints = null, scoreTotal = null, truth = null, runNumber = null } = {}
 ) {
   const report = rawView?.report ?? null;
+  const resultOnly = rawView?.resultOnly === true;
   const b = report?.breakdown ?? null;
   const elapsed = b?.elapsed ?? rawView?.elapsed ?? 0;
   const parTime = b?.parTime !== undefined ? b.parTime : rawView?.parTime ?? null;
@@ -1367,6 +1368,7 @@ function buildSettlementModel(
 
   return {
     report,
+    ...(resultOnly ? {resultOnly:true} : {}),
     breakdown: b,
     localConsequences,
     caseIndex,
@@ -1400,7 +1402,9 @@ function buildSettlementModel(
       summary: outcomeLines.join(' '),
       outcomeLines,
     },
-    scoreColumns: [
+    scoreColumns: resultOnly ? [
+      {id:'totalScore',title:'最终评价',numericValue:totalVal,valueText:formatScoreNumber(totalVal)},
+    ] : [
       {
         id: 'solution',
         title: '解法',
@@ -1888,6 +1892,7 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
       id: a.id,
       v03Type: a.type,
       fieldChoice: a.fieldChoice,
+      ...(a.fieldReturn ? {fieldReturn:true} : {}),
       discoveryHint: a.discoveryHint,
       requiresConfirmation: a.requiresConfirmation === true,
       entry: typeof a.entry === 'string' && a.entry ? a.entry : null,

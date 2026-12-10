@@ -39,8 +39,9 @@ export function catalogEntriesFor(rows) {
   }
   return rows.filter(row => typeof row?.id === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row.id) &&
     !duplicates.has(row.id) && typeof row.label === 'string' && row.label.trim())
-    .map(({id,label,aliases}) => Object.freeze({
+    .map(({id,label,aliases,localPreview}) => Object.freeze({
       id,label,selector:'case='+id,saveKey:catalogSaveKey(id),
+      ...(localPreview === true ? {localPreview:true} : {}),
       aliases:Object.freeze(catalogAliases(aliases)),
     }));
 }
@@ -78,6 +79,7 @@ export const entries = Object.freeze([
   ...catalogEntriesFor(catalog),
 ]);
 export const saveEntries = [roomEntry,poolPreviewEntry,...entries];
+export const entriesFor = url => entries.filter(item => !item.localPreview || isLocalPreview(url));
 export const entrySaveKey = item => item.saveKey ?? item.session.saveKey;
 
 // A fragment provides a menu link to the content historically selected by a bare URL.
@@ -94,9 +96,10 @@ export function resolveEntry(url,defaultEntry=null) {
   if (!params.size) return {entry:preview || url.hash === '#prototype' ? prototype : url.hash === '#trials' ? null : defaultEntry};
   if (params.size === 1 && url.hash !== '#prototype') {
     const selector = params.toString();
-    const direct = entries.find(item => item.selector === selector);
+    const available = entriesFor(url);
+    const direct = available.find(item => item.selector === selector);
     if (direct) return {entry:direct};
-    const matches = entries.filter(item => item.aliases?.includes(selector));
+    const matches = available.filter(item => item.aliases?.includes(selector));
     if (matches.length === 1) return {entry:matches[0]};
   }
   return {entry:null,error:'入口参数无效或重复，请返回主菜单选择案件。'};

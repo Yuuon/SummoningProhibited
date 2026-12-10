@@ -1,0 +1,1107 @@
+{
+  "id": "royal-mandate-r05-field-pilot",
+  "profile": "field-pilot",
+  "title": "王道 · 外宾驿馆（自由推进试点）",
+  "regionId": "royal-capital",
+  "version": "v04-royal-mandate-r05-field-pilot",
+  "configId": "royal-mandate-r05-field-pilot",
+  "contractVersion": "0.4",
+  "start": "reg-lower",
+  "settlement": "end-repatriated",
+  "timeLimit": 25,
+  "parTime": 11,
+  "intro": "王城商街近来传出宫廷加征珍玩契书、筹填“勇者补助”的风声。可循账目查证，也可先到驿馆接触怀疑对象。",
+  "scoringPolicy": {
+    "id": "v04-base-time",
+    "base": {
+      "other": 70,
+      "optimal": 90
+    },
+    "pointsPerUnit": 2
+  },
+  "nodes": [
+    {
+      "id": "reg-lower",
+      "label": "城下商行街",
+      "shortLabel": "商街",
+      "x": 0.32,
+      "y": 0.56,
+      "image": "ferry.svg",
+      "description": "商铺林立的长街两侧摆着行商货摊，总商会账房窗内堆满采买单据，街角钱庄挂着兑银木牌。"
+    },
+    {
+      "id": "reg-court",
+      "label": "王室财务外廷",
+      "shortLabel": "外廷",
+      "x": 0.32,
+      "y": 0.24,
+      "image": "reform-control.svg",
+      "description": "石廊一侧设着礼官司核销小窗，内进便是王室财务代办处的值房，门前立着度支署哨岗。"
+    },
+    {
+      "id": "reg-lodge",
+      "label": "外宾驿馆",
+      "shortLabel": "驿馆",
+      "x": 0.72,
+      "y": 0.74,
+      "image": "ferry.svg",
+      "description": "清静街巷深处的官设客舍院落，回廊石阶旁坐着一名衣着异于本地规制的外乡住客。"
+    },
+    {
+      "id": "end-repatriated",
+      "label": "遣返离境",
+      "shortLabel": "遣返",
+      "terminal": true,
+      "x": 0.78,
+      "y": 0.24,
+      "image": "ferry.svg",
+      "description": "核验手续办结，离境通道开启，滞留王城一带的行程就此结束。"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-lower-court",
+      "from": "reg-lower",
+      "to": "reg-court",
+      "cost": 1,
+      "label": "前往王室财务外廷",
+      "entry": "map"
+    },
+    {
+      "id": "e-court-lower",
+      "from": "reg-court",
+      "to": "reg-lower",
+      "cost": 1,
+      "label": "前往城下商行街",
+      "entry": "map"
+    },
+    {
+      "id": "e-lower-lodge",
+      "from": "reg-lower",
+      "to": "reg-lodge",
+      "cost": 1,
+      "label": "前往外宾驿馆",
+      "entry": "map"
+    },
+    {
+      "id": "e-lodge-lower",
+      "from": "reg-lodge",
+      "to": "reg-lower",
+      "cost": 1,
+      "label": "前往城下商行街",
+      "entry": "map"
+    }
+  ],
+  "hotspots": {
+    "reg-lower": [
+      {
+        "id": "court-road",
+        "label": "王室财务外廷",
+        "kind": "exit",
+        "u": 0.18,
+        "v": 0.54,
+        "mode": "visible",
+        "actions": [
+          "e-lower-court"
+        ]
+      },
+      {
+        "id": "hs_peddler",
+        "label": "行商货摊",
+        "kind": "worker",
+        "u": 0.34,
+        "v": 0.7,
+        "mode": "visible",
+        "actions": [
+          "act_hear_levy_rumor"
+        ],
+        "dialogue": true,
+        "portraitKind": "worker"
+      },
+      {
+        "id": "hs_supply_desk",
+        "label": "商行账房",
+        "kind": "ledger",
+        "u": 0.52,
+        "v": 0.66,
+        "mode": "visible",
+        "actions": [
+          "act_inspect_supply_record"
+        ]
+      },
+      {
+        "id": "hs_exchange_shop",
+        "label": "商街钱庄",
+        "kind": "worker",
+        "u": 0.7,
+        "v": 0.71,
+        "mode": "visible",
+        "actions": [
+          "act_check_foreign_note"
+        ],
+        "dialogue": true,
+        "portraitKind": "worker"
+      },
+      {
+        "id": "lodge-road",
+        "label": "外宾驿馆",
+        "kind": "exit",
+        "u": 0.86,
+        "v": 0.56,
+        "mode": "visible",
+        "actions": [
+          "e-lower-lodge"
+        ]
+      }
+    ],
+    "reg-court": [
+      {
+        "id": "lower-road",
+        "label": "城下商行街",
+        "kind": "exit",
+        "u": 0.16,
+        "v": 0.64,
+        "mode": "visible",
+        "actions": [
+          "e-court-lower"
+        ]
+      },
+      {
+        "id": "hs_protocol_window",
+        "label": "礼官司窗",
+        "kind": "clerk",
+        "u": 0.31,
+        "v": 0.59,
+        "mode": "visible",
+        "actions": [
+          "act_check_protocol_record"
+        ]
+      },
+      {
+        "id": "hs_treasury_office",
+        "label": "财务代办处",
+        "kind": "clerk",
+        "u": 0.56,
+        "v": 0.63,
+        "mode": "visible",
+        "actions": [
+          "act_get_compromise_letter"
+        ]
+      },
+      {
+        "id": "hs_court_guard",
+        "label": "度支署哨岗",
+        "kind": "guard",
+        "u": 0.78,
+        "v": 0.69,
+        "mode": "visible",
+        "actions": [
+          "act_ask_court_stance"
+        ],
+        "dialogue": true,
+        "portraitKind": "guard"
+      }
+    ],
+    "reg-lodge": [
+      {
+        "id": "lodge-lower-road",
+        "label": "城下商行街",
+        "kind": "exit",
+        "u": 0.22,
+        "v": 0.64,
+        "mode": "visible",
+        "actions": [
+          "e-lodge-lower"
+        ]
+      },
+      {
+        "id": "hs_target_guest",
+        "label": "外乡住客",
+        "kind": "traveller",
+        "u": 0.56,
+        "v": 0.69,
+        "mode": "visible",
+        "actions": [
+          "act_identify_guest",
+          "act_talk_guest",
+          "act_hard_pressure_guest",
+          "act_relay_letter_guest",
+          "act_argue_portability_guest",
+          "act_repatriate_guest",
+          "field-select-guest",
+          "field-negotiate-guest",
+          "field-secure-guest",
+          "field-engage-guest",
+          "field-subdue-guest",
+          "field-return-guest"
+        ],
+        "dialogue": true,
+        "portraitKind": "traveller",
+        "confirmedLabel": "外乡住客"
+      },
+      {
+        "id": "hs_lodge_visitor",
+        "label": "驿馆访客",
+        "kind": "person",
+        "u": 0.8,
+        "v": 0.56,
+        "mode": "visible",
+        "actions": [
+          "act_identify_visitor",
+          "field-select-visitor",
+          "field-negotiate-visitor",
+          "field-secure-visitor",
+          "field-engage-visitor",
+          "field-subdue-visitor",
+          "field-return-visitor"
+        ],
+        "dialogue": true
+      },
+      {
+        "id": "hs_return_opening",
+        "label": "驿馆空地",
+        "kind": "object",
+        "u": 0.73,
+        "v": 0.78,
+        "mode": "visible",
+        "actions": [
+          "check-local-return-opening"
+        ]
+      }
+    ],
+    "end-repatriated": []
+  },
+  "actions": [
+    {
+      "id": "act_hear_levy_rumor",
+      "category": "talk",
+      "at": "reg-lower",
+      "target": "hs_peddler",
+      "label": "打听加征风波",
+      "cost": 1,
+      "entry": "hotspot",
+      "grant": "clue_levy_rumor"
+    },
+    {
+      "id": "act_inspect_supply_record",
+      "category": "inspect",
+      "at": "reg-lower",
+      "target": "hs_supply_desk",
+      "label": "核查商行供货清单",
+      "cost": 1,
+      "entry": "hotspot",
+      "grant": "rec_levy_list"
+    },
+    {
+      "id": "act_check_foreign_note",
+      "category": "inspect",
+      "at": "reg-lower",
+      "target": "hs_exchange_shop",
+      "label": "查验异制票样",
+      "cost": 1,
+      "entry": "hotspot",
+      "grant": "item_foreign_note"
+    },
+    {
+      "id": "act_check_protocol_record",
+      "category": "inspect",
+      "at": "reg-court",
+      "target": "hs_protocol_window",
+      "label": "查阅礼官接引录",
+      "cost": 1,
+      "entry": "hotspot",
+      "grant": "doc_protocol_record"
+    },
+    {
+      "id": "act_get_compromise_letter",
+      "category": "talk",
+      "at": "reg-court",
+      "target": "hs_treasury_office",
+      "label": "凭征调清单换取折中函",
+      "cost": 1,
+      "entry": "hotspot",
+      "requires": [
+        "rec_levy_list"
+      ],
+      "grant": "doc_compromise_letter",
+      "detail": "以商行《超额征调清单》点破宫廷骑虎难下的处境，要求财务代办签发可行的离境折中方案。",
+      "publicHints": {
+        "evidenceRequired": {
+          "text": "须先在城下商行账房核查《超额征调清单》，掌握客卿索要产业的实据，方能迫使财务代办松口。",
+          "requirement": "须先取得《超额征调清单》。"
+        }
+      }
+    },
+    {
+      "id": "act_ask_court_stance",
+      "category": "talk",
+      "at": "reg-court",
+      "target": "hs_court_guard",
+      "label": "探听度支署风声",
+      "cost": 1,
+      "entry": "hotspot",
+      "grant": "note_court_attitude"
+    },
+    {
+      "id": "act_identify_guest",
+      "at": "reg-lodge",
+      "target": "hs_target_guest",
+      "label": "当面确认被召唤者",
+      "cost": 1,
+      "entry": "hotspot",
+      "identify": true,
+      "publicHints": {
+        "identityProofRequired": {
+          "text": "须先在王室财务外廷查阅《礼官接引录》，并在城下商街钱庄核验异制票样。",
+          "requirement": "须集齐礼官接引录与异制票样两份独立身份实证。"
+        }
+      },
+      "candidateId": "hs_target_guest"
+    },
+    {
+      "id": "act_talk_guest",
+      "category": "talk",
+      "at": "reg-lodge",
+      "target": "hs_target_guest",
+      "label": "向他提出送返归家",
+      "cost": 1,
+      "entry": "hotspot",
+      "afterIdentity": true,
+      "negotiation": "open",
+      "detail": "先探明他对离境归家的条件与态度。"
+    },
+    {
+      "id": "act_hard_pressure_guest",
+      "category": "talk",
+      "at": "reg-lodge",
+      "target": "hs_target_guest",
+      "label": "强压他放弃索赔离境",
+      "cost": 1,
+      "entry": "hotspot",
+      "afterIdentity": true,
+      "grant": "note_hard_pressure",
+      "detail": "空手硬劝或单向替王室压价，要求他不计补偿即刻配合归家。"
+    },
+    {
+      "id": "act_relay_letter_guest",
+      "category": "talk",
+      "at": "reg-lodge",
+      "target": "hs_target_guest",
+      "label": "仅照单转达折中补偿函",
+      "cost": 1,
+      "entry": "hotspot",
+      "afterIdentity": true,
+      "requires": [
+        "doc_compromise_letter"
+      ],
+      "grant": "note_mere_relay",
+      "detail": "原样递交《王室折中补偿函》，仅转述宫廷开出的离境折算报价。",
+      "publicHints": {
+        "evidenceRequired": {
+          "text": "须先从王室财务代办处取得《王室折中补偿函》，方能向他转达宫廷报价。",
+          "requirement": "须先取得《王室折中补偿函》。"
+        }
+      }
+    },
+    {
+      "id": "act_argue_portability_guest",
+      "category": "talk",
+      "at": "reg-lodge",
+      "target": "hs_target_guest",
+      "label": "持折中函拆穿跨界资产死结",
+      "cost": 1,
+      "entry": "hotspot",
+      "afterIdentity": true,
+      "negotiation": "agree",
+      "requires": [
+        "rec_levy_list",
+        "doc_compromise_letter"
+      ],
+      "detail": "出示《王室折中补偿函》，顺着征调清单拆穿地契、矿股与本地重币均无法跨界带回原世界的死结。",
+      "publicHints": {
+        "evidenceRequired": {
+          "text": "须先查清《超额征调清单》并从财务代办处换取《王室折中补偿函》，再回来当面拆穿他的账面死结。",
+          "requirement": "须同时取得《超额征调清单》与《王室折中补偿函》。"
+        }
+      }
+    },
+    {
+      "id": "act_repatriate_guest",
+      "at": "reg-lodge",
+      "target": "hs_target_guest",
+      "label": "当场送返",
+      "cost": 0,
+      "entry": "hotspot",
+      "afterIdentity": true,
+      "negotiation": "return",
+      "detail": "在外宾驿馆向外乡住客本人确认。已取得明确同意，可立即送返并归档，耗时 0。"
+    },
+    {
+      "id": "act_identify_visitor",
+      "at": "reg-lodge",
+      "target": "hs_lodge_visitor",
+      "label": "当面确认被召唤者",
+      "cost": 1,
+      "entry": "hotspot",
+      "identify": true,
+      "publicHints": {
+        "identityProofRequired": {
+          "text": "须先在王室财务外廷查阅《礼官接引录》，并在城下商街钱庄核验异制票样。",
+          "requirement": "须集齐礼官接引录与异制票样两份独立身份实证。"
+        }
+      },
+      "candidateId": "hs_lodge_visitor",
+      "notice": "现场核验未能匹配被召唤者。"
+    },
+    {
+      "id": "check-local-return-opening",
+      "at": "reg-lodge",
+      "target": "hs_return_opening",
+      "requireTarget": true,
+      "label": "核验送还通道",
+      "notice": "此处的送还通道已核验，可以向当事人说明安全条件。",
+      "cost": 1,
+      "entry": "hotspot",
+      "category": "inspect",
+      "blockWhen": {
+        "when": {
+          "completedAction": "check-local-return-opening"
+        },
+        "reason": {
+          "code": "alreadyDone",
+          "text": "送还通道已经核验。"
+        }
+      }
+    },
+    {
+      "id": "field-select-guest",
+      "at": "reg-lodge",
+      "target": "hs_target_guest",
+      "requireTarget": true,
+      "label": "圈定为调查对象",
+      "cost": 1,
+      "entry": "hotspot",
+      "category": "action",
+      "progression": "select"
+    },
+    {
+      "id": "field-negotiate-guest",
+      "at": "reg-lodge",
+      "target": "hs_target_guest",
+      "requireTarget": true,
+      "label": "当面要求停止抵抗",
+      "cost": 1,
+      "entry": "hotspot",
+      "category": "talk",
+      "progression": "negotiate"
+    },
+    {
+      "id": "field-secure-guest",
+      "at": "reg-lodge",
+      "target": "hs_target_guest",
+      "requireTarget": true,
+      "label": "确认停止抵抗并接管现场",
+      "cost": 1,
+      "entry": "hotspot",
+      "category": "action",
+      "progression": "secure"
+    },
+    {
+      "id": "field-engage-guest",
+      "at": "reg-lodge",
+      "target": "hs_target_guest",
+      "requireTarget": true,
+      "label": "开始非致命拦截",
+      "cost": 2,
+      "entry": "hotspot",
+      "category": "action",
+      "progression": "engage"
+    },
+    {
+      "id": "field-subdue-guest",
+      "at": "reg-lodge",
+      "target": "hs_target_guest",
+      "requireTarget": true,
+      "label": "完成非致命制伏",
+      "cost": 2,
+      "entry": "hotspot",
+      "category": "action",
+      "progression": "subdue"
+    },
+    {
+      "id": "field-return-guest",
+      "at": "reg-lodge",
+      "target": "hs_target_guest",
+      "requireTarget": true,
+      "label": "在受控下当场送还",
+      "cost": 0,
+      "entry": "hotspot",
+      "category": "action",
+      "progression": "return"
+    },
+    {
+      "id": "field-select-visitor",
+      "at": "reg-lodge",
+      "target": "hs_lodge_visitor",
+      "requireTarget": true,
+      "label": "圈定为调查对象",
+      "cost": 1,
+      "entry": "hotspot",
+      "category": "action",
+      "progression": "select"
+    },
+    {
+      "id": "field-negotiate-visitor",
+      "at": "reg-lodge",
+      "target": "hs_lodge_visitor",
+      "requireTarget": true,
+      "label": "当面要求停止抵抗",
+      "cost": 1,
+      "entry": "hotspot",
+      "category": "talk",
+      "progression": "negotiate"
+    },
+    {
+      "id": "field-secure-visitor",
+      "at": "reg-lodge",
+      "target": "hs_lodge_visitor",
+      "requireTarget": true,
+      "label": "确认停止抵抗并接管现场",
+      "cost": 1,
+      "entry": "hotspot",
+      "category": "action",
+      "progression": "secure"
+    },
+    {
+      "id": "field-engage-visitor",
+      "at": "reg-lodge",
+      "target": "hs_lodge_visitor",
+      "requireTarget": true,
+      "label": "开始非致命拦截",
+      "cost": 2,
+      "entry": "hotspot",
+      "category": "action",
+      "progression": "engage"
+    },
+    {
+      "id": "field-subdue-visitor",
+      "at": "reg-lodge",
+      "target": "hs_lodge_visitor",
+      "requireTarget": true,
+      "label": "完成非致命制伏",
+      "cost": 2,
+      "entry": "hotspot",
+      "category": "action",
+      "progression": "subdue"
+    },
+    {
+      "id": "field-return-visitor",
+      "at": "reg-lodge",
+      "target": "hs_lodge_visitor",
+      "requireTarget": true,
+      "label": "在受控下当场送还",
+      "cost": 0,
+      "entry": "hotspot",
+      "category": "action",
+      "progression": "return"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "clue_levy_rumor",
+      "kind": "claim",
+      "source": "street-peddler",
+      "sourceLabel": "商街行商",
+      "label": "加征风波",
+      "text": "商街传言矿区补给并未消耗多少，宫里却频频加征丝绸、古画，还四处打听南城商铺契书，全拿去填“勇者”的补助单。"
+    },
+    {
+      "id": "rec_levy_list",
+      "kind": "fact",
+      "source": "merchant-supply-desk",
+      "sourceLabel": "商行账房",
+      "label": "超额征调清单",
+      "text": "商行供货底账载明，宫廷临时征调的“客卿补助”尽是南城铺面地契、矿区干股凭证与成箱宫廷重器等本地不动产及重资产。"
+    },
+    {
+      "id": "item_foreign_note",
+      "kind": "fact",
+      "source": "exchange-shop",
+      "sourceLabel": "商街钱庄",
+      "label": "异制票样",
+      "text": "钱庄柜台留存了一张那名外乡住客询兑银钱时出示的彩纹纤维票样，纸质、细密印纹与文字均非本界印坊所能仿制。"
+    },
+    {
+      "id": "doc_protocol_record",
+      "kind": "fact",
+      "source": "protocol-office",
+      "sourceLabel": "礼官司",
+      "label": "礼官接引录",
+      "text": "礼官司存档了法阵召唤异界来客时的当场签收录，所载来客现身时的异界服饰与体貌特征，与那名外乡住客相符。"
+    },
+    {
+      "id": "doc_compromise_letter",
+      "kind": "fact",
+      "source": "treasury-deputy",
+      "sourceLabel": "财务代办处",
+      "label": "王室折中补偿函",
+      "text": "财务代办签发的封口折中函：王室绝不割让地契与矿区干股，但愿直接向该客卿兑付一枚轻便精炼晶石作离境补偿，条件是其即刻离去。"
+    },
+    {
+      "id": "note_court_attitude",
+      "kind": "claim",
+      "source": "treasury-guard",
+      "sourceLabel": "度支署哨岗",
+      "label": "内库怨言",
+      "text": "度支署卫兵透露，宫廷早对客卿漫天索要产业极为厌烦，只因矿区战事风声未平、怕落个亏待勇者的口实，才未直接翻脸。"
+    },
+    {
+      "id": "note_hard_pressure",
+      "kind": "claim",
+      "source": "guest-hard-pressure",
+      "sourceLabel": "驿馆交涉记录",
+      "label": "强压谈崩",
+      "text": "空手硬劝或单向替王室压价令外乡住客将调查员视作宫廷说客并当场拒退；此路未获同意且仍可挽回，须凭王室折中函另寻账理切口。"
+    },
+    {
+      "id": "note_mere_relay",
+      "kind": "claim",
+      "source": "guest-mere-relay",
+      "sourceLabel": "驿馆交涉记录",
+      "label": "代传僵局",
+      "text": "仅照单转达《王室折中补偿函》令外乡住客嫌筹码缩水并继续加码；此路未获同意且仍可挽回，须结合清单拆穿不动产跨界带不走的死结。"
+    }
+  ],
+  "identityRule": {
+    "suspectId": "hs_target_guest",
+    "sources": [
+      "protocol-office",
+      "exchange-shop"
+    ],
+    "proof": [
+      "doc_protocol_record",
+      "item_foreign_note"
+    ],
+    "candidateCheck": {
+      "candidates": [
+        {
+          "id": "hs_target_guest",
+          "label": "外乡住客"
+        },
+        {
+          "id": "hs_lodge_visitor",
+          "label": "驿馆访客"
+        }
+      ],
+      "minSources": 2,
+      "incorrectCost": 1
+    }
+  },
+  "fieldNegotiation": {
+    "returnRule": {
+      "targetId": "hs_target_guest",
+      "position": "reg-lodge",
+      "actionId": "act_repatriate_guest"
+    },
+    "dispute": {
+      "id": "royal-mandate-compensation",
+      "label": "外乡住客的补偿条件与去留"
+    },
+    "opening": {
+      "id": "act_talk_guest",
+      "label": "索要补偿拒不白走",
+      "detail": "外乡住客咬定自己被无故拖来此界耽误正事，拿不到王室的实在补偿绝不配合离境。"
+    },
+    "agreements": {
+      "act_argue_portability_guest": {
+        "tier": "optimal",
+        "offer": {
+          "label": "持折中函拆穿跨界资产死结",
+          "detail": "出示《王室折中补偿函》，并对照征调清单拆穿地契、矿股与本地钱币均无法跨界带回的账面死结。"
+        },
+        "receipt": {
+          "summary": "外乡住客算清地契与矿股无法跨界带走、留此反须上阵涉险后，接受王室折中交割并明确同意归家。",
+          "steps": [
+            "核对礼官接引录与钱庄异制票样，确认外乡住客为被召唤者",
+            "凭超额征调清单换取王室折中补偿函，当面拆穿不动产跨界死结，外乡住客本人明确同意归家"
+          ]
+        },
+        "outcome": {
+          "speaker": "外乡住客",
+          "quote": "地契带不走，本地钱币过了界也没用，那我跟他们死磕半个月图什么？王室这份折中补偿我认了，我同意现在就走。",
+          "result": "外乡住客在认清跨界资产死结并明确同意归家后，已被当场送返。"
+        }
+      }
+    },
+    "copy": {
+      "offered": {
+        "guidanceLine": "查清超额征调清单并换取王室折中补偿函后，可在外宾驿馆当面拆穿其跨界资产死结。"
+      },
+      "away": {
+        "guidanceLine": "回外宾驿馆可继续与外乡住客交涉去留。"
+      },
+      "agreed": {
+        "headline": "外乡住客同意归家"
+      },
+      "returned": {
+        "statusTag": "已送还",
+        "statusPill": "已执行并归档",
+        "headline": "外乡住客已送返",
+        "guidanceLine": "可查看本次归档报告。"
+      },
+      "returnReasons": {
+        "returnAlreadyUsed": "送返已执行，报告已归档。",
+        "returnNotAuthorized": "请先在外宾驿馆取得外乡住客本人的明确同意。",
+        "returnTargetUnavailable": "需在外宾驿馆向外乡住客本人确认送返。",
+        "returnExpired": "行动时数已耗尽，本次未送返。可重新出勤。"
+      },
+      "returnedStep": "本人在外宾驿馆明确确认，调查员执行当场送返"
+    }
+  },
+  "investigation": {
+    "investigationSpeakers": {
+      "peddler": {
+        "label": "商街行商",
+        "role": "field",
+        "mode": "speech",
+        "anchorId": "hs_peddler"
+      },
+      "supply-clerk": {
+        "label": "商行账房",
+        "role": "field",
+        "mode": "speech",
+        "anchorId": "hs_supply_desk"
+      },
+      "moneychanger": {
+        "label": "钱庄掌柜",
+        "role": "field",
+        "mode": "speech",
+        "anchorId": "hs_exchange_shop"
+      },
+      "protocol-clerk": {
+        "label": "礼官司书吏",
+        "role": "field",
+        "mode": "speech",
+        "anchorId": "hs_protocol_window"
+      },
+      "treasury-deputy": {
+        "label": "王室财务代办",
+        "role": "field",
+        "mode": "speech",
+        "anchorId": "hs_treasury_office"
+      },
+      "treasury-guard": {
+        "label": "度支署卫兵",
+        "role": "field",
+        "mode": "speech",
+        "anchorId": "hs_court_guard"
+      },
+      "hs_target_guest": {
+        "label": "外乡住客",
+        "role": "field",
+        "mode": "speech",
+        "anchorId": "hs_target_guest"
+      },
+      "investigator": {
+        "label": "调查员",
+        "role": "player",
+        "mode": "thought"
+      }
+    },
+    "investigationBeats": {
+      "act_hear_levy_rumor": [
+        [
+          "peddler",
+          "别提什么前线粮草了，矿区那边压根没见消耗多少，倒是宫里三天两头派人来征丝绸、古画，还问起南城商铺的契书——全是拿去填那位“勇者大人”的补助单！"
+        ],
+        [
+          "investigator",
+          "商街私下抱怨王室临时加征高价珍玩与契书充作“勇者补助”，连采买单都被挤占，可去商行账房核对具体供货记录。"
+        ]
+      ],
+      "act_inspect_supply_record": [
+        [
+          "supply-clerk",
+          "喏，这就是宫里催办的《超额征调清单》。上头点名要南城旺铺的地契、矿区干股分红书，还有成箱的宫廷重器藏品，把正经供货单全压在后头了。"
+        ],
+        [
+          "investigator",
+          "清单所列全是房产地契、矿权分红与沉重器物等不可跨界带走的本地重资产；握有这份实据，便可去王室财务代办处施压交涉。"
+        ]
+      ],
+      "act_check_foreign_note": [
+        [
+          "moneychanger",
+          "前几日那名外乡住客来柜上询兑银钱，曾掏出这张彩纹纤维票样比对成色。你瞧这纸质韧度、细密印纹和异界文字，绝不是本界印坊造得出来的。"
+        ],
+        [
+          "investigator",
+          "这张异制票样材质与印工均非本界所有，可作为核实被召唤者身份的一份独立实证。"
+        ]
+      ],
+      "act_check_protocol_record": [
+        [
+          "protocol-clerk",
+          "这是法阵开启当日留存的《礼官接引录》，记下了那名异界来客现身时的服饰形制与体貌特征——上头交代只按外宾挂账，莫在城里声张。"
+        ],
+        [
+          "investigator",
+          "礼官司接引录载明了法阵接引经过与来客体貌，可与商街器物实证独立印证同一人身份。"
+        ]
+      ],
+      "act_get_compromise_letter": [
+        [
+          "treasury-deputy",
+          "你连商行的征调底单都摸清了……真是请神容易送神难！矿区那边风声还没落定，传出去王室亏待勇者像什么话，可宫里也绝无可能真把地契和矿股割给他。"
+        ],
+        [
+          "treasury-deputy",
+          "这份盖印的《王室折中补偿函》你拿去转交：只要他肯立刻消失、别再提领地分红，宫里马上签字，直接向他兑付一枚轻便的精炼晶石了结此账。"
+        ],
+        [
+          "investigator",
+          "已取得王室签发的折中补偿函。这是宫廷与那名客卿之间的离境交割；若只原样代传恐难令他罢手，须顺着清单当面拆穿本地产业跨界带不走的死结。"
+        ]
+      ],
+      "act_ask_court_stance": [
+        [
+          "treasury-guard",
+          "里头代办大人这几天正为那位外乡客头疼——开口就要铺面和矿股，宫里厌恶透顶，偏偏眼下表面战事未收场，谁也不敢直接撕破脸闹出丑闻。"
+        ]
+      ],
+      "act_identify_guest": [
+        [
+          "investigator",
+          "礼官司的接引签收录与商街钱庄留存的异制票样分属两处独立渠道，均指向眼前这名外乡住客。"
+        ],
+        [
+          "hs_target_guest",
+          "礼官处的接引档和钱庄那张票样你都查过了？行，身份我不否认，找我有什么事？"
+        ]
+      ],
+      "act_talk_guest": [
+        [
+          "hs_target_guest",
+          "送我回去？凭什么一句话就想把我打发了？他们把我平白无故拖来这个鬼地方，耽误我多少事，不吐出点实在补偿，我一步都不挪。你既然本事大，先替我去宫里把账讨回来。"
+        ]
+      ],
+      "act_hard_pressure_guest": [
+        [
+          "hs_target_guest",
+          "少拿宫里的耐性来吓唬我！空着手就想替王室压价让我净身走人，你是宫里派来的说客吧？没拿到实在补偿，我一步也不会退！"
+        ],
+        [
+          "investigator",
+          "空手硬劝或单向替王室压价只会令他视我为宫廷说客，并未取得本人同意。交涉仍可挽回，须取得《王室折中补偿函》再从账面逻辑破局。"
+        ]
+      ],
+      "act_relay_letter_guest": [
+        [
+          "hs_target_guest",
+          "就凭这封折中函和一枚随身晶石，想打发我放弃南城铺面和矿区干股？宫里肯松口开价，说明他们怕闹出风声——你回去告诉他们，不按原单补齐地契分红，我绝不签字！"
+        ],
+        [
+          "investigator",
+          "仅照单代传只会让他嫌少而继续加码，仍未取得同意。交涉尚可挽回，必须结合他索要的清单，当面拆穿不动产跨界根本带不走的死结。"
+        ]
+      ],
+      "act_argue_portability_guest": [
+        [
+          "investigator",
+          "我摊开《王室折中补偿函》与超额征调清单点破死结：王室最多就肯出到这儿了；继续耗地契、耗矿区干股，难不成真打算留在此界替他们上战场卖命？只要最终还想回原世界，城里的宅铺、矿山的契纸、成箱的本地铜币，跨界时哪一样能带过门去？"
+        ],
+        [
+          "hs_target_guest",
+          "……等等，地契带不走，本地钱币过了界就是废铁，留着还得真替他们上阵拼命——那我跟他们死磕半个月图什么？"
+        ],
+        [
+          "hs_target_guest",
+          "行吧，这笔账算透了，再耗下去纯属赔命。王室这份折中补偿函我签，那块轻便晶石我就跟宫里结清揣着，算赔我车马费——动手吧，我明确同意现在就走。"
+        ]
+      ],
+      "act_repatriate_guest": [
+        [
+          "hs_target_guest",
+          "宫里那份折中交割我已签字结清，两不相欠。动手吧，现在就送我回去。"
+        ],
+        [
+          "investigator",
+          "本人当面明确确认。送返已执行。"
+        ]
+      ]
+    },
+    "investigationBackdrops": {
+      "act_repatriate_guest": {
+        "image": "ferry.svg",
+        "description": "清静街巷深处的官设客舍院落，回廊石阶旁坐着一名衣着异于本地规制的外乡住客。",
+        "hotspots": [
+          {
+            "id": "lodge-lower-road",
+            "label": "城下商行街",
+            "kind": "exit",
+            "u": 0.22,
+            "v": 0.64,
+            "mode": "visible"
+          },
+          {
+            "id": "hs_target_guest",
+            "label": "外乡住客",
+            "kind": "traveller",
+            "u": 0.56,
+            "v": 0.69,
+            "mode": "visible",
+            "dialogue": true,
+            "portraitKind": "traveller"
+          }
+        ]
+      }
+    },
+    "investigationCards": {
+      "clue_levy_rumor": {
+        "lane": "mandate",
+        "title": "加征风波",
+        "summary": "商街传言矿区补给并未消耗多少，宫里却频频加征丝绸、古画与南城商铺契书去填“勇者”补助单。",
+        "keywords": [
+          "加征风波"
+        ]
+      },
+      "rec_levy_list": {
+        "lane": "mandate",
+        "title": "超额征调清单",
+        "summary": "商行供货底账载明，客卿索要的补助尽是铺面地契、矿区干股与成箱重器等不可跨界的本地重资产。",
+        "keywords": [
+          "超额征调清单"
+        ]
+      },
+      "item_foreign_note": {
+        "lane": "identity",
+        "title": "异制票样",
+        "summary": "钱庄柜台留存了一张那名外乡住客询兑银钱时出示的彩纹纤维票样，纸质与印纹均非本界所能仿制。",
+        "keywords": [
+          "异制票样"
+        ]
+      },
+      "doc_protocol_record": {
+        "lane": "identity",
+        "title": "礼官接引录",
+        "summary": "礼官司存档了法阵召唤异界来客时的当场签收录，所载服饰与体貌特征与那名外乡住客相符。",
+        "keywords": [
+          "礼官接引录"
+        ]
+      },
+      "doc_compromise_letter": {
+        "lane": "mandate",
+        "title": "王室折中补偿函",
+        "summary": "财务代办签发的封口折中函：王室拒割地契矿股，仅愿直接向客卿兑付一枚轻便精炼晶石换其即刻离境。",
+        "keywords": [
+          "王室折中补偿函"
+        ]
+      },
+      "note_court_attitude": {
+        "lane": "mandate",
+        "title": "内库怨言",
+        "summary": "宫廷极为厌烦客卿漫天索要产业，但因表面战事风声未收、怕落亏待口实，急欲低成本送走对方。",
+        "keywords": [
+          "内库怨言"
+        ]
+      },
+      "note_hard_pressure": {
+        "lane": "mandate",
+        "title": "强压谈崩",
+        "summary": "空手硬劝或单向压价会被视作王室说客而遭拒，未获同意；须凭王室折中函从跨界账理切入。",
+        "keywords": [
+          "强压谈崩"
+        ]
+      },
+      "note_mere_relay": {
+        "lane": "mandate",
+        "title": "代传僵局",
+        "summary": "仅原样转达折中函会令对方嫌少加码，未获同意；须结合征调清单拆穿不动产跨界带不走的死结。",
+        "keywords": [
+          "代传僵局"
+        ]
+      }
+    },
+    "investigationLanes": [
+      {
+        "id": "identity",
+        "label": "核实被召唤者身份"
+      },
+      {
+        "id": "mandate",
+        "label": "补偿账目与跨界死结"
+      }
+    ],
+    "investigationLinks": [
+      {
+        "id": "link-identity-proof",
+        "from": {
+          "cardId": "doc_protocol_record",
+          "keyword": "礼官接引录"
+        },
+        "to": {
+          "cardId": "item_foreign_note",
+          "keyword": "异制票样"
+        },
+        "label": "礼官司接引签收录与商街钱庄异制票样独立印证同一名外乡住客",
+        "requires": []
+      },
+      {
+        "id": "link-portability-trap",
+        "from": {
+          "cardId": "rec_levy_list",
+          "keyword": "超额征调清单"
+        },
+        "to": {
+          "cardId": "doc_compromise_letter",
+          "keyword": "王室折中补偿函"
+        },
+        "label": "地契与矿股均无法跨界带回，持王室折中补偿函拆穿此死结方可换取明确同意",
+        "requires": []
+      }
+    ],
+    "investigationLeads": []
+  },
+  "fieldProgression": {
+    "allowControlledReturn": true,
+    "position": "reg-lodge",
+    "targets": [
+      "hs_target_guest",
+      "hs_lodge_visitor"
+    ],
+    "submissionWhen": {
+      "completedAction": "check-local-return-opening"
+    },
+    "safeWhen": {
+      "completedAction": "check-local-return-opening"
+    },
+    "copy": {
+      "selected": "已圈定眼前的对象。可以当面交涉或尝试拦截。",
+      "refused": "对方拒绝配合。可以核验通道、继续调查或改走其他路线。",
+      "submitted": "对方停止抵抗。请先确认现场已受控。",
+      "engaged": "拦截已开始，对方仍能脱身。可以继续制伏，或撤离现场。",
+      "restrained": "拦截完成，对方已受控。请核验现场，再决定是否执行送还。",
+      "secured": "对方停止抵抗，现场现已受控。可核验后执行送还。",
+      "unverified": "现场核验未能匹配被召唤者，已中止这次处置。",
+      "unsafe": "须先核验驿馆空地的送还通道。"
+    },
+    "report": {
+      "submission": {
+        "label": "认输后受控送还",
+        "result": "外乡住客在交涉中停止抵抗。调查员接管现场并完成送还。",
+        "steps": [
+          "核验通道并交涉，外乡住客停止抵抗",
+          "确认现场受控，在驿馆执行送还"
+        ]
+      },
+      "restraint": {
+        "label": "非致命制伏后送还",
+        "result": "调查员非致命制伏外乡住客，现场核验后执行送还。",
+        "steps": [
+          "在驿馆完成非致命制伏",
+          "核验通道，在受控状态下执行送还"
+        ]
+      }
+    }
+  }
+}
