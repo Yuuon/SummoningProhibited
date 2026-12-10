@@ -693,6 +693,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
       }
       let scene = legacyScene;
       let early = Boolean(progression), earlyRecognition = false;
+      let hasModernNegotiation = false;
       for (const entry of candidate.history.slice(start)) {
         const id = object(entry) ? entry.id : entry;
         const a = byId.get(id);
@@ -702,6 +703,11 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
           if (next.revision === reviewRevision) scene = sceneFor(s,next,retiredEndings.get(entry));
           s = next;
           continue;
+        }
+        if (a.progression === 'negotiate') {
+          // Once a negotiation uses the current format, its later entries must too.
+          if (hasModernNegotiation && typeof entry === 'string') return null;
+          hasModernNegotiation ||= object(entry);
         }
         const earlyConfrontation = early && earlyRecognition && progression.earlyConfrontationAction(id);
         const shown = inspect(s,a,earlyConfrontation);
