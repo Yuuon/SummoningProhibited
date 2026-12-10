@@ -5,6 +5,7 @@ export function createFieldProgression(config, {rules,places,hotspots,identity,v
   const roles = ['select','negotiate','secure','engage','subdue','return'];
   const actions = rules.filter(action => action.progression);
   const checks = rules.filter(action => action.identify);
+  const legacyConfrontationActions = legacySnapshot?.confrontationActions ?? [];
   const roleSet = id => actions.filter(action => action.target === id).map(action => action.progression);
   const text = value => typeof value === 'string' && value.trim();
   const condition = value => validCondition(value) &&
@@ -17,6 +18,8 @@ export function createFieldProgression(config, {rules,places,hotspots,identity,v
       (legacySubmissionWhen !== undefined && !condition(legacySubmissionWhen)) ||
       (legacySnapshot !== undefined && (!text(legacySnapshot?.targetId) ||
         targets.includes(legacySnapshot.targetId) || !text(legacySnapshot.refusedFeedback))) ||
+      !Array.isArray(legacyConfrontationActions) || legacyConfrontationActions.some(id =>
+        !rules.some(a => a.id === id && a.afterIdentity && !a.negotiation && !a.identify)) ||
       !['selected','refused','submitted','engaged','restrained','secured','unverified','unsafe','ready'].every(key => text(copy?.[key])) ||
       !outcome(report?.submission) || !outcome(report?.restraint) ||
       rules.some(action => action.ending) ||
@@ -113,18 +116,26 @@ export function createFieldProgression(config, {rules,places,hotspots,identity,v
     return {selected,verified,stage,feedback:ready ? copy.ready : lastFeedback ?? null};
   }
 
+  function earlyRecognitionTarget(action) {
+    if (!legacySnapshot) return null;
+    return action.candidateId === identity.suspectId ? legacySnapshot.targetId : action.candidateId;
+  }
+
   function earlySnapshot(state) {
-    // The affected pilot records have an ID-only ledger. Render the old fields
-    // from the replayed state so the supplied snapshot still has to match in full.
-    if (!legacySnapshot || state.history.some(entry => typeof entry !== 'string')) return null;
+    // Render only the old spellings from the verified replay, never from the save
+    // being compared. Receipts and reports must still match in full.
+    if (!legacySnapshot) return null;
     const {selected,verified,control,feedback} = state.progression;
     const oldTarget = id => id === identity.suspectId ? legacySnapshot.targetId : id;
+    const receipt = state.confrontation.receipt;
     const authorization = state.report?.returnAuthorization;
     return {...state,
       progression:{...state.progression,selected:oldTarget(selected),verified:oldTarget(verified),
         control:control && {...control,target:oldTarget(control.target)},
         feedback:feedback === copy.refused ? legacySnapshot.refusedFeedback : feedback},
-      ...(authorization?.kind === 'controlled' ? {report:{...state.report,
+      ...(receipt ? {confrontation:{...state.confrontation,
+        receipt:{...receipt,recipientId:oldTarget(receipt.recipientId)}}} : {}),
+      ...(authorization ? {report:{...state.report,
         returnAuthorization:{...authorization,target:oldTarget(authorization.target)}}} : {}),
     };
   }
@@ -137,5 +148,6 @@ export function createFieldProgression(config, {rules,places,hotspots,identity,v
       returnAuthorization:{kind:'controlled',resolution,target,consent:false}};
   }
 
-  return {initial,busy,visible,blocked,record,leave,project,earlySnapshot,result};
+  return {initial,busy,visible,blocked,record,leave,project,earlySnapshot,earlyRecognitionTarget,result,
+    earlyConfrontationAction:id => legacyConfrontationActions.includes(id)};
 }

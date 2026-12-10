@@ -341,14 +341,14 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     return groups.every(group => group.some(source => sources.includes(source)));
   }
 
-  function inspect(s, a) {
+  function inspect(s, a, earlyConfrontation = false) {
     if (s.phase !== (a.encounter === 'roll' ? 'combat' : 'explore') || a.at !== s.position || (a.afterIdentity && !s.confirmed) ||
         (field && !field.visible(s,a)) ||
         (a.visibleIf?.some(id => !s.evidence.includes(id))) ||
         (a.visibleWhen && !matches(s,a.visibleWhen)) ||
         (a.to && !knownPlace(s, places.get(a.to)))) return null;
     if (progression && ((a.identify && !sufficientProof(s.evidence)) ||
-        ((a.negotiation || a.afterIdentity) && progression.busy(s)) ||
+        ((a.negotiation || (a.afterIdentity && !earlyConfrontation)) && progression.busy(s)) ||
         (a.progression && !progression.visible(s,a)))) return null;
     if (a.visibleIfHolding && !holdingHere(s,a.visibleIfHolding)) return null;
     const itemAction = inventory ? inventory.inspect(s,a) : {};
@@ -692,6 +692,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
         s = upgrade(old);
       }
       let scene = legacyScene;
+      let early = Boolean(progression), earlyRecognition = false;
       for (const entry of candidate.history.slice(start)) {
         const id = object(entry) ? entry.id : entry;
         const a = byId.get(id);
@@ -702,17 +703,29 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
           s = next;
           continue;
         }
-        const shown = a && inspect(s,a);
+        const earlyConfrontation = early && earlyRecognition && progression.earlyConfrontationAction(id);
+        const shown = inspect(s,a,earlyConfrontation);
         if (!shown?.enabled) return null;
         const before = s;
         let actionScene;
-        if (a.instanceId || a.rewardInstanceId || (a.identify && candidateCheck) ||
+        const oldTarget = early && a.identify && progression.earlyRecognitionTarget(a);
+        const evidenceIds = entry.args?.evidenceIds;
+        if (oldTarget && Array.isArray(evidenceIds) && evidenceIds.length === 1) {
+          // This ledger format cited one held item. The action itself still
+          // required both independent sources at this point in the replay.
+          if (!sameJSON(entry,{id:a.id,args:{suspectId:oldTarget,evidenceIds}}) ||
+              !shown.args.evidenceIds.includes(evidenceIds[0]) || !sufficientProof(s.evidence)) return null;
+          const cost = a.candidateId === identity.suspectId ? shown.cost : candidateCheck.incorrectCost;
+          s = execute(s,a,cost,undefined,entry);
+          earlyRecognition = true;
+        } else if (a.instanceId || a.rewardInstanceId || (a.identify && candidateCheck) ||
             (a.progression === 'negotiate' && object(entry))) {
           if ((a.instanceId || a.identify) && !object(entry)) return null;
           const result = v03Dispatch(s,{revision:s.revision,type:a.type,actionId:id,args:entry.args});
           if (!result.ok) return null;
           s = result.state;
           actionScene = result.scene ?? null;
+          if (object(entry)) early = false;
         } else s = execute(s,a,shown.cost);
         if (s.revision === reviewRevision || fieldHistory) {
           actionScene ??= sceneFor(before,s,a);
@@ -723,7 +736,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
           } else scene = actionScene;
         }
       }
-      if (!sameJSON(s,candidate) && !sameJSON(progression?.earlySnapshot(s),candidate)) return null;
+      if (!sameJSON(s,candidate) && !(early && sameJSON(progression.earlySnapshot(s),candidate))) return null;
       return {state:s,scene,fieldHistory};
     } catch { return null; }
   }

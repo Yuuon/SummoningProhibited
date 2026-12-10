@@ -1080,7 +1080,11 @@
     },
     "legacySnapshot": {
       "targetId": "hs_target_guest",
-      "refusedFeedback": "对方拒绝配合。可以核验通道、继续调查或改走其他路线。"
+      "refusedFeedback": "对方拒绝配合。可以核验通道、继续调查或改走其他路线。",
+      "confrontationActions": [
+        "act_hard_pressure_guest",
+        "act_relay_letter_guest"
+      ]
     },
     "safeWhen": {
       "completedAction": "check-local-return-opening"
