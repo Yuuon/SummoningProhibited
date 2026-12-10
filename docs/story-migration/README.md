@@ -114,3 +114,24 @@ LEGACY_BATCH_STORY_DRAFTS="$p1_root/story-drafts" node --test test/bulk-prefligh
 报告将旧动作的记录、拟用消费者和待核的语义条款并列。一般事实前置保留原条件，实际出示材料只在显式绑定处列出。权益交割、在场到岗、公示执行及本人同意需要各自的消费者依据。未知字段、丢失条件、错配、未绑定的效果和故事赋权均会阻断，诊断带原表行及指针。Astra 的 B1 定向实测挂接其固定设计报告。历史路序需要定向复跑时明确标记。若保留了 B1 的固定 `witnesses.jsonl`，可作为最后一个参数传入，以摘要校验后挂接按行的命令轨迹。
 
 此命令生成审查清单及摘要，world 包、world 通过及正式接入计数均为零。复核时可比较两次输出的 SHA-256，或运行专项测试验证同形异义、拒绝冷续后恢复、删条件阻断及故事无权发放结果。
+
+## 七个运行参照与十七个待定行
+
+使用 Node 24 运行下列命令。
+
+```sh
+gap_tmp=$(mktemp -d "${TMPDIR%/}/summoning-gap.XXXXXX")
+trap 'rm -rf -- "$gap_tmp"' EXIT
+ln -s /Volumes/Expand/Project/SummoningProhibited-story-completion/docs/story-drafts "$gap_tmp/story-drafts"
+export GAP_STORY_DRAFTS="$gap_tmp/story-drafts"
+export GAP_WORLD_TREE=/Volumes/Expand/Project/SummoningProhibited-system-explore-1210
+export GAP_ROOM_TREE=/Volumes/Expand/Project/SummoningProhibited-fixed-consumer-1210
+node tools/gap-acceptance/cli.mjs "$GAP_STORY_DRAFTS" "$GAP_WORLD_TREE" "$GAP_ROOM_TREE" > "$gap_tmp/report.json"
+node --test test/gap-acceptance.test.mjs
+```
+
+运行参照以 `c50b673` 的登记入口执行。每行记录 profile、配置、公开命令、冷读校验以及序列化存档和视图的 SHA-256。三个隔离包在内存中以 `8ea8dccc` 的原生产器重建，摘要核对后交给 `e6e1a54` 固定消费者与该 world 运行快照。模块从 Git 对象读取，两个外树只用作模块及其绑定输入的路径。报告分列 7 个旧入口、3 个生产及消费对照、4 个待转换参照。
+
+征战 R08 核对 23 条既有命令及直行进入 `G01`。改革两行共用 8 步，分别核实公开复验与停机复核权、离线回路与不留去向的归档叙述，并验证交叉读档失败。旧视图提供叙述和证据，工约修订、停机权限及禁记去向的系统裁决仍待独立验证。欲望 R04 两条旧路线分别取得有效回执，冷读后现场送还。直接序列化旧包得到 `invalid-pack`，报告列出丢失回调的源指针。迷途 R04 实跑抽数 1 的试玩入口，固定四案与绣带只核对第四关登记。
+
+十七行校验原表七个剧情字段、行 SHA-256、候选索引和候选稿文件 SHA-256，确认无执行包绑定，并由同一个生产选择检查逐行拒绝。以 `c8d3250` 的已有房间测试实际重跑王道 R06、绝望 R13，两行共用一个场景，控制前后和冷续后共拒绝八次。真实强制结案为 0。106 个旧候选仅做来源摘要核验，本轮不重跑其路线。
