@@ -33,6 +33,14 @@ test('desire fixed CLI bytes through the independent consumer and the existing l
     const pack=await read(binding.path), map=await read('source-maps/'+caseId+'.json');
     const consumer=createFixedCaseConsumer({manifest,readPack:path=>readFile(join(output,path))});
     const legacy=desireRuntimeSession.engine;
+  const publicTitle=legacy.v03View(legacy.createV03Run(7)).publicTitle;
+  const [registration]=await read('comparison-entry.json');
+  assert.equal(publicTitle,'欲望');
+  assert.equal(pack.publicTitle,publicTitle);
+  assert.equal(registration.label,publicTitle);
+  const opened=await consumer.createRun(binding,7);
+  assert.equal(opened.view().publicTitle,publicTitle);
+  assert.equal((await consumer.loadSave(opened.raw)).view().publicTitle,publicTitle);
     const ids=new Map(Object.entries({...map.actions,...map.edges}).map(([id,entry])=>[entry.id,id]));
     const id=name=>ids.get(name);
     const seen=new Set(), variants=new Set(), visited=new Set();
@@ -105,6 +113,50 @@ test('desire fixed CLI bytes through the independent consumer and the existing l
       assert.equal(state(accompanied).actorPositions.hero,'broker');
       reject(accompanied,id('broker-witch'));
       assert(!choice(accompanied,id('return-hero')));
+    });
+
+    await t.test('photograph follows its declared site even when the original and holder move together',async()=>{
+      const variant=structuredClone(pack);
+      const shot=variant.world.fieldwork.photos.find(photo=>photo.result==='photo-contract');
+      const holder=shot.holding.actor;
+      shot.target=holder;
+      const {engine}=catalogSession(variant);
+      const prefix=['equip-camera','market-broker','ask-clerk','read-ledger','broker-market','show-contract'];
+      const advance=(before,name)=>{
+        const view=engine.v03View(before);
+        const action=view.actions.find(action=>action.id===id(name));
+        assert(action?.enabled,name);
+        const next=engine.v03Dispatch(before,buildV03Command(view,action));
+        assert(next.ok,name);
+        return next.state;
+      };
+      const market=prefix.reduce(advance,engine.createV03Run(7));
+      const actionId=['photograph',holder,shot.item].join(':');
+      const view=engine.v03View(market);
+      const photo=view.actions.find(action=>action.id===actionId);
+      assert.equal(market.position,shot.at);
+      assert(photo?.enabled);
+      const command=buildV03Command(view,photo);
+      const good=engine.v03Dispatch(market,command);
+      assert(good.ok);
+      assert.equal(good.state.elapsed,market.elapsed+1);
+      assert.equal(good.state.inventory[shot.item],market.inventory[shot.item]-1);
+      assert(good.state.evidence.includes(shot.result));
+      assert.deepEqual(engine.loadV03Save(JSON.stringify(good.state)),good.state);
+
+      const broker=advance(market,'market-broker');
+      const raw=JSON.stringify(broker);
+      const resumed=engine.loadV03Save(raw);
+      const away=engine.v03View(resumed);
+      assert.equal(resumed.position,'broker');
+      assert.equal(resumed.actorPositions[holder],resumed.position);
+      assert.equal(resumed.objectHolders[shot.holding.object],holder);
+      assert(away.hotspots.some(point=>point.id===holder));
+      assert(!away.actions.some(action=>action.id===actionId));
+      const rejected=engine.v03Dispatch(resumed,{...command,revision:resumed.revision});
+      assert.equal(rejected.ok,false);
+      assert.equal(rejected.reason.code,'unavailable');
+      assert.equal(JSON.stringify(rejected.state),raw);
     });
 
     await t.test('wrong price, recipient, place or owner and invented receipts cannot authorize payment',async()=>{

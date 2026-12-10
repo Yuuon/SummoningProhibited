@@ -169,7 +169,7 @@ export async function compileDesireComparison() {
     if(!action) throw new Error('desire.r05/investigation：未知动作引用 '+ref);
     return '@'+action;
   });
-  const pack={id,version:id+'-1',configId:id,profile:source.profile,title:source.title,regionId:source.regionId,
+  const pack={id,version:id+'-1',configId:id,profile:source.profile,title:source.title,publicTitle:source.publicTitle,regionId:source.regionId,
     start:source.start,settlement:source.settlement,timeLimit:source.timeLimit,
     nodes:source.nodes.map(({descriptionVariants,reportDescription,...node})=>node),
     evaluation:{ordinary:source.scoringPolicy.base.other,optimal:source.scoringPolicy.base.optimal,
@@ -202,7 +202,7 @@ export async function compileDesireComparison() {
     variants:Object.fromEntries(Object.keys(variantConditions).map(id=>[id,'/investigation/investigationBeatVariants/'+id])),
     report:'/fieldOffers/witnessedExchange/reporting',contact:'/actors',identity:'/identityRule',layout:'/hotspots',
     inventory:'/inventory',investigation:'/investigation',stages:['D01','D02','D03','D04','D05','D06','D07','D08']};
-  return {pack,sourceMap,registration:{id,label:source.title,localPreview:true}};
+  return {pack,sourceMap,registration:{id,label:source.publicTitle,localPreview:true}};
 }
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url) {

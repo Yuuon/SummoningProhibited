@@ -67,7 +67,7 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
       add(topic.kind,target,{variant:topic.id,discovery:collected,repeatable:topic.repeat===true,
         completed:!topic.repeat&&has(s,collected),blocked:has(s,topic.requires)?null:'须先核查相关材料。'});
     }
-    for(const shot of photos.values()) if(shot.target===target&&Object.hasOwn(s.inventory,shot.item)&&
+    for(const shot of photos.values()) if(shot.at===s.position&&shot.target===target&&Object.hasOwn(s.inventory,shot.item)&&
       has(s,shot.visibleWith)&&holds(s,shot.holding)) {
       const item=items.get(shot.item);
       add('photograph',target,{item,discovery:[shot.result],repeatable:true,completed:s.evidence.includes(shot.result),

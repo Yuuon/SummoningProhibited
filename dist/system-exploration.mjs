@@ -900,7 +900,7 @@ export function createSystemExploration(definition) {
     });
     const current=places.get(s.position);
     return {contractVersion:'0.4',caseId:s.caseId,configId:s.configId,profile:s.profile,title:pack.title,
-      publicTitle:pack.title,phase:s.phase,position:s.position,elapsed:s.elapsed,revision:s.revision,
+      publicTitle:pack.publicTitle??pack.title,phase:s.phase,position:s.position,elapsed:s.elapsed,revision:s.revision,
       timeLimit:pack.timeLimit,description:s.report?.outcome.result??locationText(s),image:current.image,notice:noticeFor(s),
       intro:story.intro,region:{id:pack.regionId,nodes:pack.nodes.filter(n=>visible.has(n.id))
         .map(n=>({...n,visited:s.visited.includes(n.id)||n.id===s.position})),
