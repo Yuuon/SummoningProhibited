@@ -565,11 +565,20 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     return useFeedback?.length ? withSceneContext(scene,{feedback:[...scene.feedback,...useFeedback]}) : scene;
   }
 
+  function actionMessage(before,after,action) {
+    const progress = !after.confrontation?.receipt && progression?.project(after,action);
+    const receiptId = action.receiptFromEvidence;
+    return progress?.feedback ?? (receiptId !== undefined && before.evidence.includes(receiptId)
+      ? evidenceCopy(before,clues.get(receiptId)).text : pack.fieldNotices ? after.notice : action.notice);
+  }
+
   function fieldRecord(before, after, shown, args, scene) {
     if (after.phase === 'failed' || shown.entry === 'case-file') return null;
     const action = byId.get(shown.id);
-    const feedback = scene ? [] : action.progression && action.progression !== 'return'
-      ? [progression.project(after,action).feedback] : inventory?.useFeedback(before,after,action) ?? [];
+    const textReply = shown.fieldChoice.category === 'talk' ||
+      (action.progression && action.progression !== 'return');
+    const message = !scene && textReply ? actionMessage(before,after,action) : null;
+    const feedback = scene ? [] : hasText(message) ? [message.trim()] : inventory?.useFeedback(before,after,action) ?? [];
     if (shown.fieldChoice.repeatable && !scene && !feedback.length) return null;
     const points = pack.hotspots[before.position].filter(p => p.actions.includes(shown.id));
     const target = points.find(p => p.id === args?.targetId) ??
@@ -630,9 +639,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     const state = execute(s,a,cost,delta,entry);
     const scene = sceneFor(s,state,a);
     const view = v03View(state);
-    const receiptId = a.receiptFromEvidence;
-    const message = view.fieldProgress?.feedback ?? (receiptId !== undefined && s.evidence.includes(receiptId)
-      ? evidenceCopy(s,clues.get(receiptId)).text : pack.fieldNotices ? state.notice : a.notice);
+    const message = actionMessage(s,state,a);
     return {ok:true, state, view, reason:null,...(scene ? {scene} : {}),
       ...(recordField ? {fieldRecord:fieldRecord(s,state,shown,args,scene)} : {}),
       ...(message && state.phase !== 'failed' ? {message} : {})};

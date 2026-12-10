@@ -103,6 +103,7 @@ export function fieldOptions(target, actions, records, selectedItem) {
 export function archiveOptions(records) {
   return records.filter(record => !record.acquired.length &&
     (record.scene?.beats.some(beat => beat.mode === 'speech') ||
-      (!record.scene && record.action.fieldChoice?.category === 'talk' && !record.action.fieldChoice.repeatable)))
+      (!record.scene && record.targetId && fieldCategory(record.action) === 'talk' &&
+        record.feedback?.some(text => typeof text === 'string' && text.trim()))))
     .map(record => ({...replayOption(record), context:record.targetLabel ?? record.positionLabel}));
 }
