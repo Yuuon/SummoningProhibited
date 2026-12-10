@@ -47,9 +47,11 @@ export function catalogEntriesFor(rows) {
 }
 
 export async function readCatalogPack(id) {
-  if (!catalogEntriesFor(catalog).some(row=>row.id===id)) throw new TypeError('案包未登记。');
+  const registration=catalogEntriesFor(catalog).find(row=>row.id===id);
+  if (!registration) throw new TypeError('案包未登记。');
   const {default:pack}=await import('./cases/'+id+'.json',{with:{type:'json'}});
   if (pack.id!==id) throw new TypeError('案包标识与目录不符。');
+  if (pack.world&&!registration.localPreview) throw new TypeError('自由探索试点仅限本机预览。');
   validateCatalogPack(pack);
   return pack;
 }

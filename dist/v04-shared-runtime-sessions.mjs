@@ -1,6 +1,7 @@
 import {sceneImageURL} from './scene-assets.mjs';
 import * as expedition from './v03-engine.mjs';
 import {createV03Engine} from './v03-engine.mjs';
+import {createSystemExploration} from './system-exploration.mjs';
 import expeditionPack from './v04-expedition-case.mjs';
 import justicePack from './v04-desire-justice-case.mjs';
 import {parseSnapshot} from './v1-save-json.mjs';
@@ -45,7 +46,8 @@ export function validateCatalogPack(pack) {
 
 export function catalogSession(pack) {
   validateCatalogPack(pack);
-  return session('catalog',pack.profile,createV03Engine(pack),undefined,catalogSaveKey(pack.id));
+  const engine=pack.world ? createSystemExploration(pack) : createV03Engine(pack);
+  return session('catalog',pack.profile,engine,undefined,catalogSaveKey(pack.id));
 }
 
 export const desireRuntimeSession = {

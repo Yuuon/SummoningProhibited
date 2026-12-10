@@ -1,0 +1,262 @@
+{
+  "id": "timed-evacuation-exploration",
+  "configId": "timed-evacuation-exploration",
+  "version": "timed-evacuation-exploration-1",
+  "profile": "cautious",
+  "title": "限时撤离 · 夜渡口（自由探索）",
+  "regionId": "night-ferry",
+  "timeLimit": 15,
+  "start": "north-landing",
+  "settlement": "evacuation-filed",
+  "nodes": [
+    {
+      "id": "north-landing",
+      "label": "北渡口",
+      "shortLabel": "渡口",
+      "x": 0.24,
+      "y": 0.46,
+      "image": "ferry.svg",
+      "description": "北渡口的召唤环挨着侧闸步道。闸工在灯架旁当值，外来旅客在渡棚下等候。"
+    },
+    {
+      "id": "gate-office",
+      "label": "水闸值班房",
+      "shortLabel": "值班房",
+      "x": 0.72,
+      "y": 0.46,
+      "image": "reform-control.svg",
+      "description": "值班簿挂在侧窗旁。从这里回北渡口用 1 行动时。"
+    },
+    {
+      "id": "evacuation-filed",
+      "label": "夜渡结案",
+      "terminal": true,
+      "x": 0.48,
+      "y": 0.78,
+      "image": "ferry.svg",
+      "description": "林岚已送还。撤离经过和现场确认均已归档。"
+    }
+  ],
+  "evaluation": {
+    "ordinary": 70,
+    "optimal": 90,
+    "parTime": 8,
+    "timeWeight": 2
+  },
+  "world": {
+    "links": [
+      {
+        "id": "landing-to-office",
+        "from": "north-landing",
+        "to": "gate-office",
+        "cost": 1,
+        "u": 0.85,
+        "v": 0.58
+      },
+      {
+        "id": "office-to-landing",
+        "from": "gate-office",
+        "to": "north-landing",
+        "cost": 1,
+        "u": 0.22,
+        "v": 0.66
+      }
+    ],
+    "entities": [
+      {
+        "id": "arrival-clerk",
+        "at": "north-landing",
+        "label": "登记员",
+        "kind": "person",
+        "u": 0.3,
+        "v": 0.71,
+        "portraitKind": "clerk",
+        "willingness": 0,
+        "resolve": 3,
+        "resistance": 2,
+        "concerns": []
+      },
+      {
+        "id": "arrival-ring",
+        "at": "north-landing",
+        "label": "召唤环留根",
+        "kind": "object",
+        "u": 0.2,
+        "v": 0.55,
+        "records": [
+          "arrival-stub"
+        ],
+        "reading": {
+          "medium": "echo",
+          "records": [
+            "arrival-stub"
+          ]
+        }
+      },
+      {
+        "id": "lin-lan",
+        "at": "north-landing",
+        "label": "渡棚下的旅客",
+        "kind": "person",
+        "u": 0.52,
+        "v": 0.68,
+        "portraitKind": "traveller",
+        "confirmedLabel": "林岚",
+        "willingness": 2,
+        "resolve": 4,
+        "resistance": 3,
+        "concerns": [
+          "evacuation"
+        ],
+        "summoned": true
+      },
+      {
+        "id": "sluice-keeper",
+        "at": "north-landing",
+        "label": "闸工",
+        "kind": "person",
+        "u": 0.7,
+        "v": 0.73,
+        "portraitKind": "worker",
+        "willingness": 0,
+        "resolve": 3,
+        "resistance": 2,
+        "concerns": [],
+        "testimony": [
+          "watch-statement"
+        ]
+      },
+      {
+        "id": "sluice",
+        "at": "north-landing",
+        "label": "侧闸安全灯",
+        "kind": "gate",
+        "operator": "sluice-keeper",
+        "window": 2,
+        "u": 0.84,
+        "v": 0.48
+      },
+      {
+        "id": "watch-board",
+        "at": "gate-office",
+        "label": "夜班值班簿",
+        "kind": "object",
+        "u": 0.52,
+        "v": 0.61,
+        "records": [
+          "watch-log"
+        ]
+      }
+    ],
+    "facts": [
+      {
+        "id": "arrival-stub",
+        "kind": "fact",
+        "source": "arrival-ring",
+        "sourceLabel": "召唤环的登记留根",
+        "label": "接收环留根",
+        "text": "环印和签收栏都指向林岚。留根抄下了到场时随她落入环中的蓝布包编号。",
+        "identifies": "lin-lan"
+      },
+      {
+        "id": "watch-statement",
+        "kind": "fact",
+        "source": "night-watch",
+        "sourceLabel": "夜班闸工的现场辨认",
+        "label": "闸工当面核对的包号",
+        "text": "闸工亲见一人带着蓝布包落到环内。他当面复核了林岚手里的包号，与到场时亲手记下的一致。",
+        "identifies": "lin-lan",
+        "bearing": {
+          "topic": "evacuation",
+          "weight": 2
+        }
+      },
+      {
+        "id": "watch-log",
+        "kind": "fact",
+        "source": "night-watch",
+        "sourceLabel": "夜班闸工的签字值班簿",
+        "label": "值班簿里的包号和去向",
+        "text": "闸工在接收登记之外单独记下到场时间、蓝布包号和把林岚领到北渡棚的经过。签字与换班页相合。",
+        "identifies": "lin-lan",
+        "bearing": {
+          "topic": "evacuation",
+          "weight": 2
+        }
+      }
+    ],
+    "inventory": [
+      {
+        "id": "echo-clip",
+        "visual": "echo-clip",
+        "label": "回声夹",
+        "medium": "echo",
+        "uses": 2,
+        "x": 0,
+        "y": 0
+      }
+    ],
+    "identitySources": 2,
+    "returnSites": [
+      {
+        "at": "north-landing",
+        "passage": "sluice",
+        "policy": "voluntary"
+      }
+    ]
+  },
+  "story": {
+    "intro": "巡闸结束前须在北渡口查明旅客身份，并等安全通路开放后送还。只在确认行动时消耗行动时数。",
+    "nodes": [
+      {
+        "when": {
+          "event": "talked",
+          "target": "sluice-keeper"
+        },
+        "lines": [
+          {
+            "speaker": "sluice-keeper",
+            "text": "闸工亲见一人带着蓝布包落到环内。他当面复核了林岚手里的包号，与到场时亲手记下的一致。"
+          }
+        ]
+      },
+      {
+        "when": {
+          "event": "persuaded",
+          "target": "lin-lan",
+          "outcome": "consented"
+        },
+        "lines": [
+          {
+            "speaker": "lin-lan",
+            "text": "林岚愿意回家，但要等侧闸步道对现场人员安全。"
+          }
+        ]
+      },
+      {
+        "when": {
+          "event": "returned",
+          "target": "lin-lan",
+          "basis": "voluntary"
+        },
+        "lines": [
+          {
+            "speaker": "lin-lan",
+            "text": "灯亮着。我准备好了，送我回去吧。"
+          }
+        ]
+      }
+    ],
+    "endings": [
+      {
+        "when": {
+          "event": "returned",
+          "target": "lin-lan",
+          "basis": "voluntary"
+        },
+        "grade": "ordinary",
+        "result": "调查员在北渡口等到侧闸步道开放，经林岚本人确认后执行送还。"
+      }
+    ]
+  }
+}

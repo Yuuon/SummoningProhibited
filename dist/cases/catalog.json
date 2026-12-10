@@ -8,5 +8,15 @@
     "id": "royal-mandate-r05-field-pilot",
     "label": "王道 · 外宾驿馆（自由推进试点）",
     "localPreview": true
+  },
+  {
+    "id": "royal-mandate-r05-exploration",
+    "label": "王道 · 外宾驿馆（自由探索）",
+    "localPreview": true
+  },
+  {
+    "id": "timed-evacuation-exploration",
+    "label": "限时撤离 · 夜渡口（自由探索）",
+    "localPreview": true
   }
 ]
