@@ -35,8 +35,9 @@ export function reject(session,id,args) {
   assert.equal(session.raw,raw);
 }
 
-export async function comparison(output,caseId) {
-  const {createFixedCaseConsumer}=await import(pathToFileURL(consumerPath));
+export async function comparison(output,caseId,options={}) {
+  const worldConsumer=options.worldConsumer??(await import(pathToFileURL(consumerPath))).createFixedCaseConsumer;
+  const legacyConsumer=options.legacyConsumer??worldConsumer;
   const manifest=await json(join(output,'manifest.json'));
   const binding=manifest.find(row=>row.caseId===caseId);
   const map=await json(join(output,'source-maps',caseId+'.json'));
@@ -46,8 +47,8 @@ export async function comparison(output,caseId) {
   assert.equal(hash(bytes),map.source.sha256);
   const original={contract:'legacy-v03',caseId:reference.id,configId:reference.configId,packVersion:reference.version,
     packSha256:map.source.sha256,readerVersion:'1',bundleSha256:null,path:map.source.file};
-  const prior=createFixedCaseConsumer({manifest:[original],readPack:path=>readFile(join(source,path))});
-  const candidate=createFixedCaseConsumer({manifest,readPack:path=>readFile(join(output,path))});
+  const prior=legacyConsumer({manifest:[original],readPack:path=>readFile(join(source,path))});
+  const candidate=worldConsumer({manifest,readPack:path=>readFile(join(output,path))});
   const ids=new Map(Object.entries({...map.actions,...map.edges}).map(([key,value])=>[value.id,key]));
   const id=name=>ids.get(name);
   const seen={actions:new Set(),edges:new Set(),nodes:new Set(),scenes:new Set(),receipts:new Set()};
@@ -90,7 +91,14 @@ export async function comparison(output,caseId) {
           [[id(reference.fieldNegotiation.returnRule.actionId),0,true]]);
         assert.equal(a.report,null);
       }
-      assert.equal((await candidate.loadSave(run.raw)).raw,run.raw);
+      const cold=await candidate.loadSave(run.raw);
+      assert.equal(cold.raw,run.raw);
+      run=cold;
+      if(options.legacyConsumer) {
+        const previous=await prior.loadSave(old.raw);
+        assert.equal(previous.raw,old.raw);
+        old=previous;
+      }
       assert.deepEqual(run.review(a.revision),now.scene??null);
       if(inspect) await inspect({name,from,before,oldBefore,run,old,now,was});
       seen.nodes.add(a.position);
