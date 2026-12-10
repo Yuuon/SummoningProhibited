@@ -282,6 +282,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const weight=source.scoringPolicy.pointsPerUnit;
   const pack={
     id:packId,configId:packId,version:packId+'-1',profile:source.profile,title:source.title,regionId:source.regionId,
+    ...(typeof source.publicTitle==='string'&&source.publicTitle.trim()?{publicTitle:source.publicTitle}:{}),
     start:id(source.start),settlement:id(source.settlement),timeLimit:source.timeLimit,
     nodes:source.nodes.map(node=>({...node,id:id(node.id)})),
     evaluation:{ordinary:source.scoringPolicy.base.other,optimal:source.scoringPolicy.base.optimal,
@@ -313,7 +314,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     }:{}),
     ...(mapping.draftDifferences?{draftDifferences:mapping.draftDifferences}:{}),
   };
-  return {pack,sourceMap,registration:{id:packId,label:pack.title,localPreview:true}};
+  return {pack,sourceMap,registration:{id:packId,label:pack.publicTitle??pack.title,localPreview:true}};
 }
 
 export async function writeCandidateComparisons(root,out,mappings) {
