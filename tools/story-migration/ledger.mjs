@@ -65,7 +65,7 @@ function columnNumber(label) {
   return [...label].reduce((n,char)=>26*n+char.charCodeAt(0)-64,0);
 }
 
-export async function auditLedger({ledger,outlineBytes,candidateRoot}) {
+export async function auditLedger({ledger,outlineBytes,candidateRoot,includeCandidateSources = false}) {
   const diagnostics = [];
   const issue = (code,at,details={}) => diagnostics.push({code,at,...details});
   if (ledger?.schema !== 1 || !Array.isArray(ledger.templates) || !ledger.rows ||
@@ -86,6 +86,7 @@ export async function auditLedger({ledger,outlineBytes,candidateRoot}) {
   }
   const counts = Object.fromEntries(statusNames.map(name=>[name,0]));
   const verifiedCandidateBindings = {coverage:0,acceptance:0};
+  const candidateSources = {};
   const rows = [], seenRows = new Set(), byFile = new Map(), candidateIds = new Set();
   let agreementCount = 0;
   for (const entry of indexedRows(outlineBytes.toString(),'###','## 节点详细')) {
@@ -157,7 +158,10 @@ export async function auditLedger({ledger,outlineBytes,candidateRoot}) {
       const expected = bindings[0];
       if (candidate?.file !== expected.file) {
         issue('candidate-row-mismatch',at+'/candidate/file',{expected,actual:candidate?.file??null});
-      } else verifiedCandidateBindings[links.length?'coverage':'acceptance']++;
+      } else {
+        verifiedCandidateBindings[links.length?'coverage':'acceptance']++;
+        if (includeCandidateSources) candidateSources[id] = {...expected,coverageLine:entry.lineNumber};
+      }
     }
     const candidateDir = join(candidateRoot,'candidate-data');
     const actual = (await readdir(candidateDir,{withFileTypes:true}))
@@ -190,5 +194,5 @@ export async function auditLedger({ledger,outlineBytes,candidateRoot}) {
     isolatedAgreements:agreementCount, externalCandidatesChecked:Boolean(candidateRoot),
     verifiedCandidateBindings,
     chaos:ledger.outsideTable.chaos,
-  },rows,outsideTable:ledger.outsideTable};
+  },rows,outsideTable:ledger.outsideTable,...(includeCandidateSources ? {candidateSources} : {})};
 }
