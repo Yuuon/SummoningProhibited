@@ -454,6 +454,87 @@ if (!lostOutput) test('fixed room loads original and compiled Night Ferry throug
   });
 });
 
+if (!lostOutput) test('pending disposition diagnostics reject direct return commands',async t => {
+  const directory = await tempDir(t);
+  const fixtures = new URL('./fixtures/pending-disposition/',import.meta.url);
+  const scene = await readJson(new URL('scene.json',fixtures));
+  const ledger = await readJson(new URL('docs/story-migration/ledger.json',root));
+  const outline = await readFile(new URL(ledger.outline.file,root));
+  assert.equal(sha256(outline),ledger.outline.sha256);
+
+  async function refuse(active,{state,rawView},controlled) {
+    assert.equal(state.phase,'field');
+    assert.equal(state.field.position,'test-site');
+    assert.equal(state.field.selected,'subject');
+    assert.deepEqual(rawView.identity,{confirmed:true,suspectId:'subject',verifiedSources:['record-a','record-b']});
+    assert.deepEqual(state.field.passages.passage,{verified:true});
+    assert.equal(state.field.people.subject,controlled?'controlled':undefined);
+    assert.equal(state.field.consentReceipt??null,null);
+    assert.equal(state.field.report,null);
+    assert.deepEqual(state.reports,[]);
+
+    const original = active.disk();
+    const writes = active.storage.writes;
+    const {expectedRawSave,expectedHomeMode} = active.coordinator.getSnapshotMeta();
+    assert.equal(expectedRawSave,original);
+    const result = await active.coordinator.commitCommand({sourceRawSave:expectedRawSave,sourceHomeMode:expectedHomeMode,
+      sourceRevision:state.revision,
+      buildCommand:()=>({revision:state.revision,type:'interact',actionId:'return:subject',args:{targetId:'subject'}}),
+    });
+    assert.equal(result.status,'rejected');
+    assert.deepEqual(result.reason,{code:'worldConditionRequired',text:'尚无送还依据。'});
+    assert.equal(result.dispatchResult,undefined);
+    assert.deepEqual(result.rawView,rawView);
+    assert.equal(active.storage.writes,writes);
+    assert.equal(active.disk(),original);
+  }
+
+  for (const name of ['royal-mandate-r06','despair-r13']) await t.test(name,async () => {
+    const source = await readJson(new URL(name+'.json',fixtures));
+    assert.equal(source.rowId.replace('.','-'),name);
+    const [templateId,row] = source.rowId.split('.r');
+    const template = ledger.templates.find(item=>item.id===templateId);
+    assert.equal(ledger.rows[source.rowId].status,'forced-pending');
+    assert.equal(source.cells,template.columns.split(':').map(column=>column+Number(row)).join(':'));
+    assert.equal(source.scope,'technical-only');
+    assert.equal(source.disposition,'pending');
+    // The source digest covers the original Markdown row without its line terminator.
+    const section = outline.toString('utf8').split(/(?=^#{2,3} )/m).find(text=>text.startsWith('### '+template.title+'\n'));
+    const matching = section.split(/\r?\n/).filter(line=>Number(/^\|\s*(\d+)\s*\|/.exec(line)?.[1])===Number(row));
+    assert.equal(matching.length,1);
+    assert.equal(sha256(matching[0]),source.sourceSha256);
+
+    const id = 'test-pending-'+name;
+    const path = join(directory,id+'.json');
+    await writeFile(path,JSON.stringify({...scene,id,configId:id,version:'technical-1',source}));
+    const fixed = await entry(path,'system-exploration');
+    const manifest = [fixed];
+    const consumer = createFixedCaseConsumer({manifest,readPack:readFile});
+    const loaded = await consumer.loadCase(fixed);
+    assert.deepEqual(loaded.pack.source,source);
+    assert.deepEqual(loaded.pack.world,scene.world);
+    assert.equal(loaded.pack.story,undefined);
+
+    const config = {...published,version:'test-pending-disposition-1',equipment:[],exchangePoints:{},
+      cases:{[id]:{fixed,category:template.domain}},
+      itinerary:{mode:'script-pool',chaos:[],chaosChances:[0],regular:[{caseRef:id,weight:1}]}};
+    let active = await open(directory,config,manifest,id,()=>7);
+    const start = await begin(active);
+    assert.equal(start.state.field.caseId,id);
+    const ready = await play(active,['observe:record-a','observe:record-b','observe:passage','focus:subject','verify:subject']);
+    await refuse(active,ready,false);
+    active = await open(directory,config,manifest,id);
+    assert.deepEqual(active.boot.state,ready.state);
+    await refuse(active,active.boot,false);
+
+    const controlled = await play(active,['confront:subject','secure:subject']);
+    await refuse(active,controlled,true);
+    active = await open(directory,config,manifest,id);
+    assert.deepEqual(active.boot.state,controlled.state);
+    await refuse(active,active.boot,true);
+  });
+});
+
 if (lostOutput) test('the reviewed Lost R04 bytes tell the same story in a fixed room and standalone',async t => {
   const directory = await tempDir(t);
   const legacy = await legacyEntry(directory);

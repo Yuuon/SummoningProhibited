@@ -1,0 +1,33 @@
+{
+  "profile": "test",
+  "title": "处置依据核验",
+  "regionId": "test-region",
+  "timeLimit": 20,
+  "start": "test-site",
+  "settlement": "test-end",
+  "nodes": [
+    {"id": "test-site", "label": "核验点", "x": 0.25, "y": 0.5, "description": "技术核验地点。"},
+    {"id": "test-end", "label": "结束点", "x": 0.75, "y": 0.5, "terminal": true, "description": "技术结束点。"}
+  ],
+  "evaluation": {"ordinary": 70, "optimal": 90, "parTime": 10, "timeWeight": 2},
+  "world": {
+    "entities": [
+      {"id": "subject", "at": "test-site", "kind": "person", "label": "核验对象", "u": 0.5, "v": 0.5,
+        "summoned": true, "willingness": 0, "resolve": 1, "resistance": 2, "concerns": []},
+      {"id": "record-a", "at": "test-site", "kind": "object", "label": "记录甲", "u": 0.25, "v": 0.5,
+        "records": ["identity-a"]},
+      {"id": "record-b", "at": "test-site", "kind": "object", "label": "记录乙", "u": 0.75, "v": 0.5,
+        "records": ["identity-b"]},
+      {"id": "passage", "at": "test-site", "kind": "point", "label": "核验通道", "u": 0.5, "v": 0.75,
+        "stable": true}
+    ],
+    "facts": [
+      {"id": "identity-a", "kind": "fact", "source": "record-a", "label": "身份记录甲", "text": "甲来源核验事实。", "identifies": "subject"},
+      {"id": "identity-b", "kind": "fact", "source": "record-b", "label": "身份记录乙", "text": "乙来源核验事实。", "identifies": "subject"}
+    ],
+    "links": [],
+    "inventory": [],
+    "identitySources": 2,
+    "returnSites": [{"at": "test-site", "passage": "passage", "policy": "voluntary"}]
+  }
+}
