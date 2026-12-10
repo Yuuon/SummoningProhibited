@@ -8,7 +8,7 @@ import {digest,json,sha256} from './producer.mjs';
 const eventFor={talk:'talked',observe:'observed',sign:'signed',verify:'identified',negotiate:'opened',
   raise:'refused',offer:'agreed',return:'returned',dispatch:'relief-dispatched',takeover:'relief-on-post',
   check:'compared',present:'compared',transfer:'transferred',read:'researched',ask:'researched',relocate:'relocated',
-  releaseObligation:'obligation-released',clearPassage:'passage-cleared'};
+  releaseObligation:'obligation-released',clearPassage:'passage-cleared',divertPassage:'passage-cooperated'};
 const investigationKeys=['investigationLanes','investigationCards','investigationLeads','investigationLinks'];
 
 export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
@@ -51,7 +51,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const choices={}, scenes=[], receipts={}, endings=[];
   const mappedActions={}, mappedEdges={};
   const witnessOmissions=[];
-  let undertaking, relief, transfer, identity, obligation, omitted, passage;
+  let undertaking, relief, transfer, identity, obligation, omitted, passage, passageCooperation;
   for(const [index,action] of source.actions.entries()) {
     const [verb,sourceId]=mapping.actions[index];
     const path='/actions/'+index;
@@ -70,10 +70,10 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       check:['category','requires','grant'],present:['category','requires','grant','afterIdentity'],transfer:['category','requires','grant'],
       read:['category','grant','requires'],ask:['category','grant','requires','afterIdentity'],
       relocate:['category','requires','grant','actorMoves'],releaseObligation:['category','requires','grant','afterIdentity'],
-      clearPassage:['category','requires','grant','afterIdentity'],
+      clearPassage:['category','requires','grant','afterIdentity'],divertPassage:['category','requires','grant'],
       omit:['category','requires','grant']};
     const withConditions=field&&['read','ask','relocate','raise','offer','verify','present','releaseObligation',
-      'clearPassage','omit'].includes(verb);
+      'clearPassage','divertPassage','omit'].includes(verb);
     const witnessOmit=materialWitness&&verb==='omit';
     for(const name of Object.keys(action)) check(common.includes(name)||fields[verb].includes(name)||
       withConditions&&(name==='visibleWhen'||name==='visibleIf'&&['verify','read','ask'].includes(verb))||
@@ -173,14 +173,26 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           excludes:excludes.map(id),requiresOpened:true,resultFact:when.variant,cost:action.cost});
         break;
       }
+      case 'divertPassage': {
+        const spec=mapping.passage;
+        check(field&&spec?.interference&&!passageCooperation&&action.category==='inspect'&&at===returnRule.position&&
+          requires.length===1&&requires[0]===spec.compared&&facts.get(grant)?.kind==='fact'&&facts.get(grant).source===target,
+        path,'现场协作须绑定原参照热点与本人核对');
+        when.variant=id(spec.id);
+        passageCooperation={target:local,actor:id(subject),participant:id(spec.interference),excludes:excludes.map(id),
+          resultFact:id(grant),cost:action.cost};
+        break;
+      }
       case 'clearPassage': {
         const spec=mapping.passage;
-        check(field&&spec&&!passage&&action.category==='talk'&&
-          requires.length===1&&requires[0]===spec.compared&&facts.get(grant)?.kind==='fact'&&facts.get(grant).source===target,
+        check(field&&spec&&!passage&&action.category==='talk'&&Boolean(spec.interference)===Boolean(passageCooperation)&&
+          requires.length===1&&requires[0]===(passageCooperation?.resultFact??spec.compared)&&
+          facts.get(grant)?.kind==='fact'&&facts.get(grant).source===target,
         path,'缺须由本人核对支持的现场通行裁决');
         when.variant=id(spec.id);
         passage={id:when.variant,at:id(at),party:['investigator',local],blockers:spec.blockers,
-          compared:id(spec.compared),excludes:excludes.map(id),resultFact:id(grant),cost:action.cost};
+          compared:id(spec.compared),excludes:excludes.map(id),resultFact:id(grant),cost:action.cost,
+          ...(passageCooperation?{cooperation:passageCooperation}:{})};
         break;
       }
       case 'releaseObligation': {
@@ -271,8 +283,9 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(verb==='present'?{materials:materialInputs[sourceId].map(id=>path+'/requires/'+requires.indexOf(id)),
         dependencies:requires.flatMap((id,i)=>materialInputs[sourceId].includes(id)?[]:[path+'/requires/'+i]),
         opening:path+'/visibleWhen/completedAction',result:path+'/grant'}:{}),
-      ...(verb==='clearPassage'?{at:path+'/at',target:path+'/target',cost:path+'/cost',requires:path+'/requires',
-        excludes:path+'/visibleWhen/excludes',opening:openingPointer,result:path+'/grant',worldRule:'/world/localPassage'}:{}),
+      ...(['clearPassage','divertPassage'].includes(verb)?{at:path+'/at',target:path+'/target',cost:path+'/cost',requires:path+'/requires',
+        excludes:path+'/visibleWhen/excludes',...(openingPointer?{opening:openingPointer}:{}),result:path+'/grant',
+        worldRule:'/world/localPassage'+(verb==='divertPassage'?'/cooperation':'')}:{}),
       ...(mapping.obligation||materialWitness&&verb==='present'?{...Object.fromEntries(['at','target','cost','requires','afterIdentity']
         .filter(name=>Object.hasOwn(action,name)).map(name=>[name,path+'/'+name])),
         ...(action.visibleWhen?.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),...(openingPointer?{opening:openingPointer}:{}),

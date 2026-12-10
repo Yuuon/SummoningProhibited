@@ -48,6 +48,7 @@ const verbs = {
   completeProcedure:{label:'确认并现场办理',category:'talk'},
   testDevice:{label:'执行现场检验',category:'inspect'},
   clearPassage:{label:'与本人协力通过现场阻碍',category:'talk'},
+  divertPassage:{label:'按现场协作处理干扰',category:'inspect'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -309,7 +310,7 @@ export function createSystemExploration(definition) {
   const outcomes=['moved','observed','talked','focused','identified','persuaded','confronted','secured',
     'withdrawn','operated','waited','used','compared','requested','reserved','received','acknowledged','opened','agreed','returned',
     'signed','refused','relief-dispatched','relief-on-post','gathered','quoted','transferred','researched','equipped','photographed',
-    'relocated','obligation-released','procedure-prepared','procedure-effective','device-tested','passage-cleared'];
+    'relocated','obligation-released','procedure-prepared','procedure-effective','device-tested','passage-cleared','passage-cooperated'];
   const validWhen=when=>only(when,['event','target','outcome','basis','facts','acquired','offer','variant','before','state'])&&
     outcomes.includes(when.event)&&(when.target===undefined||entities.has(when.target)||when.event==='moved'&&links.has(when.target))&&
     records(when.facts??[])&&(when.variant===undefined||key(when.variant))&&
@@ -839,6 +840,9 @@ export function createSystemExploration(definition) {
         break;
       case 'clearPassage':
         message=localPassage.apply(s,next,event,learn);
+        break;
+      case 'divertPassage':
+        message=localPassage.cooperate(s,next,event,learn);
         break;
       case 'read':
       case 'ask':
