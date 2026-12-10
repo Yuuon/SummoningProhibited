@@ -37,12 +37,20 @@ function savedVersion(raw) {
 // its own reader, planner and command ledger through subsequent room actions.
 export function createVersionedRoomSession(version,entries,options) {
   const readers = new Map(entries);
-  const current = readers.get(version);
-  if (!current || readers.size!==entries.length) throw new TypeError('房间读档版本缺失或重复。');
+  if (!readers.get(version) || readers.size!==entries.length) throw new TypeError('房间读档版本缺失或重复。');
   const reader = state => readers.get(state.version);
+  // A factory is resolved from the snapshot selected by the isolated slot's coordinator.
+  const deferred = entries.some(([,entry])=>typeof entry==='function') ? {
+    prepareSave(raw) {
+      const selected = raw===null ? version : savedVersion(raw);
+      const factory = readers.get(selected);
+      if (typeof factory==='function') return factory().then(engine=>{readers.set(selected,engine);});
+    },
+  } : {};
   return createRoomSession({
-    createV03Run:current.createV03Run,
-    loadV03Save:raw=>readers.get(savedVersion(raw))?.loadV03Save(raw)??null,
+    ...deferred,
+    createV03Run:()=>readers.get(version).createV03Run(),
+    loadV03Save:raw=>readers.get(savedVersion(raw))?.loadV03Save?.(raw)??null,
     invalidSaveMessage(raw) {
       const storedVersion = savedVersion(raw);
       if (typeof storedVersion==='string' && !readers.has(storedVersion))

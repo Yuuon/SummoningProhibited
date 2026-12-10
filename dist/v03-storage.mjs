@@ -311,7 +311,7 @@ export function createV03SlotCoordinator({
     return state && (!state.profile || state.profile === profile) ? state : null;
   };
 
-  function protectImport(status,error,rawError) {
+  function protectSlot(status,error,rawError) {
     snapshotRead = false;
     expectedRawSave = null;
     expectedHomeMode = null;
@@ -319,21 +319,34 @@ export function createV03SlotCoordinator({
     return {status,error,readOnly:true,hasVerifiedSave:false,...(rawError ? {rawError} : {})};
   }
 
+  async function prepareSlotReader(store,snapshot) {
+    if (!snapshot.ok) return protectSlot('storage-unavailable',snapshot.error,snapshot.rawError);
+    try {
+      const loading=engine.prepareSave(snapshot.rawSave);
+      if (!loading) return;
+      await loading;
+    } catch (error) { return protectSlot('engine-error',error?.message || '无法加载此档的案包。',error); }
+    const latest = readSlotSnapshot(store,saveKey,homeKey);
+    if (!latest.ok) return protectSlot('storage-unavailable',latest.error,latest.rawError);
+    if (latest.rawSave!==snapshot.rawSave || latest.homeMode!==snapshot.homeMode)
+      return protectSlot('conflict-active','加载案包时存档已变化，请重新读取。');
+  }
+
   async function checkImport(store,locked) {
     if (!store || typeof store.getItem !== 'function') return null;
     let raws;
     try { raws = readImportMetadata(store,saveKey); }
     catch (err) {
-      return protectImport('storage-unavailable','无法读取导入标记。恢复本地存储访问后重试。',err);
+      return protectSlot('storage-unavailable','无法读取导入标记。恢复本地存储访问后重试。',err);
     }
     const records = decodeImportMetadata(raws,saveKey);
-    const invalid = () => protectImport('import-invalid','导入标记、备份或日志无法核对。请保留原档并进入恢复流程。');
+    const invalid = () => protectSlot('import-invalid','导入标记、备份或日志无法核对。请保留原档并进入恢复流程。');
     if (!records) return invalid();
     // An original-only backup does not reserve a target or authorize any target bytes.
     if (!records.journal) return null;
     if (homeKey !== records.journal.target.homeKey) return invalid();
-    if (raws.activation === null) return protectImport('import-pending','目标档尚未启用。请重试导入或另选目标槽。');
-    if (!locked) return protectImport('lock-unavailable','未取得跨标签页存档锁。请在支持 Web Locks 的环境中重读导入档。');
+    if (raws.activation === null) return protectSlot('import-pending','目标档尚未启用。请重试导入或另选目标槽。');
+    if (!locked) return protectSlot('lock-unavailable','未取得跨标签页存档锁。请在支持 Web Locks 的环境中重读导入档。');
     try {
       if (!await selectedBackupMatches(records.journal,raws.selectedBackup)) return invalid();
       if (raws.activation !== await importSeal(raws.backup,raws.journal)) return invalid();
@@ -362,7 +375,7 @@ export function createV03SlotCoordinator({
     const error=!source ? '无法读取迁移来源，已暂停本槽操作。' :
       (source.rawSave!==baseline.rawSave ? '旧存档正文' : '旧存档主页标记')+
       '已在迁移后改变。两份进度已分开，已暂停本槽操作。';
-    return {...protectImport(source?'conflict-import-source':'conflict-import-unreadable',error),
+    return {...protectSlot(source?'conflict-import-source':'conflict-import-unreadable',error),
       branches:{source,target}};
   }
 
@@ -379,6 +392,10 @@ export function createV03SlotCoordinator({
         if (baseline && heldSource!==baseline.saveKey) return {needSource:baseline.saveKey};
         let blocked=checkSource(store,baseline);
         if (blocked) return blocked;
+        if (engine.prepareSave) {
+          const unavailable=await prepareSlotReader(store,readSlotSnapshot(store,saveKey,homeKey));
+          if (unavailable) return unavailable;
+        }
         let persisted=false;
         function persist(update) {
           blocked=checkSource(store,baseline);
@@ -400,7 +417,7 @@ export function createV03SlotCoordinator({
     if (!result.needSource) return result;
     sourceLock=result.needSource;
     const retried=await run(sourceLock);
-    return retried.needSource ? protectImport('import-invalid','迁移来源已更换，请重新读取。') : retried;
+    return retried.needSource ? protectSlot('import-invalid','迁移来源已更换，请重新读取。') : retried;
   }
 
   const runLockedMutation = async (fn, operation, approval) => {
@@ -606,6 +623,10 @@ export function createV03SlotCoordinator({
         const invalidHome = checkHomeMarker(diskRaw,diskHome,'corrupt');
         if (invalidHome) return invalidHome;
         if (diskRaw !== null) {
+          if (engine.prepareSave) {
+            const unavailable=await prepareSlotReader(store,snap);
+            if (unavailable) return unavailable;
+          }
           const verified = verifySave(diskRaw);
           if (verified) {
             const rawView = engine.v03View(verified);

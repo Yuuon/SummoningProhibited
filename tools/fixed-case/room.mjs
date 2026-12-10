@@ -42,7 +42,8 @@ function prepareFixedRoomCase(fixed,config) {
 
 /**
  * Test-only room entry. Each config.cases row supplies a B1 binding as `fixed`.
- * The actual room engine owns the itinerary and the slot coordinator owns writes.
+ * Boot the slot before using its engine. The coordinator selects the version and
+ * the actual room engine owns the itinerary.
  */
 export async function createFixedRoomSession({config,previousConfigs=[],manifest,readPack,storage,locks,slot='room',drawSeed}) {
   if (!storage || !locks || typeof slot!=='string' || !slot.trim()) {
@@ -50,11 +51,11 @@ export async function createFixedRoomSession({config,previousConfigs=[],manifest
   }
   const consumer = createFixedCaseConsumer({manifest,readPack});
   const rooms = structuredClone([config,...previousConfigs]);
-  const entries = await Promise.all(rooms.map(async room => {
+  const entries = rooms.map(room => [room.version,async () => {
     const packs = new Map(await Promise.all(Object.entries(room.cases).map(async ([ref,{fixed}]) =>
       [ref,await consumer.loadCase(fixed)])));
-    return [room.version,createRoomEngine(room,packs,{prepareChild:prepareFixedRoomCase,drawSeed,allowShortItinerary:true})];
-  }));
+    return createRoomEngine(room,packs,{prepareChild:prepareFixedRoomCase,drawSeed,allowShortItinerary:true});
+  }]);
   const {createSlot,...session} = createVersionedRoomSession(rooms[0].version,entries,{saveKey:'summoning-test-fixed-room:'+slot});
   return {...session,createSlot:()=>createSlot({storage,locks})};
 }

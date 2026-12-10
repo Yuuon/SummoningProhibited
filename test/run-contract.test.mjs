@@ -232,6 +232,117 @@ test('explicit version routing cold reads the published room and keeps the origi
 });
 
 const candidateData = process.env.SUMMONING_SCHEDULER_CASES;
+
+async function fixedBinding(row) {
+  const source = ledger.rows[row].candidate;
+  const path = join(candidateData,source.file);
+  const {configId} = JSON.parse(await readFile(path));
+  return {path,contract:'legacy-v03',readerVersion:'1',bundleSha256:null,
+    caseId:source.id,configId,packVersion:source.version,packSha256:source.sha256};
+}
+
+test('fixed room cold boot reads only the slot version and verifies all its bindings', {skip:!candidateData},async()=>{
+  const [royal,despair,triumph] = await Promise.all(['royal-mandate.r04','despair.r04','triumph.r07'].map(fixedBinding));
+  const config = (version,bindings) => ({...published,version,equipment:[],
+    cases:Object.fromEntries(bindings.map(fixed=>[fixed.caseId,{fixed,category:'standard'}])),
+    itinerary:{mode:'script-pool',chaos:[],chaosChances:bindings.map(()=>0),regular:pool(bindings.map(fixed=>fixed.caseId))}});
+  const previous = config(published.version,[royal]);
+  const current = config(proposed.version,[despair,triumph]);
+  const manifest = [royal,despair,triumph];
+  const saveKey = 'summoning-test-fixed-room:version-packs';
+  const homeKey = saveKey+':home';
+
+  async function open(storage,{config=current,previousConfigs=[previous],drawSeed=noDraw,readPack=readFile,slotLocks=locks}={}) {
+    const room = await createFixedRoomSession({config,previousConfigs,manifest,readPack,storage,locks:slotLocks,drawSeed,slot:'version-packs'});
+    assert.deepEqual([room.saveKey,room.homeKey],[saveKey,homeKey]);
+    const slot = room.createSlot();
+    return {slot,boot:await slot.boot()};
+  }
+
+  const oldStorage = memoryStorage();
+  const old = await open(oldStorage,{config:previous,previousConfigs:[],drawSeed:()=>9});
+  const oldState = (await first(old.slot,'launch')).state;
+  assert.deepEqual([oldState.version,oldState.revision,oldState.field.caseId],[published.version,1,royal.caseId]);
+  const newStorage = memoryStorage();
+  const fresh = await open(newStorage,{drawSeed:()=>9});
+  const newState = (await first(fresh.slot,'launch')).state;
+  assert.deepEqual([newState.version,newState.revision,newState.field.caseId],[proposed.version,1,despair.caseId]);
+
+  async function cold(storage,paths,{missing,changed,slotLocks}={}) {
+    const raw = storage.getItem(saveKey);
+    const home = storage.getItem(homeKey);
+    const writes = storage.writes;
+    const reads = [];
+    const {boot} = await open(storage,{slotLocks,async readPack(path) {
+      reads.push(path);
+      if (path===missing) throw Object.assign(new Error('Unavailable test pack'),{code:'ENOENT'});
+      const bytes = await readFile(path);
+      return path===changed ? Buffer.concat([bytes,Buffer.from('\n')]) : bytes;
+    }});
+    assert.deepEqual(reads.sort(),[...paths].sort());
+    assert.equal(storage.writes,writes);
+    assert.equal(storage.getItem(saveKey),raw);
+    assert.equal(storage.getItem(homeKey),home);
+    return boot;
+  }
+
+  const oldPaths = [royal.path];
+  const newPaths = [despair.path,triumph.path];
+  const oldCold = await cold(oldStorage,oldPaths,{missing:despair.path});
+  assert.equal(oldCold.saveStatus,'verified');
+  assert.deepEqual(oldCold.state,oldState);
+  const readOnly = await cold(oldStorage,oldPaths,{missing:despair.path,
+    slotLocks:{request(){throw new DOMException('Test locks unavailable','NotSupportedError');}}});
+  assert.equal(readOnly.status,'read-only');
+  assert.deepEqual(readOnly.state,oldState);
+  const newCold = await cold(newStorage,newPaths,{missing:royal.path});
+  assert.equal(newCold.saveStatus,'verified');
+  assert.deepEqual(newCold.state,newState);
+  const empty = await cold(memoryStorage(),newPaths,{missing:royal.path});
+  assert.equal(empty.saveStatus,'missing');
+  assert.equal(empty.state.version,proposed.version);
+
+  const switching = memoryStorage();
+  switching.setItem(saveKey,oldStorage.getItem(saveKey));
+  const movedRaw = newStorage.getItem(saveKey);
+  const switchingReads = [];
+  const switchingRoom = await createFixedRoomSession({config:current,previousConfigs:[previous],manifest,
+    storage:switching,locks,drawSeed:noDraw,slot:'version-packs',async readPack(path) {
+      switchingReads.push(path);
+      if (path===royal.path) switching.setItem(saveKey,movedRaw);
+      return readFile(path);
+    }});
+  assert.deepEqual(switchingReads,[]);
+  const switchingSlot = switchingRoom.createSlot();
+  assert.equal((await switchingSlot.boot()).status,'conflict-active');
+  assert.equal(switching.getItem(saveKey),movedRaw);
+  assert.deepEqual(switchingReads,oldPaths);
+  assert.deepEqual((await switchingSlot.boot()).state,newState);
+  assert.deepEqual(switchingReads.slice(1).sort(),[...newPaths].sort());
+  assert.equal(switching.writes,2);
+
+  for (const [storage,paths,missing] of [[oldStorage,oldPaths,royal.path],[newStorage,newPaths,despair.path],
+    [newStorage,newPaths,triumph.path],[memoryStorage(),newPaths,despair.path]]) {
+    const result = await cold(storage,paths,{missing});
+    assert.equal(result.status,'engine-error');
+    assert.equal(result.rawError?.code,'pack-not-found');
+  }
+  const invalidDigest = await cold(newStorage,newPaths,{changed:triumph.path});
+  assert.equal(invalidDigest.status,'engine-error');
+  assert.equal(invalidDigest.rawError?.code,'pack-digest-mismatch');
+
+  const unknown = memoryStorage();
+  unknown.setItem(saveKey,JSON.stringify({...oldState,version:'room-future'},null,2));
+  unknown.setItem(homeKey,'saved');
+  const unsupported = await cold(unknown,[]);
+  assert.equal(unsupported.status,'corrupt');
+  assert.match(unsupported.error,/不支持房间存档版本.*room-future/);
+  unknown.setItem(saveKey,'');
+  const blank = await cold(unknown,[]);
+  assert.equal(blank.status,'corrupt');
+  assert.equal(blank.saveStatus,'empty');
+});
+
 const royal = ['act_check_buckle','act_ask_caravan','e-lower-court','act_read_ledger','act_inspect_survey',
   'e-court-lower','e-lower-yard','act_identify_hero','act_talk_hero','act_persuade_hero','act_repatriate_hero'];
 const despair = ['act_inspect_returned_seat_slip','e-camp-ferry','act_rollcall_ferry','e-ferry-command',
@@ -244,11 +355,7 @@ test('seed 9 fixed room records the real ending and cold reads either side of th
   const manifest = [];
   const cases = {};
   for (const row of order) {
-    const source = ledger.rows[row].candidate;
-    const path = join(candidateData,source.file);
-    const {configId} = JSON.parse(await readFile(path));
-    const fixed = {path,contract:'legacy-v03',readerVersion:'1',bundleSha256:null,
-      caseId:source.id,configId,packVersion:source.version,packSha256:source.sha256};
+    const fixed = await fixedBinding(row);
     manifest.push(fixed);
     cases[row] = {fixed,scriptId:row,category:'standard'};
   }
