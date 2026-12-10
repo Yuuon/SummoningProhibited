@@ -723,7 +723,8 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
           } else scene = actionScene;
         }
       }
-      return sameJSON(s,candidate) ? {state:s,scene,fieldHistory} : null;
+      if (!sameJSON(s,candidate) && !sameJSON(progression?.earlySnapshot(s),candidate)) return null;
+      return {state:s,scene,fieldHistory};
     } catch { return null; }
   }
   function loadV03Save(raw) {

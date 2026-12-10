@@ -1,7 +1,7 @@
 // A case that opts in can establish control at one declared site. A lead, a
 // verified identity and a safe opportunity to return someone are separate states.
 export function createFieldProgression(config, {rules,places,hotspots,identity,validCondition,matches,isPresent}) {
-  const {position,targets,submissionWhen,legacySubmissionWhen,safeWhen,copy,report} = config;
+  const {position,targets,submissionWhen,legacySubmissionWhen,legacySnapshot,safeWhen,copy,report} = config;
   const roles = ['select','negotiate','secure','engage','subdue','return'];
   const actions = rules.filter(action => action.progression);
   const checks = rules.filter(action => action.identify);
@@ -15,6 +15,8 @@ export function createFieldProgression(config, {rules,places,hotspots,identity,v
       !Array.isArray(targets) || !targets.length || new Set(targets).size !== targets.length ||
       !targets.includes(identity?.suspectId) || !condition(submissionWhen) || !condition(safeWhen) ||
       (legacySubmissionWhen !== undefined && !condition(legacySubmissionWhen)) ||
+      (legacySnapshot !== undefined && (!text(legacySnapshot?.targetId) ||
+        targets.includes(legacySnapshot.targetId) || !text(legacySnapshot.refusedFeedback))) ||
       !['selected','refused','submitted','engaged','restrained','secured','unverified','unsafe','ready'].every(key => text(copy?.[key])) ||
       !outcome(report?.submission) || !outcome(report?.restraint) ||
       rules.some(action => action.ending) ||
@@ -111,6 +113,22 @@ export function createFieldProgression(config, {rules,places,hotspots,identity,v
     return {selected,verified,stage,feedback:ready ? copy.ready : lastFeedback ?? null};
   }
 
+  function earlySnapshot(state) {
+    // The affected pilot records have an ID-only ledger. Render the old fields
+    // from the replayed state so the supplied snapshot still has to match in full.
+    if (!legacySnapshot || state.history.some(entry => typeof entry !== 'string')) return null;
+    const {selected,verified,control,feedback} = state.progression;
+    const oldTarget = id => id === identity.suspectId ? legacySnapshot.targetId : id;
+    const authorization = state.report?.returnAuthorization;
+    return {...state,
+      progression:{...state.progression,selected:oldTarget(selected),verified:oldTarget(verified),
+        control:control && {...control,target:oldTarget(control.target)},
+        feedback:feedback === copy.refused ? legacySnapshot.refusedFeedback : feedback},
+      ...(authorization?.kind === 'controlled' ? {report:{...state.report,
+        returnAuthorization:{...authorization,target:oldTarget(authorization.target)}}} : {}),
+    };
+  }
+
   function result(state,action,score) {
     const {target,resolution} = state.progression.control;
     const {label,steps,result} = report[resolution];
@@ -119,5 +137,5 @@ export function createFieldProgression(config, {rules,places,hotspots,identity,v
       returnAuthorization:{kind:'controlled',resolution,target,consent:false}};
   }
 
-  return {initial,busy,visible,blocked,record,leave,project,result};
+  return {initial,busy,visible,blocked,record,leave,project,earlySnapshot,result};
 }

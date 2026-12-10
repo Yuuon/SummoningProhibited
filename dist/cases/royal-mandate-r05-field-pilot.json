@@ -1078,6 +1078,10 @@
     "legacySubmissionWhen": {
       "completedAction": "check-local-return-opening"
     },
+    "legacySnapshot": {
+      "targetId": "hs_target_guest",
+      "refusedFeedback": "对方拒绝配合。可以核验通道、继续调查或改走其他路线。"
+    },
     "safeWhen": {
       "completedAction": "check-local-return-opening"
     },
