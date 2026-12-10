@@ -1,17 +1,28 @@
 export function createWorldFieldwork(rule,{assert,only,index,records,facts,places,entities,links,items,atPlace,positionOf,timeLimit}) {
   if(rule===undefined) return null;
-  assert(only(rule,['actors','routes','topics','gear','photos']));
+  assert(only(rule,['actors','routes','topics','gear','photos','anchors','relocations']));
   const actors=index(rule.actors), topics=index(rule.topics), routes=index(rule.routes);
+  const anchors=index(rule.anchors??[]), relocations=index(rule.relocations??[]);
   const {gear}=rule;
   const factList=list=>records(list??[]);
   const actor=id=>entities.get(id)?.kind==='person';
   const points=value=>Number.isFinite(value)&&value>=0&&value<=1;
+  const actorList=ids=>Array.isArray(ids)&&ids.length>0&&new Set(ids).size===ids.length&&ids.every(actor);
   const holding=value=>value===undefined||only(value,['actor','object'])&&actor(value.actor)&&typeof value.object==='string';
   const has=(s,ids=[])=>ids.every(id=>s.evidence.includes(id));
   const holds=(s,held)=>!held||s.objectHolders?.[held.object]===held.actor&&atPlace(s,held.actor);
   assert([...actors.values()].every(row=>only(row,['id','visibleWith','layouts'])&&actor(row.id)&&factList(row.visibleWith)&&
     Array.isArray(row.layouts)&&new Set(row.layouts.map(layout=>layout.at)).size===row.layouts.length&&
-    row.layouts.every(layout=>only(layout,['at','u','v'])&&places.has(layout.at)&&[layout.u,layout.v].every(points))));
+    row.layouts.every(layout=>only(layout,['at','u','v','label'])&&places.has(layout.at)&&[layout.u,layout.v].every(points)&&
+      (layout.label===undefined||typeof layout.label==='string'&&!!layout.label.trim()))));
+  assert([...anchors.values()].every(row=>only(row,['id','actors'])&&entities.get(row.id)?.kind==='object'&&actorList(row.actors)));
+  const results=[...relocations.values()].map(row=>row.resultFact);
+  assert(new Set(results).size===results.length&&[...relocations.values()].every(row=>
+    only(row,['id','at','target','actors','to','requires','excludes','resultFact','cost'])&&
+    entities.get(row.target)?.at===row.at&&places.has(row.to)&&!places.get(row.to).terminal&&row.to!==row.at&&
+    actorList(row.actors)&&row.actors.every(id=>actors.has(id))&&records(row.requires)&&records(row.excludes)&&
+    ![...row.requires,...row.excludes].includes(row.resultFact)&&facts.get(row.resultFact)?.kind==='fact'&&
+    !facts.get(row.resultFact).identifies&&Number.isSafeInteger(row.cost)&&row.cost>0));
   assert([...routes.values()].every(row=>only(row,['id','entrance','moves','blocked'])&&links.has(row.id)&&
     (row.entrance===undefined||typeof row.entrance==='string')&&Array.isArray(row.moves)&&
     new Set(row.moves.map(move=>move.actor)).size===row.moves.length&&row.moves.every(move=>
@@ -20,9 +31,10 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
       (move.escort===undefined||typeof move.escort==='boolean'))&&
     (row.blocked===undefined||only(row.blocked,['actor','requires'])&&actors.has(row.blocked.actor)&&records(row.blocked.requires))));
   assert([...topics.values()].every(row=>only(row,['id','target','at','kind','records','requires','visibleWith','hideWith',
-    'holding','additional','repeat'])&&entities.has(row.target)&&places.has(row.at)&&
+    'holding','additional','repeat','present'])&&entities.has(row.target)&&places.has(row.at)&&
     ['read','ask'].includes(row.kind)&&records(row.records)&&row.records.length>0&&
     factList(row.requires)&&factList(row.visibleWith)&&factList(row.hideWith)&&holding(row.holding)&&
+    (row.present===undefined||actorList(row.present))&&
     (row.repeat===undefined||typeof row.repeat==='boolean')&&
     (row.additional===undefined||only(row.additional,['requires','records'])&&records(row.additional.requires)&&records(row.additional.records))));
   assert(gear===undefined||only(gear,['target','at','item'])&&entities.get(gear.target)?.at===gear.at&&items.has(gear.item));
@@ -33,15 +45,22 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
     facts.get(facts.get(row.result).derivedFrom).source===facts.get(row.result).source&&holding(row.holding)));
 
   function present(s,id) {
-    return atPlace(s,id)&&has(s,actors.get(id)?.visibleWith);
+    return atPlace(s,id)&&has(s,actors.get(id)?.visibleWith)&&(anchors.get(id)?.actors??[]).every(actor=>present(s,actor));
   }
 
   function candidates(s,target,add) {
+    for(const rule of relocations.values()) if(rule.target===target&&rule.at===s.position&&
+      !rule.excludes.some(id=>s.evidence.includes(id))) {
+      const ready=has(s,rule.requires)&&rule.actors.every(id=>present(s,id));
+      add('relocate',target,{variant:rule.id,relocation:rule,cost:rule.cost,parameters:{relocationId:rule.id},
+        completed:s.evidence.includes(rule.resultFact),blocked:ready?null:'尚缺现场人员或迁移依据。'});
+    }
     if(gear?.target===target&&!s.firstEntrance&&!s.evidence.length&&!Object.hasOwn(s.inventory,gear.item)) {
       const item=items.get(gear.item);
       add('equip',target,{parameters:{instanceId:item.id},equipment:item,repeatable:true});
     }
     for(const topic of topics.values()) if(topic.target===target&&topic.at===s.position&&has(s,topic.visibleWith)&&
+      (topic.present??[]).every(id=>present(s,id))&&
       !(topic.hideWith??[]).some(id=>s.evidence.includes(id))&&holds(s,topic.holding)) {
       const additional=topic.additional&&has(s,topic.additional.requires)?topic.additional.records:[];
       const collected=[...topic.records,...additional];
@@ -75,5 +94,11 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
 
   const derived=[...topics.values()].flatMap(row=>[...row.records,...(row.additional?.records??[])])
     .concat([...photos.values()].map(photo=>photo.result));
-  return {present,candidates,travelBlock,travel,derived,gear,layout:(id,at)=>actors.get(id)?.layouts.find(x=>x.at===at)};
+  function applyRelocation(next,rule,event) {
+    next.actorPositions={...next.actorPositions,...Object.fromEntries(rule.actors.map(id=>[id,rule.to]))};
+    Object.assign(event,{type:'relocated',variant:rule.id,from:rule.at,to:rule.to,actors:[...rule.actors]});
+  }
+
+  return {present,candidates,travelBlock,travel,derived,gear,anchors,relocations,results,applyRelocation,
+    actorIds:[...actors.keys()],layout:(id,at)=>actors.get(id)?.layouts.find(x=>x.at===at)};
 }

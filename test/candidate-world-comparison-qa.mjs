@@ -52,10 +52,11 @@ export async function comparison(output,caseId) {
   const id=name=>ids.get(name);
   const seen={actions:new Set(),edges:new Set(),nodes:new Set(),scenes:new Set(),receipts:new Set()};
 
-  async function replay(route) {
+  async function replay(route,{inspect}={}) {
     let old=await prior.createRun(original,7), run=await candidate.createRun(binding,7);
     for(const name of route) {
       const from=state(run);
+      const oldBefore=inspect?old.view():null, before=inspect?run.view():null;
       const was=submit(old,name), now=submit(run,id(name));
       assert(was.ok,name+' legacy '+JSON.stringify(was.reason));
       assert(now.ok,name+' candidate '+JSON.stringify(now.reason));
@@ -65,7 +66,11 @@ export async function comparison(output,caseId) {
       assert.deepEqual([a.elapsed,a.revision,a.phase,a.position,a.identity.confirmed,state(run).evidence],
         [b.elapsed,b.revision,b.phase,b.position,b.identity.confirmed,state(old).evidence],name);
       assert.deepEqual(board(a.investigation),board(b.investigation),name);
-      assert.deepEqual(now.scene?.beats,was.scene?.beats,name);
+      const legacyBeats=now.scene?.beats.map(beat=>{
+        const alias=map.projections?.[from.position+':'+beat.anchorId];
+        return alias?{...beat,anchorId:alias}:beat;
+      });
+      assert.deepEqual(legacyBeats,was.scene?.beats,name);
       if(was.scene?.backdrop) assert.deepEqual(now.scene.backdrop,was.scene.backdrop,name);
       if(a.report) {
         assert.equal(a.elapsed,from.elapsed);
@@ -87,12 +92,11 @@ export async function comparison(output,caseId) {
       }
       assert.equal((await candidate.loadSave(run.raw)).raw,run.raw);
       assert.deepEqual(run.review(a.revision),now.scene??null);
+      if(inspect) await inspect({name,from,before,oldBefore,run,old,now,was});
       seen.nodes.add(a.position);
       if(a.phase!=='failed') {
-        if(now.scene) {
-          seen.actions.add(name);
-          seen.scenes.add(name);
-        } else seen.edges.add(name);
+        (Object.hasOwn(map.actions,id(name))?seen.actions:seen.edges).add(name);
+        if(now.scene) seen.scenes.add(name);
       }
     }
     return run;
@@ -106,5 +110,5 @@ export async function comparison(output,caseId) {
     assert.deepEqual(seen.receipts,new Set(Object.keys(reference.fieldNegotiation.agreements)));
   }
 
-  return {candidate,binding,reference,pack,map,id,replay,checkCoverage};
+  return {candidate,binding,prior,original,reference,pack,map,id,replay,checkCoverage};
 }
