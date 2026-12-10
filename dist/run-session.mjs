@@ -18,6 +18,10 @@ export async function roomSession({preview=false,saveKey=preview?'summoning-prot
     packs.set(ref,pack);
   }
   const engine=createRoomEngine(config,packs);
+  return createRoomSession(engine,{preview,saveKey});
+}
+
+export function createRoomSession(engine,{preview=false,saveKey}) {
   const homeKey=saveKey+':home';
   return {engine,saveKey,homeKey,createSlot:opts=>createV03SlotCoordinator({...opts,engine,saveKey,homeKey,
     initializeOnBoot:false,requireSourceSnapshot:true,

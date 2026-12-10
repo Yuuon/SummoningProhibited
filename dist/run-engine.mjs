@@ -18,40 +18,59 @@ function packBox(items) {
 
 // Only this adapter knows the child engine's state shape. Current actions are
 // still decided by createV03Engine using the selected case's rules.
-function prepareCase(pack,config) {
+export function prepareLegacyRoomCase(pack,config,{preservePlacement=false}={}) {
   const data = pack.inventory ?? emptyBox;
   validateExchangeItems(data.items,config.exchangePoints);
   const engine = createV03Engine({...pack,inventory:data});
   function arrivalBox(state,carry) {
     const local=state.items.filter(i=>i.origin!=='bureau' && !carry.some(c=>c.instanceId===i.instanceId));
-    return packBox([...carry,...local]);
+    const items=packBox([...carry,...local]);
+    // packBox retains item objects when the current layout fits. Fixed readers
+    // may accept a new layout only if all carried items keep their placement.
+    return preservePlacement && items && carry.some((item,i)=>!sameJSON(item,items[i])) ? null : items;
   }
   return {
     ...engine,
+    supportsEvent:({action,evidence})=>(!action || pack.actions.some(a=>a.id===action)) &&
+      (evidence??[]).every(id=>pack.evidence.some(row=>row.id===id)),
+    inspect(state) {
+      const action=state.history.at(-1);
+      return {phase:state.phase,revision:state.revision,bag:state.items,health:state.encounter?.health,
+        actionId:typeof action==='string'?action:action?.id,evidence:state.evidence,report:state.report};
+    },
     fits:(seed,carry)=>!!arrivalBox(engine.createV03Run(seed),carry),
     enter(seed,carry,health,stored) {
       const state = engine.createV03Run(seed);
       const items = arrivalBox(state,carry);
-      if (!items) return null;
+      if (!items) return {};
       const held = new Set([...carry,...stored].map(i=>i.instanceId));
       const taken = pack.actions.filter(a=>a.type==='pickup' && held.has(a.instanceId)).map(a=>a.instanceId);
       const arrived=engine.enterWithItems(state,items,taken);
       if (arrived.encounter && health!==null)
         arrived.encounter={...arrived.encounter,health:Math.min(health,arrived.encounter.health)};
-      return arrived;
+      return {field:arrived,...(preservePlacement ? {bag:items} : {})};
     },
   };
 }
-export function createRoomEngine(config,packs) {
+
+/**
+ * Child adapters check admission, execute case commands and project their
+ * resulting inventory, action and report for the room. A fixed adapter also
+ * supplies the binding that must match before replay of any room commands.
+ */
+export function createRoomEngine(config,packs,{prepareChild=prepareLegacyRoomCase,
+  drawSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0]}={}) {
   const planner = compileItinerary(config.itinerary,new Set(packs.keys()),config.cases);
-  const engines = new Map([...packs].map(([ref,pack])=>[ref,prepareCase(pack,config)]));
+  const engines = new Map([...packs].map(([ref,pack])=>[ref,prepareChild(pack,config)]));
+  const fixed = [...engines].filter(([,child])=>child.binding);
+  if (fixed.length && fixed.length!==engines.size) throw new TypeError('固定房间须为所有子案绑定案包。');
+  const caseBindings = fixed.length ? Object.freeze(Object.fromEntries(fixed.map(([ref,child])=>[ref,child.binding]))) : null;
   const progressEvents = new Map();
-  for (const [ref,pack] of packs) {
+  for (const [ref,child] of engines) {
     const events=config.cases[ref].events??[];
     if (!Array.isArray(events) || events.some(e=>!e || typeof e.flag!=='string' || !e.flag ||
         !['complete','action'].includes(e.on??'complete') || !['run','persistent'].includes(e.scope??'run') ||
-        (e.on==='action' && !e.action) || (e.action && !pack.actions.some(a=>a.id===e.action)) ||
-        !(e.evidence??[]).every(id=>pack.evidence.some(row=>row.id===id))))
+        (e.on==='action' && !e.action) || !child.supportsEvent(e)))
       throw new TypeError('无效的关卡事件声明：'+ref);
     progressEvents.set(ref,events);
   }
@@ -64,9 +83,11 @@ export function createRoomEngine(config,packs) {
   const fee = (reports, divisor) => reports.reduce((sum,r)=>sum+Math.floor(Math.max(0,r.breakdown?.total??0)/divisor),0);
   const caseRef = s => s.plan.stages[s.index].caseRef;
   const localEngine = s => engines.get(caseRef(s));
+  const inspect = s => s.field ? localEngine(s).inspect(s.field) : null;
   function createV03Run() {
     return {version:config.version,revision:0,phase:'room',wallet:0,levels:{},selected:[],round:0,
-      plan:null,index:0,field:null,flags:[],reports:[],bag:[],points:0,lastSettlement:null,health:null,progressFlags:[],departureFlags:[],history:[]};
+      plan:null,index:0,field:null,flags:[],reports:[],bag:[],points:0,lastSettlement:null,health:null,progressFlags:[],departureFlags:[],history:[],
+      ...(caseBindings ? {caseBindings} : {})};
   }
   function issued(s,id) {
     const g = gear.get(id),level=levelOf(s,id);
@@ -88,7 +109,7 @@ export function createRoomEngine(config,packs) {
   }
   function fitsDeparture(s,bag) {
     const next=upcoming(s);
-    return localEngine(next).fits(next.plan.stages[next.index].seed,bag);
+    return localEngine(next).fits(next.plan.stages[next.index].seed,bag,s.bureauHold??[]);
   }
   function equipment(s) {
     const rows=[...gear].map(([id,g])=>({id,label:g.item.label,cost:g.cost,points:g.points,selected:s.selected.includes(id),
@@ -107,12 +128,13 @@ export function createRoomEngine(config,packs) {
     const controls = {phase:s.phase,stage:s.index+1,count:config.itinerary.chaosChances.length,
       wallet:s.wallet,points:s.points,round:s.round,loadoutCost:s.selected.reduce((v,id)=>v+gear.get(id).cost,0),
       limit:config.costLimit,equipment:equipment(s),reports:s.reports,lastSettlement:s.lastSettlement,
-      earned:fee(s.reports,config.scorePerCurrency),failed:s.field?.phase==='failed',bag:s.bag};
+      earned:fee(s.reports,config.scorePerCurrency),failed:inspect(s)?.phase==='failed',bag:s.bag};
     return {...child,revision:s.revision,run:controls};
   }
   function nextField(s) {
-    const field=localEngine(s).enter(s.plan.stages[s.index].seed,s.bag,s.health,s.bureauHold??[]);
-    if (field) return {state:{...s,phase:'field',field}};
+    const {field,bag=s.bag,reason}=localEngine(s).enter(s.plan.stages[s.index].seed,s.bag,s.health,s.bureauHold??[]);
+    if (field) return {state:{...s,phase:'field',field,bag}};
+    if (reason) return {reason};
     const hint={room:'请调整携带的支给。',between:'可以回管理局整理。',supply:'请撤回兑换或暂存随行支给。'};
     return packingRefusal(hint[s.phase]);
   }
@@ -130,22 +152,24 @@ export function createRoomEngine(config,packs) {
     if (c?.revision!==s.revision) return null;
     if (c.type!=='run') {
       if (s.phase!=='field') return null;
-      const result = localEngine(s).v03Dispatch(s.field,{...c,revision:s.field.revision},{recordField});
+      const child = localEngine(s);
+      const result = child.v03Dispatch(s.field,{...c,revision:child.inspect(s.field).revision},{recordField});
       if (!result.ok) return {reason:result.reason};
       const field = result.state;
-      let next = {...s,field,bag:field.items,health:field.encounter?.health??s.health};
-      if (field.phase!=='failed') {
+      const {bag,health,phase,actionId,evidence,report} = child.inspect(field);
+      let next = {...s,field,bag,health:health??s.health};
+      if (phase!=='failed') {
         for (const event of progressEvents.get(caseRef(s))) {
-          if ((event.on!=='action' && field.phase!=='complete') || (event.action && event.action!==c.actionId) ||
-              !(event.evidence??[]).every(id=>field.evidence.includes(id))) continue;
+          if ((event.on!=='action' && phase!=='complete') || (event.action && event.action!==actionId) ||
+              !(event.evidence??[]).every(id=>evidence.includes(id))) continue;
           const key=event.scope==='persistent'?'progressFlags':'flags';
           if (!next[key].includes(event.flag)) next[key]=[...next[key],event.flag];
         }
       }
-      if (field.phase==='complete') {
-        next = {...next,reports:[...s.reports,field.report],
+      if (phase==='complete') {
+        next = {...next,reports:[...s.reports,report],
           phase:s.index+1===s.plan.stages.length?'settlement':'between'};
-      } else if (field.phase==='failed') next.phase='settlement';
+      } else if (phase==='failed') next.phase='settlement';
       return {state:next,scene:result.scene,fieldRecord:result.fieldRecord,message:result.message};
     }
     const params=c.args??{};
@@ -178,7 +202,7 @@ export function createRoomEngine(config,packs) {
         const entry=nextField({...departing,round:s.round+1,plan:planner.generate(seed),index:0,bag,health:null,departureFlags:[...s.progressFlags],flags:[],reports:[],points:0});
         // A previously saved room may have a loadout but no draw yet. Pin that
         // first rejected draw once without starting the round or spending anything.
-        if (c.draw!==undefined && entry.reason?.code==='arrivalBoxFull')
+        if (!caseBindings && c.draw!==undefined && entry.reason?.code==='arrivalBoxFull')
           return {state:s,message:entry.reason.text};
         return entry;
       }
@@ -198,7 +222,7 @@ export function createRoomEngine(config,packs) {
         // The reader still verifies the whole snapshot; live commands always preflight.
         if (!bag) return packingRefusal('请换一件支给。');
         if (!fitsDeparture(s,bag)) {
-          const publishedPrefix=replaying && !s.history.some(cmd=>cmd.type==='run' &&
+          const publishedPrefix=!caseBindings && replaying && !s.history.some(cmd=>cmd.type==='run' &&
             ['refund','store','retrieve'].includes(cmd.actionId));
           if (!publishedPrefix) return packingRefusal('请换一件支给。');
         }
@@ -221,7 +245,7 @@ export function createRoomEngine(config,packs) {
       const earned=fee(s.reports,config.scorePerCurrency);
       const {bureauHold,...roomState}=s;
       return ok({...roomState,phase:'room',wallet:s.wallet+earned,plan:null,field:null,index:0,bag:[],points:0,flags:[],departureFlags:[],reports:[],
-        lastSettlement:{round:s.round,finished:s.field.phase==='complete',reports:s.reports,earned}});
+        lastSettlement:{round:s.round,finished:inspect(s).phase==='complete',reports:s.reports,earned}});
     }
     return null;
   }
@@ -241,6 +265,7 @@ export function createRoomEngine(config,packs) {
   function replay(raw, until) {
     const saved=typeof raw==='string'?JSON.parse(raw):raw;
     if (saved?.version!==config.version || !Array.isArray(saved.history) || saved.revision!==saved.history.length) return null;
+    if (caseBindings && !sameJSON(saved.caseBindings,caseBindings)) return null;
     let state=createV03Run(),scene=null;
     const ledger=[];
     const fieldHistory=until==='field'?createFieldHistory():null;
@@ -251,7 +276,7 @@ export function createRoomEngine(config,packs) {
       state=result.state;
       if (until===state.revision) scene=result.scene??null;
       if (fieldHistory && state.round===saved.round && state.index===saved.index) {
-        forgetRemovedEvidenceDialogue(fieldHistory.evidence,before.field?.evidence,state.field?.evidence);
+        forgetRemovedEvidenceDialogue(fieldHistory.evidence,inspect(before)?.evidence,inspect(state)?.evidence);
         collectEvidenceDialogue(fieldHistory.evidence,result.scene);
         collectFieldRecord(fieldHistory,result.fieldRecord);
       }
@@ -259,7 +284,7 @@ export function createRoomEngine(config,packs) {
     return sameJSON(saved,state)?{state,scene,fieldHistory}:null;
   }
   return {createV03Run,v03View,v03Dispatch(s,c) {
-    const command=needsDraw(s,c) ? {...c,draw:crypto.getRandomValues(new Uint32Array(1))[0]} : c;
+    const command=needsDraw(s,c) ? {...c,draw:drawSeed()} : c;
     const result=apply(s,command);
     return {...result,view:v03View(result.state)};
   },loadV03Save(raw) {try{return replay(raw)?.state??null;}catch{return null;}},

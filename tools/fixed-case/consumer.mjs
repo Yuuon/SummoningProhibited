@@ -79,7 +79,8 @@ export function createFixedCaseConsumer({manifest,readPack}) {
     paths.set(key,entry.path);
   }
 
-  async function loadReader(binding) {
+  async function loadCase(reference) {
+    const binding = readBinding(reference);
     const implementation = readers.get(binding.contract)?.get(binding.readerVersion);
     if (!implementation) fail('unsupported-reader',`Unsupported reader ${binding.contract} ${binding.readerVersion}.`);
     const key = bindingKey(binding);
@@ -107,17 +108,21 @@ export function createFixedCaseConsumer({manifest,readPack}) {
       fail('pack-contract-mismatch',`Pack at ${path} does not implement ${binding.contract}.`);
     }
     checkIdentity(binding,{caseId:pack.id,configId:pack.configId,version:pack.version},'pack');
-    try {
-      return implementation.create(pack);
-    } catch (error) {
-      fail('invalid-pack',`Reader rejected pack at ${path}: ${error.message}`,error);
+    function createReader() {
+      try {
+        return implementation.create(pack);
+      } catch (error) {
+        fail('invalid-pack',`Reader rejected pack at ${path}: ${error.message}`,error);
+      }
     }
+    return {binding,pack:structuredClone(pack),createReader};
   }
 
   return Object.freeze({
+    loadCase,
     async createRun(reference,seed) {
-      const binding = readBinding(reference);
-      const reader = await loadReader(binding);
+      const {binding,createReader} = await loadCase(reference);
+      const reader = createReader();
       return session(binding,reader,reader.createV03Run(seed));
     },
     async loadSave(raw) {
@@ -129,7 +134,8 @@ export function createFixedCaseConsumer({manifest,readPack}) {
       }
       const binding = readBinding(snapshot.binding);
       checkIdentity(binding,snapshot.state,'save');
-      const reader = await loadReader(binding);
+      const {createReader} = await loadCase(binding);
+      const reader = createReader();
       const state = reader.loadV03Save(snapshot.state);
       if (!state || !sameJSON(state,snapshot.state)) fail('invalid-save-state','Reader rejected the fixed case state.');
       return session(binding,reader,state,raw);
