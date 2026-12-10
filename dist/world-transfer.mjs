@@ -45,7 +45,7 @@ export function createWorldTransfer(rule,{assert,only,key,text,positive,index,re
 
   function candidates(s,target,add) {
     if(target!==rule.target||s.position!==rule.at||s.transaction) return;
-    if(gather) add('gather',target,{cost:gather.cost,parameters:{transferId:rule.id},
+    if(gather) add('gather',target,{cost:gather.cost,parameters:{transferId:rule.id},repeatable:true,
       blocked:!ready(s)||!rule.present.filter(id=>!gather.participants.includes(id)).every(id=>atPlace(s,id))?
         '此处尚不能召集交割。':s.gathered&&present(s)?'双方已经在场。':null});
     if(gather&&!s.gathered||!present(s)) return;

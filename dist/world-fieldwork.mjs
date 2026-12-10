@@ -1,0 +1,79 @@
+export function createWorldFieldwork(rule,{assert,only,index,records,facts,places,entities,links,items,atPlace,positionOf,timeLimit}) {
+  if(rule===undefined) return null;
+  assert(only(rule,['actors','routes','topics','gear','photos']));
+  const actors=index(rule.actors), topics=index(rule.topics), routes=index(rule.routes);
+  const {gear}=rule;
+  const factList=list=>records(list??[]);
+  const actor=id=>entities.get(id)?.kind==='person';
+  const points=value=>Number.isFinite(value)&&value>=0&&value<=1;
+  const holding=value=>value===undefined||only(value,['actor','object'])&&actor(value.actor)&&typeof value.object==='string';
+  const has=(s,ids=[])=>ids.every(id=>s.evidence.includes(id));
+  const holds=(s,held)=>!held||s.objectHolders?.[held.object]===held.actor&&atPlace(s,held.actor);
+  assert([...actors.values()].every(row=>only(row,['id','visibleWith','layouts'])&&actor(row.id)&&factList(row.visibleWith)&&
+    Array.isArray(row.layouts)&&new Set(row.layouts.map(layout=>layout.at)).size===row.layouts.length&&
+    row.layouts.every(layout=>only(layout,['at','u','v'])&&places.has(layout.at)&&[layout.u,layout.v].every(points))));
+  assert([...routes.values()].every(row=>only(row,['id','entrance','moves','blocked'])&&links.has(row.id)&&
+    (row.entrance===undefined||typeof row.entrance==='string')&&Array.isArray(row.moves)&&
+    new Set(row.moves.map(move=>move.actor)).size===row.moves.length&&row.moves.every(move=>
+      only(move,['actor','to','from','requires','excludes','escort'])&&actors.has(move.actor)&&places.has(move.to)&&
+      (move.from===undefined||places.has(move.from))&&factList(move.requires)&&factList(move.excludes)&&
+      (move.escort===undefined||typeof move.escort==='boolean'))&&
+    (row.blocked===undefined||only(row.blocked,['actor','requires'])&&actors.has(row.blocked.actor)&&records(row.blocked.requires))));
+  assert([...topics.values()].every(row=>only(row,['id','target','at','kind','records','requires','visibleWith','hideWith',
+    'holding','additional','repeat'])&&entities.has(row.target)&&places.has(row.at)&&
+    ['read','ask'].includes(row.kind)&&records(row.records)&&row.records.length>0&&
+    factList(row.requires)&&factList(row.visibleWith)&&factList(row.hideWith)&&holding(row.holding)&&
+    (row.repeat===undefined||typeof row.repeat==='boolean')&&
+    (row.additional===undefined||only(row.additional,['requires','records'])&&records(row.additional.requires)&&records(row.additional.records))));
+  assert(gear===undefined||only(gear,['target','at','item'])&&entities.get(gear.target)?.at===gear.at&&items.has(gear.item));
+  const photos=index(rule.photos??[]);
+  assert([...photos.values()].every(row=>only(row,['id','target','at','item','requires','result','holding','visibleWith'])&&
+    entities.get(row.target)?.at===row.at&&items.has(row.item)&&records(row.requires)&&factList(row.visibleWith)&&
+    facts.get(row.result)?.kind==='fact'&&row.requires.includes(facts.get(row.result).derivedFrom)&&
+    facts.get(facts.get(row.result).derivedFrom).source===facts.get(row.result).source&&holding(row.holding)));
+
+  function present(s,id) {
+    return atPlace(s,id)&&has(s,actors.get(id)?.visibleWith);
+  }
+
+  function candidates(s,target,add) {
+    if(gear?.target===target&&!s.firstEntrance&&!s.evidence.length&&!Object.hasOwn(s.inventory,gear.item)) {
+      const item=items.get(gear.item);
+      add('equip',target,{parameters:{instanceId:item.id},equipment:item,repeatable:true});
+    }
+    for(const topic of topics.values()) if(topic.target===target&&topic.at===s.position&&has(s,topic.visibleWith)&&
+      !(topic.hideWith??[]).some(id=>s.evidence.includes(id))&&holds(s,topic.holding)) {
+      const additional=topic.additional&&has(s,topic.additional.requires)?topic.additional.records:[];
+      const collected=[...topic.records,...additional];
+      add(topic.kind,target,{variant:topic.id,discovery:collected,repeatable:topic.repeat===true,
+        completed:!topic.repeat&&has(s,collected),blocked:has(s,topic.requires)?null:'须先核查相关材料。'});
+    }
+    for(const shot of photos.values()) if(shot.target===target&&Object.hasOwn(s.inventory,shot.item)&&
+      has(s,shot.visibleWith)&&holds(s,shot.holding)) {
+      const item=items.get(shot.item);
+      add('photograph',target,{item,discovery:[shot.result],repeatable:true,completed:s.evidence.includes(shot.result),
+        blocked:!has(s,shot.requires)?'须先查阅拍摄对象。':s.inventory[shot.item]<=0?'相纸已用完。':
+          s.elapsed+1>=timeLimit?'剩余行动时不足以完成拍摄。':null});
+    }
+  }
+
+  function travelBlock(s,link) {
+    const blocked=routes.get(link.id)?.blocked;
+    return blocked&&present(s,blocked.actor)&&has(s,blocked.requires)?'请先与同行人返回约定地点。':null;
+  }
+
+  function travel(s,next,link,event) {
+    const route=routes.get(link.id);
+    if(!route) return;
+    if(route.entrance&&!s.firstEntrance) next.firstEntrance=route.entrance;
+    for(const move of route.moves) if((move.from===undefined||positionOf(s,move.actor)===move.from)&&
+      has(s,move.requires)&&!(move.excludes??[]).some(id=>s.evidence.includes(id))) {
+      next.actorPositions={...next.actorPositions,[move.actor]:move.to};
+      if(move.escort) event.outcome='escorted';
+    }
+  }
+
+  const derived=[...topics.values()].flatMap(row=>[...row.records,...(row.additional?.records??[])])
+    .concat([...photos.values()].map(photo=>photo.result));
+  return {present,candidates,travelBlock,travel,derived,gear,layout:(id,at)=>actors.get(id)?.layouts.find(x=>x.at===at)};
+}

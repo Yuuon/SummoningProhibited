@@ -6,6 +6,7 @@ export const desireSources={
   'dist/v04-desire-account-runtime-case.mjs':'fc4375aa58a4306f134293ebb8c8854e94a75cfc1b859d729d794c58d731ce18',
   'dist/v04-desire-confrontation-case.mjs':'f7c3ca5497841da46c9943a04473c3cd300db5391bef9932a667cf6eae2f6a2f',
   'dist/v04-desire-case.mjs':'cb73f0d96327133c5295b8aa84e5eecb1a63ef511d909d5572e79d06085ed11e',
+  'dist/v03-stage2.json':'2c89d87327d76756b8f1756c891e173c2fee7fbbc85d05d85158440cfa4f026f',
   'docs/v04-desire-confrontation-plan.md':'edc4bcf13939b6baf0b62f1549fc3c24caf61a711cf4935e955e967a04b94200',
 };
 

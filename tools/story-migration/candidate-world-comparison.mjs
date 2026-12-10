@@ -213,11 +213,17 @@ export async function writeCandidateComparisons(root,out,mappings) {
     throw new Error('原表摘要不符：docs/节点大纲.md');
   }
   const {rows}=JSON.parse(await readFile(new URL('../../docs/story-migration/ledger.json',import.meta.url),'utf8'));
-  const manifest=[], registration=[], outputs={};
+  const comparisons=[];
   for(const [row,mapping] of Object.entries(mappings)) {
     const ledgerRow=rows[row];
-    const {pack,sourceMap,registration:entry}=compileCandidateComparison(
-      await readFile(join(root,ledgerRow.candidate.file)),row,ledgerRow,mapping);
+    comparisons.push(compileCandidateComparison(await readFile(join(root,ledgerRow.candidate.file)),row,ledgerRow,mapping));
+  }
+  return emitCandidateComparisons(out,comparisons);
+}
+
+export async function emitCandidateComparisons(out,comparisons) {
+  const manifest=[], registration=[], outputs={};
+  for(const {pack,sourceMap,registration:entry} of comparisons) {
     const path='cases/'+pack.id+'.json';
     const packSha256=digest(pack);
     manifest.push({contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
