@@ -18,6 +18,14 @@ export const postCheckEffects={
     draft:'cult-r4-5-6-draft.md',draftSha256:'934097bd4b2df36d390dca6cc7f05228eb16bdd8320f7987beba92801237f1be',
     draftLines:[9,11],
   }),
+  'trend.r11':complete('trend.r11',{
+    localPublication:{id:'publication-stop',pathId:'verified-publication-route',materialId:'intrusive-material',compared:'source',
+      conflict:{id:'publication-dispute',counterpart:'impersonator'}},
+  },{'do-stop':'haltPublication','do-release':'resolvePublicationConflict'},{
+    outlineLine:235,outlineRowSha256:'6eb9dfb8b4f4ac84bce1b36652392843336a3e6b8cfc4720b87054fc2740925c',
+    draft:'trend-r10-11-12-draft.md',draftSha256:'1912367fb669cf0618413a21af412e1aba10ba675bea5d480902bd96e3aa50b0',
+    draftLines:[9,11],
+  }),
 };
 
 async function writeEffects(root,out) {

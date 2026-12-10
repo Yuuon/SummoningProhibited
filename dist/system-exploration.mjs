@@ -10,6 +10,7 @@ import {createWorldDeviceTests} from './world-device-tests.mjs';
 import {createWorldReturnChannel} from './world-return-channel.mjs';
 import {createWorldLocalPassage} from './world-local-passage.mjs';
 import {createWorldCarriedReturn} from './world-carried-return.mjs';
+import {createWorldLocalPublication} from './world-local-publication.mjs';
 
 const verbs = {
   move:{type:'travel',category:'navigate',cost:1},
@@ -51,6 +52,8 @@ const verbs = {
   clearPassage:{label:'与本人协力通过现场阻碍',category:'talk'},
   divertPassage:{label:'按现场协作处理干扰',category:'inspect'},
   authorizeCarry:{label:'准许本人随身携出原物',category:'talk'},
+  haltPublication:{label:'在现场停止印制和派发',category:'inspect'},
+  resolvePublicationConflict:{label:'向本人核交印发停止结果',category:'talk'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -78,7 +81,7 @@ export function createSystemExploration(definition) {
   const {world,evaluation,legacySave,story={}}=pack;
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','handoff','negotiation',
     'identityProof','undertaking','refusals','relief','transfer','fieldwork','obligations','procedures','deviceTests','returnChannel',
-    'localPassage','carriedReturn'])&&
+    'localPassage','carriedReturn','localPublication'])&&
     Array.isArray(world.returnSites));
   const places=index(pack.nodes), entities=index(world.entities), facts=index(world.facts);
   const links=index(world.links), items=index(world.inventory);
@@ -182,10 +185,12 @@ export function createSystemExploration(definition) {
     subject,entities,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject});
   const carriedReturn=createWorldCarriedReturn(world.carriedReturn,{assert:requireWorld,only,key,positive,records,facts,items,
     entities,subject,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject});
-  const fieldEffect=carriedReturn;
+  const publication=createWorldLocalPublication(world.localPublication,{assert:requireWorld,only,key,positive,records,facts,
+    entities,subject,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject});
+  const fieldEffect=carriedReturn??publication;
   requireWorld(!localPassage||negotiation&&offers.size>0&&!transfer&&!returnChannel&&
     localPassage.at===(identitySite?.at??entities.get(subject)?.at));
-  requireWorld(!fieldEffect||negotiation&&offers.size>0&&!transfer&&!returnChannel&&!localPassage&&
+  requireWorld(!fieldEffect||negotiation&&offers.size>0&&!(carriedReturn&&publication)&&!transfer&&!returnChannel&&!localPassage&&
     fieldEffect.at===(identitySite?.at??entities.get(subject)?.at));
   const direct=[...entities.values()].flatMap(entity=>
     [...(entity.records??[]),...(entity.testimony??[]),...(entity.reading?.records??[]),entity.offer?.fact])
@@ -321,7 +326,7 @@ export function createSystemExploration(definition) {
     'withdrawn','operated','waited','used','compared','requested','reserved','received','acknowledged','opened','agreed','returned',
     'signed','refused','relief-dispatched','relief-on-post','gathered','quoted','transferred','researched','equipped','photographed',
     'relocated','obligation-released','procedure-prepared','procedure-effective','device-tested','passage-cleared','passage-cooperated',
-    'carry-authorized'];
+    'carry-authorized','publication-stopped','publication-conflict-resolved'];
   const validWhen=when=>only(when,['event','target','outcome','basis','facts','acquired','offer','variant','before','state'])&&
     outcomes.includes(when.event)&&(when.target===undefined||entities.has(when.target)||when.event==='moved'&&links.has(when.target))&&
     records(when.facts??[])&&(when.variant===undefined||key(when.variant))&&
@@ -413,6 +418,7 @@ export function createSystemExploration(definition) {
       ...(returnChannel?{channelOutputs:returnChannel.initial()}:{}),
       ...(localPassage?{localPassageState:localPassage.initial()}:{}),
       ...(carriedReturn?carriedReturn.initial():{}),
+      ...(publication?{localPublicationState:publication.initial()}:{}),
       ...(transfer?.rule.gather||fieldwork?{actorPositions:Object.fromEntries([...entities.values()].filter(person).map(e=>[e.id,e.at]))}:{}),
       ...(fieldwork?{firstEntrance:null}:{}),
       inventory:Object.fromEntries([...items].filter(([id])=>fieldwork?.gear?.item!==id).map(([id,item])=>[id,item.uses])),history:[],report:null};
@@ -595,6 +601,7 @@ export function createSystemExploration(definition) {
       deviceTests?.candidates(s,id,add);
       localPassage?.candidates(s,id,add);
       carriedReturn?.candidates(s,id,add);
+      publication?.candidates(s,id,add);
       for(const comparison of entity.checks??[]) if(comparison.showMissing||s.evidence.includes(comparison.material)) {
         add('compare',id,{comparison,completed:s.evidence.includes(comparison.result),
           blocked:s.evidence.includes(comparison.material)?null:'尚缺用于查验的材料。'});
@@ -861,6 +868,12 @@ export function createSystemExploration(definition) {
         break;
       case 'authorizeCarry':
         message=carriedReturn.apply(s,next,event,learn);
+        break;
+      case 'haltPublication':
+        message=publication.halt(s,next,event,learn);
+        break;
+      case 'resolvePublicationConflict':
+        message=publication.resolve(s,next,event,learn);
         break;
       case 'read':
       case 'ask':

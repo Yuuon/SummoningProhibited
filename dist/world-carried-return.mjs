@@ -55,7 +55,7 @@ export function createWorldCarriedReturn(rule,{assert,only,key,positive,records,
   }
   function validatesRefusal(topic) {
     return topic?.at===at&&topic.target===subject&&topic.afterIdentity&&topic.requiresOpened&&
-      topic.excludes.includes(rule.resultFact);
+      topic.excludes?.includes(rule.resultFact);
   }
   return {id:rule.id,at,refusal:rule.refusal,initial,candidates,apply,refuse,depart,current,validatesRefusal,
     outputs:[rule.resultFact],validOffer:offer=>offer.fieldEffect===rule.id&&offer.requires.includes(rule.resultFact)};
