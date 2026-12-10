@@ -1,3 +1,5 @@
+export const objectHeldBy=(s,instanceId,actor)=>s.objectHolders?.[instanceId]===actor;
+
 export function createWorldFieldwork(rule,{assert,only,index,records,facts,places,entities,links,items,atPlace,positionOf,
   subject,openedBySubject,timeLimit}) {
   if(rule===undefined) return null;
@@ -11,7 +13,7 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
   const actorList=ids=>Array.isArray(ids)&&ids.length>0&&new Set(ids).size===ids.length&&ids.every(actor);
   const holding=value=>value===undefined||only(value,['actor','object'])&&actor(value.actor)&&typeof value.object==='string';
   const has=(s,ids=[])=>ids.every(id=>s.evidence.includes(id));
-  const holds=(s,held)=>!held||s.objectHolders?.[held.object]===held.actor&&atPlace(s,held.actor);
+  const holds=(s,held)=>!held||objectHeldBy(s,held.object,held.actor)&&atPlace(s,held.actor);
   assert([...actors.values()].every(row=>only(row,['id','visibleWith','layouts'])&&actor(row.id)&&factList(row.visibleWith)&&
     Array.isArray(row.layouts)&&new Set(row.layouts.map(layout=>layout.at)).size===row.layouts.length&&
     row.layouts.every(layout=>only(layout,['at','u','v','label'])&&places.has(layout.at)&&[layout.u,layout.v].every(points)&&
