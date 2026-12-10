@@ -92,6 +92,7 @@ export function createSystemExploration(definition) {
   const positionOf=(s,id)=>s.actorPositions?.[id]??entities.get(id)?.at;
   const atPlace=(s,id)=>positionOf(s,id)===s.position;
   const travellers=[...entities.values()].filter(e=>person(e)&&e.summoned===true);
+  const boundReadings=[...entities.values()].filter(entity=>entity.reading?.instanceId!==undefined);
   const sites=new Map(world.returnSites.map(site=>[site.at,site]));
   const subject=travellers[0]?.id;
   const openedBySubject=s=>s.history?.some(({event})=>event.target===subject&&
@@ -188,6 +189,16 @@ export function createSystemExploration(definition) {
       [item.x,item.y].every(value=>nonnegative(value)&&value<3))&&
     new Set([...items.values()].map(item=>item.x+3*item.y)).size===items.size);
 
+  const boundResults=boundReadings.flatMap(entity=>entity.reading.records);
+  requireWorld(new Set(boundResults).size===boundResults.length&&boundReadings.every(({id,reading})=>{
+    const item=items.get(reading.instanceId);
+    return only(reading,['instanceId','medium','records','requires','excludes','cost','once'])&&
+      item?.medium===reading.medium&&item.origin==='bureau'&&item.uses===null&&!fieldItems.has(item.id)&&
+      reading.once===true&&positive(reading.cost)&&records(reading.requires)&&records(reading.excludes)&&
+      reading.records.length===1&&reading.records.every(id=>!reading.requires.includes(id)&&!reading.excludes.includes(id)&&
+        facts.get(id).kind==='fact'&&!facts.get(id).identifies&&!facts.get(id).derivedFrom)&&
+      facts.get(reading.records[0]).source===id;
+  }));
   const comparisons=[...entities.values()].flatMap(entity=>entity.comparisons??[]);
   const checks=[...entities.values()].flatMap(entity=>entity.checks??[]);
   const materialRules=negotiation?.materialChecks===undefined?[]:negotiation.materialChecks;
@@ -213,10 +224,13 @@ export function createSystemExploration(definition) {
   requireWorld(!fieldEffect||negotiation&&offers.size>0&&!(carriedReturn&&publication)&&!transfer&&!returnChannel&&!localPassage&&
     fieldEffect.at===(identitySite?.at??entities.get(subject)?.at));
   const direct=[...entities.values()].flatMap(entity=>
-    [...(entity.records??[]),...(entity.testimony??[]),...(entity.reading?.records??[]),entity.offer?.fact])
+    [...(entity.records??[]),...(entity.testimony??[]),
+      ...(entity.reading?.instanceId===undefined?entity.reading?.records??[]:[]),entity.offer?.fact])
     .concat(fieldwork?.derived??[],[...links.values()].flatMap(link=>link.departure?[link.departure.record]:[]));
   const relocationResults=fieldwork?.results??[];
-  requireWorld(!relocationResults.some(id=>direct.includes(id)));
+  requireWorld(!relocationResults.some(id=>direct.includes(id))&&
+    !boundResults.some(id=>direct.includes(id)||relocationResults.includes(id)||
+      [...comparisons,...checks].some(pair=>pair.result===id)));
   const refusals=index(world.refusals??[]);
   requireWorld([...entities.values()].every(entity=>entity.comparisons===undefined||
     receiptRequired&&entity.id===subject&&Array.isArray(entity.comparisons)&&entity.comparisons.every(pair=>
@@ -275,7 +289,7 @@ export function createSystemExploration(definition) {
       ...[...refusals.values()].map(topic=>topic.claim),...(undertaking?[undertaking.receiptFact]:[]),
       ...reliefSteps.map(step=>step.fact),...(transfer?.derived??[]),...relocationResults,...materialRules.map(rule=>rule.resultFact),
       ...(obligations?.results??[]),...(procedures?.results??[]),...(deviceTests?.outputs??[]),...(localPassage?.outputs??[]),
-      ...(fieldEffect?.outputs??[])];
+      ...(fieldEffect?.outputs??[]),...boundResults];
     for(const id of witnessReadings?.outputs??[]) {
       if(direct.includes(id)||derived.includes(id)) {
         const i=world.witnessReadings.findIndex(rule=>rule.resultFact===id);
@@ -322,7 +336,7 @@ export function createSystemExploration(definition) {
       new Set([...stages,...results,...relocationResults]).size===stages.length+results.length+relocationResults.length&&
       new Set(proof.map(pair=>pair.material)).size===proof.length&&
       new Set(proof.map(pair=>facts.get(pair.result).source)).size>=world.identitySources&&
-      !direct.some(id=>stages.includes(id)||results.includes(id)));
+      !direct.some(id=>stages.includes(id)||results.includes(id))&&!boundResults.some(id=>stages.includes(id)));
   }
 
   // Story nodes describe presentation. A selected reply also identifies what can be reviewed.
@@ -628,7 +642,10 @@ export function createSystemExploration(definition) {
         add('wait',id);
       }
       const reading=entity.reading;
-      for(const item of items.values()) if((s.inventory[item.id]===null||s.inventory[item.id]>0)&&reading?.medium===item.medium) {
+      for(const item of items.values()) if(reading&&reading.medium===item.medium&&
+        (s.inventory[item.id]===null||s.inventory[item.id]>0)&&
+        (reading.instanceId===undefined||reading.instanceId===item.id&&s.position===entity.at&&
+          !reading.excludes.some(fact=>s.evidence.includes(fact)))) {
         add('use',id,{item,label:'使用'+item.label,cost:reading.cost,completed:reading.once&&hasFacts(s,reading.records),
           blocked:hasFacts(s,reading.requires??[])?null:'尚缺工具检验的前置记录。'});
       }
