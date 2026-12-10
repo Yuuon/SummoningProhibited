@@ -188,6 +188,20 @@ function goalRoute(row,start,kind,entry) {
   return path.ids;
 }
 
+/** Reconstruct the opening command of a B1 witness without walking its saved trace. */
+export function firstWitnessAction(row,start,readme) {
+  const historical = !calibration.includes(row.rowId) && readHistoricalRoutes(readme,row).routes[0];
+  if (historical) {
+    const prefix = resolveHistory(row,start,{...historical,tokens:historical.tokens.slice(0,1)});
+    if (prefix.ids?.length) return {id:prefix.ids[0],trace:'history-'+historical.ordinal,source:historical.source};
+  }
+  for (const entry of row.entries.agreements) {
+    const ids = goalRoute(row,start,'agreements',entry);
+    if (ids?.length) return {id:ids[0],trace:calibration.includes(row.rowId) ? 'calibration' : 'public-'+entry.pointer};
+  }
+  return null;
+}
+
 async function composeWitness(row,consumer,start,ids,origin,add,option) {
   let session = start, view = session.view();
   const steps = [], issues = [], followups = [];

@@ -135,3 +135,37 @@ node --test test/gap-acceptance.test.mjs
 征战 R08 核对 23 条既有命令及直行进入 `G01`。改革两行共用 8 步，分别核实公开复验与停机复核权、离线回路与不留去向的归档叙述，并验证交叉读档失败。旧视图提供叙述和证据，工约修订、停机权限及禁记去向的系统裁决仍待独立验证。欲望 R04 两条旧路线分别取得有效回执，冷读后现场送还。直接序列化旧包得到 `invalid-pack`，报告列出丢失回调的源指针。迷途 R04 实跑抽数 1 的试玩入口，固定四案与绣带只核对第四关登记。
 
 十七行校验原表七个剧情字段、行 SHA-256、候选索引和候选稿文件 SHA-256，确认无执行包绑定，并由同一个生产选择检查逐行拒绝。以 `c8d3250` 的已有房间测试实际重跑王道 R06、绝望 R13，两行共用一个场景，控制前后和冷续后共拒绝八次。真实强制结案为 0。106 个旧候选仅做来源摘要核验，本轮不重跑其路线。
+
+## 106 个旧包的浏览器隔离目录
+
+用 Node 24 生成独立目录。服务仅绑定 `127.0.0.1`。保持同一个端口，以便后续续读此 origin 下的隔离档案。
+
+```sh
+browser_tmp=$(mktemp -d "${TMPDIR%/}/summoning-legacy-browser.XXXXXX")
+trap 'rm -rf -- "$browser_tmp"' EXIT
+ln -s /Volumes/Expand/Project/SummoningProhibited-story-completion/docs/story-drafts "$browser_tmp/story-drafts"
+node tools/isolated-legacy/build.mjs docs/story-migration/ledger.json docs/节点大纲.md \
+  "$browser_tmp/story-drafts" "$browser_tmp/legacy-site"
+node tools/isolated-legacy/serve.mjs "$browser_tmp/legacy-site"
+```
+
+入口为 `http://127.0.0.1:42871/legacy/`，也可书签至 `/legacy/?row=pursuit.r08`。目录副本含 106 个逐字节原包、固定 manifest、来源索引和简目录。选择原表行、查看摘要以及回顾都不写档。主动开始或继续后校验固定目录与索引，只请求当前行的原包，再由 B1 的同一份核心代码核验原字节、绑定位和重放。Node 适配使用 `node:crypto`，浏览器适配使用 Web Crypto。现场画布复用已有场景与热点渲染，命令和确认提示沿用公开视图。每个存档槽按目录、原表行和完整绑定区分，提交时在独立槽锁内重验旧字节并写盘成功后发布视图。
+
+另在独立 Chromium 档案复验。将最后一个参数设为本机 `playwright-core` 模块的绝对路径。脚本从临时端口提供同一构建，退出时清理自己的浏览器档案。
+
+```sh
+node test/isolated-legacy-browser.mjs "$browser_tmp/legacy-site" "$browser_tmp/story-drafts" \
+  /Volumes/Expand/Project/AtlierSekaijuu/node_modules/playwright-core/index.mjs > "$browser_tmp/browser-report.json"
+```
+
+报告分别列出可选、实际进入、刷新冷续及完整结案线路数。每行只重建并提交一条旧 CLI 见证的首条命令。追杀 R08、王道 R10 与征战 R07 候选原包另走画布热点的完整线路。既有 B1 `b086b9a` 的 515 条 CLI 轨迹保留为旧契约证据，本目录对已审 `world` 19/130 的增量为 0。
+
+本地 Chromium 156.0.8078.4 实测可选、进入、提交首条命令后冷续均为 106/106，选案前原包请求 0 次。三个代表案实走五条画布热点结案线路。
+
+| 行 | 现场送还结果（行动时／分） |
+| --- | --- |
+| 追杀 R08 | 9／104。同意前后及结案冷读，取消送还和回顾对白均保持原档 |
+| 王道 R10 | 12／98、10／82。两条本人同意各自归档 |
+| 征战 R07 候选 | 15／92、8／86。私下自决线加验教官和接应人移至 `site0`、拾取并实际使用回执原件 |
+
+坏包摘要、缺包、坏索引、跨行档案、未知 reader、旧标签页及写盘失败均保留原档。manifest、来源索引和简目录两次生成逐字节一致。隔离浏览器报告 SHA-256 为 `590b44aedb50c24058fc1936c18b0e8e5ccf953aa85d97c5b07172538b07724d`。
