@@ -78,6 +78,16 @@ test('Night Ferry shares actions, requires independent sources and timed safe pa
   const ready=run(e,sameSource,'use:arrival-ring:echo-clip','verify:lin-lan','persuade:lin-lan');
   assert(ready.verified&&ready.people['lin-lan']==='consented');
   assert(!find(e,ready,'return:lin-lan').enabled);
+  const view=adaptRuntimeView(e.v03View(ready));
+  const show=(targetId,id,item)=>fieldOptions(view.authoredHotspots.find(point=>point.id===targetId),
+    view.actions.filter(action=>action.id===id),[],item)[0];
+  const returnOption=show('lin-lan','return:lin-lan');
+  assert.equal(returnOption.id,'return:lin-lan');
+  assert.equal(returnOption.status,'locked');
+  assert.match(returnOption.disabledReason,/不安全/);
+  const toolOption=show('arrival-ring','use:arrival-ring:echo-clip','echo-clip');
+  assert.equal(toolOption.status,'execute');
+  assert.equal(toolOption.v03Args.instanceId,'echo-clip');
   const opened=run(e,ready,'operate:sluice');
   assert(find(e,opened,'return:lin-lan').enabled);
   const expired=run(e,opened,'wait:sluice','wait:sluice');

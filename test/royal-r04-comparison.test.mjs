@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {choice,comparison,comparisonAvailable,reject,state} from './candidate-world-comparison-qa.mjs';
+import {choice,comparison,comparisonAvailable,fieldRows,reject,state} from './candidate-world-comparison-qa.mjs';
 
 const output=process.env.ROYAL_R04_OUTPUT;
 const core=['act_check_buckle','act_ask_caravan','e-lower-court','act_read_ledger','act_inspect_survey',
@@ -33,6 +33,8 @@ test('royal R04 fixed JSON direct proof and separate persuasion', {skip:!compari
       const route=core.filter(action=>(action!=='act_ask_caravan'||bits&1)&&(action!=='act_inspect_survey'||bits&2));
       const open=await replay(route);
       assert.equal(choice(open,id(offer)).enabled,bits===3);
+      const row=fieldRows(open,'hs_target_hero').find(row=>row.status!=='review');
+      assert.deepEqual([row.id,row.status,row.redacted],bits===3?[id(offer),'execute',undefined]:[undefined,'locked',true]);
       assert.equal(state(open).consentReceipt,null);
       if(bits<3) reject(open,id(offer));
       reject(open,id(exit));

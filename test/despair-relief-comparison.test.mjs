@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {buildV03Command} from '../dist/v03-adapter.mjs';
 import {catalogSession} from '../dist/v04-shared-runtime-sessions.mjs';
-import {choice,comparison,comparisonAvailable,reject,state} from './candidate-world-comparison-qa.mjs';
+import {choice,comparison,comparisonAvailable,fieldRows,reject,state} from './candidate-world-comparison-qa.mjs';
 
 const output=process.env.DESPAIR_RELIEF_OUTPUT;
 const offer='act_confirm_handover_hero', exit='act_repatriate_hero';
@@ -79,6 +79,9 @@ for(const [row,plan] of Object.entries(plans)) test(`despair ${row} issued relie
         reject(arrived,id(plan.takeover),args);
       }
       const unsent=await replay(atPost.filter(name=>name!==plan.dispatch));
+      assert.deepEqual(fieldRows(unsent,relief.postTarget).map(row=>[row.label,row.id,row.redacted]),
+        [['条件不足',undefined,true]]);
+      assert(fieldRows(arrived,relief.postTarget).some(row=>row.id===id(plan.takeover)&&row.status==='execute'));
       reject(unsent,id(plan.takeover));
       const cold=await candidate.loadSave(arrived.raw);
       assert.equal(cold.raw,arrived.raw);
@@ -108,6 +111,7 @@ for(const [row,plan] of Object.entries(plans)) test(`despair ${row} issued relie
             ...route.slice(0,route.indexOf(plan.dispatch)),'act_inspect_evac_split_log',...route.slice(route.indexOf(plan.dispatch)),
           ]:route);
           assert.equal(choice(open,id(offer)).enabled,bits===7);
+          assert.equal(fieldRows(open,'hs_target_hero').some(row=>row.id===id(offer)),bits===7);
           if(bits!==7) reject(open,id(offer));
           reject(open,id(exit));
         }
@@ -115,6 +119,8 @@ for(const [row,plan] of Object.entries(plans)) test(`despair ${row} issued relie
         const withoutOrder=atPost.filter(name=>name!==plan.dispatch&&name!=='act_issue_original_handover_order');
         const stopped=await replay(withoutOrder.slice(0,-1));
         assert.equal(stopped.view().position,relief.dispatchAt);
+        assert.deepEqual(fieldRows(stopped,relief.dispatcher).map(row=>[row.label,row.id,row.redacted]),
+          [['条件不足',undefined,true]]);
         reject(stopped,id(plan.dispatch));
         const there=await replay(withoutOrder);
         reject(there,id(plan.takeover));

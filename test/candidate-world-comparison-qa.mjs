@@ -3,12 +3,20 @@ import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {fieldOptions} from '../dist/field-actions.mjs';
 import {buildV03Command} from '../dist/v03-adapter.mjs';
+import {adaptRuntimeView} from '../dist/v04-route.mjs';
 
 const {WORLD_COMPARISON_SOURCE:source,WORLD_FIXED_CONSUMER:consumerPath}=process.env;
 export const comparisonAvailable=output=>Boolean(output&&source&&consumerPath);
 export const state=session=>JSON.parse(session.raw).state;
 export const choice=(session,id)=>session.view().actions.find(action=>action.id===id);
+export function fieldRows(session,targetId) {
+  const view=adaptRuntimeView(session.view());
+  const target=view.authoredHotspots.find(point=>point.id===targetId);
+  return fieldOptions(target,view.actions.filter(action=>target.actions.includes(action.id)),
+    session.reviewField().records.filter(record=>record.position===view.position));
+}
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const json=async path=>JSON.parse(await readFile(path,'utf8'));
 const board=({board})=>({...board,lanes:board.lanes.map(lane=>({prompt:null,...lane}))});

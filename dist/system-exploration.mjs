@@ -363,7 +363,7 @@ export function createSystemExploration(definition) {
         disabledReason:alreadyRead?{code:'alreadyDone',text:'这段问话已记录，可回顾。'}:
           blocked?{code:'worldConditionRequired',text:blocked}:null,
         entry:link?'map':'hotspot',fieldChoice:{category:spec.category,order:Object.keys(verbs).indexOf(verb),
-          node:reply?.recordKey??null,repeatable:!reply&&!receiptRequired,publicBlocked:true},
+          node:reply?.recordKey??null,repeatable:!reply&&!receiptRequired,publicBlocked:verb==='return'},
         ...(verb==='return'?{fieldReturn:true,requiresConfirmation:true}:{}),
         ...(verb==='receive'?{fieldConfirmation:true,requiresConfirmation:true}:{}),
         ...(item?{itemId:item.id,toolName:item.label}:{}),

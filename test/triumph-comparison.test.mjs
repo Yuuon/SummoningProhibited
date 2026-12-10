@@ -6,6 +6,7 @@ import {pathToFileURL} from 'node:url';
 import test from 'node:test';
 import {buildV03Command} from '../dist/v03-adapter.mjs';
 import {catalogSession} from '../dist/v04-shared-runtime-sessions.mjs';
+import {fieldRows} from './candidate-world-comparison-qa.mjs';
 
 const {TRIUMPH_OUTPUT:output,TRIUMPH_SOURCE:source,TRIUMPH_CONSUMER:consumerPath}=process.env;
 const plans={
@@ -163,10 +164,10 @@ test('triumph comparison CLI output through the independent fixed consumer',
       });
 
       await t.test('independent materials, authorised signer and actual acceptance are separately required',async()=>{
-        const arrive=async route=>{
-          let run=await current.createRun(binding,7);
+        const arrive=async(route,consumer=current,entry=binding,actionId=id)=>{
+          let run=await consumer.createRun(entry,7);
           for(const name of route) {
-            const result=submit(run,id(name));
+            const result=submit(run,actionId(name));
             assert(result.ok,name);
             run=result.session;
           }
@@ -174,8 +175,18 @@ test('triumph comparison CLI output through the independent fixed consumer',
         };
         for(const [index,route] of plan.materials.entries()) {
           const run=await arrive(route);
+          const old=await arrive(route,legacy,original,name=>name);
           const sign=choice(run,id(plan.sign));
           assert.equal(sign.enabled,index===3);
+          const rows=session=>fieldRows(session,undertaking.signer).map(({label,status,redacted})=>[label,status,redacted]);
+          const expected=index===3?[[sign.label,'execute',undefined]]:[['条件不足','locked',true]];
+          assert.deepEqual(rows(old),expected);
+          assert.deepEqual(rows(run),expected);
+          if(index<3) {
+            const [locked]=fieldRows(run,undertaking.signer);
+            assert.equal(locked.id,undefined);
+            assert.equal(locked.disabledReason,undefined);
+          }
           if(index<3) reject(run,id(plan.sign));
           else {
             reject(run,id(plan.sign),{targetId:traveller});
@@ -203,6 +214,19 @@ test('triumph comparison CLI output through the independent fixed consumer',
         assert(!choice(early,id(plan.offer)));
         reject(early,id(plan.offer));
         assert.equal(state(early).consentReceipt,null);
+
+        const refusal=name==='r06'?'act_show_draft_hero':plan.refuse;
+        const prerequisite=name==='r06'?'act_inspect_ceremonial_draft':'act_inspect_fallen_roster';
+        const tour=name==='r06'?plan.tour:plan.first.slice(0,plan.first.indexOf(plan.refuse)).filter(action=>action!==plan.sign);
+        const before=tour.filter(action=>action!==prerequisite&&action!==refusal);
+        const after=tour.filter(action=>action!==refusal);
+        const locked=await arrive(before);
+        assert(fieldRows(locked,traveller).some(row=>row.redacted&&row.label==='条件不足'));
+        assert(!fieldRows(locked,traveller).some(row=>row.id===id(refusal)));
+        reject(locked,id(refusal));
+        for(const [session,key] of [[await arrive(after),id(refusal)],[await arrive(after,legacy,original,name=>name),refusal]]) {
+          assert(fieldRows(session,traveller).some(row=>row.id===key&&row.status==='execute'));
+        }
       });
 
       await t.test('deadline, fake grant and wrong signer are rejected independently of story',()=>{
