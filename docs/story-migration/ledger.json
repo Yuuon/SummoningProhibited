@@ -1,0 +1,249 @@
+{
+  "schema": 1,
+  "outline": {
+    "file": "docs/节点大纲.md",
+    "sheet": "剧情节点",
+    "sha256": "fa10308fb074c27c0a7c84513ab0bdf367568821dfe79c66ac8392753bfa44e8"
+  },
+  "candidateEvidence": {
+    "COVERAGE.md": "11a78910a84cc517ef589daec04c93911d9a5400693939c01d1b6557523fd11d",
+    "SOURCE-NOTES.md": "5f05b909ef339db3d411e201331e742988cfdb9ed7e0b05df569439c6c461216",
+    "RUNNING-REFERENCES.md": "da8400cfb3fe3ae0462b4f24260e0724fd1eac87587d1f76bca2df832c7f4c38",
+    "candidate-data/README.md": "0417c664fe82ccd700194e0fa94a6028db6e862c29536c3efa4417dd0c10f571"
+  },
+  "templates": [
+    {
+      "id": "royal-mandate",
+      "title": "王道",
+      "domain": "standard",
+      "columns": "C:I"
+    },
+    {
+      "id": "war",
+      "title": "征战",
+      "domain": "standard",
+      "columns": "K:Q"
+    },
+    {
+      "id": "outsider",
+      "title": "异类",
+      "domain": "standard",
+      "columns": "S:Y"
+    },
+    {
+      "id": "triumph",
+      "title": "凯旋",
+      "domain": "standard",
+      "columns": "AA:AG"
+    },
+    {
+      "id": "despair",
+      "title": "绝望",
+      "domain": "standard",
+      "columns": "AI:AO"
+    },
+    {
+      "id": "reform",
+      "title": "改革",
+      "domain": "standard",
+      "columns": "AQ:AW"
+    },
+    {
+      "id": "uprising",
+      "title": "以下犯上",
+      "domain": "standard",
+      "columns": "AY:BE"
+    },
+    {
+      "id": "lost",
+      "title": "迷途",
+      "domain": "abnormal",
+      "columns": "BG:BM"
+    },
+    {
+      "id": "desire",
+      "title": "欲望",
+      "domain": "abnormal",
+      "columns": "BO:BU"
+    },
+    {
+      "id": "cult",
+      "title": "邪教",
+      "domain": "abnormal",
+      "columns": "BW:CC"
+    },
+    {
+      "id": "group",
+      "title": "四分五裂",
+      "domain": "group",
+      "columns": "CE:CK"
+    },
+    {
+      "id": "fall",
+      "title": "堕落",
+      "domain": "abnormal",
+      "columns": "CM:CS"
+    },
+    {
+      "id": "trend",
+      "title": "潮流",
+      "domain": "abnormal",
+      "columns": "CU:DA"
+    },
+    {
+      "id": "pursuit",
+      "title": "追杀",
+      "domain": "abnormal",
+      "columns": "DC:DI"
+    }
+  ],
+  "outsideTable": {
+    "references": [
+      {
+        "title": "夜渡口",
+        "entries": [
+          "?case=timed-evacuation",
+          "?case=timed-evacuation-exploration"
+        ]
+      }
+    ],
+    "chaos": {
+      "status": "outside-original-table",
+      "callablePacksAtBaseline": 0
+    }
+  },
+  "rows": {
+    "royal-mandate.r04": {"status": "isolated-candidate", "candidate": {"file": "royal-mandate-pack.json", "sha256": "72a8e7d809541af21020bdc86eb94fa44fa8ca25383e1a73446642f0ca089deb", "id": "royal-mandate-justice", "version": "v04-royal-mandate-justice-s1", "agreements": ["act_persuade_hero"]}},
+    "royal-mandate.r05": {"status": "isolated-candidate", "candidate": {"file": "royal-mandate-r05-pack.json", "sha256": "a9ae614a8de85f8df7cc389249bccf050f16e8131b1fb60d65a5afbfd2ecdf2e", "id": "royal-mandate-r05", "version": "v04-royal-mandate-r05-s1", "agreements": ["act_argue_portability_guest"]}, "references": ["?case=royal-mandate-r05-exploration", "?case=royal-mandate-r05-field-pilot"]},
+    "royal-mandate.r06": {"status": "forced-pending"},
+    "royal-mandate.r07": {"status": "isolated-candidate", "candidate": {"file": "royal-mandate-r07-pack.json", "sha256": "73fbf13780296fd840e533fd07eef490caf6922375891b358c09fa15b6fe1ff8", "id": "royal-mandate-r07", "version": "v04-royal-mandate-r07-s1", "agreements": ["agree"]}},
+    "royal-mandate.r08": {"status": "isolated-candidate", "candidate": {"file": "royal-mandate-r08-pack.json", "sha256": "272d94c99ea75c516e7960cb05cd82826552a973d9dcd8ad21d8299ff138f36b", "id": "royal-mandate-r08", "version": "v04-royal-mandate-r08-s1", "agreements": ["agree"]}},
+    "royal-mandate.r09": {"status": "isolated-candidate", "candidate": {"file": "royal-mandate-r09-pack.json", "sha256": "8fe04ef4d376b8631dd6c507b10ca26435d3cefdb2acfd40694c1dfa5c990386", "id": "royal-mandate-r09", "version": "v04-royal-mandate-r09-s1", "agreements": ["agree"]}},
+    "royal-mandate.r10": {"status": "isolated-candidate", "candidate": {"file": "royal-mandate-r10-pack.json", "sha256": "cf2b39c60a248ccdda59eca0445dd9ac4bfa62e582d37fc4d52eaba940647cc1", "id": "royal-mandate-r10", "version": "v04-royal-mandate-r10-s1", "agreements": ["accept", "agree"]}},
+    "royal-mandate.r11": {"status": "isolated-candidate", "candidate": {"file": "royal-mandate-r11-pack.json", "sha256": "a42668400835a6915769b9a71173fda0fb3be23fff1c07d30d6f9947f6d0d533", "id": "royal-mandate-r11", "version": "v04-royal-mandate-r11-s1", "agreements": ["agree"]}},
+    "royal-mandate.r12": {"status": "isolated-candidate", "candidate": {"file": "royal-mandate-r12-pack.json", "sha256": "b3c727f7ae88fc3dc30b50ea8cd135a039f2006da1360bc860b2bb3582925474", "id": "royal-mandate-r12", "version": "v04-royal-mandate-r12-s1", "agreements": ["agree"]}},
+    "royal-mandate.r13": {"status": "forced-pending"},
+    "war.r04": {"status": "isolated-candidate", "candidate": {"file": "war-r04-pack.json", "sha256": "2cca9cc1416b2f65c2bd0a7d7ac1f93aa3074a95f0192b5cce6437b69956e4d9", "id": "war-r04", "version": "v04-war-r04-s1", "agreements": ["agree"]}},
+    "war.r05": {"status": "running-reference", "references": ["?expedition=self-interested"]},
+    "war.r06": {"status": "forced-pending"},
+    "war.r07": {"status": "isolated-candidate", "candidate": {"file": "war-r07-pack.json", "sha256": "bc14b0d47f93b04c6b999205a85c5c0fb83b817473d3ecc21dcdaaa29dbdd3c1", "id": "war-r07", "version": "v04-war-r07-s1", "agreements": ["accept", "agree"]}, "references": ["?expedition=indecisive", "docs/节点大纲.md#节点详细 (Z06B / T08)"], "sourceDifference": "K7:Q7 原表、旧 indecisive 连关及 Z06B／T08 写法分别保留，不能互相替换。"},
+    "war.r08": {"status": "running-reference", "references": ["?expedition=wary"]},
+    "war.r09": {"status": "isolated-candidate", "candidate": {"file": "war-r09-pack.json", "sha256": "c117d86994514ed2328493bd0ddfd7b6d29a7faf946bb24a523b9de6eb86a1e4", "id": "war-r09", "version": "v04-war-r09-s1", "agreements": ["agree"]}},
+    "war.r10": {"status": "isolated-candidate", "candidate": {"file": "war-r10-pack.json", "sha256": "6ec7b9037719c2fa88ab72b4344fa95ada1a4e40592063eed3cfc36db43dd209", "id": "war-r10", "version": "v04-war-r10-s1", "agreements": ["agree"]}},
+    "war.r11": {"status": "forced-pending"},
+    "war.r12": {"status": "forced-pending"},
+    "war.r13": {"status": "forced-pending"},
+    "outsider.r04": {"status": "isolated-candidate", "candidate": {"file": "outsider-r04-pack.json", "sha256": "7a9aef07ebdd8b431c261df0f23bb1548615f55bf574d6299b4724447ece7d67", "id": "outsider-r04", "version": "v04-outsider-r04-s1", "agreements": ["act_agree_hero"]}},
+    "outsider.r05": {"status": "isolated-candidate", "candidate": {"file": "outsider-r05-pack.json", "sha256": "b8e60ab7e4cad9f33d396797f253dfc118bb66b3c3448c6e637e7b1a9329d04d", "id": "outsider-r05", "version": "v04-outsider-r05-s1", "agreements": ["act_confirm_settlement_hero"]}},
+    "outsider.r06": {"status": "isolated-candidate", "candidate": {"file": "outsider-r06-pack.json", "sha256": "c322d709988d123f736d93d38bffc988f4d76288965395bbbc8edcbc69afd85c", "id": "outsider-r06", "version": "v04-outsider-r06-s1", "agreements": ["act_witness_resolve_oath_hero"]}},
+    "outsider.r07": {"status": "isolated-candidate", "candidate": {"file": "outsider-r07-pack.json", "sha256": "f31db87bfac0d28a507b007157ea70856e1424e64575df6163e3a3d0874cb38d", "id": "outsider-r07", "version": "v04-outsider-r07-s1", "agreements": ["agree"]}},
+    "outsider.r08": {"status": "isolated-candidate", "candidate": {"file": "outsider-r08-pack.json", "sha256": "d6340ec257c17dda897a54140b3ea4b8eb1ddb4442fb39d14d483a0c57bcffa4", "id": "outsider-r08", "version": "v04-outsider-r08-s1", "agreements": ["agree"]}},
+    "outsider.r09": {"status": "isolated-candidate", "candidate": {"file": "outsider-r09-pack.json", "sha256": "5042391238794e9537c11c59f3291db06b0264882c4cd7cc654dceac81af598f", "id": "outsider-r09", "version": "v04-outsider-r09-s1", "agreements": ["agree"]}},
+    "outsider.r10": {"status": "isolated-candidate", "candidate": {"file": "outsider-r10-pack.json", "sha256": "a21c4daaeec9e7db3e92fc2bbc67ae91e0eb77e842153a540122d2d9b2a03807", "id": "outsider-r10", "version": "v04-outsider-r10-s1", "agreements": ["agree"]}},
+    "outsider.r11": {"status": "isolated-candidate", "candidate": {"file": "outsider-r11-pack.json", "sha256": "951a88850c9c63e16dbda0ac592ab689987eeae2774245ea99da108566541bd2", "id": "outsider-r11", "version": "v04-outsider-r11-s1", "agreements": ["agree"]}},
+    "outsider.r12": {"status": "isolated-candidate", "candidate": {"file": "outsider-r12-pack.json", "sha256": "022ee3fffc9dfebc9b3524d5fd59ef3bbebd289eb6c64717618ca632901a82af", "id": "outsider-r12", "version": "v04-outsider-r12-s1", "agreements": ["agree"]}},
+    "outsider.r13": {"status": "forced-pending"},
+    "triumph.r04": {"status": "isolated-candidate", "candidate": {"file": "triumph-r04-pack.json", "sha256": "825ea97502a074aa40cb2452ca0543740251e992681cd2fa4359f4a928bc9994", "id": "triumph-r04", "version": "v04-triumph-r04-s1", "agreements": ["act_confirm_handover_hero"]}},
+    "triumph.r05": {"status": "isolated-candidate", "candidate": {"file": "triumph-r05-pack.json", "sha256": "2ee19d866b14f48d5e3ec6d15be5a36a011fae27a27737de0cd93eeb512ecb68", "id": "triumph-r05", "version": "v04-triumph-r05-s1", "agreements": ["act_confirm_trade_hero"]}},
+    "triumph.r06": {"status": "isolated-candidate", "candidate": {"file": "triumph-r06-pack.json", "sha256": "fb383f4e140f75417aba9d1cba6061bffdb08d4a493805ce8799416a63642b3b", "id": "triumph-r06", "version": "v04-triumph-r06-s1", "agreements": ["act_confirm_handover_hero"]}},
+    "triumph.r07": {"status": "isolated-candidate", "candidate": {"file": "triumph-r07-pack.json", "sha256": "9132df2d904536a3c607f98fc07a01c0b219a8b5dd23d75e489d360bc12edb84", "id": "triumph-r07", "version": "v04-triumph-r07-s1", "agreements": ["act_present_handover_captain"]}},
+    "triumph.r08": {"status": "isolated-candidate", "candidate": {"file": "triumph-r08-pack.json", "sha256": "acf62c1d54d052b577fdfd735078448b8bdc23ad8b4af63b63241546d5c579af", "id": "triumph-r08", "version": "v04-triumph-r08-s1", "agreements": ["act_retell_west_watergate"]}},
+    "triumph.r09": {"status": "isolated-candidate", "candidate": {"file": "triumph-r09-pack.json", "sha256": "ce5fb2f2e4fbc1a5afee52e8acf30dbe0894c58c2951466eb08e7ffe2146abf5", "id": "triumph-r09", "version": "v04-triumph-r09-s1", "agreements": ["act_confirm_correction_hero"]}},
+    "triumph.r10": {"status": "isolated-candidate", "candidate": {"file": "triumph-r10-pack.json", "sha256": "aa5c32defed56eba300958a3f2f94d7ee3e1f414e82172248366ccc714b46336", "id": "triumph-r10", "version": "v04-triumph-r10-s1", "agreements": ["agree"]}},
+    "triumph.r11": {"status": "isolated-candidate", "candidate": {"file": "triumph-r11-pack.json", "sha256": "e07982a1769bcf16171e237622f3812888dafe6ba08b6c21e2f432d9cac7f409", "id": "triumph-r11", "version": "v04-triumph-r11-s1", "agreements": ["agree"]}},
+    "triumph.r12": {"status": "isolated-candidate", "candidate": {"file": "triumph-r12-pack.json", "sha256": "6aadf6d9a571c41cd65298ce77e99438e0a60e3d67afd19fd067f871214f136b", "id": "triumph-r12", "version": "v04-triumph-r12-s1", "agreements": ["agree"]}},
+    "triumph.r13": {"status": "forced-pending"},
+    "despair.r04": {"status": "isolated-candidate", "candidate": {"file": "despair-r04-pack.json", "sha256": "d7c926b454a7a2f64bb742f967c2b1678604176a815a31e541c1b2d6b9f6e6b6", "id": "despair-r04", "version": "v04-despair-r04-s1", "agreements": ["act_confirm_handover_hero"]}},
+    "despair.r05": {"status": "isolated-candidate", "candidate": {"file": "despair-r05-pack.json", "sha256": "a2356a8feab891bee020ec9acd4ad952fba4465cb28b70045bacd5105984ba70", "id": "despair-r05", "version": "v04-despair-r05-s1", "agreements": ["act_deal_diverted_seat_hero", "act_handover_spot_preserve_seats"]}},
+    "despair.r06": {"status": "isolated-candidate", "candidate": {"file": "despair-r06-pack.json", "sha256": "85b9db37032bb5965f14ef9088bbbcb0793c226071bf7feb6d78b111538714d0", "id": "despair-r06", "version": "v04-despair-r06-s1", "agreements": ["act_confirm_handover_hero"]}},
+    "despair.r07": {"status": "isolated-candidate", "candidate": {"file": "despair-r07-pack.json", "sha256": "3263837c6020e7dff1a3d13c5f345876c820d647ed5aeeacbdb509f0cc14aaf5", "id": "despair-r07", "version": "v04-despair-r07-s1", "agreements": ["agree"]}},
+    "despair.r08": {"status": "isolated-candidate", "candidate": {"file": "despair-r08-pack.json", "sha256": "05c5df54ec8f0efa35538ffb61ac1afda964319e66133080865402d9c7f8f6dc", "id": "despair-r08", "version": "v04-despair-r08-s1", "agreements": ["agree"]}},
+    "despair.r09": {"status": "isolated-candidate", "candidate": {"file": "despair-r09-pack.json", "sha256": "a2ff40b2b05814b26e8d9da44caed8dd386dc6e55cc76d13e8b36bbab14e8ec1", "id": "despair-r09", "version": "v04-despair-r09-s1", "agreements": ["agree"]}},
+    "despair.r10": {"status": "isolated-candidate", "candidate": {"file": "despair-r10-pack.json", "sha256": "0acb99abeab68cedbdb1e2f3cee52c9aedcb400b690caaca1be9d22c49345220", "id": "despair-r10", "version": "v04-despair-r10-s1", "agreements": ["agree"]}},
+    "despair.r11": {"status": "isolated-candidate", "candidate": {"file": "despair-r11-pack.json", "sha256": "2ba06c623f7ce3e2fd0658a6f04c66a970ec984a2ed61f8c22e0b1e30b48a244", "id": "despair-r11", "version": "v04-despair-r11-s1", "agreements": ["agree"]}},
+    "despair.r12": {"status": "isolated-candidate", "candidate": {"file": "despair-r12-pack.json", "sha256": "08e5e068cf5c8e715f65a45ec3233afcca798b5ebf93ed515e2b9d13bfd3db30", "id": "despair-r12", "version": "v04-despair-r12-s1", "agreements": ["agree"]}},
+    "despair.r13": {"status": "forced-pending"},
+    "reform.r04": {"status": "running-reference", "references": ["?reform=justice"]},
+    "reform.r05": {"status": "isolated-candidate", "candidate": {"file": "reform-r05-pack.json", "sha256": "413bd191a9d45e27aca7d4c9908ef5c86dcad0853dd480394746441b5a4d3aab", "id": "reform-r05", "version": "v04-reform-r05-s1", "agreements": ["agree"]}},
+    "reform.r06": {"status": "isolated-candidate", "candidate": {"file": "reform-r06-pack.json", "sha256": "d5281d91a80e41380c96a6135cae5043718767450407c6af61bc921fd2c1b409", "id": "reform-r06", "version": "v04-reform-r06-s1", "agreements": ["act_complete_demo_handover_eve"]}},
+    "reform.r07": {"status": "isolated-candidate", "candidate": {"file": "reform-r07-pack.json", "sha256": "6ce6586cd15d7027e476131d63409e172c34cbe52e620af500bea78c8d6612f3", "id": "reform-r07", "version": "v04-reform-r07-s1", "agreements": ["act_agree_temp_handover_eve"]}},
+    "reform.r08": {"status": "running-reference", "references": ["?reform=wary"]},
+    "reform.r09": {"status": "isolated-candidate", "candidate": {"file": "reform-r09-pack.json", "sha256": "cead77cea16b45feb5cd55681404bd8fdd35f59a7da15f4dc27cd3e76b73edae", "id": "reform-r09", "version": "v04-reform-r09-s1", "agreements": ["agree"]}},
+    "reform.r10": {"status": "isolated-candidate", "candidate": {"file": "reform-r10-pack.json", "sha256": "51186d1c6eb95f8f01f636544a98a0e036500b9329540efbaa488396778a0feb", "id": "reform-r10", "version": "v04-reform-r10-s1", "agreements": ["agree"]}},
+    "reform.r11": {"status": "isolated-candidate", "candidate": {"file": "reform-r11-pack.json", "sha256": "6b9985274d76d88575fc9a965e696bafc2b7dffd79cc54195404789ab94f92f9", "id": "reform-r11", "version": "v04-reform-r11-s1", "agreements": ["agree"]}},
+    "reform.r12": {"status": "isolated-candidate", "candidate": {"file": "reform-r12-pack.json", "sha256": "406dc1e8cd4092d30fedc88e8ee2e95d591eb4042c760564bea7a34d99367d6d", "id": "reform-r12", "version": "v04-reform-r12-s1", "agreements": ["agree"]}},
+    "reform.r13": {"status": "forced-pending"},
+    "uprising.r04": {"status": "isolated-candidate", "candidate": {"file": "uprising-r04-pack.json", "sha256": "477be41bcbe2c920d9269f4cc1c5556fa36d71623e7b6a2c9d75bbfbdb005c85", "id": "uprising-r04", "version": "v04-uprising-r04-s1", "agreements": ["agree"]}},
+    "uprising.r05": {"status": "isolated-candidate", "candidate": {"file": "uprising-r05-pack.json", "sha256": "fee92f182e2b6a12ced10be2e55803c161d1d9bbd8987efdfa3fa7fb8c9cd521", "id": "uprising-r05", "version": "v04-uprising-r05-s1", "agreements": ["agree"]}},
+    "uprising.r06": {"status": "isolated-candidate", "candidate": {"file": "uprising-r06-pack.json", "sha256": "d75d9a5e8e750399580e8499b218559ebcd5da2530aa4b7beddc045ec4754aec", "id": "uprising-r06", "version": "v04-uprising-r06-s1", "agreements": ["agree"]}},
+    "uprising.r07": {"status": "isolated-candidate", "candidate": {"file": "uprising-r07-pack.json", "sha256": "64ff25966b1fa3fb855208cb1ff0aebd14d5baad203790c904eaebecbd0b7296", "id": "uprising-r07", "version": "v04-uprising-r07-s1", "agreements": ["agree"]}},
+    "uprising.r08": {"status": "isolated-candidate", "candidate": {"file": "uprising-r08-pack.json", "sha256": "0c29112afad2d8d70c929c231440a322019c36a5ff711c35b1299c45f70ab5d3", "id": "uprising-r08", "version": "v04-uprising-r08-s1", "agreements": ["agree"]}},
+    "uprising.r09": {"status": "isolated-candidate", "candidate": {"file": "uprising-r09-pack.json", "sha256": "3e38ccb6641b210dd10c5cdb69a1b001cf26dd37651eba17c34a22dcbb4e7daa", "id": "uprising-r09", "version": "v04-uprising-r09-s1", "agreements": ["agree"]}},
+    "uprising.r10": {"status": "isolated-candidate", "candidate": {"file": "uprising-r10-pack.json", "sha256": "fd8fdbeb1f5c476a8800c5552d9253c7d94d3ce9d9a68d75cdc8e7a90710f1eb", "id": "uprising-r10", "version": "v04-uprising-r10-s1", "agreements": ["agree"]}},
+    "uprising.r11": {"status": "isolated-candidate", "candidate": {"file": "uprising-r11-pack.json", "sha256": "4e251f9b53965b4eeef72bdb5c62a062659fb771693f524d3587c167ca03f14c", "id": "uprising-r11", "version": "v04-uprising-r11-s1", "agreements": ["agree"]}},
+    "uprising.r12": {"status": "isolated-candidate", "candidate": {"file": "uprising-r12-pack.json", "sha256": "cb74a6626bdc6e7c5cb842dae9fbc85d0b3b38aa43ef125059fde34c8e7ba1de", "id": "uprising-r12", "version": "v04-uprising-r12-s1", "agreements": ["agree"]}},
+    "uprising.r13": {"status": "forced-pending"},
+    "lost.r04": {"status": "running-reference", "references": ["?campaign=justice", "?campaign=wary", "?trial=script-pool"]},
+    "lost.r05": {"status": "isolated-candidate", "candidate": {"file": "lost-r05-pack.json", "sha256": "a4ea3cd77a942382aec4c99a167572ead6065ca269a23d00166c43fbed1bb4a0", "id": "lost-r05", "version": "v04-lost-r05-s1", "agreements": ["agree"]}},
+    "lost.r06": {"status": "isolated-candidate", "candidate": {"file": "lost-r06-pack.json", "sha256": "770444f2a9a59190c28ef8007e9e9e01210cff1fac1c4e95fbe2963f6444561f", "id": "lost-r06", "version": "v04-lost-r06-s1", "agreements": ["agree"]}},
+    "lost.r07": {"status": "isolated-candidate", "candidate": {"file": "lost-r07-pack.json", "sha256": "03a3ae2a68840dfa7086e8a319cfd9d899e0b62271c5bbc8618d00db23e2007b", "id": "lost-r07", "version": "v04-lost-r07-s1", "agreements": ["agree"]}},
+    "lost.r08": {"status": "isolated-candidate", "candidate": {"file": "lost-r08-pack.json", "sha256": "fb1fa158a4f23b649d4cb964af11ce49d21b84cb4898957c08e29aad80d2f601", "id": "lost-r08", "version": "v04-lost-r08-s1", "agreements": ["agree"]}},
+    "lost.r09": {"status": "isolated-candidate", "candidate": {"file": "lost-r09-pack.json", "sha256": "708573e515a9c589df58f167aea0c00a0be752b1110aebe1b169768682f300db", "id": "lost-r09", "version": "v04-lost-r09-s1", "agreements": ["agree"]}},
+    "lost.r10": {"status": "isolated-candidate", "candidate": {"file": "lost-r10-pack.json", "sha256": "e1cb28195cc1772985b3d0b90c6262352f039f0b21d1381129879d646e6584be", "id": "lost-r10", "version": "v04-lost-r10-s1", "agreements": ["agree"]}},
+    "lost.r11": {"status": "isolated-candidate", "candidate": {"file": "lost-r11-pack.json", "sha256": "6944f60ea8de669a97de84fc90840dec78e382d91be5494d9b4a758ac7d461ce", "id": "lost-r11", "version": "v04-lost-r11-s1", "agreements": ["agree"]}},
+    "lost.r12": {"status": "isolated-candidate", "candidate": {"file": "lost-r12-pack.json", "sha256": "359dbd8695b4fb8ace86b0f6680afdd14c91c1daf7c212597bdc988fc1c134cb", "id": "lost-r12", "version": "v04-lost-r12-s1", "agreements": ["agree"]}},
+    "lost.r13": {"status": "forced-pending"},
+    "desire.r04": {"status": "running-reference", "references": ["?desire=justice"]},
+    "desire.r05": {"status": "running-reference", "references": ["?desire=self-interested"]},
+    "desire.r06": {"status": "isolated-candidate", "candidate": {"file": "desire-r06-pack.json", "sha256": "703936f17684398aa231b4dd3e4cc5daa7e44616018cec3e4c75421c702ce899", "id": "desire-r06", "version": "v04-desire-r06-s1", "agreements": ["agree"]}},
+    "desire.r07": {"status": "isolated-candidate", "candidate": {"file": "desire-r07-pack.json", "sha256": "903a29822bb919af879515dc2962ff4c6483df41a2070d3e15ec003d0ee60211", "id": "desire-r07", "version": "v04-desire-r07-s1", "agreements": ["agree"]}},
+    "desire.r08": {"status": "isolated-candidate", "candidate": {"file": "desire-r08-pack.json", "sha256": "97deb71df4ba250c45d98a5de2be09b99219087056dc187a607a6259120a774a", "id": "desire-r08", "version": "v04-desire-r08-s1", "agreements": ["agree"]}},
+    "desire.r09": {"status": "isolated-candidate", "candidate": {"file": "desire-r09-pack.json", "sha256": "3d65da712d55523535e877636ece597c07a3d37aaffe20d35b7e0c8f0773df63", "id": "desire-r09", "version": "v04-desire-r09-s1", "agreements": ["agree"]}},
+    "desire.r10": {"status": "isolated-candidate", "candidate": {"file": "desire-r10-pack.json", "sha256": "70e2339dc1127edf462859dc090ca80b7961031f69f9bc30047678975756c612", "id": "desire-r10", "version": "v04-desire-r10-s1", "agreements": ["agree"]}},
+    "desire.r11": {"status": "isolated-candidate", "candidate": {"file": "desire-r11-pack.json", "sha256": "f0d6b24fe86d64e8e55f883141462396b9631b250a38858f96abd8ba6e4b9bc0", "id": "desire-r11", "version": "v04-desire-r11-s1", "agreements": ["agree"]}},
+    "desire.r12": {"status": "isolated-candidate", "candidate": {"file": "desire-r12-pack.json", "sha256": "b9c9c5c453fbe9dc8b197d1f7b0ecf2fe8827cece2f1ade679bacaf91a0af9c8", "id": "desire-r12", "version": "v04-desire-r12-s1", "agreements": ["agree"]}},
+    "desire.r13": {"status": "forced-pending"},
+    "cult.r04": {"status": "isolated-candidate", "candidate": {"file": "cult-r04-pack.json", "sha256": "f86898f923b5739b7f7fe17b8bf33ffe6f44562012c474543abaec770555c447", "id": "cult-r04", "version": "v04-cult-r04-s1", "agreements": ["agree"]}},
+    "cult.r05": {"status": "isolated-candidate", "candidate": {"file": "cult-r05-pack.json", "sha256": "623fe95f558370129afbf179d09f0a28e24843de7220c3815ee26ebdc9896043", "id": "cult-r05", "version": "v04-cult-r05-s1", "agreements": ["agree"]}},
+    "cult.r06": {"status": "isolated-candidate", "candidate": {"file": "cult-r06-pack.json", "sha256": "5a2d463d8cd3ff530574a61e7fb56bb8a49ca8bb2cc08434af4585692b27ef87", "id": "cult-r06", "version": "v04-cult-r06-s1", "agreements": ["agree"]}},
+    "cult.r07": {"status": "isolated-candidate", "candidate": {"file": "cult-r07-pack.json", "sha256": "cafae707fb0672ee4c7eb5172c9e6a539c07613db1684b95f8a0d2718b3044cf", "id": "cult-r07", "version": "v04-cult-r07-s1", "agreements": ["agree"]}},
+    "cult.r08": {"status": "isolated-candidate", "candidate": {"file": "cult-r08-pack.json", "sha256": "0614c1f9467f46a5288b7602d410107633dc7fbf9abbc8bf1721682be0f09ad5", "id": "cult-r08", "version": "v04-cult-r08-s1", "agreements": ["agree"]}},
+    "cult.r09": {"status": "isolated-candidate", "candidate": {"file": "cult-r09-pack.json", "sha256": "072908f2420ba2d4ec712a23ed4da3b46f9690f52fabaac810c6b570abd61e78", "id": "cult-r09", "version": "v04-cult-r09-s1", "agreements": ["agree"]}},
+    "cult.r10": {"status": "isolated-candidate", "candidate": {"file": "cult-r10-pack.json", "sha256": "5ae1764db31d0bb154d0305db36f250f2b74ff644056c4f20f07e6f7fbe96bc2", "id": "cult-r10", "version": "v04-cult-r10-s1", "agreements": ["agree"]}},
+    "cult.r11": {"status": "isolated-candidate", "candidate": {"file": "cult-r11-pack.json", "sha256": "f8359b42bd67c8cd5e619ddb2ef020fcb98721f4478321f252544e32cf1d4d6e", "id": "cult-r11", "version": "v04-cult-r11-s1", "agreements": ["agree"]}},
+    "cult.r12": {"status": "isolated-candidate", "candidate": {"file": "cult-r12-pack.json", "sha256": "27d870c5009f098334eb89f1d0748de3e9372a0f97430732b4b6018aab5bea4b", "id": "cult-r12", "version": "v04-cult-r12-s1", "agreements": ["agree"]}},
+    "cult.r13": {"status": "forced-pending"},
+    "group.r14": {"status": "group-deferred", "decisionRef": "SOURCE-NOTES.md#作者决定（2026-12-07）"},
+    "group.r15": {"status": "group-deferred", "decisionRef": "SOURCE-NOTES.md#作者决定（2026-12-07）"},
+    "fall.r04": {"status": "isolated-candidate", "candidate": {"file": "fall-r04-pack.json", "sha256": "2e76a25e1255f8807cdfe6bcc64cc4e6ccd4835781a850424e1c58fb487362e5", "id": "fall-r04", "version": "v04-fall-r04-s1", "agreements": ["agree"]}},
+    "fall.r05": {"status": "isolated-candidate", "candidate": {"file": "fall-r05-pack.json", "sha256": "350fc459a0d50b71de37d9ed3255bdc97a96b6a23cad58c6e0c1775b43c133e6", "id": "fall-r05", "version": "v04-fall-r05-s1", "agreements": ["agree"]}},
+    "fall.r06": {"status": "isolated-candidate", "candidate": {"file": "fall-r06-pack.json", "sha256": "2822a93252d9b0c5f116a31f704ddb0be47109556505d9bd2ebf908475446851", "id": "fall-r06", "version": "v04-fall-r06-s1", "agreements": ["agree"]}},
+    "fall.r07": {"status": "isolated-candidate", "candidate": {"file": "fall-r07-pack.json", "sha256": "7e4ba9dc361b95242da8bf21d3918276aae922ed7d6ce0180b1801ab59ecd0ab", "id": "fall-r07", "version": "v04-fall-r07-s1", "agreements": ["agree"]}},
+    "fall.r08": {"status": "isolated-candidate", "candidate": {"file": "fall-r08-pack.json", "sha256": "ae1ca998e6dcd3e0b59f95ec934ff905011026808115b252aea00d0f09854708", "id": "fall-r08", "version": "v04-fall-r08-s1", "agreements": ["agree"]}},
+    "fall.r09": {"status": "isolated-candidate", "candidate": {"file": "fall-r09-pack.json", "sha256": "509c89e13c434262ec90a453fb440d4b13a3985718f988f5c71837248e071ce9", "id": "fall-r09", "version": "v04-fall-r09-s1", "agreements": ["agree"]}},
+    "fall.r10": {"status": "isolated-candidate", "candidate": {"file": "fall-r10-pack.json", "sha256": "cf2d586b2be6a0e9595ef17642514832118000cbbcad6b5ccc51b4a1d648fdbb", "id": "fall-r10", "version": "v04-fall-r10-s1", "agreements": ["agree"]}},
+    "fall.r11": {"status": "isolated-candidate", "candidate": {"file": "fall-r11-pack.json", "sha256": "60e2d1fe27860b4a8dc2ce25b00d28c4e776f8e2abb4ceffc995c415ef570610", "id": "fall-r11", "version": "v04-fall-r11-s1", "agreements": ["agree"]}},
+    "fall.r12": {"status": "isolated-candidate", "candidate": {"file": "fall-r12-pack.json", "sha256": "64fd25af204f1ba71a7b6d3cc18ab35f8c4b0146a0f0c1c7736a229101aa88be", "id": "fall-r12", "version": "v04-fall-r12-s1", "agreements": ["accept", "agree"]}},
+    "fall.r13": {"status": "forced-pending"},
+    "trend.r04": {"status": "isolated-candidate", "candidate": {"file": "trend-r04-pack.json", "sha256": "4e42d3bc8b01cc970d28fbbb9f47ed0ebf5941cadab8a3a19efe871f29bd1402", "id": "trend-r04", "version": "v04-trend-r04-s1", "agreements": ["agree"]}},
+    "trend.r05": {"status": "isolated-candidate", "candidate": {"file": "trend-r05-pack.json", "sha256": "41d717619a8fe27bf05628f54ca74387a042a53a27c0b4061ec7ec1f5d72a3e4", "id": "trend-r05", "version": "v04-trend-r05-s1", "agreements": ["accept", "agree"]}},
+    "trend.r06": {"status": "isolated-candidate", "candidate": {"file": "trend-r06-pack.json", "sha256": "2036a281f2b50b23d20e932c192c41f299c6795f28eb19dd2c9fc1d7c4516519", "id": "trend-r06", "version": "v04-trend-r06-s1", "agreements": ["agree"]}},
+    "trend.r07": {"status": "isolated-candidate", "candidate": {"file": "trend-r07-pack.json", "sha256": "e1167d2bb9ea4c7193bdef1d229224a01f9ac82964ef6fadd3ae06d1cf75b939", "id": "trend-r07", "version": "v04-trend-r07-s1", "agreements": ["agree"]}},
+    "trend.r08": {"status": "isolated-candidate", "candidate": {"file": "trend-r08-pack.json", "sha256": "f53749f57aa5471c97168768810825c9570db38569109a893b754760f550f569", "id": "trend-r08", "version": "v04-trend-r08-s1", "agreements": ["agree"]}},
+    "trend.r09": {"status": "isolated-candidate", "candidate": {"file": "trend-r09-pack.json", "sha256": "fa5cb7acdb4d5cfc681c71b7bbd42ea04d7618d19d33abed0b2fd2d2295ce0e6", "id": "trend-r09", "version": "v04-trend-r09-s1", "agreements": ["agree"]}},
+    "trend.r10": {"status": "isolated-candidate", "candidate": {"file": "trend-r10-pack.json", "sha256": "03b415579878eb483c9b004ced4a09b06b5f7d86ccb5fdbc72dac6ada75c5372", "id": "trend-r10", "version": "v04-trend-r10-s1", "agreements": ["agree"]}},
+    "trend.r11": {"status": "isolated-candidate", "candidate": {"file": "trend-r11-pack.json", "sha256": "32c02c95a7e2177f356dbdfcc377952d1f261732f0696fb80c9014b4e7fa79d1", "id": "trend-r11", "version": "v04-trend-r11-s1", "agreements": ["agree"]}},
+    "trend.r12": {"status": "isolated-candidate", "candidate": {"file": "trend-r12-pack.json", "sha256": "532ecdcae6f8701e4d5e627f72699e7dd41b3701bb18487bb1ec2199f13ef9c1", "id": "trend-r12", "version": "v04-trend-r12-s1", "agreements": ["agree"]}},
+    "trend.r13": {"status": "forced-pending"},
+    "pursuit.r04": {"status": "isolated-candidate", "candidate": {"file": "pursuit-r04-pack.json", "sha256": "bf3d4df2757fcbf8891d8bd1fdae93accbe3337d038903a6343aa1478f6dd2b7", "id": "pursuit-r04", "version": "v04-pursuit-r04-s1", "agreements": ["agree"]}},
+    "pursuit.r05": {"status": "isolated-candidate", "candidate": {"file": "pursuit-r05-pack.json", "sha256": "2c05469ca043acc82f0df7c9fb0fd3fa7e07bd36944010d6f7a1100bdd6c422e", "id": "pursuit-r05", "version": "v04-pursuit-r05-s1", "agreements": ["agree"]}},
+    "pursuit.r06": {"status": "isolated-candidate", "candidate": {"file": "pursuit-r06-pack.json", "sha256": "90c5d416e3edab74967c83afcfba96171dd2f158422a7a5a5579446f11d6471d", "id": "pursuit-r06", "version": "v04-pursuit-r06-s1", "agreements": ["agree"]}},
+    "pursuit.r07": {"status": "isolated-candidate", "candidate": {"file": "pursuit-r07-pack.json", "sha256": "734a73435c33a298205a1572481cc8febd9825906ab45a1158ae101560ad61b8", "id": "pursuit-r07", "version": "v04-pursuit-r07-s1", "agreements": ["agree"]}},
+    "pursuit.r08": {"status": "isolated-candidate", "candidate": {"file": "pursuit-r08-pack.json", "sha256": "395d9ad51917cef4d45c4cc565a0cc9dc5b0dfe642dfaaa132b21e6a1d58850e", "id": "pursuit-r08", "version": "v04-pursuit-r08-s1", "agreements": ["agree"]}},
+    "pursuit.r09": {"status": "isolated-candidate", "candidate": {"file": "pursuit-r09-pack.json", "sha256": "4fb3a8b0f5e20c56e963cc52f85a31eaac058bdf8cf15c4169e781f9e4644113", "id": "pursuit-r09", "version": "v04-pursuit-r09-s1", "agreements": ["agree"]}},
+    "pursuit.r10": {"status": "isolated-candidate", "candidate": {"file": "pursuit-r10-pack.json", "sha256": "5c65743f365497f9b65feac7cfc070ab371b61a72263d75e861a94b01d2cad30", "id": "pursuit-r10", "version": "v04-pursuit-r10-s1", "agreements": ["agree"]}},
+    "pursuit.r11": {"status": "isolated-candidate", "candidate": {"file": "pursuit-r11-pack.json", "sha256": "58a798b69a6305f76ea5fd6ebe2723d221639325cebccd1c8fbfd8ba69d22736", "id": "pursuit-r11", "version": "v04-pursuit-r11-s1", "agreements": ["agree"]}},
+    "pursuit.r12": {"status": "isolated-candidate", "candidate": {"file": "pursuit-r12-pack.json", "sha256": "f352d85f103caa4cfe8ad2cb8b4c8d85faadf0913e902d24c6a72e5ad3f77091", "id": "pursuit-r12", "version": "v04-pursuit-r12-s1", "agreements": ["agree"]}},
+    "pursuit.r13": {"status": "forced-pending"}
+  }
+}

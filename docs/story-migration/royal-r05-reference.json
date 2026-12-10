@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "approval": "batch-2-royal-r05-reference",
+  "source": {
+    "kind": "runtime-reference",
+    "volume": "dist/cases/royal-mandate-r05-exploration.json",
+    "version": "royal-mandate-r05-exploration-2",
+    "revision": "1d73b0faece363220fdfbd498a0e16cc2de4c433",
+    "sha256": "46cb4d753816e240dc0e5fdec6acbd1e646cfa9fc70df4a7cdf1075d94aa0b49"
+  },
+  "origin": {
+    "row": "royal-mandate.r05",
+    "cells": "C5:I5"
+  },
+  "route": {
+    "mode": "local-preview",
+    "selector": "case=royal-mandate-r05-exploration"
+  },
+  "selection": {
+    "rootNode": "runtime:case",
+    "branches": [
+      {
+        "id": "lodging-demand",
+        "node": "runtime:lodging-demand",
+        "path": "/story/nodes/0"
+      },
+      {
+        "id": "treasury-compromise",
+        "node": "runtime:treasury-compromise",
+        "path": "/story/nodes/1"
+      },
+      {
+        "id": "voluntary-argument",
+        "node": "runtime:voluntary-argument",
+        "path": "/story/nodes/2"
+      },
+      {
+        "id": "voluntary-return",
+        "node": "runtime:voluntary-return",
+        "path": "/story/endings/0"
+      },
+      {
+        "id": "controlled-return",
+        "node": "runtime:controlled-return",
+        "path": "/story/endings/1"
+      }
+    ]
+  }
+}

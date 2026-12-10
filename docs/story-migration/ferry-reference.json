@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "approval": "batch-2-ferry-reference",
+  "source": {
+    "kind": "runtime-reference",
+    "volume": "dist/cases/timed-evacuation-exploration.json",
+    "version": "timed-evacuation-exploration-2",
+    "revision": "1d73b0faece363220fdfbd498a0e16cc2de4c433",
+    "sha256": "e57201ed363eeaa17bfc827708e4ba118a5633e7d877af6b75f4aa57aec9c768"
+  },
+  "origin": null,
+  "route": {
+    "mode": "local-preview",
+    "selector": "case=timed-evacuation-exploration"
+  },
+  "selection": {
+    "rootNode": "runtime:case",
+    "branches": [
+      {
+        "id": "keeper-testimony",
+        "node": "runtime:keeper-testimony",
+        "path": "/story/nodes/0"
+      },
+      {
+        "id": "waiting-for-safe-passage",
+        "node": "runtime:waiting-for-safe-passage",
+        "path": "/story/nodes/1"
+      },
+      {
+        "id": "traveller-return",
+        "node": "runtime:traveller-return",
+        "path": "/story/nodes/2"
+      },
+      {
+        "id": "passage-open",
+        "node": "runtime:passage-open",
+        "path": "/story/notices/0"
+      },
+      {
+        "id": "passage-closed",
+        "node": "runtime:passage-closed",
+        "path": "/story/notices/1"
+      },
+      {
+        "id": "passage-operated",
+        "node": "runtime:passage-operated",
+        "path": "/story/notices/2"
+      },
+      {
+        "id": "voluntary-return",
+        "node": "runtime:voluntary-return",
+        "path": "/story/endings/0"
+      }
+    ]
+  }
+}

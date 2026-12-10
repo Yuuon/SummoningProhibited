@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "grants": [
+    {
+      "id": "batch-2-royal-r05-reference",
+      "kind": "comparison",
+      "route": {
+        "mode": "local-preview",
+        "selector": "case=royal-mandate-r05-exploration"
+      },
+      "scopeSha256": "672351a5ef7acedd02709a2b04c1976805fd5afda9aa9c3740c92cb793de42ac",
+      "decision": "2026-12-10 用户第二批授权。仅用本地既有探索案作隔离编译与行为对照。"
+    },
+    {
+      "id": "batch-2-ferry-reference",
+      "kind": "comparison",
+      "route": {
+        "mode": "local-preview",
+        "selector": "case=timed-evacuation-exploration"
+      },
+      "scopeSha256": "36ff98bca11d4a455327ec60bea24a17da0efd391f849fed2342242ec93b6266",
+      "decision": "2026-12-10 用户第二批授权。仅用本地既有探索案作隔离编译与行为对照。"
+    }
+  ]
+}
