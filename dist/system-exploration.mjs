@@ -582,7 +582,7 @@ export function createSystemExploration(definition) {
     const picks=[];
     function add(verb,target,{label,link,item,blocked,reply,comparison,proof,offer,topic,reliefStep,completed=false,
       cost,parameters,variant,confirm,tradeQuote,discovery,equipment,repeatable,relocation,materialCheck,obligation,
-      procedure,procedureOption,deviceTest,witnessReading}={}) {
+      procedure,procedureOption,deviceTest,witnessReading,mustFinishBeforeLimit=false}={}) {
       const spec=verbs[verb], id=[verb,target,item?.id??comparison?.material??offer?.id??topic?.id??variant,
         procedure?.id,procedureOption?.id].filter(Boolean).join(':');
       const args=link?{edgeId:link.id}:item?{targetId:target,instanceId:item.id}:{targetId:target};
@@ -594,17 +594,19 @@ export function createSystemExploration(definition) {
       if(reliefStep) args.unit=relief.unit;
       Object.assign(args,parameters);
       const alreadyRead=completed||reply&&!reply.acquired.length&&hasReadReply(s,entities.get(target),reply);
+      const tooLate=mustFinishBeforeLimit&&s.elapsed+cost>=pack.timeLimit;
       const copy=Object.hasOwn(labels,id)?labels[id]:null;
       const presentation=copy?.variants?.find(row=>context(s,row.when))??copy;
       picks.push({verb,id,type:spec.type??'interact',target,args,reply,comparison,offer,topic,reliefStep,tradeQuote,variant,
         discovery,relocation,materialCheck,obligation,procedure,procedureOption,deviceTest,witnessReading,
         cost:alreadyRead?0:cost??link?.cost??reliefStep?.cost??(verb==='receive'?handoff.cost:verb==='sign'?undertaking.cost:spec.cost),
-        label:presentation?.label??label??spec.label,enabled:!blocked&&!alreadyRead,
+        label:presentation?.label??label??spec.label,enabled:!blocked&&!alreadyRead&&!tooLate,
         ...(presentation?.detail?{detail:presentation.detail}:{}),
         disabledReason:alreadyRead?{code:'alreadyDone',text:deviceTest?'该项检验已记录，可回顾。':
           witnessReading?'该项核阅已记录，可回顾。':
           procedure?'该项办理已记录。':'这段问话已记录，可回顾。'}:
-          blocked?{code:'worldConditionRequired',text:blocked}:null,
+          tooLate?{code:'insufficientTime',text:'剩余时间不足以完成这项操作。'}:
+            blocked?{code:'worldConditionRequired',text:blocked}:null,
         entry:link?'map':verb==='discardMaterial'?'box':'hotspot',fieldChoice:{category:materialCheck||obligation&&person(entities.get(target))?'talk':spec.category,
           order:Object.keys(verbs).indexOf(verb),
           node:reply?.recordKey??null,repeatable:repeatable??(!reply&&!receiptRequired),publicBlocked:verb==='return'},
@@ -647,6 +649,7 @@ export function createSystemExploration(definition) {
         (reading.instanceId===undefined||reading.instanceId===item.id&&s.position===entity.at&&
           !reading.excludes.some(fact=>s.evidence.includes(fact)))) {
         add('use',id,{item,label:'使用'+item.label,cost:reading.cost,completed:reading.once&&hasFacts(s,reading.records),
+          mustFinishBeforeLimit:reading.instanceId!==undefined,
           blocked:hasFacts(s,reading.requires??[])?null:'尚缺工具检验的前置记录。'});
       }
       transfer?.candidates(s,id,add);
@@ -1227,7 +1230,7 @@ export function createSystemExploration(definition) {
     return associateEvidenceDialogue(scene,event.facts??[],undefined,{includeThoughts});
   }
 
-  function dispatch(s,command,recordField,replaying=false) {
+  function dispatch(s,command,recordField,replayEntry) {
     const reject=(code,text)=>({ok:false,state:s,view:v03View(s),reason:{code,text}});
     if(command?.revision!==s.revision) return reject('staleRevision','请刷新当前操作。');
     const choice=candidates(s).find(a=>command.actionId===a.id);
@@ -1240,9 +1243,13 @@ export function createSystemExploration(definition) {
     }
     if(!choice||choice.type!==command.type||!sameJSON(choice.args,command.args)) return reject('unavailable','现场没有这项可用操作。');
     // Retain paid actions under the original or previous reply rule only during history replay.
-    const oldPaidTalk=replaying&&choice.verb==='talk'&&choice.disabledReason?.code==='alreadyDone'&&
+    const oldPaidTalk=replayEntry&&choice.verb==='talk'&&choice.disabledReason?.code==='alreadyDone'&&
       (isLegacy(s)||!hasReadReply(s,entities.get(choice.target),choice.reply,'previousKey'));
-    if(!choice.enabled&&!oldPaidTalk) return reject(choice.disabledReason.code,choice.disabledReason.text);
+    // The previous reader saved this terminal action before applying the item time gate.
+    const oldItemExpiry=replayEntry&&choice.verb==='use'&&choice.disabledReason?.code==='insufficientTime'&&
+      sameJSON(replayEntry.event,{type:'exhausted',target:choice.target})&&
+      hasFacts(s,entities.get(choice.target).reading.requires);
+    if(!choice.enabled&&!oldPaidTalk&&!oldItemExpiry) return reject(choice.disabledReason.code,choice.disabledReason.text);
     const result=reduce(s,oldPaidTalk?{...choice,cost:verbs.talk.cost}:choice);
     const scene=sceneFor(s,result.state,choice);
     const entity=entities.get(choice.target);
@@ -1270,7 +1277,7 @@ export function createSystemExploration(definition) {
       const option=candidates(state).find(a=>a.id===entry?.id);
       if(!option) return null;
       const result=dispatch(state,{revision:state.revision,actionId:entry.id,args:entry.args,type:option.type},
-        !!fieldHistory,true);
+        !!fieldHistory,entry);
       if(!result.ok) return null;
       state=result.state;
       if(state.revision===revision) scene=result.scene??null;
