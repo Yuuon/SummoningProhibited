@@ -38,6 +38,24 @@ const path=(ids,engine=world)=>ids.reduce((s,id)=>run(engine,s,bindings.get(id))
 const beads=scene=>scene?.beats.map(({speakerId,speakerLabel,mode,text})=>
   [speakerId.toLowerCase(),speakerLabel,mode,text]);
 
+test('field identity, opening and either proposal execute directly, while return still needs confirmation',()=>{
+  const proven=path(initial.slice(0,-1));
+  const verify=choice(proven,'confirm-identity');
+  assert.deepEqual(verify.args,{targetId:guest,evidenceIds:['wrist-match','notch-match']});
+  const verified=path(initial), prepared=path(afterPapers);
+  for(const action of [verify,choice(verified,opening),choice(prepared,ordinary),choice(prepared,optimal)]) {
+    assert.equal(action.enabled,true);
+    assert.equal(action.fieldConfirmation,undefined);
+    assert.equal(action.requiresConfirmation,undefined);
+  }
+  for(const offer of [ordinary,optimal]) {
+    const pending=path([...afterPapers,offer]);
+    assert.deepEqual(choice(pending,exit).args,{targetId:guest});
+    assert.equal(choice(pending,exit).fieldReturn,true);
+    assert.equal(choice(pending,exit).requiresConfirmation,true);
+  }
+});
+
 test('pinned producer preserves source row, 13 actions, 10 edges and two visibly different agreements',async()=>{
   assert.equal(digest(await compileExpeditionComparison()),digest(compiled));
   assert.deepEqual(sourceMap.original,{row:'war.r05',cells:'K5:Q5',sheet:'剧情节点'});

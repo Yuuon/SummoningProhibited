@@ -274,8 +274,7 @@ export function createSystemExploration(definition) {
         entry:link?'map':'hotspot',fieldChoice:{category:spec.category,order:Object.keys(verbs).indexOf(verb),
           node:reply?.recordKey??null,repeatable:!reply&&!receiptRequired,publicBlocked:true},
         ...(verb==='return'?{fieldReturn:true,requiresConfirmation:true}:{}),
-        ...(verb==='receive'||negotiation&&['verify','negotiate','offer'].includes(verb)?
-          {fieldConfirmation:true,requiresConfirmation:true}:{}),
+        ...(verb==='receive'?{fieldConfirmation:true,requiresConfirmation:true}:{}),
         ...(item?{itemId:item.id,toolName:item.label}:{}),
       });
     }
