@@ -1,7 +1,7 @@
 // A case that opts in can establish control at one declared site. A lead, a
 // verified identity and a safe opportunity to return someone are separate states.
 export function createFieldProgression(config, {rules,places,hotspots,identity,validCondition,matches,isPresent}) {
-  const {position,targets,submissionWhen,safeWhen,copy,report} = config;
+  const {position,targets,submissionWhen,legacySubmissionWhen,safeWhen,copy,report} = config;
   const roles = ['select','negotiate','secure','engage','subdue','return'];
   const actions = rules.filter(action => action.progression);
   const checks = rules.filter(action => action.identify);
@@ -14,6 +14,7 @@ export function createFieldProgression(config, {rules,places,hotspots,identity,v
   if (config.allowControlledReturn !== true || !places.has(position) ||
       !Array.isArray(targets) || !targets.length || new Set(targets).size !== targets.length ||
       !targets.includes(identity?.suspectId) || !condition(submissionWhen) || !condition(safeWhen) ||
+      (legacySubmissionWhen !== undefined && !condition(legacySubmissionWhen)) ||
       !['selected','refused','submitted','engaged','restrained','secured','unverified','unsafe','ready'].every(key => text(copy?.[key])) ||
       !outcome(report?.submission) || !outcome(report?.restraint) ||
       rules.some(action => action.ending) ||
@@ -73,7 +74,7 @@ export function createFieldProgression(config, {rules,places,hotspots,identity,v
     return action.progression === 'return' ? returnBlock(state,action.target) : null;
   }
 
-  function record(before,after,action) {
+  function record(before,after,action,entry) {
     const prior = before.progression;
     const {target,progression:role} = action;
     const result = (changes,key) => ({...prior,...changes,feedback:copy[key]});
@@ -81,11 +82,15 @@ export function createFieldProgression(config, {rules,places,hotspots,identity,v
       control:{target,resolution,elapsed:after.elapsed,revision:after.revision}},key);
     switch (role) {
       case 'select': return {...initial(),selected:target,feedback:copy.selected};
-      case 'negotiate':
-        if (!matches(before,submissionWhen)) return result({},'refused');
+      case 'negotiate': {
+        // Earlier pilot saves recorded negotiations by ID alone. New commands
+        // carry their target in the ledger and use the current evidence rule.
+        const requirement = typeof entry === 'string' ? legacySubmissionWhen ?? submissionWhen : submissionWhen;
+        if (!matches(before,requirement)) return result({},'refused');
         return target === identity.suspectId
           ? result({stage:'submitted',verified:target},'submitted')
           : result({},'unverified');
+      }
       case 'secure': return settleControl('submission','secured');
       case 'engage': return result({stage:'engaged'},'engaged');
       case 'subdue': return target === identity.suspectId
@@ -99,10 +104,11 @@ export function createFieldProgression(config, {rules,places,hotspots,identity,v
     return {...initial(),selected:state.progression.selected};
   }
 
-  function project(state) {
-    const {selected,verified,stage,feedback} = state.progression;
+  function project(state,lastAction) {
+    const {selected,verified,stage} = state.progression;
     const ready = state.phase === 'explore' && stage === 'controlled' && !returnBlock(state,selected);
-    return {selected,verified,stage,feedback:ready ? copy.ready : feedback};
+    const lastFeedback = lastAction?.progression ? state.progression.feedback : lastAction?.notice;
+    return {selected,verified,stage,feedback:ready ? copy.ready : lastFeedback ?? null};
   }
 
   function result(state,action,score) {

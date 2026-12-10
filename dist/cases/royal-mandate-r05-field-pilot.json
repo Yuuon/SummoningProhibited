@@ -459,7 +459,7 @@
       "target": "hs_return_opening",
       "requireTarget": true,
       "label": "核验送还通道",
-      "notice": "此处的送还通道已核验，可以向当事人说明安全条件。",
+      "notice": "已核验此处的送还通道。",
       "cost": 1,
       "entry": "hotspot",
       "category": "inspect",
@@ -1071,6 +1071,11 @@
       "hs_lodge_visitor"
     ],
     "submissionWhen": {
+      "requires": [
+        "rec_levy_list"
+      ]
+    },
+    "legacySubmissionWhen": {
       "completedAction": "check-local-return-opening"
     },
     "safeWhen": {

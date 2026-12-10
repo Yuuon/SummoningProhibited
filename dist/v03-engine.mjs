@@ -458,7 +458,9 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     const witnessEvidence = field?.evidence?.(s);
     if (witnessEvidence) evidence.push(witnessEvidence);
     const fieldView = field?.project(s);
-    const fieldProgress = !s.confrontation?.receipt && progression?.project(s);
+    const lastEntry = s.history.at(-1);
+    const lastAction = byId.get(lastEntry?.id ?? lastEntry);
+    const fieldProgress = !s.confrontation?.receipt && progression?.project(s,lastAction);
     return {contractVersion:pack.contractVersion ?? '0.3', revision:s.revision, caseId:pack.id, configId:pack.configId, profile:pack.profile,
       title:pack.title, publicTitle:pack.publicTitle ?? pack.title, phase:s.phase, position:s.position, description:description(places.get(s.position)),
       ...(encounter ? {encounter:structuredClone(s.encounter)} : {}),...(counters ? {counters:{...s.counters}} : {}),
@@ -535,7 +537,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     const passage = field?.recordPassage?.(next,a);
     if (passage) next.confrontation = passage;
     if (a.to && field?.leave) next.confrontation = field.leave(next);
-    if (a.progression) next.progression = progression.record(s,next,a);
+    if (a.progression) next.progression = progression.record(s,next,a,entry);
     if (a.to && progression) next.progression = progression.leave(next);
     if (a.negotiation === 'return') {
       next.phase = 'complete';
@@ -567,7 +569,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     if (after.phase === 'failed' || shown.entry === 'case-file') return null;
     const action = byId.get(shown.id);
     const feedback = scene ? [] : action.progression && action.progression !== 'return'
-      ? [after.progression.feedback] : inventory?.useFeedback(before,after,action) ?? [];
+      ? [progression.project(after,action).feedback] : inventory?.useFeedback(before,after,action) ?? [];
     if (shown.fieldChoice.repeatable && !scene && !feedback.length) return null;
     const points = pack.hotspots[before.position].filter(p => p.actions.includes(shown.id));
     const target = points.find(p => p.id === args?.targetId) ??
@@ -621,15 +623,17 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
       const hint = a.type === 'pickup' && args.instanceId === a.instanceId ? 'invalidPlacement' : 'invalidArgs';
       return reject(reason('invalidArgs',a.publicHints?.[hint] ?? defaultHints.invalidPlacement));
     }
-    const entry = a.instanceId || (a.identify && candidateCheck) ? {id:a.id,args:structuredClone(args)} : a.id;
+    const entry = a.instanceId || (a.identify && candidateCheck) || a.progression === 'negotiate'
+      ? {id:a.id,args:structuredClone(args)} : a.id;
     const cost = a.identify && candidateCheck && a.candidateId !== identity.suspectId
       ? candidateCheck.incorrectCost : shown.cost;
     const state = execute(s,a,cost,delta,entry);
     const scene = sceneFor(s,state,a);
+    const view = v03View(state);
     const receiptId = a.receiptFromEvidence;
-    const message = a.progression ? state.progression.feedback : receiptId !== undefined && s.evidence.includes(receiptId)
-      ? evidenceCopy(s,clues.get(receiptId)).text : pack.fieldNotices ? state.notice : a.notice;
-    return {ok:true, state, view:v03View(state), reason:null,...(scene ? {scene} : {}),
+    const message = view.fieldProgress?.feedback ?? (receiptId !== undefined && s.evidence.includes(receiptId)
+      ? evidenceCopy(s,clues.get(receiptId)).text : pack.fieldNotices ? state.notice : a.notice);
+    return {ok:true, state, view, reason:null,...(scene ? {scene} : {}),
       ...(recordField ? {fieldRecord:fieldRecord(s,state,shown,args,scene)} : {}),
       ...(message && state.phase !== 'failed' ? {message} : {})};
   }
@@ -702,7 +706,8 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
         if (!shown?.enabled) return null;
         const before = s;
         let actionScene;
-        if (a.instanceId || a.rewardInstanceId || (a.identify && candidateCheck)) {
+        if (a.instanceId || a.rewardInstanceId || (a.identify && candidateCheck) ||
+            (a.progression === 'negotiate' && object(entry))) {
           if ((a.instanceId || a.identify) && !object(entry)) return null;
           const result = v03Dispatch(s,{revision:s.revision,type:a.type,actionId:id,args:entry.args});
           if (!result.ok) return null;
