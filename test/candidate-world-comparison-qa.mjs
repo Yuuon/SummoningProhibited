@@ -74,7 +74,11 @@ export async function comparison(output,caseId) {
         assert.deepEqual(a.report.handoverSteps,b.report.handoverSteps);
         reject(run,id(reference.fieldNegotiation.returnRule.actionId));
       }
-      assert.deepEqual(a.consentReceipt,state(old).confrontation.receipt,name);
+      if(a.consentReceipt?.transferRevision!==undefined) {
+        const {transferRevision,...receipt}=a.consentReceipt;
+        assert.equal(transferRevision,state(run).transaction.revision);
+        assert.deepEqual(receipt,state(old).confrontation.receipt,name);
+      } else assert.deepEqual(a.consentReceipt,state(old).confrontation.receipt,name);
       if(a.consentReceipt&&a.phase==='explore') {
         seen.receipts.add(a.consentReceipt.offerId);
         assert.deepEqual(a.actions.map(({id,cost,requiresConfirmation})=>[id,cost,requiresConfirmation]),
