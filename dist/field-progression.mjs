@@ -61,13 +61,16 @@ export function createFieldProgression(config, {rules,places,hotspots,identity,v
     }
   }
 
-  function blocked(state, action) {
-    if (action.progression !== 'return') return null;
+  function returnBlock(state, target) {
     const {selected,verified,control} = state.progression;
-    if (state.position !== position || action.target !== selected || selected !== verified ||
+    if (state.position !== position || target !== selected || selected !== verified ||
         verified !== identity.suspectId || control?.target !== verified || !isPresent(state,verified) ||
         !matches(state,safeWhen)) return {code:'returnConditionsUnmet',text:copy.unsafe};
     return null;
+  }
+
+  function blocked(state, action) {
+    return action.progression === 'return' ? returnBlock(state,action.target) : null;
   }
 
   function record(before,after,action) {
@@ -98,7 +101,7 @@ export function createFieldProgression(config, {rules,places,hotspots,identity,v
 
   function project(state) {
     const {selected,verified,stage,feedback} = state.progression;
-    const ready = state.phase === 'explore' && stage === 'controlled' && !blocked(state,{target:selected});
+    const ready = state.phase === 'explore' && stage === 'controlled' && !returnBlock(state,selected);
     return {selected,verified,stage,feedback:ready ? copy.ready : feedback};
   }
 
