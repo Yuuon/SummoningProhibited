@@ -1338,7 +1338,7 @@ function buildSettlementModel(
     resolvedCampaignStatus === 'awaitingTransition' ||
     (rawView?.phase !== 'failed' && resolvedCampaignStatus !== 'resupply' && resolvedCampaignStatus !== 'finished' && transitionActions.length > 0);
   const isCampaignFinished =
-    resolvedCampaignStatus === 'finished' && !isAwaitingTransition;
+    resolvedCampaignStatus === 'finished' && !isAwaitingTransition && !resultOnly;
   const localConsequences = normalizeLocalConsequences(report?.localConsequences);
 
   const outcomeLines = [];

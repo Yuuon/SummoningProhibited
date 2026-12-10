@@ -470,7 +470,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
         ...(field || candidateCheck || actors.has(identity.suspectId) ? {suspectId:s.confirmed ? identity.suspectId : null} : {}),
         ...(candidateCheck ? {candidates:structuredClone(candidateCheck.candidates),
           ...(byProof ? {} : {minSources:candidateCheck.minSources}),incorrectCost:candidateCheck.incorrectCost} : {})}, actions,
-      ...(fieldView ? {confrontation:fieldView} : {}),
+      ...(fieldView && !progression?.busy(s) ? {confrontation:fieldView} : {}),
       ...(fieldProgress ? {fieldProgress,resultOnly:true,
         ...(s.phase === 'explore' && fieldProgress.feedback ? {notice:fieldProgress.feedback} : {})} : {}),
       ...(actors.size ? {sceneActors:[...actors.values()].filter(actor => actorPresent(s,actor))

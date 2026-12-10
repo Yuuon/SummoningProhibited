@@ -14,7 +14,7 @@ export function createFieldProgression(config, {rules,places,hotspots,identity,v
   if (config.allowControlledReturn !== true || !places.has(position) ||
       !Array.isArray(targets) || !targets.length || new Set(targets).size !== targets.length ||
       !targets.includes(identity?.suspectId) || !condition(submissionWhen) || !condition(safeWhen) ||
-      !['selected','refused','submitted','engaged','restrained','secured','unverified','unsafe'].every(key => text(copy?.[key])) ||
+      !['selected','refused','submitted','engaged','restrained','secured','unverified','unsafe','ready'].every(key => text(copy?.[key])) ||
       !outcome(report?.submission) || !outcome(report?.restraint) ||
       rules.some(action => action.ending) ||
       actions.length !== roles.length * targets.length ||
@@ -98,7 +98,8 @@ export function createFieldProgression(config, {rules,places,hotspots,identity,v
 
   function project(state) {
     const {selected,verified,stage,feedback} = state.progression;
-    return {selected,verified,stage,feedback};
+    const ready = state.phase === 'explore' && stage === 'controlled' && !blocked(state,{target:selected});
+    return {selected,verified,stage,feedback:ready ? copy.ready : feedback};
   }
 
   function result(state,action,score) {

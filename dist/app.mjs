@@ -2266,7 +2266,8 @@ function paint(now) {
     const ariaParts=[last.title||'异世界召唤？禁止！',last.area?.name||last.position||''];
     if(dialog?.kind==='v03-transition-preview') ariaParts.push('关间转场预览与确认窗口');
     else if(dialog?.kind==='v03-reports-ledger') ariaParts.push('连关案卷与历史证据窗口');
-    else if(dialog?.kind==='complete'||dialog?.kind==='failed') ariaParts.push(last.settlement?.isCampaignFinished?'连关收官结案报告':'结案报告与转场选择');
+    else if(dialog?.kind==='complete'||dialog?.kind==='failed') ariaParts.push(last.settlement?.resultOnly?'结案报告':
+      last.settlement?.isCampaignFinished?'连关收官结案报告':'结案报告与转场选择');
     else if(dialog?.kind==='confirm'&&dialog.confirmMode==='pickup') ariaParts.push('手提箱拾取预览确认窗口');
     else if(dialog?.kind==='pair-match-picker') ariaParts.push('双点取样配对窗口');
     else if(dialog?.kind==='rearrange-box') ariaParts.push('手提箱排格整理窗口');
