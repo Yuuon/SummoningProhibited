@@ -20,7 +20,8 @@ export const postCheckEffects={
   }),
   'trend.r11':complete('trend.r11',{
     localPublication:{id:'publication-stop',pathId:'verified-publication-route',materialId:'intrusive-material',compared:'source',
-      conflict:{id:'publication-dispute',counterpart:'impersonator'}},
+      conflict:{id:'publication-dispute',counterpart:'impersonator'},
+      arrival:{edgeId:'go-2-0',materialId:'intrusive-material'}},
   },{'do-stop':'haltPublication','do-release':'resolvePublicationConflict'},{
     outlineLine:235,outlineRowSha256:'6eb9dfb8b4f4ac84bce1b36652392843336a3e6b8cfc4720b87054fc2740925c',
     draft:'trend-r10-11-12-draft.md',draftSha256:'1912367fb669cf0618413a21af412e1aba10ba675bea5d480902bd96e3aa50b0',
@@ -28,22 +29,26 @@ export const postCheckEffects={
   }),
 };
 
-async function writeEffects(root,out) {
+async function writeEffects(root,out,priorPublication) {
+  const mappings=structuredClone(postCheckEffects);
+  if(priorPublication) delete mappings['trend.r11'].localPublication.arrival;
   const outline=await readFile(new URL('../../docs/节点大纲.md',import.meta.url),'utf8');
   const lines=outline.split(/\r?\n/);
-  for(const [row,{sourceReference:ref}] of Object.entries(postCheckEffects)) {
+  for(const [row,{sourceReference:ref}] of Object.entries(mappings)) {
     const draft=await readFile(join(root,'..',ref.draft));
     if(sha256(draft)!==ref.draftSha256||sha256(lines[ref.outlineLine-1])!==ref.outlineRowSha256) {
       throw new Error(row+'：原表行或候选说明摘要不符');
     }
   }
-  return writeCandidateComparisons(root,out,postCheckEffects);
+  return writeCandidateComparisons(root,out,mappings);
 }
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url) {
-  const [,,root,out]=process.argv;
-  if(!root||!out) throw new Error('Usage: post-check-effects-comparison.mjs CANDIDATE_DATA NEW_OUTPUT_DIR');
-  writeEffects(root,out).catch(error=>{
+  const [,,root,out,flag]=process.argv;
+  if(!root||!out||flag!==undefined&&flag!=='--prior-publication-binding') {
+    throw new Error('Usage: post-check-effects-comparison.mjs CANDIDATE_DATA NEW_OUTPUT_DIR [--prior-publication-binding]');
+  }
+  writeEffects(root,out,flag==='--prior-publication-binding').catch(error=>{
     process.stderr.write(error.message+'\n');
     process.exitCode=1;
   });

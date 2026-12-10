@@ -206,7 +206,7 @@ export function createSystemExploration(definition) {
   const carriedReturn=createWorldCarriedReturn(world.carriedReturn,{assert:requireWorld,only,key,positive,records,facts,items,
     entities,subject,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject});
   const publication=createWorldLocalPublication(world.localPublication,{assert:requireWorld,only,key,positive,records,facts,
-    entities,subject,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject});
+    entities,links,subject,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject});
   const fieldEffect=carriedReturn??publication;
   requireWorld(!localPassage||negotiation&&offers.size>0&&!transfer&&!returnChannel&&
     localPassage.at===(identitySite?.at??entities.get(subject)?.at));
@@ -814,6 +814,7 @@ export function createSystemExploration(definition) {
         if(transfer?.rule.gather) next.gathered=false;
         fieldwork?.travel(s,next,link,event);
         if(link.departure) learn([link.departure.record]);
+        publication?.arrive(next,link,event);
         release();
         message='已到达'+places.get(to).label+'。';
         break;

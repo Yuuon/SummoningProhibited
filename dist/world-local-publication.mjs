@@ -1,9 +1,11 @@
 import {sameJSON} from './v03-engine.mjs';
 
+const kinds=['print','dispatch'];
+
 function outputOpen(s,{pathId,materialId,at,target,kind}) {
   const path=s.localPublicationState?.path;
   return Boolean(path&&path.id===pathId&&path.materialId===materialId&&path.at===at&&path.target===target&&
-    s.position===at&&['print','dispatch'].includes(kind)&&path.outputs?.[kind]==='open');
+    s.position===at&&kinds.includes(kind)&&path.outputs?.[kind]==='open');
 }
 
 export function deliverLocalPublication(s,request,receive) {
@@ -19,10 +21,10 @@ export function canPursuePublicationConflict(s,{conflictId,actor,counterpart,mat
     conflict.materialId===materialId&&conflict.at===at&&s.position===at&&conflict.status==='active');
 }
 
-export function createWorldLocalPublication(rule,{assert,only,key,positive,records,facts,entities,subject,sites,
+export function createWorldLocalPublication(rule,{assert,only,key,positive,records,facts,entities,links,subject,sites,
   present,comparison,comparisonRevision,openedBySubject}) {
   if(rule===undefined) return null;
-  assert(only(rule,['id','pathId','materialId','at','target','compared','cost','excludes','resultFact','conflict']));
+  assert(only(rule,['id','pathId','materialId','at','target','compared','cost','excludes','resultFact','conflict','arrival']));
   const conflict=rule.conflict;
   const checked=comparison(rule.compared), stopFact=facts.get(rule.resultFact);
   assert(only(conflict,['id','at','actor','counterpart','cost','excludes','resultFact']));
@@ -37,11 +39,14 @@ export function createWorldLocalPublication(rule,{assert,only,key,positive,recor
     releaseFact?.kind==='fact'&&releaseFact.source===subject&&!releaseFact.identifies&&!releaseFact.derivedFrom&&
     rule.resultFact!==conflict.resultFact);
 
-  const {pathId,materialId,at,target}=rule;
+  const {pathId,materialId,at,target,arrival}=rule;
+  assert(arrival===undefined||only(arrival,['edgeId','materialId'])&&key(arrival.materialId)&&
+    links.get(arrival.edgeId)?.to===at);
   const outputs=status=>({print:status,dispatch:status});
   const path=status=>({id:pathId,materialId,at,target,outputs:outputs(status)});
   const relation=status=>({id:conflict.id,actor:subject,counterpart:conflict.counterpart,materialId,at:conflict.at,status});
-  const initial=()=>({path:path('open'),conflict:relation('active'),stop:null,resolution:null});
+  const initial=()=>({path:path('open'),conflict:relation('active'),stop:null,resolution:null,
+    ...(arrival?{received:[]}:{})});
   const stopArgs={targetId:target,publicationId:rule.id}, resolveArgs={targetId:subject,publicationId:rule.id};
   const stopId=['haltPublication',target,rule.id].join(':'), resolveId=['resolvePublicationConflict',subject,rule.id].join(':');
   const allowed=(s,action)=>!action.excludes.some(id=>s.evidence.includes(id));
@@ -73,7 +78,7 @@ export function createWorldLocalPublication(rule,{assert,only,key,positive,recor
   function candidates(s,focus,add) {
     if(focus===target&&s.position===at&&allowed(s,rule)) {
       const ready=subjectReady(s)&&comparisonRevision(s,rule.compared)>0&&!s.evidence.includes(rule.resultFact)&&
-        ['print','dispatch'].every(kind=>outputOpen(s,{pathId,materialId,at,target,kind}));
+        kinds.every(kind=>outputOpen(s,{pathId,materialId,at,target,kind}));
       add('haltPublication',focus,{variant:rule.id,cost:rule.cost,parameters:stopArgs,confirm:true,completed:Boolean(stopped(s)),
         blocked:ready?null:'尚缺核验记录或有效的现场印发路径。'});
     }
@@ -83,6 +88,21 @@ export function createWorldLocalPublication(rule,{assert,only,key,positive,recor
         completed:Boolean(current(s)),blocked:ready?null:'尚缺本次资料实际停印停发的依据。'});
     }
   }
+  function arrive(next,link,event) {
+    if(arrival?.edgeId!==link.id||!present(next,target)) return;
+    const state=next.localPublicationState;
+    const accepted=[];
+    const attempts=kinds.map(kind=>{
+      const request={pathId,materialId:arrival.materialId,at,target,kind};
+      const delivered=deliverLocalPublication(next,request,output=>{
+        accepted.push({...output,at,target,edgeId:link.id,revision:next.revision});
+      });
+      return {...request,delivered};
+    });
+    if(accepted.length) next.localPublicationState={...state,received:[...state.received,...accepted]};
+    event.publicationOutputs=attempts;
+  }
+
   function halt(s,next,event,learn) {
     const record=stopRecord(next.revision,comparisonRevision(s,rule.compared));
     next.localPublicationState={...s.localPublicationState,path:path('stopped'),stop:record};
@@ -95,6 +115,6 @@ export function createWorldLocalPublication(rule,{assert,only,key,positive,recor
     Object.assign(event,resolutionEvent(record));
     return learn([conflict.resultFact]);
   }
-  return {at:conflict.at,initial,candidates,halt,resolve,current,outputs:[rule.resultFact,conflict.resultFact],
+  return {at:conflict.at,initial,candidates,arrive,halt,resolve,current,outputs:[rule.resultFact,conflict.resultFact],
     validOffer:offer=>offer.fieldEffect===rule.id&&offer.requires.includes(conflict.resultFact)};
 }

@@ -426,11 +426,22 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     return {id:id(ref),from:id(from),to:id(to),cost,u:point.u,v:point.v,
       ...(point.id===ref?{}:{hotspot:{id:id(point.id),label:point.label}})};
   });
+  const arrival=mapping.localPublication?.arrival;
+  if(arrival!==undefined) {
+    const index=source.edges.findIndex(edge=>edge.id===arrival?.edgeId);
+    const edge=links[index], path=index<0?'/edges':('/edges/'+index);
+    check(edge?.from===localPublication.conflict.at&&edge.to===localPublication.at&&
+      arrival.materialId===localPublication.materialId,path,'发布投递须对应原来路、现场和本批资料');
+    localPublication.arrival={edgeId:edge.id,materialId:arrival.materialId};
+    mappedEdges['move:'+edge.id].worldRule='/world/localPublication/arrival';
+  }
   const speakers=Object.fromEntries(Object.entries(investigation.investigationSpeakers).map(([ref,speaker])=>
     [id(ref),{...speaker,...(speaker.anchorId?{anchorId:targetId(speaker.anchorId)}:{})}]));
   // These fixed inputs already use valid evidence IDs, including inside board links.
   check(source.evidence.every(fact=>id(fact.id)===fact.id),'/evidence','证据标识须与案卷引用一致');
-  const packId=source.id+(partial?'-obligation-partial':materialWitness?'-material-check-witness':'-comparison');
+  const suffix=partial?'-obligation-partial':materialWitness?'-material-check-witness':
+    arrival?'-publication-comparison':'-comparison';
+  const packId=source.id+suffix;
   const weight=source.scoringPolicy.pointsPerUnit;
   const fieldwork=field?{topics,...(!obligation||actors.length||relocations.length?{
     actors:actors.map(actor=>({id:id(actor.id),layouts:actorLayouts.get(id(actor.id))??[],
