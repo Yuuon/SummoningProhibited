@@ -10,11 +10,11 @@ const rowKey = (template,row) => template+'.r'+String(row).padStart(2,'0');
 function indexedRows(markdown,heading,endHeading) {
   let template;
   const result = [];
-  for (const line of markdown.split(/\r?\n/)) {
+  for (const [index,line] of markdown.split(/\r?\n/).entries()) {
     if (endHeading && line === endHeading) break;
     if (line.startsWith(heading+' ')) template = line.slice(heading.length+1).trim();
     const match = /^\|\s*(\d+)\s*\|/.exec(line);
-    if (match && template) result.push({template,row:Number(match[1]),line});
+    if (match && template) result.push({template,row:Number(match[1]),line,lineNumber:index+1});
   }
   return result;
 }
@@ -23,6 +23,37 @@ function coverageStatus(line) {
   if (line.includes('| 旧稿 |')) return 'running-reference';
   if (line.includes('| 仅文案 |')) return 'group-deferred';
   return line.includes('仅强制送还') ? 'forced-pending' : 'isolated-candidate';
+}
+
+function candidateLinks(line,prefix='') {
+  return [...line.matchAll(/\[([^\]]+)\]\(([^)\s]+)\)/g)]
+    .filter(([, ,link])=>link.startsWith(prefix) && candidateName(link.slice(prefix.length)))
+    .map(([,label,link])=>({label,file:link.slice(prefix.length)}));
+}
+
+function acceptanceBindings(markdown,byTitle) {
+  const bindings = new Map();
+  let scopes = [];
+  for (const [index,line] of markdown.split(/\r?\n/).entries()) {
+    if (line.startsWith('## ')) {
+      scopes = [...line.matchAll(/《([^》]+)》原表第\s*(\d+(?:\s*、\s*\d+)*)\s*行/g)]
+        .flatMap(([,title,numbers])=>numbers.split('、').map(row=>({title,row:Number(row)})));
+      continue;
+    }
+    if (!scopes.length) continue;
+    for (const {label,file} of candidateLinks(line)) {
+      const explicit = /^(?:《([^》]+)》)?第\s*(\d+)\s*行$/.exec(label);
+      const matching = explicit ? scopes.filter(({title,row})=>
+        (!explicit[1] || explicit[1] === title) && Number(explicit[2]) === row) : scopes;
+      if (matching.length !== 1) continue;
+      const {title,row} = matching[0], template = byTitle.get(title);
+      if (!template) continue;
+      const id = rowKey(template.id,row);
+      if (!bindings.has(id)) bindings.set(id,[]);
+      bindings.get(id).push({file,source:'candidate-data/README.md',line:index+1});
+    }
+  }
+  return bindings;
 }
 
 function coordinates(columns,row) {
@@ -54,6 +85,7 @@ export async function auditLedger({ledger,outlineBytes,candidateRoot}) {
     templateIds.add(t.id);
   }
   const counts = Object.fromEntries(statusNames.map(name=>[name,0]));
+  const verifiedCandidateBindings = {coverage:0,acceptance:0};
   const rows = [], seenRows = new Set(), byFile = new Map(), candidateIds = new Set();
   let agreementCount = 0;
   for (const entry of indexedRows(outlineBytes.toString(),'###','## 节点详细')) {
@@ -95,21 +127,37 @@ export async function auditLedger({ledger,outlineBytes,candidateRoot}) {
   }
 
   if (candidateRoot) {
-    const records = await Promise.all(['COVERAGE.md','SOURCE-NOTES.md','RUNNING-REFERENCES.md','candidate-data/README.md']
-      .map(async path => [path,await readFile(join(candidateRoot,path))]));
-    for (const [path,bytes] of records) {
+    const records = Object.fromEntries(await Promise.all(
+      ['COVERAGE.md','SOURCE-NOTES.md','RUNNING-REFERENCES.md','candidate-data/README.md']
+        .map(async path => [path,await readFile(join(candidateRoot,path))])));
+    for (const [path,bytes] of Object.entries(records)) {
       if (sha256(bytes) !== ledger.candidateEvidence?.[path]) issue('candidate-evidence-digest-mismatch',path);
     }
     const coverage = new Map();
-    for (const entry of indexedRows(records[0][1].toString(),'##')) {
+    for (const entry of indexedRows(records['COVERAGE.md'].toString(),'##')) {
       const template = byTitle.get(entry.template);
       const key = template && rowKey(template.id,entry.row);
       if (!key || !seenRows.has(key) || coverage.has(key)) {
         issue('unmatched-coverage-row','COVERAGE.md',{template:entry.template,row:entry.row});
-      } else coverage.set(key,coverageStatus(entry.line));
+      } else coverage.set(key,{...entry,status:coverageStatus(entry.line)});
     }
-    for (const {id,status} of rows) {
-      if (coverage.get(id) !== status) issue('coverage-status-mismatch','/rows/'+id,{coverage:coverage.get(id)??null});
+    const acceptance = acceptanceBindings(records['candidate-data/README.md'].toString(),byTitle);
+    for (const {id,status,candidate} of rows) {
+      const entry = coverage.get(id), at = '/rows/'+id;
+      if (entry?.status !== status) issue('coverage-status-mismatch',at,{coverage:entry?.status??null});
+      if (status !== 'isolated-candidate' || !entry) continue;
+      const links = candidateLinks(entry.line,'candidate-data/');
+      const bindings = links.length ? links.map(({file})=>({file,source:'COVERAGE.md',line:entry.lineNumber})) :
+        acceptance.get(id)??[];
+      if (bindings.length !== 1) {
+        issue(bindings.length ? 'ambiguous-candidate-binding' : 'missing-candidate-binding',at+'/candidate/file',
+          {coverageLine:entry.lineNumber,bindings});
+        continue;
+      }
+      const expected = bindings[0];
+      if (candidate?.file !== expected.file) {
+        issue('candidate-row-mismatch',at+'/candidate/file',{expected,actual:candidate?.file??null});
+      } else verifiedCandidateBindings[links.length?'coverage':'acceptance']++;
     }
     const candidateDir = join(candidateRoot,'candidate-data');
     const actual = (await readdir(candidateDir,{withFileTypes:true}))
@@ -140,6 +188,7 @@ export async function auditLedger({ledger,outlineBytes,candidateRoot}) {
   return {diagnostics,sourceDigest:sha256(outlineBytes),summary:{
     originalRows:seenRows.size, nonGroupRows:rows.length-counts['group-deferred'],counts,
     isolatedAgreements:agreementCount, externalCandidatesChecked:Boolean(candidateRoot),
+    verifiedCandidateBindings,
     chaos:ledger.outsideTable.chaos,
   },rows,outsideTable:ledger.outsideTable};
 }

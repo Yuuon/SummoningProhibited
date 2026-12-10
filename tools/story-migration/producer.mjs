@@ -85,12 +85,14 @@ function coveredBy(earlier,later) {
 function checkReferences(pack,issue) {
   const ids = rows => new Set(array(rows).map(row=>row?.id));
   const places = ids(pack.nodes), facts = ids(pack.world.facts), entities = ids(pack.world.entities);
+  const fixedFields = (record,keys,path) => {
+    if (!object(record)) return;
+    for (const field of Object.keys(record)) {
+      if (!keys.includes(field)) issue('structure','unsupported-world-field',path+'/'+escapePointer(field));
+    }
+  };
   for (const [name,keys] of Object.entries(worldRowKeys)) {
-    array(pack.world[name]).forEach((row,i)=>{
-      for (const field of Object.keys(row??{})) {
-        if (!keys.includes(field)) issue('structure','unsupported-world-field','/world/'+name+'/'+i+'/'+escapePointer(field));
-      }
-    });
+    array(pack.world[name]).forEach((row,i)=>fixedFields(row,keys,'/world/'+name+'/'+i));
   }
   const ref = (id,path,pool) => {
     if (!pool.has(id)) issue('structure','dangling-reference',path,{reference:id??null});
@@ -104,6 +106,8 @@ function checkReferences(pack,issue) {
   });
   array(pack.world.entities).forEach((entity,i)=>{
     const path = '/world/entities/'+i;
+    fixedFields(entity?.reading,['medium','records'],path+'/reading');
+    fixedFields(entity?.offer,['topic','threshold','fact'],path+'/offer');
     ref(entity?.at,path+'/at',places);
     if (entity?.kind === 'gate') ref(entity.operator,path+'/operator',entities);
     if (entity?.offer) ref(entity.offer.fact,path+'/offer/fact',facts);
@@ -112,12 +116,15 @@ function checkReferences(pack,issue) {
     refs(entity?.reading?.records,path+'/reading/records',facts);
   });
   array(pack.world.facts).forEach((fact,i)=>{
+    fixedFields(fact?.bearing,['topic','weight'],'/world/facts/'+i+'/bearing');
     if (own(fact,'identifies')) ref(fact.identifies,'/world/facts/'+i+'/identifies',entities);
   });
   array(pack.world.returnSites).forEach((site,i)=>{
     ref(site?.at,'/world/returnSites/'+i+'/at',places);
     ref(site?.passage,'/world/returnSites/'+i+'/passage',entities);
   });
+  fixedFields(pack.evaluation,['ordinary','optimal','parTime','timeWeight','best'],'/evaluation');
+  fixedFields(pack.evaluation?.best,['basis','facts'],'/evaluation/best');
   refs(pack.evaluation?.best?.facts,'/evaluation/best/facts',facts);
 
   const spoken = [];

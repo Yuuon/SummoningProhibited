@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import test from 'node:test';
 import {compileExploration,digest,json,sha256} from '../tools/story-migration/producer.mjs';
 import {auditLedger} from '../tools/story-migration/ledger.mjs';
@@ -42,6 +44,62 @@ test('ledger reconciles the pinned source rows, including the running overlap an
   const audit = await auditLedger({ledger:changed,outlineBytes});
   assert(audit.diagnostics.some(d=>d.code==='missing-or-invalid-row-status' && d.at==='/rows/war.r07'));
   assert(audit.diagnostics.some(d=>d.code==='row-not-in-outline' && d.at==='/rows/war.r14'));
+});
+
+test('external row evidence rejects a swap of intact candidates from either source', async t=>{
+  const candidateRoot = await mkdtemp(join(tmpdir(),'story-row-bindings-'));
+  t.after(()=>rm(candidateRoot,{recursive:true,force:true}));
+  await mkdir(join(candidateRoot,'candidate-data'));
+  const fixture = structuredClone(ledger);
+  fixture.templates = fixture.templates.filter(template=>['royal-mandate','triumph','despair'].includes(template.id));
+  fixture.rows = {};
+  const fixtureOutline = [
+    '### 王道','| 4 |','| 7 |','| 8 |','### 凯旋','| 4 |','| 5 |','| 8 |','### 绝望','| 4 |',
+  ].join('\n');
+  fixture.outline.sha256 = sha256(fixtureOutline);
+  const coverage = [
+    '## 王道','| 4 | 候选 |',
+    '| 7 | 候选 | [自愿路线](candidate-data/royal-mandate-r07-pack.json) |',
+    '| 8 | 候选 | [自愿路线](candidate-data/royal-mandate-r08-pack.json) |',
+    '## 凯旋','| 4 | 候选 |','| 5 | 候选 |','| 8 | 候选 |','## 绝望','| 4 | 候选 |',
+  ].join('\n');
+  const acceptance = [
+    '## 《王道》原表第 4 行','- [完整候选案包](royal-mandate-pack.json)',
+    '## 《凯旋》原表第 4、5 行','- [第 4 行](triumph-r04-pack.json)','- [第 5 行](triumph-r05-pack.json)',
+    '## 《凯旋》原表第 8 行与《绝望》原表第 4 行',
+    '- [《凯旋》第 8 行](triumph-r08-pack.json)','- [《绝望》第 4 行](despair-r04-pack.json)',
+  ].join('\n');
+  for (const [path,contents] of Object.entries({
+    'COVERAGE.md':coverage,'candidate-data/README.md':acceptance,'SOURCE-NOTES.md':'columns','RUNNING-REFERENCES.md':'other entries',
+  })) {
+    await writeFile(join(candidateRoot,path),contents);
+    fixture.candidateEvidence[path] = sha256(contents);
+  }
+  for (const [row,id,file] of [
+    ['royal-mandate.r04','royal-mandate-justice','royal-mandate-pack.json'],
+    ['royal-mandate.r07','royal-mandate-r07'],['royal-mandate.r08','royal-mandate-r08'],
+    ['triumph.r04','triumph-r04'],['triumph.r05','triumph-r05'],['triumph.r08','triumph-r08'],['despair.r04','despair-r04'],
+  ]) {
+    const version = 'fixture-'+id, filename = file??id+'-pack.json';
+    const bytes = json({id,version,actions:[],fieldNegotiation:{agreements:{agree:{}}}});
+    await writeFile(join(candidateRoot,'candidate-data',filename),bytes);
+    fixture.rows[row] = {status:'isolated-candidate',candidate:{id,version,file:filename,sha256:sha256(bytes),agreements:['agree']}};
+  }
+  const audit = proposal=>auditLedger({ledger:proposal,outlineBytes:fixtureOutline,candidateRoot});
+  const intact = await audit(fixture);
+  assert.deepEqual(intact.diagnostics,[]);
+  assert.deepEqual(intact.summary.verifiedCandidateBindings,{coverage:2,acceptance:5});
+  for (const [first,second,source] of [
+    ['royal-mandate.r07','royal-mandate.r08','COVERAGE.md'],
+    ['triumph.r04','triumph.r05','candidate-data/README.md'],
+  ]) {
+    const swapped = structuredClone(fixture);
+    swapped.rows[first].candidate = fixture.rows[second].candidate;
+    swapped.rows[second].candidate = fixture.rows[first].candidate;
+    const {diagnostics} = await audit(swapped);
+    assert.deepEqual(diagnostics.map(d=>[d.code,d.at,d.expected.source]),[first,second]
+      .map(id=>['candidate-row-mismatch','/rows/'+id+'/candidate/file',source]));
+  }
 });
 
 const tracks = {
@@ -98,8 +156,8 @@ for (const [name,input] of sources) test(name+' compiles reproducibly and loads 
   for (const route of tracks[name]) assert.deepEqual(run(produced,route),run(baseline,route));
 });
 
-function changedSource(edit) {
-  const configured = sources.get('royal-r05-reference');
+function changedSource(edit,name='royal-r05-reference') {
+  const configured = sources.get(name);
   const pack = JSON.parse(configured.sourceBytes);
   const request = structuredClone(configured.request);
   edit(pack,request);
@@ -110,6 +168,49 @@ function changedSource(edit) {
     scopeSha256:digest({source,origin,route,selection})}];
   return {sourceBytes,request,approvals:{schema:1,grants}};
 }
+
+test('an approved but unsupported reading condition blocks compilation at the source field', ()=>{
+  const input = changedSource(pack=>{
+    pack.world.entities.find(entity=>entity.id==='arrival-ring').reading.requires = ['watch-log'];
+  },'ferry-reference');
+  const result = compileExploration(input);
+  assert.equal(result.pack,undefined);
+  assert.deepEqual(result.diagnostics,[{
+    kind:'structure',code:'unsupported-world-field',path:'/world/entities/1/reading/requires',
+    volume:input.request.source.volume,version:input.request.source.version,node:'runtime:case',
+  }]);
+});
+
+test('other fixed world descriptors reject extra fields and accept authored fact IDs', ()=>{
+  const input = changedSource(pack=>{
+    pack.world.entities.find(entity=>entity.offer).offer.requires = [];
+    pack.world.facts.find(fact=>fact.bearing).bearing.condition = 'never';
+    pack.evaluation.best.requires = [];
+    pack.evaluation.policy = 'custom';
+  });
+  const pack = JSON.parse(input.sourceBytes);
+  const result = compileExploration(input);
+  assert.equal(result.pack,undefined);
+  assert.deepEqual(result.diagnostics.map(d=>[d.code,d.path]),[
+    ['/world/entities/',pack.world.entities.findIndex(entity=>entity.offer),'/offer/requires'],
+    ['/world/facts/',pack.world.facts.findIndex(fact=>fact.bearing),'/bearing/condition'],
+    ['/evaluation/policy'],
+    ['/evaluation/best/requires'],
+  ].map(parts=>['unsupported-world-field',parts.join('')]));
+
+  const valid = compileExploration(changedSource(pack=>{
+    pack.world.facts.push({id:'fixture-reading',kind:'fact',source:'fixture-source',label:'Fixture',text:'Fixture reading'});
+    pack.world.entities.find(entity=>entity.id==='arrival-ring').reading.records.push('fixture-reading');
+  },'ferry-reference'));
+  assert.deepEqual(valid.diagnostics,[]);
+  const {engine} = catalogSession(JSON.parse(json(valid.pack)));
+  const state = engine.createV03Run(7);
+  const option = engine.v03View(state).actions.find(action=>action.id==='use:arrival-ring:echo-clip');
+  assert(option?.enabled);
+  const response = engine.v03Dispatch(state,{actionId:option.id,type:option.type,args:option.args,revision:state.revision});
+  assert(response.ok);
+  assert.deepEqual(response.state.evidence,['arrival-stub','fixture-reading']);
+});
 
 test('structure errors identify the originating human binding and never emit a pack', ()=>{
   const input = changedSource(pack=>{
