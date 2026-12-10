@@ -3,9 +3,7 @@ import {createVersionedRoomSession} from '../../dist/run-session.mjs';
 import {validateExchangeItems} from '../../dist/v03-campaign.mjs';
 import {createFixedCaseConsumer} from './consumer.mjs';
 
-function prepareExplorationRoomCase({pack,createReader},config) {
-  const reader = createReader();
-  const facts = new Set(pack.world.facts.map(fact => fact.id));
+function fixedExplorationKit(pack,reader) {
   const items = pack.world.inventory.map(({id,visual,label,uses,x,y}) => ({
     instanceId:id,itemId:visual,label,origin:'world',maxUses:uses,x,y,width:1,height:1,rotation:0,rotatable:false,
   }));
@@ -14,15 +12,23 @@ function prepareExplorationRoomCase({pack,createReader},config) {
   const bagFor = state => items.map(item => ({...item,usesLeft:state.inventory[item.instanceId]}));
   const fits = (_seed,carry,stored) => carry.length===0 && !stored.some(held =>
     items.some(item => item.instanceId===held.instanceId));
-  validateExchangeItems(items,config.exchangePoints);
-
   return {
-    ...reader,fits,
+    items,bagFor,fits,
     enter(seed,carry,_health,stored) {
       if (!fits(seed,carry,stored)) return {reason:{code:'arrivalCarryUnsupported',text:'此关暂不支持带入这些物品。'}};
       const field = reader.createV03Run(seed);
       return {field,bag:bagFor(field)};
     },
+  };
+}
+
+function prepareExplorationRoomCase({pack,createReader},config) {
+  const reader = createReader();
+  const facts = new Set(pack.world.facts.map(fact => fact.id));
+  const {items,bagFor,fits,enter} = reader.roomInventory ?? fixedExplorationKit(pack,reader);
+  validateExchangeItems(items,config.exchangePoints);
+  return {
+    ...reader,fits,enter,
     supportsEvent: ({action,evidence}) => (!action || typeof action==='string') && (evidence??[]).every(id => facts.has(id)),
     inspect(state) {
       const {report} = state;
