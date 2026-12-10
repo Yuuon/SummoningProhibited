@@ -128,18 +128,20 @@ export function createSystemExploration(definition) {
   function talkReply(s,entity) {
     const offer=entity.offer;
     const terms=offer&&support(s,offer.topic)>=offer.threshold?[offer.fact]:[];
-    const granted=[...new Set([...(entity.testimony??[]),...terms])];
+    const offered=[...new Set([...(entity.testimony??[]),...terms])];
+    const acquired=offered.filter(id=>!s.evidence.includes(id));
     const event={type:'talked',target:entity.id};
-    // Match the scene against the evidence available after speaking, including this reply's grants.
-    const node=storyNode({evidence:[...s.evidence,...granted]},event);
-    // A node's predicate identifies it without depending on its wording or position in the list.
-    const condition=node ? [node.when.target??null,[...new Set(node.when.facts??[])].sort()] : null;
-    return {id:JSON.stringify([condition,granted]),node,granted};
+    const {node,notice}=talkPresentation({evidence:[...s.evidence,...acquired]},event);
+    // The selected branch identifies the reply. Evidence receipts are tracked separately.
+    const condition=entry=>entry ? [entry.when.target??null,[...new Set(entry.when.facts??[])].sort()] : null;
+    const visible=node ? ['node',condition(node)] : notice ? ['notice',condition(notice)] : ['default'];
+    return {visibleKey:JSON.stringify(visible),recordKey:JSON.stringify([visible,acquired]),
+      previousKey:JSON.stringify([condition(node),offered]),node,notice,acquired};
   }
-  function hasReadReply(s,entity,id) {
+  function hasReadReply(s,entity,reply,key='visibleKey') {
     const known={evidence:[]};
     for(const {event} of s.history) {
-      if(event.type==='talked'&&event.target===entity.id&&talkReply(known,entity).id===id) return true;
+      if(event.type==='talked'&&event.target===entity.id&&talkReply(known,entity)[key]===reply[key]) return true;
       known.evidence.push(...(event.facts??[]));
     }
     return false;
@@ -165,13 +167,13 @@ export function createSystemExploration(definition) {
     function add(verb,target,{label,link,item,blocked,reply}={}) {
       const spec=verbs[verb], id=[verb,target, item?.id].filter(Boolean).join(':');
       const args=link?{edgeId:link.id}:item?{targetId:target,instanceId:item.id}:{targetId:target};
-      const alreadyRead=reply&&hasReadReply(s,entities.get(target),reply.id);
+      const alreadyRead=reply&&!reply.acquired.length&&hasReadReply(s,entities.get(target),reply);
       picks.push({verb,id,type:spec.type??'interact',target,args,reply,cost:alreadyRead?0:link?.cost??spec.cost,
         label:label??spec.label,enabled:!blocked&&!alreadyRead,
         disabledReason:alreadyRead?{code:'alreadyDone',text:'这段问话已记录，可回顾。'}:
           blocked?{code:'worldConditionRequired',text:blocked}:null,
         entry:link?'map':'hotspot',fieldChoice:{category:spec.category,order:Object.keys(verbs).indexOf(verb),
-          node:reply?.id??null,repeatable:!reply,publicBlocked:true},
+          node:reply?.recordKey??null,repeatable:!reply,publicBlocked:true},
         ...(verb==='return'?{fieldReturn:true,requiresConfirmation:true}:{}),
         ...(item?{itemId:item.id,toolName:item.label}:{}),
       });
@@ -217,6 +219,15 @@ export function createSystemExploration(definition) {
     return nodes.find(node=>storyMatches(s,event,node.when));
   }
 
+  function storyNotice(s,event) {
+    return event&&notices.find(notice=>storyMatches(s,event,notice.when));
+  }
+
+  function talkPresentation(s,event) {
+    const node=storyNode(s,event);
+    return {node,notice:node ? null : storyNotice(s,event)};
+  }
+
   const isLegacy = s => legacySave!==undefined&&s.version===legacySave.version;
   const gateOutcome = (s,id) => s.passages[id]?.until>s.elapsed?'open':'closed';
   function presentationEvent(s,event) {
@@ -232,7 +243,8 @@ export function createSystemExploration(definition) {
   }
   function noticeFor(s) {
     const event=presentationEvent(s,s.history.at(-1)?.event);
-    return (event&&notices.find(n=>storyMatches(s,event,n.when))?.text)??passageNotice(event)??s.notice;
+    const notice=event?.type==='talked' ? talkPresentation(s,event).notice : storyNotice(s,event);
+    return notice?.text??passageNotice(event)??s.notice;
   }
 
   function reduce(s,choice) {
@@ -289,7 +301,7 @@ export function createSystemExploration(definition) {
         break;
       case 'talk':
         event.type='talked';
-        message=learn(choice.reply.granted)??'询问结束，未取得新的陈述。';
+        message=learn(choice.reply.acquired)??'询问结束，未取得新的陈述。';
         break;
       case 'focus':
         event.type='focused';
@@ -365,7 +377,8 @@ export function createSystemExploration(definition) {
     }
     next.notice=(isLegacy(s)?legacyNotices.find(n=>storyMatches(next,presentationEvent(next,event),n.when))?.text:null)??message;
     next.history=[...s.history,{id:choice.id,args:{...args},event}];
-    return {state:next,message:noticeFor(next)};
+    const feedback=choice.reply ? choice.reply.notice?.text??next.notice : noticeFor(next);
+    return {state:next,message:feedback};
   }
 
   function v03View(s) {
@@ -419,13 +432,14 @@ export function createSystemExploration(definition) {
     return associateEvidenceDialogue(scene,event.facts??[]);
   }
 
-  function dispatch(s,command,recordField,legacyReplay=false) {
+  function dispatch(s,command,recordField,replaying=false) {
     const reject=(code,text)=>({ok:false,state:s,view:v03View(s),reason:{code,text}});
     if(command?.revision!==s.revision) return reject('staleRevision','请刷新当前操作。');
     const choice=candidates(s).find(a=>command.actionId===a.id);
     if(!choice||choice.type!==command.type||!sameJSON(choice.args,command.args)) return reject('unavailable','现场没有这项可用操作。');
-    // Older snapshots may contain a paid reread. Keep its original cost only during replay.
-    const oldPaidTalk=legacyReplay&&choice.verb==='talk'&&choice.disabledReason?.code==='alreadyDone';
+    // Retain paid actions under the original or previous reply rule only during history replay.
+    const oldPaidTalk=replaying&&choice.verb==='talk'&&choice.disabledReason?.code==='alreadyDone'&&
+      (isLegacy(s)||!hasReadReply(s,entities.get(choice.target),choice.reply,'previousKey'));
     if(!choice.enabled&&!oldPaidTalk) return reject(choice.disabledReason.code,choice.disabledReason.text);
     const result=reduce(s,oldPaidTalk?{...choice,cost:verbs.talk.cost}:choice);
     const scene=sceneFor(s,result.state,choice);
@@ -452,7 +466,7 @@ export function createSystemExploration(definition) {
       const option=candidates(state).find(a=>a.id===entry?.id);
       if(!option) return null;
       const result=dispatch(state,{revision:state.revision,actionId:entry.id,args:entry.args,type:option.type},
-        !!fieldHistory,legacy);
+        !!fieldHistory,true);
       if(!result.ok) return null;
       state=result.state;
       if(state.revision===revision) scene=result.scene??null;

@@ -25,6 +25,11 @@ function record(engine,state) {
   assert.deepEqual(engine.loadV03Save(raw),state);
 }
 const action=(verb,target)=>verb+':'+target;
+function talkOptions(engine,state,npc) {
+  const view=adaptRuntimeView(engine.v03View(state));
+  const target=view.authoredHotspots.find(h=>h.id===npc);
+  return fieldOptions(target,view.actions.filter(a=>a.id===action('talk',npc)),engine.reviewField(state).records);
+}
 
 test('Royal can act first and retry with facts, while the authored voluntary outcome remains the best',async()=>{
   const {session:{engine:e}}=await loadRegisteredEntry(route('127.0.0.1',royal.id));
@@ -197,11 +202,7 @@ test('questioning is a free review until world facts change the available reply'
   const e=createSystemExploration(variant);
   const id=action('talk',npc);
   const opening=run(e,e.createV03Run(),'move:e-lower-court',id);
-  const options=s=>{
-    const view=adaptRuntimeView(e.v03View(s));
-    const target=view.authoredHotspots.find(h=>h.id===npc);
-    return fieldOptions(target,view.actions.filter(a=>a.id===id),e.reviewField(s).records);
-  };
+  const options=s=>talkOptions(e,s,npc);
   const first=find(e,opening,id);
   assert.equal(first.cost,0);
   assert.deepEqual(options(opening).map(o=>o.status),['review']);
@@ -223,6 +224,17 @@ test('questioning is a free review until world facts change the available reply'
   assert.deepEqual(replies.map(o=>o.status),['review','review']);
   assert.equal(replies[0].record.scene.beats[0].text,replies[1].record.scene.beats[0].text);
   record(e,after);
+
+  variant.world.entities.find(entity=>entity.id==='hs_supply_desk').records.push('doc_compromise_letter');
+  const both=createSystemExploration(variant);
+  const alreadyInFile=run(both,both.createV03Run(),'move:e-lower-court',id,
+    'move:e-court-lower','observe:hs_supply_desk','move:e-lower-court');
+  const loaded=both.loadV03Save(JSON.stringify(alreadyInFile));
+  assert.deepEqual(talkOptions(both,loaded,npc).map(o=>o.status),['review']);
+  const choice=find(both,loaded,id);
+  const blocked=both.v03Dispatch(loaded,{type:choice.type,actionId:id,revision:loaded.revision,args:choice.args});
+  assert.equal(blocked.reason.code,'alreadyDone');
+  assert.strictEqual(blocked.state,loaded);
 });
 
 test('a fact can change a spoken reply without changing the evidence it grants',()=>{
@@ -234,11 +246,7 @@ test('a fact can change a spoken reply without changing the evidence it grants',
   );
   const e=createSystemExploration(variant);
   const load=s=>e.loadV03Save(JSON.stringify(s));
-  const options=s=>{
-    const view=adaptRuntimeView(e.v03View(s));
-    const target=view.authoredHotspots.find(h=>h.id===npc);
-    return fieldOptions(target,view.actions.filter(a=>a.id===ask),e.reviewField(s).records);
-  };
+  const options=s=>talkOptions(e,s,npc);
   const first=run(e,e.createV03Run(),ask);
   assert.equal(options(first)[0].status,'review');
   const informed=load(run(e,first,inspect));
@@ -258,6 +266,39 @@ test('a fact can change a spoken reply without changing the evidence it grants',
   const restored=adjusted.loadV03Save(JSON.stringify(finished));
   assert.equal(find(adjusted,restored,ask).fieldChoice.node,priorKey);
   assert.equal(find(adjusted,restored,ask).disabledReason.code,'alreadyDone');
+});
+
+test('a new notice can be heard once, with spoken scenes taking priority over notices',()=>{
+  const npc='hs_peddler', ask=action('talk',npc), inspect='observe:hs_supply_desk';
+  const variant=structuredClone(royal);
+  const when={event:'talked',target:npc,facts:['rec_levy_list']};
+  variant.story.notices=[{when,text:'这份清单我见过。'},
+    {when:{event:'talked',target:npc},text:'我听过这件事。'}];
+  const mixed=structuredClone(variant);
+  mixed.story.nodes.unshift({when,lines:[{speaker:npc,text:'对白优先：这份清单我见过。'}]});
+
+  for(const [pack,expected] of [[variant,'这份清单我见过。'],[mixed,'对白优先：这份清单我见过。']]) {
+    const e=createSystemExploration(pack);
+    const load=s=>e.loadV03Save(JSON.stringify(s));
+    const contents=s=>talkOptions(e,s,npc).map(o=>
+      [o.status,o.record?.scene?.beats[0].text??o.record?.feedback[0]]);
+    const informed=load(run(e,e.createV03Run(),ask,inspect));
+    assert.deepEqual(contents(informed),[['execute',undefined],['review','我听过这件事。']]);
+    const heard=load(run(e,informed,ask));
+    assert.equal(heard.elapsed,informed.elapsed+1);
+    assert.deepEqual(heard.history.at(-1).event.facts,[]);
+    assert.deepEqual(contents(load(heard)),[['review',expected],['review','我听过这件事。']]);
+    assert.deepEqual(contents(load(run(e,e.createV03Run(),inspect,ask))),[['review',expected]]);
+    assert.equal(find(e,heard,ask).disabledReason.code,'alreadyDone');
+  }
+
+  const original=createSystemExploration(variant);
+  const heard=run(original,original.createV03Run(),inspect,ask);
+  variant.story.notices[0].text='润色后的现场反馈。';
+  const revised=createSystemExploration(variant);
+  const restored=revised.loadV03Save(JSON.stringify(heard));
+  assert.equal(find(revised,restored,ask).fieldChoice.node,find(original,heard,ask).fieldChoice.node);
+  assert.equal(find(revised,restored,ask).disabledReason.code,'alreadyDone');
 });
 
 test('passage feedback follows generic events without ferry wording in another world',()=>{
