@@ -74,7 +74,7 @@ export function createSystemExploration(definition) {
   const sites=new Map(world.returnSites.map(site=>[site.at,site]));
   const subject=travellers[0]?.id;
   const {handoff,negotiation,identityProof,undertaking,relief}=world;
-  requireWorld(negotiation===undefined||handoff===undefined&&only(negotiation,['opening','offers','identity']));
+  requireWorld(negotiation===undefined||handoff===undefined&&only(negotiation,['opening','offers','identity','materialChecks']));
   const offers=negotiation?index(negotiation.offers):new Map();
   const receiptRequired=!!(handoff||negotiation);
   const positive=value=>nonnegative(value)&&value>0;
@@ -139,6 +139,17 @@ export function createSystemExploration(definition) {
 
   const comparisons=[...entities.values()].flatMap(entity=>entity.comparisons??[]);
   const checks=[...entities.values()].flatMap(entity=>entity.checks??[]);
+  const materialRules=negotiation?.materialChecks===undefined?[]:negotiation.materialChecks;
+  requireWorld(Array.isArray(materialRules)&&materialRules.every(rule=>only(rule,
+    ['at','target','materials','requires','excludes','requiresOpened','resultFact','cost'])&&
+    rule.target===subject&&places.has(rule.at)&&canAttend(subject,rule.at)&&rule.requiresOpened===true&&positive(rule.cost)&&
+    records(rule.materials)&&rule.materials.length>0&&independent(rule.materials)===rule.materials.length&&
+    rule.materials.every(id=>facts.get(id).kind==='fact'&&!facts.get(id).derivedFrom)&&
+    records(rule.requires)&&records(rule.excludes)&&!rule.requires.includes(rule.resultFact)&&
+    !rule.materials.some(id=>id===rule.resultFact||rule.requires.includes(id))&&key(rule.resultFact)&&
+    facts.get(rule.resultFact)?.kind==='fact'&&facts.get(rule.resultFact).source===rule.target&&!facts.get(rule.resultFact).identifies&&
+    ![...(entities.get(subject).checks??[]),...(entities.get(subject).comparisons??[])].some(pair=>pair.material===rule.resultFact)));
+  const materialChecks=new Map(materialRules.map(rule=>[rule.resultFact,rule]));
   const direct=[...entities.values()].flatMap(entity=>
     [...(entity.records??[]),...(entity.testimony??[]),...(entity.reading?.records??[]),entity.offer?.fact])
     .concat(fieldwork?.derived??[]);
@@ -189,16 +200,17 @@ export function createSystemExploration(definition) {
       [...entities.values()].filter(e=>e.evidenceSource===fact.source).length===1;
   }));
   requireWorld(!refusals.size||negotiation&&[...refusals.values()].every(topic=>
-    only(topic,['id','target','requires','afterIdentity','claim','at','excludes'])&&
+    only(topic,['id','target','requires','afterIdentity','claim','at','excludes','requiresOpened'])&&
     (person(entities.get(topic.target)??{})||fieldwork?.anchors.has(topic.target))&&
     (topic.at===undefined||canAttend(topic.target,topic.at))&&records(topic.excludes??[])&&
     records(topic.requires)&&typeof topic.afterIdentity==='boolean'&&
+    (topic.requiresOpened===undefined||topic.requiresOpened===true&&topic.target===subject&&topic.afterIdentity)&&
     (!topic.afterIdentity||topic.target===subject)&&facts.get(topic.claim)?.kind==='claim'));
   if(negotiation) {
     const agreementFacts=[negotiation.opening,...[...offers.values()].map(offer=>offer.consent)].filter(id=>id!==undefined);
     const derived=[...agreementFacts,...[...comparisons,...checks].map(pair=>pair.result),
       ...[...refusals.values()].map(topic=>topic.claim),...(undertaking?[undertaking.receiptFact]:[]),
-      ...reliefSteps.map(step=>step.fact),...(transfer?.derived??[]),...relocationResults];
+      ...reliefSteps.map(step=>step.fact),...(transfer?.derived??[]),...relocationResults,...materialRules.map(rule=>rule.resultFact)];
     requireWorld((negotiation.opening===undefined||facts.has(negotiation.opening))&&(offers.size>0||transfer?.rule.immediate)&&
       [...offers.values()].every(offer=>only(offer,['id','requires','consent','visibleWith','undertaking','relief','transfer',
         'present','excludes'])&&records(offer.requires)&&participants(offer.present)&&records(offer.excludes??[])&&
@@ -394,11 +406,16 @@ export function createSystemExploration(definition) {
       s.reliefRecords.takeover.revision>s.reliefRecords.dispatch.revision;
   }
 
-  const negotiationStarted=s=>negotiation.opening===undefined ?
-    s.history.some(({event})=>event.type==='opened'&&event.target===subject) : s.evidence.includes(negotiation.opening);
+  const openedBySubject=s=>s.history.some(({event})=>event.type==='opened'&&event.target===subject);
+  const negotiationStarted=s=>negotiation.opening===undefined?openedBySubject(s):s.evidence.includes(negotiation.opening);
   const localConditions=(s,rule)=>(rule.present??[]).every(id=>present(s,id))&&
     !(rule.excludes??[]).some(id=>s.evidence.includes(id));
-  const offerReady=(s,offer)=>localConditions(s,offer)&&hasFacts(s,offer.requires)&&(!offer.undertaking||signed(s))&&
+  const hasComparisonRecords=(s,ids)=>hasFacts(s,ids)&&ids.every(id=>{
+    const rule=materialChecks.get(id);
+    return !rule||s.history.some(({event,args})=>event.type==='compared'&&event.variant===id&&event.target===rule.target&&
+      event.at===rule.at&&event.facts?.includes(id)&&sameJSON(args.materialIds,rule.materials));
+  });
+  const offerReady=(s,offer)=>localConditions(s,offer)&&hasComparisonRecords(s,offer.requires)&&(!offer.undertaking||signed(s))&&
     (!offer.relief||reliefOnPost(s))&&(!offer.transfer||transfer.recorded(s));
   function returnBlock(s,entity) {
     if(s.verified!==entity.id||entity.id!==subject) return '尚未核实该对象身份。';
@@ -433,7 +450,7 @@ export function createSystemExploration(definition) {
     if(s.phase!=='explore') return [];
     const picks=[];
     function add(verb,target,{label,link,item,blocked,reply,comparison,proof,offer,topic,reliefStep,completed=false,
-      cost,parameters,variant,confirm,tradeQuote,discovery,equipment,repeatable,relocation}={}) {
+      cost,parameters,variant,confirm,tradeQuote,discovery,equipment,repeatable,relocation,materialCheck}={}) {
       const spec=verbs[verb], id=[verb,target,item?.id??comparison?.material??offer?.id??topic?.id??variant].filter(Boolean).join(':');
       const args=link?{edgeId:link.id}:item?{targetId:target,instanceId:item.id}:{targetId:target};
       if(comparison) args.materialId=comparison.material;
@@ -446,13 +463,14 @@ export function createSystemExploration(definition) {
       const alreadyRead=completed||reply&&!reply.acquired.length&&hasReadReply(s,entities.get(target),reply);
       const copy=Object.hasOwn(labels,id)?labels[id]:null;
       const presentation=copy?.variants?.find(row=>context(s,row.when))??copy;
-      picks.push({verb,id,type:spec.type??'interact',target,args,reply,comparison,offer,topic,reliefStep,tradeQuote,variant,discovery,relocation,
+      picks.push({verb,id,type:spec.type??'interact',target,args,reply,comparison,offer,topic,reliefStep,tradeQuote,variant,
+        discovery,relocation,materialCheck,
         cost:alreadyRead?0:cost??link?.cost??reliefStep?.cost??(verb==='receive'?handoff.cost:verb==='sign'?undertaking.cost:spec.cost),
         label:presentation?.label??label??spec.label,enabled:!blocked&&!alreadyRead,
         ...(presentation?.detail?{detail:presentation.detail}:{}),
         disabledReason:alreadyRead?{code:'alreadyDone',text:'这段问话已记录，可回顾。'}:
           blocked?{code:'worldConditionRequired',text:blocked}:null,
-        entry:link?'map':'hotspot',fieldChoice:{category:spec.category,order:Object.keys(verbs).indexOf(verb),
+        entry:link?'map':'hotspot',fieldChoice:{category:materialCheck?'talk':spec.category,order:Object.keys(verbs).indexOf(verb),
           node:reply?.recordKey??null,repeatable:repeatable??(!reply&&!receiptRequired),publicBlocked:verb==='return'},
         ...(verb==='return'?{fieldReturn:true,requiresConfirmation:true}:{}),
         ...(verb==='receive'||confirm?{fieldConfirmation:true,requiresConfirmation:true}:{}),
@@ -543,7 +561,7 @@ export function createSystemExploration(definition) {
 
   function refusalChoices(s,id,add) {
     for(const topic of refusals.values()) if(topic.target===id&&(topic.at===undefined||topic.at===s.position)&&
-      localConditions(s,topic)&&(!topic.afterIdentity||s.verified===id)) {
+      localConditions(s,topic)&&(!topic.afterIdentity||s.verified===id)&&(!topic.requiresOpened||openedBySubject(s))) {
       add('raise',id,{topic,completed:s.evidence.includes(topic.claim),
         blocked:hasFacts(s,topic.requires)?null:'尚缺提出此说法所需的材料。'});
     }
@@ -564,8 +582,16 @@ export function createSystemExploration(definition) {
     compareAndIdentify(s,entity,add);
     if(s.verified!==id) return;
     if(!offers.size) return;
-    if(!negotiationStarted(s)) add('negotiate',id);
-    else for(const offer of offers.values()) if(localConditions(s,offer)&&hasFacts(s,offer.visibleWith??offer.requires)) {
+    if(!negotiationStarted(s)) {
+      add('negotiate',id);
+      return;
+    }
+    for(const rule of materialChecks.values()) if(rule.at===s.position&&rule.target===id&&localConditions(s,rule)&&openedBySubject(s)) {
+      const acquired=hasFacts(s,rule.materials)&&rule.materials.every(id=>s.history.some(({event})=>event.facts?.includes(id)));
+      add('compare',id,{variant:rule.resultFact,materialCheck:rule,cost:rule.cost,parameters:{materialIds:[...rule.materials]},
+        completed:s.evidence.includes(rule.resultFact),blocked:acquired&&hasComparisonRecords(s,rule.requires)?null:'尚缺现场核对所需的材料或依据。'});
+    }
+    for(const offer of offers.values()) if(localConditions(s,offer)&&hasFacts(s,offer.visibleWith??offer.requires)) {
       add('offer',id,{offer,blocked:offerReady(s,offer)?null:'尚缺本人核阅所需的事实或有效签收。'});
     }
   }
@@ -745,7 +771,11 @@ export function createSystemExploration(definition) {
         break;
       case 'compare':
         event.type='compared';
-        message=learn([choice.comparison.result]);
+        if(choice.materialCheck) {
+          event.variant=choice.materialCheck.resultFact;
+          event.at=s.position;
+        }
+        message=learn([choice.materialCheck?.resultFact??choice.comparison.result]);
         break;
       case 'request':
         event.type='requested';
@@ -906,7 +936,8 @@ export function createSystemExploration(definition) {
         .map(n=>({...n,visited:s.visited.includes(n.id)||n.id===s.position})),
       edges:[...links.values()].filter(link=>visible.has(link.from)&&visible.has(link.to))
         .map(({id,from,to,cost})=>({id,from,to,cost}))},
-      hotspots,actions:choices.map(({verb,reply,comparison,offer,topic,reliefStep,tradeQuote,discovery,variant,relocation,...choice})=>choice),
+      hotspots,actions:choices.map(({verb,reply,comparison,offer,topic,reliefStep,tradeQuote,discovery,variant,relocation,materialCheck,
+        ...choice})=>choice),
       ...(fieldwork?.relocations.size?{sceneActors:fieldwork.actorIds.filter(id=>present(s,id)).map(id=>({id,holds:[]}))}:{}),
       box:{width:3,height:3,items:[...items.values()].filter(item=>Object.hasOwn(s.inventory,item.id))
         .map(item=>boxItem(item,s.inventory[item.id]))},
@@ -943,7 +974,8 @@ export function createSystemExploration(definition) {
           speakerId:speaker?.id??'investigator',speakerLabel:speaker?(receiptRequired?entityLabel(before,speaker):speaker.label):'调查员',
           ...(speaker&&atPlace(before,speaker.id)?{anchorId:speaker.id}:{}),text:line.text};
       })};
-    return associateEvidenceDialogue(scene,event.facts??[],undefined,{includeThoughts:choice.verb==='relocate'});
+    const includeThoughts=choice.verb==='relocate'||Boolean(choice.materialCheck||choice.topic?.requiresOpened);
+    return associateEvidenceDialogue(scene,event.facts??[],undefined,{includeThoughts});
   }
 
   function dispatch(s,command,recordField,replaying=false) {
