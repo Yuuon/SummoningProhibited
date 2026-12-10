@@ -215,7 +215,7 @@
         ]
       },
       {
-        "id": "hs_target_guest",
+        "id": "hs_lodge_resident",
         "label": "外乡住客",
         "kind": "traveller",
         "u": 0.56,
@@ -345,7 +345,7 @@
     {
       "id": "act_identify_guest",
       "at": "reg-lodge",
-      "target": "hs_target_guest",
+      "target": "hs_lodge_resident",
       "label": "当面确认被召唤者",
       "cost": 1,
       "entry": "hotspot",
@@ -356,13 +356,13 @@
           "requirement": "须集齐礼官接引录与异制票样两份独立身份实证。"
         }
       },
-      "candidateId": "hs_target_guest"
+      "candidateId": "hs_lodge_resident"
     },
     {
       "id": "act_talk_guest",
       "category": "talk",
       "at": "reg-lodge",
-      "target": "hs_target_guest",
+      "target": "hs_lodge_resident",
       "label": "向他提出送返归家",
       "cost": 1,
       "entry": "hotspot",
@@ -374,7 +374,7 @@
       "id": "act_hard_pressure_guest",
       "category": "talk",
       "at": "reg-lodge",
-      "target": "hs_target_guest",
+      "target": "hs_lodge_resident",
       "label": "强压他放弃索赔离境",
       "cost": 1,
       "entry": "hotspot",
@@ -386,7 +386,7 @@
       "id": "act_relay_letter_guest",
       "category": "talk",
       "at": "reg-lodge",
-      "target": "hs_target_guest",
+      "target": "hs_lodge_resident",
       "label": "仅照单转达折中补偿函",
       "cost": 1,
       "entry": "hotspot",
@@ -407,7 +407,7 @@
       "id": "act_argue_portability_guest",
       "category": "talk",
       "at": "reg-lodge",
-      "target": "hs_target_guest",
+      "target": "hs_lodge_resident",
       "label": "持折中函拆穿跨界资产死结",
       "cost": 1,
       "entry": "hotspot",
@@ -428,7 +428,7 @@
     {
       "id": "act_repatriate_guest",
       "at": "reg-lodge",
-      "target": "hs_target_guest",
+      "target": "hs_lodge_resident",
       "label": "当场送返",
       "cost": 0,
       "entry": "hotspot",
@@ -476,7 +476,7 @@
     {
       "id": "field-select-guest",
       "at": "reg-lodge",
-      "target": "hs_target_guest",
+      "target": "hs_lodge_resident",
       "requireTarget": true,
       "label": "圈定为调查对象",
       "cost": 1,
@@ -487,7 +487,7 @@
     {
       "id": "field-negotiate-guest",
       "at": "reg-lodge",
-      "target": "hs_target_guest",
+      "target": "hs_lodge_resident",
       "requireTarget": true,
       "label": "当面要求停止抵抗",
       "cost": 1,
@@ -498,7 +498,7 @@
     {
       "id": "field-secure-guest",
       "at": "reg-lodge",
-      "target": "hs_target_guest",
+      "target": "hs_lodge_resident",
       "requireTarget": true,
       "label": "确认停止抵抗并接管现场",
       "cost": 1,
@@ -509,7 +509,7 @@
     {
       "id": "field-engage-guest",
       "at": "reg-lodge",
-      "target": "hs_target_guest",
+      "target": "hs_lodge_resident",
       "requireTarget": true,
       "label": "开始非致命拦截",
       "cost": 2,
@@ -520,7 +520,7 @@
     {
       "id": "field-subdue-guest",
       "at": "reg-lodge",
-      "target": "hs_target_guest",
+      "target": "hs_lodge_resident",
       "requireTarget": true,
       "label": "完成非致命制伏",
       "cost": 2,
@@ -531,7 +531,7 @@
     {
       "id": "field-return-guest",
       "at": "reg-lodge",
-      "target": "hs_target_guest",
+      "target": "hs_lodge_resident",
       "requireTarget": true,
       "label": "在受控下当场送还",
       "cost": 0,
@@ -673,7 +673,7 @@
     }
   ],
   "identityRule": {
-    "suspectId": "hs_target_guest",
+    "suspectId": "hs_lodge_resident",
     "sources": [
       "protocol-office",
       "exchange-shop"
@@ -685,7 +685,7 @@
     "candidateCheck": {
       "candidates": [
         {
-          "id": "hs_target_guest",
+          "id": "hs_lodge_resident",
           "label": "外乡住客"
         },
         {
@@ -695,11 +695,12 @@
       ],
       "minSources": 2,
       "incorrectCost": 1
-    }
+    },
+    "canonicalProof": true
   },
   "fieldNegotiation": {
     "returnRule": {
-      "targetId": "hs_target_guest",
+      "targetId": "hs_lodge_resident",
       "position": "reg-lodge",
       "actionId": "act_repatriate_guest"
     },
@@ -735,7 +736,7 @@
     },
     "copy": {
       "offered": {
-        "guidanceLine": "查清超额征调清单并换取王室折中补偿函后，可在外宾驿馆当面拆穿其跨界资产死结。"
+        "guidanceLine": "外乡住客仍在等王室回应他的补偿要求。"
       },
       "away": {
         "guidanceLine": "回外宾驿馆可继续与外乡住客交涉去留。"
@@ -796,11 +797,11 @@
         "mode": "speech",
         "anchorId": "hs_court_guard"
       },
-      "hs_target_guest": {
+      "hs_lodge_resident": {
         "label": "外乡住客",
         "role": "field",
         "mode": "speech",
-        "anchorId": "hs_target_guest"
+        "anchorId": "hs_lodge_resident"
       },
       "investigator": {
         "label": "调查员",
@@ -875,19 +876,19 @@
           "礼官司的接引签收录与商街钱庄留存的异制票样分属两处独立渠道，均指向眼前这名外乡住客。"
         ],
         [
-          "hs_target_guest",
+          "hs_lodge_resident",
           "礼官处的接引档和钱庄那张票样你都查过了？行，身份我不否认，找我有什么事？"
         ]
       ],
       "act_talk_guest": [
         [
-          "hs_target_guest",
+          "hs_lodge_resident",
           "送我回去？凭什么一句话就想把我打发了？他们把我平白无故拖来这个鬼地方，耽误我多少事，不吐出点实在补偿，我一步都不挪。你既然本事大，先替我去宫里把账讨回来。"
         ]
       ],
       "act_hard_pressure_guest": [
         [
-          "hs_target_guest",
+          "hs_lodge_resident",
           "少拿宫里的耐性来吓唬我！空着手就想替王室压价让我净身走人，你是宫里派来的说客吧？没拿到实在补偿，我一步也不会退！"
         ],
         [
@@ -897,7 +898,7 @@
       ],
       "act_relay_letter_guest": [
         [
-          "hs_target_guest",
+          "hs_lodge_resident",
           "就凭这封折中函和一枚随身晶石，想打发我放弃南城铺面和矿区干股？宫里肯松口开价，说明他们怕闹出风声——你回去告诉他们，不按原单补齐地契分红，我绝不签字！"
         ],
         [
@@ -911,17 +912,17 @@
           "我摊开《王室折中补偿函》与超额征调清单点破死结：王室最多就肯出到这儿了；继续耗地契、耗矿区干股，难不成真打算留在此界替他们上战场卖命？只要最终还想回原世界，城里的宅铺、矿山的契纸、成箱的本地铜币，跨界时哪一样能带过门去？"
         ],
         [
-          "hs_target_guest",
+          "hs_lodge_resident",
           "……等等，地契带不走，本地钱币过了界就是废铁，留着还得真替他们上阵拼命——那我跟他们死磕半个月图什么？"
         ],
         [
-          "hs_target_guest",
+          "hs_lodge_resident",
           "行吧，这笔账算透了，再耗下去纯属赔命。王室这份折中补偿函我签，那块轻便晶石我就跟宫里结清揣着，算赔我车马费——动手吧，我明确同意现在就走。"
         ]
       ],
       "act_repatriate_guest": [
         [
-          "hs_target_guest",
+          "hs_lodge_resident",
           "宫里那份折中交割我已签字结清，两不相欠。动手吧，现在就送我回去。"
         ],
         [
@@ -944,7 +945,7 @@
             "mode": "visible"
           },
           {
-            "id": "hs_target_guest",
+            "id": "hs_lodge_resident",
             "label": "外乡住客",
             "kind": "traveller",
             "u": 0.56,
@@ -1066,7 +1067,7 @@
     "allowControlledReturn": true,
     "position": "reg-lodge",
     "targets": [
-      "hs_target_guest",
+      "hs_lodge_resident",
       "hs_lodge_visitor"
     ],
     "submissionWhen": {
@@ -1077,13 +1078,13 @@
     },
     "copy": {
       "selected": "已圈定眼前的对象。可以当面交涉或尝试拦截。",
-      "refused": "对方拒绝配合。可以核验通道、继续调查或改走其他路线。",
+      "refused": "对方拒绝配合，交涉没有进展。",
       "submitted": "对方停止抵抗。请先确认现场已受控。",
       "engaged": "拦截已开始，对方仍能脱身。可以继续制伏，或撤离现场。",
       "restrained": "拦截完成，对方已受控。请核验现场，再决定是否执行送还。",
       "secured": "对方停止抵抗，现场现已受控。可核验后执行送还。",
       "unverified": "现场核验未能匹配被召唤者，已中止这次处置。",
-      "unsafe": "须先核验驿馆空地的送还通道。",
+      "unsafe": "送还通道尚未核验。",
       "ready": "送还条件已核验，可在受控状态下当场送还。"
     },
     "report": {

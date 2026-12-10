@@ -98,6 +98,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
   const endingTiers = authoredReport ? policy.tiers : Object.keys(policy.base ?? {});
   const groups = identity.sourceGroups ?? identity.sources.map(source => [source]);
   const candidateCheck = identity.candidateCheck;
+  const singleCandidateProof = candidateCheck && !pack.fieldProgression;
   const byProof = candidateCheck?.anyListedProof === true;
   const validProofMode = byProof
     ? identity.proof.length > 0 && identity.sources.length === 0 && identity.sourceGroups === undefined
@@ -347,7 +348,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
         (a.visibleWhen && !matches(s,a.visibleWhen)) ||
         (a.to && !knownPlace(s, places.get(a.to)))) return null;
     if (progression && ((a.identify && !sufficientProof(s.evidence)) ||
-        (a.negotiation && progression.busy(s)) ||
+        ((a.negotiation || a.afterIdentity) && progression.busy(s)) ||
         (a.progression && !progression.visible(s,a)))) return null;
     if (a.visibleIfHolding && !holdingHere(s,a.visibleIfHolding)) return null;
     const itemAction = inventory ? inventory.inspect(s,a) : {};
@@ -392,7 +393,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     if (a.identify && !blocked) {
       const evidenceIds = acquiredProof(s.evidence);
       Object.assign(args,{suspectId:a.candidateId ?? identity.suspectId,
-        evidenceIds:candidateCheck ? evidenceIds.slice(0,1) : evidenceIds});
+        evidenceIds:singleCandidateProof ? evidenceIds.slice(0,1) : evidenceIds});
     }
     if (a.requireTarget || a.negotiation === 'return') args.targetId = a.target;
     const label = variant?.label ?? (!s.firstEntrance && a.entranceLabel ? a.entranceLabel : a.label);
@@ -457,7 +458,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     const witnessEvidence = field?.evidence?.(s);
     if (witnessEvidence) evidence.push(witnessEvidence);
     const fieldView = field?.project(s);
-    const fieldProgress = progression?.project(s);
+    const fieldProgress = !s.confrontation?.receipt && progression?.project(s);
     return {contractVersion:pack.contractVersion ?? '0.3', revision:s.revision, caseId:pack.id, configId:pack.configId, profile:pack.profile,
       title:pack.title, publicTitle:pack.publicTitle ?? pack.title, phase:s.phase, position:s.position, description:description(places.get(s.position)),
       ...(encounter ? {encounter:structuredClone(s.encounter)} : {}),...(counters ? {counters:{...s.counters}} : {}),
@@ -470,8 +471,9 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
         ...(field || candidateCheck || actors.has(identity.suspectId) ? {suspectId:s.confirmed ? identity.suspectId : null} : {}),
         ...(candidateCheck ? {candidates:structuredClone(candidateCheck.candidates),
           ...(byProof ? {} : {minSources:candidateCheck.minSources}),incorrectCost:candidateCheck.incorrectCost} : {})}, actions,
-      ...(fieldView && !progression?.busy(s) ? {confrontation:fieldView} : {}),
-      ...(fieldProgress ? {fieldProgress,resultOnly:true,
+      ...(fieldView && (!progression || (s.confirmed && !progression.busy(s))) ? {confrontation:fieldView} : {}),
+      ...(progression ? {resultOnly:true} : {}),
+      ...(fieldProgress ? {fieldProgress,
         ...(s.phase === 'explore' && fieldProgress.feedback ? {notice:fieldProgress.feedback} : {})} : {}),
       ...(actors.size ? {sceneActors:[...actors.values()].filter(actor => actorPresent(s,actor))
         .map(actor => ({id:actor.id,holds:holdsFor(s,actor.id)}))} : {}),
@@ -610,7 +612,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
         Object.keys(args).some(key => !own(shown.args,key) && !optional.includes(key))) return reject(gateReason(a,'invalidArgs'));
     if (a.identify && (args.suspectId !== (a.candidateId ?? identity.suspectId) || !Array.isArray(args.evidenceIds) ||
         !args.evidenceIds.every(id => s.evidence.includes(id) && identity.proof.includes(id)) ||
-        (candidateCheck ? args.evidenceIds.length !== 1 : !sufficientProof(args.evidenceIds)))) {
+        (singleCandidateProof ? args.evidenceIds.length !== 1 : !sufficientProof(args.evidenceIds)))) {
       return reject(reason('invalidProof','请使用已取得的独立现场核对记录。'));
     }
     const delta = a.rewardInstanceId ? inventory.acceptReward(s,inventory.reward(s,a.rewardInstanceId)) :
