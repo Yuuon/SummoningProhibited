@@ -24,6 +24,12 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const subject=identityRule.suspectId;
   const {opening,returnRule,agreements,copy}=fieldNegotiation;
   const {field,materialInputs,partial}=mapping;
+  const materialWitness=mapping.scope==='material-check-witness';
+  check(mapping.scope===undefined||materialWitness,'/actions','未知局部对照范围');
+  if(materialWitness) check(field&&materialInputs&&!partial&&!mapping.obligation&&
+    mapping.omissions&&Object.keys(mapping.omissions).length>0&&
+    mapping.actions.every(([verb])=>['read','ask','verify','negotiate','present','raise','offer','return','omit'].includes(verb)),
+  '/actions','局部只支持原材料、现场核对及其拒绝分支');
   const actors=field?source.actors??[]:[];
   const actorOrigins=new Map(actors.map(actor=>[actor.id,actor.at]));
   const facts=new Map(source.evidence.map(fact=>[fact.id,fact]));
@@ -44,6 +50,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const topics=[], relocations=[], materialChecks=[];
   const choices={}, scenes=[], receipts={}, endings=[];
   const mappedActions={}, mappedEdges={};
+  const witnessOmissions=[];
   let undertaking, relief, transfer, identity, obligation, omitted;
   for(const [index,action] of source.actions.entries()) {
     const [verb,sourceId]=mapping.actions[index];
@@ -65,8 +72,10 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       relocate:['category','requires','grant','actorMoves'],releaseObligation:['category','requires','grant','afterIdentity'],
       omit:['category','requires','grant']};
     const withConditions=field&&['read','ask','relocate','raise','offer','verify','present','releaseObligation','omit'].includes(verb);
+    const witnessOmit=materialWitness&&verb==='omit';
     for(const name of Object.keys(action)) check(common.includes(name)||fields[verb].includes(name)||
-      withConditions&&(name==='visibleWhen'||name==='visibleIf'&&['verify','read','ask'].includes(verb)),
+      withConditions&&(name==='visibleWhen'||name==='visibleIf'&&['verify','read','ask'].includes(verb))||
+      witnessOmit&&name==='afterIdentity',
     path+'/'+name,'动作含未映射字段');
     const {visibleIf=[],visibleWhen={}}=action;
     check(!withConditions||visibleWhen&&typeof visibleWhen==='object'&&!Array.isArray(visibleWhen),
@@ -75,7 +84,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     if(withConditions) {
       for(const name of Object.keys(visibleWhen)) check(name==='excludes'&&verb!=='verify'||
         name==='actorPresent'&&['read','ask','verify','offer'].includes(verb)||
-        name==='completedAction'&&['raise','present','ask','releaseObligation'].includes(verb),path+'/visibleWhen/'+name,'未映射条件');
+        name==='completedAction'&&(['raise','present','ask','releaseObligation'].includes(verb)||witnessOmit),
+      path+'/visibleWhen/'+name,'未映射条件');
       check(Array.isArray(visibleIf)&&visibleIf.every(fact=>facts.has(fact)),path+'/visibleIf','未知前置事实');
       check(Array.isArray(excludes)&&excludes.every(fact=>facts.has(fact)),path+'/visibleWhen/excludes','未知排除事实');
       check(actorPresent===undefined||actorOrigins.has(actorPresent),path+'/visibleWhen/actorPresent','未知在场人物');
@@ -173,6 +183,21 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         break;
       }
       case 'omit':
+        if(witnessOmit) {
+          const reason=mapping.omissions[sourceId];
+          check(typeof reason==='string'&&reason.trim()&&['talk','inspect'].includes(action.category)&&
+            facts.get(grant)?.kind==='fact'&&facts.get(grant).source===target&&
+            (afterIdentity===undefined||afterIdentity===true&&target===subject&&at===returnRule.position),
+          path,'局部见证的后续影响缺匹配的原节点或原因');
+          const beats='/investigation/investigationBeats/'+sourceId;
+          check(Array.isArray(investigation.investigationBeats[sourceId])&&investigation.investigationBeats[sourceId].length>0,
+            beats,'待决原动作缺短拍来源');
+          witnessOmissions.push({id:sourceId,path,result:path+'/grant',resultFact:grant,requires:path+'/requires',
+            ...(openingPointer?{opening:openingPointer}:{}),
+            ...(visibleWhen.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),
+            beats,reason});
+          continue;
+        }
         check(field&&mapping.obligation&&partial?.action===sourceId&&partial.resultFact===grant&&!omitted&&
           action.category==='inspect'&&requires.includes(obligation?.resultFact)&&facts.get(grant)?.kind==='fact'&&
           facts.get(grant).source===target,path,'局部对照所缺的后续裁决须有原节点');
@@ -232,7 +257,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(verb==='present'?{materials:materialInputs[sourceId].map(id=>path+'/requires/'+requires.indexOf(id)),
         dependencies:requires.flatMap((id,i)=>materialInputs[sourceId].includes(id)?[]:[path+'/requires/'+i]),
         opening:path+'/visibleWhen/completedAction',result:path+'/grant'}:{}),
-      ...(mapping.obligation?{...Object.fromEntries(['at','target','cost','requires','afterIdentity']
+      ...(mapping.obligation||materialWitness&&verb==='present'?{...Object.fromEntries(['at','target','cost','requires','afterIdentity']
         .filter(name=>Object.hasOwn(action,name)).map(name=>[name,path+'/'+name])),
         ...(action.visibleWhen?.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),...(openingPointer?{opening:openingPointer}:{}),
         ...(verb==='releaseObligation'?{relationId:obligation.relationId,scope:obligation.scope,result:path+'/grant'}:{})}:{})};
@@ -245,7 +270,13 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   check(!materialInputs||materialChecks.length>0&&materialChecks.length===Object.keys(materialInputs).length,
     '/actions','缺现场材料核对映射');
   check(Boolean(obligation)===Boolean(mapping.obligation)&&Boolean(omitted)===Boolean(partial),'/actions','缺契约关系或局部边界映射');
-  if(materialInputs&&!obligation) check(offers.every(offer=>offer.requires.some(id=>materialChecks.some(rule=>rule.resultFact===id))),
+  if(materialWitness) {
+    const missing=new Set(witnessOmissions.map(item=>item.resultFact));
+    check(witnessOmissions.length===Object.keys(mapping.omissions).length&&missing.size===witnessOmissions.length&&
+      [...sourceActions.values()].every(action=>!missing.has(action.grant)),'/actions','待决事实须只由已省略的原动作产生');
+    check(offers.every(offer=>offer.requires.some(fact=>missing.has(fact))),
+      '/fieldNegotiation/agreements','局部必须保留至少一项待决的本人同意条件');
+  } else if(materialInputs&&!obligation) check(offers.every(offer=>offer.requires.some(id=>materialChecks.some(rule=>rule.resultFact===id))),
     '/fieldNegotiation/agreements','同意须引用本人的现场核对结论');
   check(Boolean(undertaking)===Boolean(mapping.undertaking)&&Boolean(relief?.postAt)===Boolean(mapping.relief)&&
     Boolean(transfer)===Boolean(mapping.transfer)&&offers.length===1,'/fieldNegotiation','现场处置与映射不符');
@@ -313,7 +344,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     [id(ref),{...speaker,...(speaker.anchorId?{anchorId:targetId(speaker.anchorId)}:{})}]));
   // These fixed inputs already use valid evidence IDs, including inside board links.
   check(source.evidence.every(fact=>id(fact.id)===fact.id),'/evidence','证据标识须与案卷引用一致');
-  const packId=source.id+(partial?'-obligation-partial':'-comparison');
+  const packId=source.id+(partial?'-obligation-partial':materialWitness?'-material-check-witness':'-comparison');
   const weight=source.scoringPolicy.pointsPerUnit;
   const fieldwork=field?{topics,...(!obligation||actors.length||relocations.length?{
     actors:actors.map(actor=>({id:id(actor.id),layouts:actorLayouts.get(id(actor.id))??[],
@@ -336,9 +367,10 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       investigation:Object.fromEntries(investigationKeys.map(key=>[key,investigation[key]]))},
   };
   try { catalogSession(pack); } catch(error) { throw new Error(`${row}/world：${error.message}`,{cause:error}); }
-  const sourceMap={kind:partial?'partial-obligation-witness':'isolated-comparison',row,cells:mapping.cells,
+  const localOnly=partial||materialWitness;
+  const sourceMap={kind:partial?'partial-obligation-witness':materialWitness?mapping.scope:'isolated-comparison',row,cells:mapping.cells,
     source:{file:candidate.file,sha256:candidate.sha256,version:source.version,id:source.id,configId:source.configId},
-    target:partial?{caseId:packId}:{caseId:packId,selector:'case='+packId},
+    target:localOnly?{caseId:packId}:{caseId:packId,selector:'case='+packId},
     actions:mappedActions,edges:mappedEdges,layouts,
     locations:Object.fromEntries(source.nodes.map((node,index)=>[id(node.id),'/nodes/'+index])),
     identity:'/identityRule',speakers:'/investigation/investigationSpeakers',
@@ -351,9 +383,10 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       relations:Object.fromEntries(investigation.investigationLinks.map(({id},i)=>[id,'/investigation/investigationLinks/'+i])),
     }:{}),
     ...(omitted?{omitted:[omitted]}:{}),
+    ...(materialWitness?{sourcePresent:true,compiledScope:mapping.scope,omitted:witnessOmissions}:{}),
     ...(mapping.draftDifferences?{draftDifferences:mapping.draftDifferences}:{}),
   };
-  return {pack,sourceMap,registration:partial?null:{id:packId,label:pack.publicTitle??pack.title,localPreview:true}};
+  return {pack,sourceMap,registration:localOnly?null:{id:packId,label:pack.publicTitle??pack.title,localPreview:true}};
 }
 
 export async function writeCandidateComparisons(root,out,mappings) {
