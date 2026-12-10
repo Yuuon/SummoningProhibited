@@ -32,13 +32,14 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
       (move.escort===undefined||typeof move.escort==='boolean'))&&
     (row.blocked===undefined||only(row.blocked,['actor','requires'])&&actors.has(row.blocked.actor)&&records(row.blocked.requires))));
   assert([...topics.values()].every(row=>only(row,['id','target','at','kind','records','requires','visibleWith','hideWith',
-    'holding','additional','repeat','present','requiresOpened','requiresIdentity'])&&entities.has(row.target)&&places.has(row.at)&&
+    'holding','additional','repeat','present','requiresOpened','requiresIdentity','cost'])&&entities.has(row.target)&&places.has(row.at)&&
     ['read','ask'].includes(row.kind)&&records(row.records)&&row.records.length>0&&
     factList(row.requires)&&factList(row.visibleWith)&&factList(row.hideWith)&&holding(row.holding)&&
     (row.present===undefined||actorList(row.present))&&
     (row.requiresOpened===undefined||row.requiresOpened===true&&row.requiresIdentity===true)&&
     (row.requiresIdentity===undefined||row.requiresIdentity===true&&row.target===subject)&&
     (row.repeat===undefined||typeof row.repeat==='boolean')&&
+    (row.cost===undefined||Number.isSafeInteger(row.cost)&&row.cost>0)&&
     (row.additional===undefined||only(row.additional,['requires','records'])&&records(row.additional.requires)&&records(row.additional.records))));
   assert(gear===undefined||only(gear,['target','at','item'])&&entities.get(gear.target)?.at===gear.at&&items.has(gear.item));
   const photos=index(rule.photos??[]);
@@ -68,7 +69,7 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
       !(topic.hideWith??[]).some(id=>s.evidence.includes(id))&&holds(s,topic.holding)) {
       const additional=topic.additional&&has(s,topic.additional.requires)?topic.additional.records:[];
       const collected=[...topic.records,...additional];
-      add(topic.kind,target,{variant:topic.id,discovery:collected,repeatable:topic.repeat===true,
+      add(topic.kind,target,{variant:topic.id,discovery:collected,repeatable:topic.repeat===true,cost:topic.cost,
         completed:!topic.repeat&&has(s,collected),blocked:has(s,topic.requires)?null:'须先核查相关材料。'});
     }
     for(const shot of photos.values()) if(shot.at===s.position&&shot.target===target&&Object.hasOwn(s.inventory,shot.item)&&
