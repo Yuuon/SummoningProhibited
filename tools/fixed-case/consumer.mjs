@@ -1,4 +1,3 @@
-import {createHash} from 'node:crypto';
 import {createSystemExploration} from '../../dist/system-exploration.mjs';
 import {createV03Engine,sameJSON} from '../../dist/v03-engine.mjs';
 import {parseSnapshot} from '../../dist/v1-save-json.mjs';
@@ -8,11 +7,12 @@ const fields = ['contract','caseId','configId','packVersion','packSha256','reade
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = value => typeof value === 'string' && Boolean(value.trim());
 const hash = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+const acceptsExploration = pack => record(pack.world) && !Object.hasOwn(pack,'actions');
 
 // Each version names a replay contract. An incompatible reader needs its own version.
 const readers = new Map([
   ['system-exploration',new Map([['1',{
-    accepts: pack => record(pack.world) && !Object.hasOwn(pack,'actions'),
+    accepts: acceptsExploration,
     create: createSystemExploration,
   }]])],
   ['legacy-v03',new Map([['1',{
@@ -20,6 +20,11 @@ const readers = new Map([
     create: createV03Engine,
   }]])],
 ]);
+
+export async function sha256Pack(bytes) {
+  const digest = await globalThis.crypto.subtle.digest('SHA-256',bytes);
+  return Array.from(new Uint8Array(digest),byte => byte.toString(16).padStart(2,'0')).join('');
+}
 
 function fail(code,message,cause) {
   throw Object.assign(new Error(message,{cause}),{code});
@@ -63,12 +68,13 @@ function session(binding,reader,state,raw = JSON.stringify({schema,binding,state
 
 /**
  * Isolated consumer for a manifest of binding fields plus a path per pack.
- * readPack(path) supplies raw bytes. bundleSha256 is the producer's source
+ * readPack(path) supplies raw bytes. digestPack verifies those bytes before
+ * parsing and defaults to Web Crypto. bundleSha256 is the producer's source
  * bundle digest, or null for a standalone pack. Saves contain the full binding.
  * Sessions are read-only snapshots. A successful submit returns a new session
  * whose raw save is ready for the caller to persist in its own storage.
  */
-export function createFixedCaseConsumer({manifest,readPack}) {
+export function createFixedCaseConsumer({manifest,readPack,digestPack=sha256Pack}) {
   if (!Array.isArray(manifest) || typeof readPack !== 'function') {
     fail('invalid-manifest','Expected a fixed case manifest and a raw pack reader.');
   }
@@ -79,9 +85,11 @@ export function createFixedCaseConsumer({manifest,readPack}) {
     paths.set(key,entry.path);
   }
 
-  async function loadCase(reference) {
+  async function loadCase(reference,{explorationReaders}={}) {
     const binding = readBinding(reference);
-    const implementation = readers.get(binding.contract)?.get(binding.readerVersion);
+    const extendedReader = binding.contract==='system-exploration' && explorationReaders?.get(binding.readerVersion);
+    const implementation = readers.get(binding.contract)?.get(binding.readerVersion) ??
+      (extendedReader && {accepts:acceptsExploration,create:extendedReader});
     if (!implementation) fail('unsupported-reader',`Unsupported reader ${binding.contract} ${binding.readerVersion}.`);
     const key = bindingKey(binding);
     const path = paths.get(key);
@@ -94,13 +102,14 @@ export function createFixedCaseConsumer({manifest,readPack}) {
       fail(code,`Cannot read fixed case pack at ${path}.`,error);
     }
     if (!(bytes instanceof Uint8Array)) fail('invalid-pack-bytes',`Expected raw bytes at ${path}.`);
-    const actualHash = createHash('sha256').update(bytes).digest('hex');
+    const snapshot = new Uint8Array(bytes);
+    const actualHash = await digestPack(snapshot);
     if (actualHash !== binding.packSha256) {
       fail('pack-digest-mismatch',`Pack SHA-256 is ${actualHash}, expected ${binding.packSha256}.`);
     }
     let pack;
     try {
-      pack = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+      pack = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(snapshot));
     } catch (error) {
       fail('invalid-pack-json',`Invalid fixed case JSON at ${path}.`,error);
     }

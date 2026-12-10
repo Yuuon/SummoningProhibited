@@ -43,19 +43,24 @@ function prepareFixedRoomCase(fixed,config) {
 /**
  * Test-only room entry. Each config.cases row supplies a B1 binding as `fixed`.
  * Boot the slot before using its engine. The coordinator selects the version and
- * the actual room engine owns the itinerary.
+ * the actual room engine owns the itinerary. Additional exploration readers
+ * are registered per room version and cannot replace the built-in reader.
  */
-export async function createFixedRoomSession({config,previousConfigs=[],manifest,readPack,storage,locks,slot='room',drawSeed}) {
+export async function createFixedRoomSession({config,previousConfigs=[],manifest,readPack,digestPack,
+  explorationReadersByRoom=new Map(),storage,locks,slot='room',drawSeed}) {
   if (!storage || !locks || typeof slot!=='string' || !slot.trim()) {
     throw new TypeError('Fixed room requires isolated storage, locks and a slot name.');
   }
-  const consumer = createFixedCaseConsumer({manifest,readPack});
+  const consumer = createFixedCaseConsumer({manifest,readPack,digestPack});
   const rooms = structuredClone([config,...previousConfigs]);
-  const entries = rooms.map(room => [room.version,async () => {
-    const packs = new Map(await Promise.all(Object.entries(room.cases).map(async ([ref,{fixed}]) =>
-      [ref,await consumer.loadCase(fixed)])));
-    return createRoomEngine(room,packs,{prepareChild:prepareFixedRoomCase,drawSeed,allowShortItinerary:true});
-  }]);
+  const entries = rooms.map(room => {
+    const explorationReaders = new Map(explorationReadersByRoom.get(room.version));
+    return [room.version,async () => {
+      const packs = new Map(await Promise.all(Object.entries(room.cases).map(async ([ref,{fixed}]) =>
+        [ref,await consumer.loadCase(fixed,{explorationReaders})])));
+      return createRoomEngine(room,packs,{prepareChild:prepareFixedRoomCase,drawSeed,allowShortItinerary:true});
+    }];
+  });
   const {createSlot,...session} = createVersionedRoomSession(rooms[0].version,entries,{saveKey:'summoning-test-fixed-room:'+slot});
   return {...session,createSlot:()=>createSlot({storage,locks})};
 }
