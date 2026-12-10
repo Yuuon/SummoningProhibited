@@ -97,8 +97,9 @@ test('Night Ferry shares actions, requires independent sources and timed safe pa
 test('candidate changes follow topology, presence, objects, inventory and facts without story nodes',()=>{
   const withoutStory=createSystemExploration({...ferry,story:{}});
   const withStory=createSystemExploration(ferry);
-  assert.deepEqual(withoutStory.v03View(withoutStory.createV03Run()).actions,
-    withStory.v03View(withStory.createV03Run()).actions);
+  const worldActions=e=>e.v03View(e.createV03Run()).actions.map(({fieldChoice,...action})=>
+    ({...action,fieldChoice:{...fieldChoice,node:null}}));
+  assert.deepEqual(worldActions(withoutStory),worldActions(withStory));
   const variant=structuredClone(ferry);
   variant.story={};
   const keeper=variant.world.entities.find(e=>e.id==='sluice-keeper');
@@ -189,7 +190,11 @@ test('editing, removing or reordering narrative endings leaves evaluation unchan
 });
 
 test('questioning is a free review until world facts change the available reply',()=>{
-  const e=createSystemExploration(royal), npc='hs_treasury_office';
+  const npc='hs_treasury_office';
+  const variant=structuredClone(royal);
+  const node=variant.story.nodes.find(n=>n.when.event==='talked'&&n.when.target===npc);
+  delete node.when.facts;
+  const e=createSystemExploration(variant);
   const id=action('talk',npc);
   const opening=run(e,e.createV03Run(),'move:e-lower-court',id);
   const options=s=>{
@@ -214,8 +219,45 @@ test('questioning is a free review until world facts change the available reply'
   assert.equal(after.elapsed,informed.elapsed+1);
   assert.equal(after.revision,informed.revision+1);
   assert.deepEqual(after.history.at(-1).event.facts,['doc_compromise_letter']);
-  assert.deepEqual(options(after).map(o=>o.status),['review','review']);
+  const replies=options(after);
+  assert.deepEqual(replies.map(o=>o.status),['review','review']);
+  assert.equal(replies[0].record.scene.beats[0].text,replies[1].record.scene.beats[0].text);
   record(e,after);
+});
+
+test('a fact can change a spoken reply without changing the evidence it grants',()=>{
+  const npc='hs_peddler', ask=action('talk',npc), inspect='observe:hs_supply_desk';
+  const variant=structuredClone(royal);
+  variant.story.nodes.unshift(
+    {when:{event:'talked',target:npc,facts:['rec_levy_list']},lines:[{speaker:npc,text:'这份清单我见过。'}]},
+    {when:{event:'talked',target:npc},lines:[{speaker:npc,text:'我听过这件事。'}]}
+  );
+  const e=createSystemExploration(variant);
+  const load=s=>e.loadV03Save(JSON.stringify(s));
+  const options=s=>{
+    const view=adaptRuntimeView(e.v03View(s));
+    const target=view.authoredHotspots.find(h=>h.id===npc);
+    return fieldOptions(target,view.actions.filter(a=>a.id===ask),e.reviewField(s).records);
+  };
+  const first=run(e,e.createV03Run(),ask);
+  assert.equal(options(first)[0].status,'review');
+  const informed=load(run(e,first,inspect));
+  assert.deepEqual(options(informed).map(o=>o.status),['execute','review']);
+  const finished=load(run(e,informed,ask));
+  assert.equal(finished.elapsed,informed.elapsed+1);
+  assert.deepEqual(finished.history.at(-1).event.facts,[]);
+  assert.deepEqual(options(finished).map(o=>[o.status,o.record.scene.beats[0].text]),
+    [['review','这份清单我见过。'],['review','我听过这件事。']]);
+  const reverse=load(run(e,e.createV03Run(),inspect,ask));
+  assert.deepEqual(options(reverse).map(o=>[o.status,o.record.scene.beats[0].text]),
+    [['review','这份清单我见过。']]);
+
+  const priorKey=find(e,finished,ask).fieldChoice.node;
+  variant.story.nodes[0].lines[0].text='润色后的说法。';
+  const adjusted=createSystemExploration(variant);
+  const restored=adjusted.loadV03Save(JSON.stringify(finished));
+  assert.equal(find(adjusted,restored,ask).fieldChoice.node,priorKey);
+  assert.equal(find(adjusted,restored,ask).disabledReason.code,'alreadyDone');
 });
 
 test('passage feedback follows generic events without ferry wording in another world',()=>{

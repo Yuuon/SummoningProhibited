@@ -84,7 +84,7 @@ export function createSystemExploration(definition) {
       [item.x,item.y].every(value=>nonnegative(value)&&value<3))&&
     new Set([...items.values()].map(item=>item.x+3*item.y)).size===items.size);
 
-  // Story output reacts to evidence and events. It has no input to action selection or reduction.
+  // Story nodes describe presentation. A selected reply also identifies what can be reviewed.
   const nodes=story.nodes??[], endings=story.endings??[];
   const notices=story.notices??[], legacyNotices=legacySave?.notices??[];
   const outcomes=['moved','observed','talked','focused','identified','persuaded','confronted','secured',
@@ -125,16 +125,21 @@ export function createSystemExploration(definition) {
     }
     return [...weights.values()].reduce((sum,n)=>sum+n,0);
   }
-  function talkFacts(s,entity) {
+  function talkReply(s,entity) {
     const offer=entity.offer;
     const terms=offer&&support(s,offer.topic)>=offer.threshold?[offer.fact]:[];
-    return [...new Set([...(entity.testimony??[]),...terms])];
+    const granted=[...new Set([...(entity.testimony??[]),...terms])];
+    const event={type:'talked',target:entity.id};
+    // Match the scene against the evidence available after speaking, including this reply's grants.
+    const node=storyNode({evidence:[...s.evidence,...granted]},event);
+    // A node's predicate identifies it without depending on its wording or position in the list.
+    const condition=node ? [node.when.target??null,[...new Set(node.when.facts??[])].sort()] : null;
+    return {id:JSON.stringify([condition,granted]),node,granted};
   }
-  function hasReadReply(s,entity,reply) {
-    // A reply is determined by the facts available when the question was asked.
+  function hasReadReply(s,entity,id) {
     const known={evidence:[]};
     for(const {event} of s.history) {
-      if(event.type==='talked'&&event.target===entity.id&&sameJSON(talkFacts(known,entity),reply)) return true;
+      if(event.type==='talked'&&event.target===entity.id&&talkReply(known,entity).id===id) return true;
       known.evidence.push(...(event.facts??[]));
     }
     return false;
@@ -160,13 +165,13 @@ export function createSystemExploration(definition) {
     function add(verb,target,{label,link,item,blocked,reply}={}) {
       const spec=verbs[verb], id=[verb,target, item?.id].filter(Boolean).join(':');
       const args=link?{edgeId:link.id}:item?{targetId:target,instanceId:item.id}:{targetId:target};
-      const alreadyRead=reply&&hasReadReply(s,entities.get(target),reply);
-      picks.push({verb,id,type:spec.type??'interact',target,args,cost:alreadyRead?0:link?.cost??spec.cost,
+      const alreadyRead=reply&&hasReadReply(s,entities.get(target),reply.id);
+      picks.push({verb,id,type:spec.type??'interact',target,args,reply,cost:alreadyRead?0:link?.cost??spec.cost,
         label:label??spec.label,enabled:!blocked&&!alreadyRead,
         disabledReason:alreadyRead?{code:'alreadyDone',text:'这段问话已记录，可回顾。'}:
           blocked?{code:'worldConditionRequired',text:blocked}:null,
         entry:link?'map':'hotspot',fieldChoice:{category:spec.category,order:Object.keys(verbs).indexOf(verb),
-          node:reply?JSON.stringify(reply):null,repeatable:!reply,publicBlocked:true},
+          node:reply?.id??null,repeatable:!reply,publicBlocked:true},
         ...(verb==='return'?{fieldReturn:true,requiresConfirmation:true}:{}),
         ...(item?{itemId:item.id,toolName:item.label}:{}),
       });
@@ -185,7 +190,7 @@ export function createSystemExploration(definition) {
         add('use',id,{item,label:'使用'+item.label});
       }
       if(!person(entity)) continue;
-      if(!busy(stance(s,id))) add('talk',id,{reply:talkFacts(s,entity)});
+      if(!busy(stance(s,id))) add('talk',id,{reply:talkReply(s,entity)});
       if(s.selected!==id) {
         add('focus',id);
         continue;
@@ -206,6 +211,10 @@ export function createSystemExploration(definition) {
   function storyMatches(s,event,when) {
     return when.event===event.type&&['target','outcome','basis'].every(key=>
       when[key]===undefined||when[key]===event[key])&&(when.facts??[]).every(id=>s.evidence.includes(id));
+  }
+
+  function storyNode(s,event) {
+    return nodes.find(node=>storyMatches(s,event,node.when));
   }
 
   const isLegacy = s => legacySave!==undefined&&s.version===legacySave.version;
@@ -280,7 +289,7 @@ export function createSystemExploration(definition) {
         break;
       case 'talk':
         event.type='talked';
-        message=learn(talkFacts(s,entity))??'询问结束，未取得新的陈述。';
+        message=learn(choice.reply.granted)??'询问结束，未取得新的陈述。';
         break;
       case 'focus':
         event.type='focused';
@@ -384,7 +393,7 @@ export function createSystemExploration(definition) {
         .map(n=>({...n,visited:s.visited.includes(n.id)||n.id===s.position})),
       edges:[...links.values()].filter(link=>visible.has(link.from)&&visible.has(link.to))
         .map(({id,from,to,cost})=>({id,from,to,cost}))},
-      hotspots,actions:choices.map(({verb,...choice})=>choice),
+      hotspots,actions:choices.map(({verb,reply,...choice})=>choice),
       box:{width:3,height:3,items:[...items.values()].map(item=>({instanceId:item.id,itemId:item.visual,
         name:item.label,label:item.label,x:item.x,y:item.y,width:1,height:1,usesLeft:s.inventory[item.id],maxUses:item.uses}))},
       evidence,identity:{confirmed:!!s.verified,suspectId:s.verified,
@@ -396,7 +405,7 @@ export function createSystemExploration(definition) {
   function sceneFor(before,after,choice) {
     if(after.phase==='failed') return null;
     const event=presentationEvent(after,after.history.at(-1).event);
-    const node=nodes.find(node=>storyMatches(after,event,node.when));
+    const node=choice.reply ? choice.reply.node : storyNode(after,event);
     if(!node) return null;
     const previous=v03View(before);
     const scene={version:1,revision:after.revision,actionId:choice.id,feedback:[],
