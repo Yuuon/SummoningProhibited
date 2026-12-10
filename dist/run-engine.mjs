@@ -74,8 +74,9 @@ export function prepareLegacyRoomCase(pack,config,{preservePlacement=false}={}) 
  * supplies the binding that must match before replay of any room commands.
  */
 export function createRoomEngine(config,packs,{prepareChild=prepareLegacyRoomCase,
-  drawSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0]}={}) {
-  const planner = compileItinerary(config.itinerary,new Set(packs.keys()),config.cases);
+  drawSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0],allowShortItinerary=false}={}) {
+  const planner = compileItinerary(config.itinerary,new Set(packs.keys()),config.cases,
+    {roomVersion:config.version,allowShort:allowShortItinerary});
   const engines = new Map([...packs].map(([ref,pack])=>[ref,prepareChild(pack,config)]));
   const fixed = [...engines].filter(([,child])=>child.binding);
   if (fixed.length && fixed.length!==engines.size) throw new TypeError('固定房间须为所有子案绑定案包。');

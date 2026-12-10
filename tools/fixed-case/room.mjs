@@ -1,5 +1,5 @@
 import {createRoomEngine,prepareLegacyRoomCase} from '../../dist/run-engine.mjs';
-import {createRoomSession} from '../../dist/run-session.mjs';
+import {createVersionedRoomSession} from '../../dist/run-session.mjs';
 import {validateExchangeItems} from '../../dist/v03-campaign.mjs';
 import {createFixedCaseConsumer} from './consumer.mjs';
 
@@ -44,15 +44,17 @@ function prepareFixedRoomCase(fixed,config) {
  * Test-only room entry. Each config.cases row supplies a B1 binding as `fixed`.
  * The actual room engine owns the itinerary and the slot coordinator owns writes.
  */
-export async function createFixedRoomSession({config,manifest,readPack,storage,locks,slot='room',drawSeed}) {
+export async function createFixedRoomSession({config,previousConfigs=[],manifest,readPack,storage,locks,slot='room',drawSeed}) {
   if (!storage || !locks || typeof slot!=='string' || !slot.trim()) {
     throw new TypeError('Fixed room requires isolated storage, locks and a slot name.');
   }
-  const room = structuredClone(config);
   const consumer = createFixedCaseConsumer({manifest,readPack});
-  const packs = new Map(await Promise.all(Object.entries(room.cases).map(async ([ref,{fixed}]) =>
-    [ref,await consumer.loadCase(fixed)])));
-  const engine = createRoomEngine(room,packs,{prepareChild:prepareFixedRoomCase,drawSeed});
-  const {createSlot,...session} = createRoomSession(engine,{saveKey:'summoning-test-fixed-room:'+slot});
+  const rooms = structuredClone([config,...previousConfigs]);
+  const entries = await Promise.all(rooms.map(async room => {
+    const packs = new Map(await Promise.all(Object.entries(room.cases).map(async ([ref,{fixed}]) =>
+      [ref,await consumer.loadCase(fixed)])));
+    return [room.version,createRoomEngine(room,packs,{prepareChild:prepareFixedRoomCase,drawSeed,allowShortItinerary:true})];
+  }));
+  const {createSlot,...session} = createVersionedRoomSession(rooms[0].version,entries,{saveKey:'summoning-test-fixed-room:'+slot});
   return {...session,createSlot:()=>createSlot({storage,locks})};
 }

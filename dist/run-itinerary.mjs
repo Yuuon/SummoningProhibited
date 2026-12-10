@@ -1,3 +1,5 @@
+import proposedConfig from './run-config-v2.json' with {type:'json'};
+
 // All random choices use the run stream. A case receives its own seed and never
 // advances that stream while the player is investigating or reading the save.
 const unit = 0x100000000;
@@ -117,12 +119,21 @@ function compileScriptPool({regular,chaos,chaosChances,replacements = [],avoidCo
   };
 }
 
-export function compileItinerary(config,available,cases={}) {
+function validateNewChaosChances(chances,allowShort) {
+  const lengths = allowShort ? [1,2,5] : [5];
+  if (!Array.isArray(chances) || !lengths.includes(chances.length) ||
+      [...chances].some((p,i) => i<2 ? p!==0 : !Number.isFinite(p) || p<=chances[i-1] || p>=1)) {
+    throw new TypeError('新版五关混沌概率须为 0、0，第三关起严格递增且低于一。');
+  }
+}
+
+export function compileItinerary(config,available,cases={}, {roomVersion,allowShort=false}={}) {
   const {mode,chaosChances,regular,chaos,replacements = [],avoidConsecutiveChaos = false} = config;
   if (mode !== undefined && mode !== 'script-pool') throw new TypeError('无效的关序模式。');
   const scriptPool = mode === 'script-pool';
   const risingFrom = scriptPool ? 3 : 1;
-  if (!Array.isArray(chaosChances) || chaosChances[0] !== 0 ||
+  if (roomVersion === proposedConfig.version) validateNewChaosChances(chaosChances,allowShort);
+  else if (!Array.isArray(chaosChances) || chaosChances[0] !== 0 ||
       (scriptPool && chaosChances.length > 1 && chaosChances[1] !== 0) ||
       chaosChances.some((p,i) => !Number.isFinite(p) || p < 0 || p >= 1 || (i >= risingFrom && p <= chaosChances[i-1])))
     throw new TypeError(scriptPool ? '前两关混沌概率须为零，第三关起须递增且低于一。' : '关序概率须从零递增且低于一。');

@@ -1,0 +1,6 @@
+{
+  "version": "room-field-2",
+  "itinerary": {
+    "chaosChances": [0, 0, 0.16, 0.24, 0.32]
+  }
+}

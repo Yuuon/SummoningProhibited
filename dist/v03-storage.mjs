@@ -460,7 +460,7 @@ export function createV03SlotCoordinator({
         diskRaw,
         homeMode: diskHome,
         hasVerifiedSave: false,
-        error: '检测到外部变更导致本地存档损坏或与当前性格槽位不匹配，已保留原槽数据并拒绝覆盖。',
+        error: engine.invalidSaveMessage?.(diskRaw) ?? '检测到外部变更导致本地存档损坏或与当前性格槽位不匹配，已保留原槽数据并拒绝覆盖。',
       };
     }
     const rawView = engine.v03View(verified);
@@ -520,7 +520,7 @@ export function createV03SlotCoordinator({
               saveStatus: invalidSaveStatus(diskRaw),
               homeMode: diskHome,
               hasVerifiedSave: false,
-              error: '本地存档损坏、版本不兼容或与当前性格槽位不匹配，无法恢复。',
+              error: engine.invalidSaveMessage?.(diskRaw) ?? '本地存档损坏、版本不兼容或与当前性格槽位不匹配，无法恢复。',
             };
           }
           const rawView = engine.v03View(verified);

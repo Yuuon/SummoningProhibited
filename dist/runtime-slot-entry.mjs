@@ -41,7 +41,7 @@ const empty = () => ({version:1,revision:0,active:null,records:{}});
 const missing = {rawSave:null,homeMode:null};
 const validSnapshot = row => typeof row?.rawSave==='string' && row.rawSave.length>0 &&
   [null,'saved','idle'].includes(row.homeMode);
-const corrupt = () => ({status:'corrupt',error:'本地存档无法核对。原存档已保留，请重新读取。'});
+const corrupt = (error='本地存档无法核对。原存档已保留，请重新读取。') => ({status:'corrupt',error});
 const conflict = () => ({status:'conflict-active',error:'其他标签页已更新对局，请重新读取。'});
 const cleanupRequired = () => ({status:'cleanup-required',error:'开始前需要确认清空旧进度。'});
 
@@ -192,7 +192,7 @@ export function createActiveSaveStore({storage,locks}={}) {
         try {
           const {state,view}=verified(entry,snapshot.rawSave);
           if (!isRecord(entry,state,view)) return corrupt();
-        } catch { return corrupt(); }
+        } catch { return corrupt(engine.invalidSaveMessage?.(snapshot.rawSave)); }
       }
       expected=current;
       return {...await fn(),current};
