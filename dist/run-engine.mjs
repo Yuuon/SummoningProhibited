@@ -9,11 +9,26 @@ const emptyBox = {items:[],tools:[],targets:[],endpoints:[],initial:[],discardab
 const levelOf = (s,id) => Object.hasOwn(s.levels,id) ? s.levels[id] : 0;
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const natural = n => Number.isSafeInteger(n) && n >= 0;
-function packBox(items) {
+function packBox(items,fixed) {
   if (validPlacements(items,items)) return items;
-  const places = packings(items).next().value;
+  const places = packings(items,fixed).next().value;
   if (!places) return null;
   return items.map(i => ({...i,...places.find(p=>p.instanceId===i.instanceId)}));
+}
+
+// Let the carried placement and remaining uses differ from a fresh issue.
+const itemDefinition = ({x,y,rotation,usesLeft,...definition}) => definition;
+
+function fixedArrivalBox(initial,carry) {
+  const local = [];
+  for (const item of initial) {
+    const held = carry.find(other=>other.instanceId===item.instanceId);
+    if (held && !sameJSON(itemDefinition(item),itemDefinition(held))) {
+      return {reason:{code:'arrivalInstanceConflict',text:`携带物品与本关初始物品共用实例编号「${item.instanceId}」，但物品定义不同，无法入场。`}};
+    }
+    if (!held && item.origin!=='bureau') local.push(item);
+  }
+  return {items:packBox([...carry,...local],carry)};
 }
 
 // Only this adapter knows the child engine's state shape. Current actions are
@@ -23,11 +38,9 @@ export function prepareLegacyRoomCase(pack,config,{preservePlacement=false}={}) 
   validateExchangeItems(data.items,config.exchangePoints);
   const engine = createV03Engine({...pack,inventory:data});
   function arrivalBox(state,carry) {
+    if (preservePlacement) return fixedArrivalBox(state.items,carry);
     const local=state.items.filter(i=>i.origin!=='bureau' && !carry.some(c=>c.instanceId===i.instanceId));
-    const items=packBox([...carry,...local]);
-    // packBox retains item objects when the current layout fits. Fixed readers
-    // may accept a new layout only if all carried items keep their placement.
-    return preservePlacement && items && carry.some((item,i)=>!sameJSON(item,items[i])) ? null : items;
+    return {items:packBox([...carry,...local])};
   }
   return {
     ...engine,
@@ -38,11 +51,11 @@ export function prepareLegacyRoomCase(pack,config,{preservePlacement=false}={}) 
       return {phase:state.phase,revision:state.revision,bag:state.items,health:state.encounter?.health,
         actionId:typeof action==='string'?action:action?.id,evidence:state.evidence,report:state.report};
     },
-    fits:(seed,carry)=>!!arrivalBox(engine.createV03Run(seed),carry),
+    fits:(seed,carry)=>!!arrivalBox(engine.createV03Run(seed),carry).items,
     enter(seed,carry,health,stored) {
       const state = engine.createV03Run(seed);
-      const items = arrivalBox(state,carry);
-      if (!items) return {};
+      const {items,reason} = arrivalBox(state,carry);
+      if (!items) return {reason};
       const held = new Set([...carry,...stored].map(i=>i.instanceId));
       const taken = pack.actions.filter(a=>a.type==='pickup' && held.has(a.instanceId)).map(a=>a.instanceId);
       const arrived=engine.enterWithItems(state,items,taken);

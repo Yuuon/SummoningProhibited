@@ -32,14 +32,26 @@ export function validPlacements(items, placements) {
   return true;
 }
 
-// Exhaustive in stable shape/ID, row, column and orientation order.
+// Search the unoccupied cells in stable shape/ID, row, column and orientation order.
 // Callers needing one witness can stop without materializing every layout.
-export function* packings(items) {
-  if (!items.every(validShape) || new Set(items.map(i => i.instanceId)).size !== items.length ||
-      items.reduce((n,i) => n+i.width*i.height,0) > 9) return;
-  const sorted = [...items].sort((a,b) => b.width*b.height - a.width*a.height ||
-    (a.instanceId < b.instanceId ? -1 : Number(a.instanceId > b.instanceId)));
+export function* packings(items, fixed = []) {
+  if (!items.every(validShape) || items.reduce((n,i) => n+i.width*i.height,0) > 9) return;
+  const unplaced = new Map(items.map(item => [item.instanceId,item]));
+  if (unplaced.size !== items.length) return;
   const path = [];
+  let occupied = 0;
+  for (const placement of fixed) {
+    const item = unplaced.get(placement?.instanceId);
+    if (!item) return;
+    const cells = mask(item,placement);
+    if (!cells || (occupied & cells)) return;
+    occupied |= cells;
+    unplaced.delete(item.instanceId);
+    const {instanceId,x,y,rotation} = placement;
+    path.push({instanceId,x,y,rotation});
+  }
+  const sorted = [...unplaced.values()].sort((a,b) => b.width*b.height - a.width*a.height ||
+    (a.instanceId < b.instanceId ? -1 : Number(a.instanceId > b.instanceId)));
   function* visit(index, occupied) {
     if (index === sorted.length) { yield path.slice(); return; }
     const item = sorted[index];
@@ -54,7 +66,7 @@ export function* packings(items) {
       }
     }
   }
-  yield* visit(0,0);
+  yield* visit(0,occupied);
 }
 
 export function pickupPreview(held, incoming, discardable) {

@@ -277,6 +277,108 @@ if (!lostOutput) test('fixed room loads original and compiled Night Ferry throug
     assert.deepEqual(boxItem(active.boot.state.bag,'echo-clip'),clip);
   });
 
+  await t.test('fixed advance with legacy initial items',async t => {
+    const clip = {instanceId:'echo-clip',itemId:'echo-clip',label:'回声夹',origin:'world',
+      width:1,height:1,rotatable:false,maxUses:2};
+    const parcel = {instanceId:'a-local-parcel',itemId:'local-parcel',label:'本关物件',origin:'world',
+      width:1,height:1,rotatable:false,maxUses:null};
+
+    async function prepare(slot,item) {
+      const pack = await readJson(legacy.path);
+      pack.inventory = {items:[item],initial:[item.instanceId],tools:[],targets:[],endpoints:[],discardable:[]};
+      const path = join(directory,`${slot}-legacy.json`);
+      await writeFile(path,JSON.stringify(pack));
+      const arrival = await entry(path,'legacy-v03');
+      const setup = fixtureConfig(arrival,ferry,config.cases.exploration.events);
+      setup.exchangePoints[item.itemId] = 0;
+      const reopen = (seed=noDraw,save=slot) => open(directory,setup,[arrival,ferry],save,seed);
+      const from = await reopen(()=>1);
+      await begin(from);
+      const outgoing = await play(from,ferryActions);
+      assert.equal(outgoing.state.phase,'between');
+      const carried = {...clip,x:0,y:0,rotation:0,usesLeft:1};
+      assert.deepEqual(outgoing.state.bag,[carried]);
+      return {reopen,carried,outgoing:outgoing.state};
+    }
+
+    await t.test('anchors the carried clip and puts the local parcel in the next cell',async () => {
+      const {reopen,carried,outgoing} = await prepare('fixed-room-parcel',parcel);
+      let active = await reopen();
+      const before = active.disk();
+      active.storage.failNextWrite = true;
+      const failed = await issue(active,'advance',{});
+      assert.equal(failed.status,'write-failed',JSON.stringify(failed.reason));
+      assert.equal(failed.dispatchResult,undefined);
+      assert.equal(active.storage.writes,0);
+      assert.equal(active.disk(),before);
+
+      const arrived = await send(active,'advance',{});
+      const local = {...parcel,x:1,y:0,rotation:0,usesLeft:null};
+      assert.deepEqual(arrived.state.plan,outgoing.plan);
+      assert.deepEqual(arrived.state.field.items,[carried,local]);
+      assert.deepEqual(arrived.rawView.run.bag,[carried,local]);
+      assert.equal(arrived.rawView.elapsed,0);
+      assert.equal(active.storage.writes,1);
+
+      const saved = active.disk();
+      active = await reopen();
+      assert.deepEqual(active.boot.state,arrived.state);
+      const stale = await issue(active,'advance',{},outgoing.revision);
+      assert.equal(stale.status,'conflict-recovered');
+      assert.equal(stale.dispatchResult,undefined);
+      const repeated = await issue(active,'advance',{});
+      assert.equal(repeated.status,'rejected');
+      assert.equal(repeated.dispatchResult,undefined);
+      assert.equal(active.storage.writes,0);
+      assert.equal(active.disk(),saved);
+
+      const empty = await reopen(()=>7,'fixed-room-parcel-empty');
+      const emptyArrival = await begin(empty);
+      assert.deepEqual(emptyArrival.state.field.items,[{...local,x:0}]);
+      assert.deepEqual(emptyArrival.rawView.run.bag,emptyArrival.state.field.items);
+    });
+
+    await t.test('rejects different item IDs sharing a name and instance ID before writing',async () => {
+      const conflicting = {...clip,itemId:'local-clip'};
+      const {reopen} = await prepare('fixed-room-collision',conflicting);
+      const alone = await reopen(()=>7,'fixed-room-collision-empty');
+      const aloneArrival = await begin(alone);
+      assert.deepEqual(aloneArrival.state.field.items,[{...conflicting,x:0,y:0,rotation:0,usesLeft:2}]);
+
+      const active = await reopen();
+      const before = active.disk();
+      const result = await issue(active,'advance',{});
+      assert.equal(result.status,'rejected');
+      assert.equal(result.reason.code,'arrivalInstanceConflict');
+      assert.match(result.reason.text,/echo-clip/);
+      assert.equal(result.dispatchResult,undefined);
+      assert.equal(active.storage.writes,0);
+      assert.equal(active.disk(),before);
+    });
+
+    await t.test('deduplicates a matching definition without refilling the carried instance',async () => {
+      const {reopen,carried} = await prepare('fixed-room-same-item',clip);
+      const active = await reopen();
+      const arrived = await send(active,'advance',{});
+      assert.deepEqual(arrived.state.field.items,[carried]);
+      assert.deepEqual((await reopen()).boot.state.bag,[carried]);
+    });
+
+    await t.test('leaves the previous save intact when the box really is full',async () => {
+      const {reopen} = await prepare('fixed-room-full',{...parcel,width:3,height:3});
+      const active = await reopen();
+      const before = active.disk();
+      for (let i=0;i<2;i++) {
+        const result = await issue(active,'advance',{});
+        assert.equal(result.status,'rejected');
+        assert.equal(result.reason.code,'arrivalBoxFull');
+        assert.equal(result.dispatchResult,undefined);
+      }
+      assert.equal(active.storage.writes,0);
+      assert.equal(active.disk(),before);
+    });
+  });
+
   await t.test('a replacement with new bytes and the same version cannot replay the fixed room',async () => {
     const original = diskStorage(directory).getItem('summoning-test-fixed-room:empty');
     const changed = await readJson(ferry.path);
