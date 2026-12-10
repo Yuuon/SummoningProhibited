@@ -142,7 +142,7 @@ export function createSystemExploration(definition) {
       !places.get(link.from).terminal&&!places.get(link.to).terminal&&positive(link.cost)&&point(link.u)&&point(link.v)&&
       (link.requiresAny===undefined||records(link.requiresAny)&&link.requiresAny.length>0)&&
       (link.hotspot===undefined||only(link.hotspot,['id','label'])&&key(link.hotspot.id)&&isText(link.hotspot.label)&&
-        !entities.has(link.hotspot.id)&&!links.has(link.hotspot.id)))&&
+        !entities.has(link.hotspot.id)&&(!links.has(link.hotspot.id)||link.hotspot.id===link.id)))&&
     [...facts.values()].every(f=>isText(f.label)&&isText(f.text)&&isText(f.source)&&
       /^[a-z][a-z0-9_-]*$/i.test(f.source)&&['fact','claim'].includes(f.kind)&&
       (f.identifies===undefined||f.kind==='fact'&&person(entities.get(f.identifies)??{}))&&
@@ -153,6 +153,8 @@ export function createSystemExploration(definition) {
       (entity.visualKind===undefined||key(entity.visualKind))&&
       (entity.reading===undefined||key(entity.reading.medium)&&records(entity.reading.records)&&records(entity.reading.requires??[])&&
         (entity.reading.cost===undefined||positive(entity.reading.cost))&&
+        (entity.reading.instanceId===undefined||items.get(entity.reading.instanceId)?.medium===entity.reading.medium)&&
+        (entity.reading.requiresOpened===undefined||entity.reading.requiresOpened===true&&negotiation&&entity.id===subject)&&
         (entity.reading.once===undefined||typeof entity.reading.once==='boolean'))&&
       (entity.kind!=='point'||typeof entity.stable==='boolean')&&
       (entity.kind!=='gate'||person(entities.get(entity.operator)??{})&&positive(entity.window))&&
@@ -415,7 +417,8 @@ export function createSystemExploration(definition) {
       ...(carriedReturn?carriedReturn.initial():{}),
       ...(transfer?.rule.gather||fieldwork?{actorPositions:Object.fromEntries([...entities.values()].filter(person).map(e=>[e.id,e.at]))}:{}),
       ...(fieldwork?{firstEntrance:null}:{}),
-      inventory:Object.fromEntries([...items].filter(([id])=>fieldwork?.gear?.item!==id).map(([id,item])=>[id,item.uses])),history:[],report:null};
+      inventory:Object.fromEntries([...items].filter(([id])=>fieldwork?.gear?.item!==id&&!fieldwork?.pickups.has(id))
+        .map(([id,item])=>[id,item.uses])),history:[],report:null};
   }
 
   const stance=(s,id)=>s.people[id]??'neutral';
@@ -584,9 +587,12 @@ export function createSystemExploration(definition) {
         add('wait',id);
       }
       const reading=entity.reading;
-      for(const item of items.values()) if((s.inventory[item.id]===null||s.inventory[item.id]>0)&&reading?.medium===item.medium) {
+      for(const item of items.values()) if((s.inventory[item.id]===null||s.inventory[item.id]>0)&&reading?.medium===item.medium&&
+        (reading.instanceId===undefined||reading.instanceId===item.id)&&
+        (!reading.requiresOpened||s.verified===entity.id&&openedBySubject(s))) {
         add('use',id,{item,label:'使用'+item.label,cost:reading.cost,completed:reading.once&&hasFacts(s,reading.records),
-          blocked:hasFacts(s,reading.requires??[])?null:'尚缺工具检验的前置记录。'});
+          blocked:!hasFacts(s,reading.requires??[])?'尚缺工具检验的前置记录。':
+            reading.instanceId&&s.elapsed+(reading.cost??verbs.use.cost)>=pack.timeLimit?'剩余行动时不足以出示该物品。':null});
       }
       transfer?.candidates(s,id,add);
       fieldwork?.candidates(s,id,add);

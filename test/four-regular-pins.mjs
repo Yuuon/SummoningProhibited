@@ -1,5 +1,7 @@
 import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
 import {registerHooks} from 'node:module';
+import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const workspace=fileURLToPath(new URL('../',import.meta.url));
@@ -10,11 +12,13 @@ const consumerPath='tools/fixed-case/consumer.mjs';
 const prefix='four-regular://';
 
 // Use the audited tree reader without checking out or reading a parallel worktree.
-export async function pinnedConsumers() {
+export async function pinnedConsumers({worldRef=worldCommit}={}) {
   const bytes=execFileSync('/usr/bin/git',['-C',workspace,'show',gapCommit+':tools/gap-acceptance/pinned-tree.mjs'],
     {stdio:['ignore','pipe','ignore']});
   const {pinnedTree}=await import('data:text/javascript;base64,'+bytes.toString('base64'));
-  const legacy=pinnedTree(workspace,legacyCommit), world=pinnedTree(workspace,worldCommit);
+  const legacy=pinnedTree(workspace,legacyCommit);
+  const world=worldRef===null?{read:path=>readFileSync(join(workspace,path))}:pinnedTree(workspace,worldRef);
+  const worldHost='world-'+(worldRef??'working-copy');
   const hooks=registerHooks({
     resolve(specifier,context,next) {
       if(specifier.startsWith(prefix)) return {url:specifier,shortCircuit:true};
@@ -26,12 +30,12 @@ export async function pinnedConsumers() {
     load(url,context,next) {
       if(!url.startsWith(prefix)) return next(url,context);
       const {hostname,pathname}=new URL(url), path=pathname.slice(1);
-      const tree=hostname==='world'&&path!==consumerPath?world:legacy;
+      const tree=hostname===worldHost&&path!==consumerPath?world:legacy;
       return {format:path.endsWith('.json')?'json':'module',source:tree.read(path),shortCircuit:true};
     },
   });
   try {
-    const [old,current]=await Promise.all(['legacy','world'].map(name=>import(prefix+name+'/'+consumerPath)));
+    const [old,current]=await Promise.all(['legacy',worldHost].map(name=>import(prefix+name+'/'+consumerPath)));
     return {legacyConsumer:old.createFixedCaseConsumer,worldConsumer:current.createFixedCaseConsumer};
   } finally {
     hooks.deregister();

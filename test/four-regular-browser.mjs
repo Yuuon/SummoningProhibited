@@ -88,6 +88,7 @@ async function play(browser,url,plan,entry,map,consumer) {
     assert((await page.locator('#game').getAttribute('aria-label')).includes(run.view().publicTitle));
     const actions=new Map(Object.entries({...map.actions,...map.edges}).map(([key,value])=>[value.id,key]));
     let openingId, consentRevision, reviewedRevision, cancelled=false;
+    const coldMilestones={};
     for(const [index,name] of plan.main.entries()) {
       const id=actions.get(name);
       const action=await openAction(run,id);
@@ -112,6 +113,10 @@ async function play(browser,url,plan,entry,map,consumer) {
       await wait(revision=>window.__uiHitDebug?.().revision===revision,run.view().revision);
       await assertStored(run);
       await finishScene();
+      if(plan.coldActions?.includes(name)) {
+        await cold(run);
+        coldMilestones[name]=run.view().revision;
+      }
       if(index===plan.main.length-2) {
         consentRevision=run.view().revision;
         assert(run.view().consentReceipt?.consent);
@@ -145,13 +150,14 @@ async function play(browser,url,plan,entry,map,consumer) {
     assert.equal((await inspect()).settlementColumns.find(column=>column.id==='totalScore')?.numericValue,report.score);
     assert.deepEqual(errors,[]);
     return {caseId:entry.caseId,title:run.view().publicTitle,seed,result:plan.result,consentRevision,reviewedRevision,
-      archiveSha256:sha256(await raw()),cancelled};
+      archiveSha256:sha256(await raw()),cancelled,...(plan.coldActions?{coldMilestones}:{})};
   } finally { await context.close(); }
 }
 
-async function audit(output,playwright) {
+export async function auditComparisons(output,playwright,{loadConsumers=pinnedConsumers,
+  scenarios=map=>[[map.row,routes[map.row]]],candidateScope=false}={}) {
   const {chromium}=await import(pathToFileURL(resolve(playwright)));
-  const {worldConsumer}=await pinnedConsumers();
+  const {worldConsumer}=await loadConsumers();
   const temp=await mkdtemp(join(tmpdir(),'four-preview-'));
   let server, browser;
   try {
@@ -159,13 +165,22 @@ async function audit(output,playwright) {
     await cp(new URL('../dist',import.meta.url),site,{recursive:true,filter:path=>!basename(path).startsWith('._')});
     const entries=await file(join(output,'comparison-entry.json'));
     const manifest=await file(join(output,'manifest.json'));
-    assert.equal(entries.length,4);
-    await writeFile(join(site,'cases','catalog.json'),json(entries));
+    assert.equal(entries.length,candidateScope?0:manifest.length);
+    const maps=new Map();
     for(const entry of manifest) {
       const bytes=await readFile(join(output,entry.path));
       assert.equal(sha256(bytes),entry.packSha256);
       await writeFile(join(site,entry.path),bytes,{flag:'wx'});
+      const map=await file(join(output,'source-maps',entry.caseId+'.json'));
+      maps.set(entry.caseId,map);
+      if(candidateScope) {
+        assert.equal(map.kind,'candidate-combination');
+        assert.equal(map.sourceReference.officialEntry,false);
+        const pack=JSON.parse(bytes);
+        entries.push({id:entry.caseId,label:pack.publicTitle??pack.title,localPreview:true});
+      }
     }
+    await writeFile(join(site,'cases','catalog.json'),json(entries));
     server=createServer(async(req,res)=>{
       try {
         const pathname=new URL(req.url,'http://127.0.0.1').pathname;
@@ -182,9 +197,12 @@ async function audit(output,playwright) {
     const consumer=worldConsumer({manifest,readPack:path=>readFile(join(output,path))});
     const results=[];
     for(const entry of manifest) {
-      const map=await file(join(output,'source-maps',entry.caseId+'.json'));
-      results.push(await play(browser,url,routes[map.row],entry,map,consumer));
-      process.stderr.write(`Chrome 完成 ${map.row}\n`);
+      const map=maps.get(entry.caseId);
+      for(const [label,plan] of scenarios(map)) {
+        const result=await play(browser,url,plan,entry,map,consumer);
+        results.push(candidateScope?{scenario:label,...result}:result);
+        process.stderr.write(`Chrome 完成 ${label}\n`);
+      }
     }
     return {browser:browser.version(),completed:results.length,results};
   } finally {
@@ -196,6 +214,10 @@ async function audit(output,playwright) {
   }
 }
 
-const [output,playwright]=process.argv.slice(2);
-assert(output&&playwright,'Usage: four-regular-browser.mjs OUTPUT PLAYWRIGHT_MODULE');
-process.stdout.write(json(await audit(output,playwright)));
+if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url) {
+  const [output,playwright]=process.argv.slice(2);
+  assert(output&&playwright,'Usage: four-regular-browser.mjs OUTPUT PLAYWRIGHT_MODULE');
+  const audited=await auditComparisons(output,playwright);
+  assert.equal(audited.completed,Object.keys(routes).length);
+  process.stdout.write(json(audited));
+}
