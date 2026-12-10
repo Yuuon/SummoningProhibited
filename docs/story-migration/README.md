@@ -95,3 +95,22 @@ LEGACY_BATCH_STORY_DRAFTS="$batch_root/story-drafts" node --test test/legacy-bat
 删除迷途拒绝轨迹会准确缺失该动作、短拍和卡。删除改革反向边轨迹会准确缺失 `go-1-0`。删除一条王道同意后的冷读会留下对应同意键缺项。真实耗尽时钟的操作不会得到动作、卡或短拍覆盖。变更一字节、未知 reader 及重复绑定均按行阻断。四个生成文件在同一来源上重复生成时逐字节相同。
 
 本报告的验收范围是 B1 公开接口中的源条目。历史浏览器过程、新 `world` 规则、原稿缺项及正式入口审批各有独立验收依据。
+
+## P1 新 world 能力预检
+
+复用 B1 的原表、摘要校验和节点枚举。预检从 `story-drafts` 读取固定的 106 个旧包，在 81 个单同意且带排除条件的包上生成 `preflight.json` 和 `review.md`。直接按原表行查找可复核原包、JSON Pointer、现有材料及出处、条件、回执接收人与待确认字段。
+
+```sh
+p1_root=$(mktemp -d "${TMPDIR%/}/summoning-p1.XXXXXX")
+trap 'rm -rf -- "$p1_root"' EXIT
+ln -s /Volumes/Expand/Project/SummoningProhibited-story-completion/docs/story-drafts "$p1_root/story-drafts"
+node tools/bulk-preflight/cli.mjs docs/story-migration/ledger.json docs/节点大纲.md \
+  "$p1_root/story-drafts" "$p1_root/report"
+LEGACY_BATCH_STORY_DRAFTS="$p1_root/story-drafts" node --test test/bulk-preflight.test.mjs
+```
+
+`bulk-preflight-design.json` 固定 Astra P1 的逐行分流、五个自然表达行的材料指针和能力基线 `c0984b8`。五行可用设计中的现场核对表达，其中四行标作 P2，潮流 R09 的核对与说明后果各保留一项。待核 52 行按首个待证后果分为权益或交接 20、到场或撤离 15、公示问责或执行结果 17，另有 24 行暂缓。机器单独核对 299 个地点、386 条边、911 个动作、81 个同意键、849 个热点、749 组短拍、587 张卡、350 条连线，以及 80 条显式拒绝排除和王道 R11 的恢复例外。其它 25 个候选、7 个既有参照、17 个强制待定及集团行均列在预检范围外。
+
+报告将旧动作的记录、拟用消费者和待核的语义条款并列。一般事实前置保留原条件，实际出示材料只在显式绑定处列出。权益交割、在场到岗、公示执行及本人同意需要各自的消费者依据。未知字段、丢失条件、错配、未绑定的效果和故事赋权均会阻断，诊断带原表行及指针。Astra 的 B1 定向实测挂接其固定设计报告。历史路序需要定向复跑时明确标记。若保留了 B1 的固定 `witnesses.jsonl`，可作为最后一个参数传入，以摘要校验后挂接按行的命令轨迹。
+
+此命令生成审查清单及摘要，world 包、world 通过及正式接入计数均为零。复核时可比较两次输出的 SHA-256，或运行专项测试验证同形异义、拒绝冷续后恢复、删条件阻断及故事无权发放结果。

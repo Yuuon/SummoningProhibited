@@ -1,0 +1,77 @@
+{
+  "version": "astra-p1-1",
+  "source": {
+    "designSha256": "22b0b64aa8790bde4e147f2f8b9e3d1c224074ea166cbef55905338b6fbd0f93",
+    "manifestSha256": "db62eeb3479644fe8fa121ae9c8ca5ed42791fa26e591debb3f6bbc18fef6f8a",
+    "outlineSha256": "fa10308fb074c27c0a7c84513ab0bdf367568821dfe79c66ac8392753bfa44e8"
+  },
+  "capability": {
+    "baselineCommit": "c0984b886225f4f14fe52b8328cf54f11995324e",
+    "version": "onsite-material-compare/v1-proposed"
+  },
+  "groups": {
+    "natural": ["outsider.r09", "pursuit.r09", "trend.r06", "trend.r09", "uprising.r09"],
+    "rights-handoff": [
+      "cult.r05", "desire.r06", "desire.r09", "desire.r11", "desire.r12",
+      "despair.r07", "despair.r09", "despair.r10", "fall.r05", "lost.r05",
+      "lost.r07", "lost.r12", "pursuit.r05", "pursuit.r06", "reform.r05",
+      "reform.r09", "reform.r12", "trend.r04", "uprising.r05", "uprising.r06"
+    ],
+    "presence-evacuation": [
+      "cult.r04", "cult.r07", "cult.r10", "desire.r07", "despair.r08",
+      "despair.r12", "fall.r07", "lost.r11", "outsider.r07", "pursuit.r04",
+      "pursuit.r07", "pursuit.r10", "trend.r07", "uprising.r04", "uprising.r10"
+    ],
+    "accountability-execution": [
+      "cult.r12", "fall.r04", "fall.r06", "fall.r08", "fall.r09", "fall.r10",
+      "fall.r11", "outsider.r11", "outsider.r12", "pursuit.r11", "reform.r11",
+      "trend.r11", "trend.r12", "triumph.r11", "triumph.r12", "uprising.r11", "uprising.r12"
+    ],
+    "deferred": [
+      "cult.r06", "cult.r08", "cult.r09", "cult.r11", "desire.r08", "desire.r10",
+      "despair.r11", "lost.r06", "lost.r08", "lost.r09", "lost.r10", "outsider.r08",
+      "outsider.r10", "pursuit.r08", "pursuit.r12", "reform.r10", "royal-mandate.r09",
+      "royal-mandate.r11", "trend.r08", "trend.r10", "triumph.r10", "uprising.r08",
+      "war.r04", "war.r09"
+    ]
+  },
+  "recoverableRefusals": {"royal-mandate.r11": ["do-refusal0"]},
+  "deferredReasons": {
+    "cult.r09": {"action": "do-period", "missing": ["windowOpensAt", "windowClosesAt", "clockEvent"]},
+    "royal-mandate.r11": {"action": "do-release", "missing": ["recoveryEvent", "renewedConsentConditions"]}
+  },
+  "naturalChecks": {
+    "outsider.r09": {
+      "batch": "p2-proposed",
+      "steps": [
+        {"action": "do-chain", "event": "compared", "authority": "consumer-event", "materials": ["receipt", "order"], "requires": [], "excludes": ["refusal0"], "requiresOpened": true}
+      ]
+    },
+    "pursuit.r09": {
+      "batch": "p2-proposed",
+      "steps": [
+        {"action": "do-past", "event": "compared", "authority": "consumer-event", "materials": ["id-a"], "requires": ["tags"], "excludes": ["refusal0"], "requiresOpened": true},
+        {"action": "do-now", "event": "compared", "authority": "consumer-event", "materials": ["id-b"], "requires": ["past"], "excludes": ["refusal0"], "requiresOpened": true}
+      ]
+    },
+    "trend.r06": {
+      "batch": "p2-proposed",
+      "steps": [
+        {"action": "do-private", "event": "compared", "authority": "consumer-event", "materials": ["order", "print"], "requires": [], "excludes": ["refusal0"], "requiresOpened": true}
+      ]
+    },
+    "trend.r09": {
+      "batch": "later",
+      "steps": [
+        {"action": "do-cross", "event": "compared", "authority": "consumer-event", "materials": ["typo"], "requires": [], "excludes": ["refusal0"], "requiresOpened": true},
+        {"action": "do-warn", "event": "followup", "authority": "consumer-event", "materials": [], "requires": ["cross"], "excludes": ["refusal0"], "requiresOpened": true}
+      ]
+    },
+    "uprising.r09": {
+      "batch": "p2-proposed",
+      "steps": [
+        {"action": "do-cross", "event": "compared", "authority": "consumer-event", "materials": ["id-a", "id-b"], "requires": ["clean"], "excludes": ["refusal0"], "requiresOpened": true}
+      ]
+    }
+  }
+}
