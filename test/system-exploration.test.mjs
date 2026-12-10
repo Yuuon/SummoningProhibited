@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createSystemExploration} from '../dist/system-exploration.mjs';
 import {loadRegisteredEntry, resolveEntry} from '../dist/runtime-entries.mjs';
 import {adaptRuntimeView} from '../dist/v04-route.mjs';
+import {fieldOptions} from '../dist/field-actions.mjs';
 import royal from '../dist/cases/royal-mandate-r05-exploration.json' with {type:'json'};
 import ferry from '../dist/cases/timed-evacuation-exploration.json' with {type:'json'};
 
@@ -167,4 +168,72 @@ test('catalogue leaves the original entries on their existing exact save readers
   forged.progression={...forged.progression,stage:'submitted',verified:resident,
     feedback:'对方停止抵抗。请先确认现场已受控。'};
   assert.equal(p.loadV03Save(JSON.stringify(forged)),null);
+});
+
+test('editing, removing or reordering narrative endings leaves evaluation unchanged',()=>{
+  const path=['observe:hs_exchange_shop','observe:hs_supply_desk','move:e-lower-court','talk:hs_treasury_office',
+    'observe:hs_protocol_window','move:e-court-lower','move:e-lower-lodge',action('focus',resident),
+    action('verify',resident),action('persuade',resident),'observe:hs_return_opening',action('return',resident)];
+  const changed=structuredClone(royal.story);
+  changed.endings[0].result='文案替换。';
+  const reordered={...changed,endings:[{when:{event:'returned'},result:'先匹配这段文字。'},...changed.endings]};
+  const absent={};
+  const results=[royal.story,changed,reordered,absent].map(story=>{
+    const e=createSystemExploration({...royal,story});
+    const outcome=run(e,e.createV03Run(),...path);
+    record(e,outcome);
+    assert.equal(outcome.report.score,90);
+    return outcome.report.outcome.result;
+  });
+  assert.equal(new Set(results).size,4);
+});
+
+test('questioning is a free review until world facts change the available reply',()=>{
+  const e=createSystemExploration(royal), npc='hs_treasury_office';
+  const id=action('talk',npc);
+  const opening=run(e,e.createV03Run(),'move:e-lower-court',id);
+  const options=s=>{
+    const view=adaptRuntimeView(e.v03View(s));
+    const target=view.authoredHotspots.find(h=>h.id===npc);
+    return fieldOptions(target,view.actions.filter(a=>a.id===id),e.reviewField(s).records);
+  };
+  const first=find(e,opening,id);
+  assert.equal(first.cost,0);
+  assert.deepEqual(options(opening).map(o=>o.status),['review']);
+  const raw=JSON.stringify(opening);
+  const repeat=e.v03Dispatch(opening,{type:first.type,actionId:id,revision:opening.revision,args:first.args});
+  assert.equal(repeat.ok,false);
+  assert.strictEqual(repeat.state,opening);
+  assert.equal(JSON.stringify(opening),raw);
+
+  const unrelated=run(e,opening,'observe:hs_protocol_window');
+  assert.deepEqual(options(unrelated).map(o=>o.status),['review']);
+  const informed=run(e,unrelated,'move:e-court-lower','observe:hs_supply_desk','move:e-lower-court');
+  assert.deepEqual(options(informed).map(o=>o.status),['execute','review']);
+  const after=run(e,informed,id);
+  assert.equal(after.elapsed,informed.elapsed+1);
+  assert.equal(after.revision,informed.revision+1);
+  assert.deepEqual(after.history.at(-1).event.facts,['doc_compromise_letter']);
+  assert.deepEqual(options(after).map(o=>o.status),['review','review']);
+  record(e,after);
+});
+
+test('passage feedback follows generic events without ferry wording in another world',()=>{
+  const bridge=structuredClone(ferry);
+  bridge.story={};
+  bridge.world.entities.find(e=>e.id==='sluice').label='升降吊桥';
+  const e=createSystemExploration(bridge);
+  const closed=run(e,e.createV03Run(),'observe:sluice');
+  assert.equal(closed.history.at(-1).event.outcome,'closed');
+  assert.equal(e.v03View(closed).notice,'通道当前关闭。');
+  const operated=run(e,closed,'operate:sluice');
+  assert.equal(e.v03View(operated).notice,'通道已开放。');
+  const open=run(e,operated,'observe:sluice');
+  assert.equal(open.history.at(-1).event.outcome,'open');
+  assert.equal(e.v03View(open).notice,'通道当前开放。');
+  record(e,open);
+  const original=createSystemExploration(ferry);
+  const landing=run(original,original.createV03Run(),'observe:sluice');
+  assert.equal(landing.notice,'通道当前关闭。');
+  assert.equal(original.v03View(landing).notice,'侧闸当前封闭。');
 });

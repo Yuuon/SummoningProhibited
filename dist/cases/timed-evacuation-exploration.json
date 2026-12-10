@@ -1,7 +1,24 @@
 {
   "id": "timed-evacuation-exploration",
   "configId": "timed-evacuation-exploration",
-  "version": "timed-evacuation-exploration-1",
+  "version": "timed-evacuation-exploration-2",
+  "legacySave": {
+    "version": "timed-evacuation-exploration-1",
+    "notices": [
+      {
+        "when": { "event": "observed", "target": "sluice", "outcome": "open" },
+        "text": "安全灯仍亮着。"
+      },
+      {
+        "when": { "event": "observed", "target": "sluice", "outcome": "closed" },
+        "text": "侧闸当前封闭。"
+      },
+      {
+        "when": { "event": "operated", "target": "sluice" },
+        "text": "安全信号已开启。"
+      }
+    ]
+  },
   "profile": "cautious",
   "title": "限时撤离 · 夜渡口（自由探索）",
   "regionId": "night-ferry",
@@ -207,6 +224,20 @@
   },
   "story": {
     "intro": "巡闸结束前须在北渡口查明旅客身份，并等安全通路开放后送还。只在确认行动时消耗行动时数。",
+    "notices": [
+      {
+        "when": { "event": "observed", "target": "sluice", "outcome": "open" },
+        "text": "安全灯仍亮着。"
+      },
+      {
+        "when": { "event": "observed", "target": "sluice", "outcome": "closed" },
+        "text": "侧闸当前封闭。"
+      },
+      {
+        "when": { "event": "operated", "target": "sluice" },
+        "text": "安全信号已开启。"
+      }
+    ],
     "nodes": [
       {
         "when": {
@@ -254,7 +285,6 @@
           "target": "lin-lan",
           "basis": "voluntary"
         },
-        "grade": "ordinary",
         "result": "调查员在北渡口等到侧闸步道开放，经林岚本人确认后执行送还。"
       }
     ]

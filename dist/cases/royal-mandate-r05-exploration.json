@@ -1,7 +1,10 @@
 {
   "id": "royal-mandate-r05-exploration",
   "configId": "royal-mandate-r05-exploration",
-  "version": "royal-mandate-r05-exploration-1",
+  "version": "royal-mandate-r05-exploration-2",
+  "legacySave": {
+    "version": "royal-mandate-r05-exploration-1"
+  },
   "profile": "field-pilot",
   "title": "王道 · 外宾驿馆（自由探索）",
   "regionId": "royal-capital",
@@ -51,7 +54,14 @@
     "ordinary": 70,
     "optimal": 90,
     "parTime": 11,
-    "timeWeight": 2
+    "timeWeight": 2,
+    "best": {
+      "basis": "voluntary",
+      "facts": [
+        "rec_levy_list",
+        "doc_compromise_letter"
+      ]
+    }
   },
   "world": {
     "links": [
@@ -360,7 +370,6 @@
             "doc_compromise_letter"
           ]
         },
-        "grade": "optimal",
         "result": "外乡住客在认清跨界资产死结并明确同意归家后，已被当场送返。"
       },
       {
@@ -369,7 +378,6 @@
           "basis": "controlled",
           "target": "hs_lodge_resident"
         },
-        "grade": "ordinary",
         "result": "调查员在核验通道后执行受控送还。"
       }
     ]

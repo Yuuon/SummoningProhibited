@@ -41,12 +41,11 @@ function index(rows) {
 
 export function createSystemExploration(definition) {
   const pack=structuredClone(definition);
-  const {world,story={}}=pack;
+  const {world,evaluation,legacySave,story={}}=pack;
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites'])&&
     Array.isArray(world.returnSites));
   const places=index(pack.nodes), entities=index(world.entities), facts=index(world.facts);
   const links=index(world.links), items=index(world.inventory);
-  const evaluation=pack.evaluation;
   const atPlace=(s,id)=>entities.get(id)?.at===s.position;
   const travellers=[...entities.values()].filter(e=>person(e)&&e.summoned===true);
   const sites=new Map(world.returnSites.map(site=>[site.at,site]));
@@ -57,6 +56,9 @@ export function createSystemExploration(definition) {
   requireWorld(places.has(pack.start)&&places.get(pack.settlement)?.terminal===true&&positive(pack.timeLimit)&&
     positive(evaluation?.ordinary)&&positive(evaluation.optimal)&&evaluation.optimal>evaluation.ordinary&&
     nonnegative(evaluation.parTime)&&nonnegative(evaluation.timeWeight)&&
+    (evaluation.best===undefined||only(evaluation.best,['basis','facts'])&&
+      evaluation.best.basis==='voluntary'&&records(evaluation.best.facts)&&evaluation.best.facts.length>0&&
+      evaluation.best.facts.every(id=>facts.get(id).kind==='fact'))&&
     travellers.length===1&&positive(world.identitySources)&&world.identitySources<=new Set(
       [...facts.values()].filter(f=>f.identifies===subject).map(f=>f.source)).size&&
     sites.size>0&&sites.size===world.returnSites.length&&world.returnSites.every(site=>
@@ -84,17 +86,21 @@ export function createSystemExploration(definition) {
 
   // Story output reacts to evidence and events. It has no input to action selection or reduction.
   const nodes=story.nodes??[], endings=story.endings??[];
+  const notices=story.notices??[], legacyNotices=legacySave?.notices??[];
   const outcomes=['moved','observed','talked','focused','identified','persuaded','confronted','secured',
     'withdrawn','operated','waited','used','returned'];
   const validWhen=when=>only(when,['event','target','outcome','basis','facts'])&&
     outcomes.includes(when.event)&&(when.target===undefined||entities.has(when.target))&&records(when.facts??[])&&
     (when.outcome===undefined||key(when.outcome))&&(when.basis===undefined||
       ['voluntary','controlled'].includes(when.basis));
-  requireWorld(only(story,['intro','nodes','endings'])&&Array.isArray(nodes)&&nodes.every(n=>
+  const validNotices=list=>Array.isArray(list)&&list.every(n=>only(n,['when','text'])&&validWhen(n.when)&&isText(n.text));
+  requireWorld(only(story,['intro','nodes','endings','notices'])&&validNotices(notices)&&
+    (legacySave===undefined||only(legacySave,['version','notices'])&&isText(legacySave.version)&&
+      legacySave.version!==pack.version&&validNotices(legacyNotices))&&Array.isArray(nodes)&&nodes.every(n=>
     only(n,['when','lines'])&&validWhen(n.when)&&Array.isArray(n.lines)&&n.lines.length&&
     n.lines.every(line=>only(line,['speaker','text'])&&isText(line.text)&&(line.speaker===undefined||entities.has(line.speaker))))&&
-    Array.isArray(endings)&&endings.every(r=>only(r,['when','grade','result'])&&validWhen(r.when)&&r.when.event==='returned'&&
-      ['optimal','ordinary'].includes(r.grade)&&(r.grade!=='optimal'||r.when.basis==='voluntary')&&isText(r.result)));
+    Array.isArray(endings)&&endings.every(r=>only(r,['when','result'])&&validWhen(r.when)&&r.when.event==='returned'&&
+      isText(r.result)));
 
   const investigation={
     investigationLanes:[{id:'identity',label:'身份材料'},{id:'scene',label:'现场事实'}],
@@ -119,6 +125,20 @@ export function createSystemExploration(definition) {
     }
     return [...weights.values()].reduce((sum,n)=>sum+n,0);
   }
+  function talkFacts(s,entity) {
+    const offer=entity.offer;
+    const terms=offer&&support(s,offer.topic)>=offer.threshold?[offer.fact]:[];
+    return [...new Set([...(entity.testimony??[]),...terms])];
+  }
+  function hasReadReply(s,entity,reply) {
+    // A reply is determined by the facts available when the question was asked.
+    const known={evidence:[]};
+    for(const {event} of s.history) {
+      if(event.type==='talked'&&event.target===entity.id&&sameJSON(talkFacts(known,entity),reply)) return true;
+      known.evidence.push(...(event.facts??[]));
+    }
+    return false;
+  }
   function identitySources(s,id) {
     return new Set(s.evidence.map(ref=>facts.get(ref)).filter(f=>f.identifies===id).map(f=>f.source));
   }
@@ -137,14 +157,16 @@ export function createSystemExploration(definition) {
   function candidates(s) {
     if(s.phase!=='explore') return [];
     const picks=[];
-    function add(verb,target,{label,link,item,blocked}={}) {
+    function add(verb,target,{label,link,item,blocked,reply}={}) {
       const spec=verbs[verb], id=[verb,target, item?.id].filter(Boolean).join(':');
       const args=link?{edgeId:link.id}:item?{targetId:target,instanceId:item.id}:{targetId:target};
-      picks.push({verb,id,type:spec.type??'interact',target,args,cost:link?.cost??spec.cost,
-        label:label??spec.label,enabled:!blocked,
-        disabledReason:blocked?{code:'worldConditionRequired',text:blocked}:null,
+      const alreadyRead=reply&&hasReadReply(s,entities.get(target),reply);
+      picks.push({verb,id,type:spec.type??'interact',target,args,cost:alreadyRead?0:link?.cost??spec.cost,
+        label:label??spec.label,enabled:!blocked&&!alreadyRead,
+        disabledReason:alreadyRead?{code:'alreadyDone',text:'这段问话已记录，可回顾。'}:
+          blocked?{code:'worldConditionRequired',text:blocked}:null,
         entry:link?'map':'hotspot',fieldChoice:{category:spec.category,order:Object.keys(verbs).indexOf(verb),
-          node:null,repeatable:true,publicBlocked:true},
+          node:reply?JSON.stringify(reply):null,repeatable:!reply,publicBlocked:true},
         ...(verb==='return'?{fieldReturn:true,requiresConfirmation:true}:{}),
         ...(item?{itemId:item.id,toolName:item.label}:{}),
       });
@@ -163,7 +185,7 @@ export function createSystemExploration(definition) {
         add('use',id,{item,label:'使用'+item.label});
       }
       if(!person(entity)) continue;
-      if(!busy(stance(s,id))) add('talk',id);
+      if(!busy(stance(s,id))) add('talk',id,{reply:talkFacts(s,entity)});
       if(s.selected!==id) {
         add('focus',id);
         continue;
@@ -184,6 +206,24 @@ export function createSystemExploration(definition) {
   function storyMatches(s,event,when) {
     return when.event===event.type&&['target','outcome','basis'].every(key=>
       when[key]===undefined||when[key]===event[key])&&(when.facts??[]).every(id=>s.evidence.includes(id));
+  }
+
+  const isLegacy = s => legacySave!==undefined&&s.version===legacySave.version;
+  const gateOutcome = (s,id) => s.passages[id]?.until>s.elapsed?'open':'closed';
+  function presentationEvent(s,event) {
+    if(event?.type==='observed'&&entities.get(event.target)?.kind==='gate') {
+      return {...event,outcome:event.outcome??gateOutcome(s,event.target)};
+    }
+    return event;
+  }
+  function passageNotice(event) {
+    if(event?.type==='operated') return '通道已开放。';
+    if(event?.type==='observed'&&event.outcome==='open') return '通道当前开放。';
+    if(event?.type==='observed'&&event.outcome==='closed') return '通道当前关闭。';
+  }
+  function noticeFor(s) {
+    const event=presentationEvent(s,s.history.at(-1)?.event);
+    return (event&&notices.find(n=>storyMatches(s,event,n.when))?.text)??passageNotice(event)??s.notice;
   }
 
   function reduce(s,choice) {
@@ -233,16 +273,15 @@ export function createSystemExploration(definition) {
           event.outcome='verified';
           message='现场通道状态已核验。';
         } else if(entity.kind==='gate') {
-          message=s.passages[target]?.until>next.elapsed?'安全灯仍亮着。':'侧闸当前封闭。';
+          const outcome=gateOutcome(next,target);
+          if(!isLegacy(s)) event.outcome=outcome;
+          message=passageNotice({...event,outcome});
         }
         break;
-      case 'talk': {
+      case 'talk':
         event.type='talked';
-        const offer=entity.offer;
-        const terms=offer&&support(s,offer.topic)>=offer.threshold?[offer.fact]:[];
-        message=learn([...(entity.testimony??[]),...terms])??'询问结束，未取得新的陈述。';
+        message=learn(talkFacts(s,entity))??'询问结束，未取得新的陈述。';
         break;
-      }
       case 'focus':
         event.type='focused';
         release();
@@ -287,7 +326,7 @@ export function createSystemExploration(definition) {
       case 'operate':
         event.type='operated';
         next.passages={...s.passages,[target]:{until:next.elapsed+entity.window}};
-        message='安全信号已开启。';
+        message=passageNotice(event);
         break;
       case 'wait':
         event.type='waited';
@@ -303,7 +342,9 @@ export function createSystemExploration(definition) {
         event.basis=previous==='consented'?'voluntary':'controlled';
         const ending=endings.find(r=>storyMatches(s,event,r.when));
         const ordinary=evaluation.ordinary+(evaluation.parTime-next.elapsed)*evaluation.timeWeight;
-        const score=ending?.grade==='optimal'?evaluation.optimal:Math.max(0,Math.min(evaluation.optimal-1,ordinary));
+        const best=evaluation.best;
+        const optimal=best?.basis===event.basis&&best.facts.every(id=>s.evidence.includes(id));
+        const score=optimal?evaluation.optimal:Math.max(0,Math.min(evaluation.optimal-1,ordinary));
         next.report={score,endingLabel:event.basis==='voluntary'?'本人同意后送还':'受控送还',
           outcome:{result:ending?.result??'已在现场执行送还。'},
           returnAuthorization:{target,kind:event.basis,consent:event.basis==='voluntary'}};
@@ -313,9 +354,9 @@ export function createSystemExploration(definition) {
         break;
       }
     }
-    next.notice=message;
+    next.notice=(isLegacy(s)?legacyNotices.find(n=>storyMatches(next,presentationEvent(next,event),n.when))?.text:null)??message;
     next.history=[...s.history,{id:choice.id,args:{...args},event}];
-    return {state:next,message};
+    return {state:next,message:noticeFor(next)};
   }
 
   function v03View(s) {
@@ -338,7 +379,7 @@ export function createSystemExploration(definition) {
     const current=places.get(s.position);
     return {contractVersion:'0.4',caseId:s.caseId,configId:s.configId,profile:s.profile,title:pack.title,
       publicTitle:pack.title,phase:s.phase,position:s.position,elapsed:s.elapsed,revision:s.revision,
-      timeLimit:pack.timeLimit,description:s.report?.outcome.result??current.description,image:current.image,notice:s.notice,
+      timeLimit:pack.timeLimit,description:s.report?.outcome.result??current.description,image:current.image,notice:noticeFor(s),
       intro:story.intro,region:{id:pack.regionId,nodes:pack.nodes.filter(n=>visible.has(n.id))
         .map(n=>({...n,visited:s.visited.includes(n.id)||n.id===s.position})),
       edges:[...links.values()].filter(link=>visible.has(link.from)&&visible.has(link.to))
@@ -354,7 +395,7 @@ export function createSystemExploration(definition) {
 
   function sceneFor(before,after,choice) {
     if(after.phase==='failed') return null;
-    const event=after.history.at(-1).event;
+    const event=presentationEvent(after,after.history.at(-1).event);
     const node=nodes.find(node=>storyMatches(after,event,node.when));
     if(!node) return null;
     const previous=v03View(before);
@@ -369,13 +410,15 @@ export function createSystemExploration(definition) {
     return associateEvidenceDialogue(scene,event.facts??[]);
   }
 
-  function v03Dispatch(s,command,{recordField=false}={}) {
+  function dispatch(s,command,recordField,legacyReplay=false) {
     const reject=(code,text)=>({ok:false,state:s,view:v03View(s),reason:{code,text}});
     if(command?.revision!==s.revision) return reject('staleRevision','请刷新当前操作。');
     const choice=candidates(s).find(a=>command.actionId===a.id);
     if(!choice||choice.type!==command.type||!sameJSON(choice.args,command.args)) return reject('unavailable','现场没有这项可用操作。');
-    if(!choice.enabled) return reject(choice.disabledReason.code,choice.disabledReason.text);
-    const result=reduce(s,choice);
+    // Older snapshots may contain a paid reread. Keep its original cost only during replay.
+    const oldPaidTalk=legacyReplay&&choice.verb==='talk'&&choice.disabledReason?.code==='alreadyDone';
+    if(!choice.enabled&&!oldPaidTalk) return reject(choice.disabledReason.code,choice.disabledReason.text);
+    const result=reduce(s,oldPaidTalk?{...choice,cost:verbs.talk.cost}:choice);
     const scene=sceneFor(s,result.state,choice);
     const entity=entities.get(choice.target);
     return {...result,ok:true,view:v03View(result.state),...(scene?{scene}:{}),
@@ -390,15 +433,17 @@ export function createSystemExploration(definition) {
     const checked=typeof raw==='string'?parseSnapshot(raw):{ok:true,value:raw};
     if(!checked.ok) return null;
     const input=checked.value;
-    if(input?.version!==pack.version||input?.configId!==pack.configId||
+    const legacy=!!input&&isLegacy(input);
+    if((!legacy&&input?.version!==pack.version)||input?.configId!==pack.configId||
       !nonnegative(input.seed)||!Array.isArray(input.history)||input.history.length>pack.timeLimit) return null;
     let state=createV03Run(input.seed), scene=null;
+    if(legacy) state.version=legacySave.version;
     const fieldHistory=revision==='field'?createFieldHistory():null;
     for(const entry of input.history) {
       const option=candidates(state).find(a=>a.id===entry?.id);
       if(!option) return null;
-      const result=v03Dispatch(state,{revision:state.revision,actionId:entry.id,args:entry.args,type:option.type},
-        {recordField:!!fieldHistory});
+      const result=dispatch(state,{revision:state.revision,actionId:entry.id,args:entry.args,type:option.type},
+        !!fieldHistory,legacy);
       if(!result.ok) return null;
       state=result.state;
       if(state.revision===revision) scene=result.scene??null;
@@ -410,7 +455,7 @@ export function createSystemExploration(definition) {
     return sameJSON(input,state)?{state,scene,fieldHistory}:null;
   }
 
-  return {createV03Run,v03View,v03Dispatch,
+  return {createV03Run,v03View,v03Dispatch:(s,command,{recordField=false}={})=>dispatch(s,command,recordField),
     loadV03Save:raw=>replay(raw)?.state??null,
     review:(s,revision)=>replay(s,revision)?.scene??null,
     reviewField:s=>replay(s,'field')?.fieldHistory??createFieldHistory()};
