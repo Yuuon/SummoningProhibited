@@ -24,6 +24,8 @@ const verbs = {
   acknowledge:{label:'向本人核交回联',category:'talk',cost:1},
   negotiate:{label:'询问本人的条件',category:'talk',cost:1},
   offer:{label:'当面提出方案',category:'talk',cost:1},
+  sign:{label:'现场办理签收',category:'talk'},
+  raise:{label:'当面提出此说法',category:'talk',cost:1},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -49,7 +51,8 @@ function index(rows) {
 export function createSystemExploration(definition) {
   const pack=structuredClone(definition);
   const {world,evaluation,legacySave,story={}}=pack;
-  requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','handoff','negotiation'])&&
+  requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','handoff','negotiation',
+    'identityProof','undertaking','refusals'])&&
     Array.isArray(world.returnSites));
   const places=index(pack.nodes), entities=index(world.entities), facts=index(world.facts);
   const links=index(world.links), items=index(world.inventory);
@@ -57,12 +60,13 @@ export function createSystemExploration(definition) {
   const travellers=[...entities.values()].filter(e=>person(e)&&e.summoned===true);
   const sites=new Map(world.returnSites.map(site=>[site.at,site]));
   const subject=travellers[0]?.id;
-  const {handoff,negotiation}=world;
+  const {handoff,negotiation,identityProof,undertaking}=world;
   requireWorld(negotiation===undefined||handoff===undefined&&only(negotiation,['opening','offers']));
   const offers=negotiation?index(negotiation.offers):new Map();
   const receiptRequired=!!(handoff||negotiation);
   const positive=value=>nonnegative(value)&&value>0;
   const records=ids=>Array.isArray(ids)&&ids.every(id=>facts.has(id));
+  const independent=ids=>new Set(ids.map(id=>facts.get(id).source)).size;
   const validTopicList=topics=>Array.isArray(topics)&&topics.every(key)&&new Set(topics).size===topics.length;
   requireWorld(places.has(pack.start)&&places.get(pack.settlement)?.terminal===true&&positive(pack.timeLimit)&&
     positive(evaluation?.ordinary)&&positive(evaluation.optimal)&&evaluation.optimal>evaluation.ordinary&&
@@ -91,6 +95,7 @@ export function createSystemExploration(definition) {
     [...entities.values()].every(entity=>
       ['person','object','point','gate'].includes(entity.kind)&&places.has(entity.at)&&!places.get(entity.at).terminal&&
       isText(entity.label)&&point(entity.u)&&point(entity.v)&&records(entity.records??[])&&records(entity.testimony??[])&&
+      (entity.visualKind===undefined||key(entity.visualKind))&&
       (entity.reading===undefined||key(entity.reading.medium)&&records(entity.reading.records))&&
       (entity.kind!=='point'||typeof entity.stable==='boolean')&&
       (entity.kind!=='gate'||person(entities.get(entity.operator)??{})&&positive(entity.window))&&
@@ -106,6 +111,7 @@ export function createSystemExploration(definition) {
   const checks=[...entities.values()].flatMap(entity=>entity.checks??[]);
   const direct=[...entities.values()].flatMap(entity=>
     [...(entity.records??[]),...(entity.testimony??[]),...(entity.reading?.records??[]),entity.offer?.fact]);
+  const refusals=index(world.refusals??[]);
   requireWorld([...entities.values()].every(entity=>entity.comparisons===undefined||
     receiptRequired&&entity.id===subject&&Array.isArray(entity.comparisons)&&entity.comparisons.every(pair=>
       only(pair,['material','result'])&&facts.has(pair.material)&&!facts.get(pair.material).identifies&&
@@ -116,15 +122,36 @@ export function createSystemExploration(definition) {
       facts.get(pair.result)?.kind==='fact'&&!facts.get(pair.result).identifies)&&
     new Set([...(entity.comparisons??[]),...entity.checks].map(pair=>pair.material)).size===
       (entity.comparisons??[]).length+entity.checks.length));
+  requireWorld(identityProof===undefined||negotiation&&records(identityProof)&&!comparisons.length&&
+    new Set(identityProof).size===identityProof.length&&identityProof.every(id=>facts.get(id).identifies===subject)&&
+    independent(identityProof)>=world.identitySources);
+  requireWorld(undertaking===undefined||negotiation&&only(undertaking,
+    ['id','subjectOfTransfer','signer','at','requires','receiptFact','cost'])&&
+    key(undertaking.id)&&key(undertaking.subjectOfTransfer)&&undertaking.signer!==subject&&
+    person(entities.get(undertaking.signer)??{})&&entities.get(undertaking.signer).at===undertaking.at&&
+    positive(undertaking.cost)&&records(undertaking.requires)&&undertaking.requires.length>0&&
+    independent(undertaking.requires)===undertaking.requires.length&&
+    !undertaking.requires.includes(undertaking.receiptFact)&&facts.get(undertaking.receiptFact)?.kind==='fact'&&
+    !facts.get(undertaking.receiptFact).identifies&&
+    entities.get(undertaking.signer).evidenceSource===facts.get(undertaking.receiptFact).source&&
+    [...entities.values()].filter(e=>e.evidenceSource===facts.get(undertaking.receiptFact).source).length===1);
+  requireWorld(!refusals.size||negotiation&&[...refusals.values()].every(topic=>
+    only(topic,['id','target','requires','afterIdentity','claim'])&&person(entities.get(topic.target)??{})&&
+    records(topic.requires)&&typeof topic.afterIdentity==='boolean'&&
+    (!topic.afterIdentity||topic.target===subject)&&facts.get(topic.claim)?.kind==='claim'));
   if(negotiation) {
-    const agreementFacts=[negotiation.opening,...[...offers.values()].map(offer=>offer.consent)];
-    const derived=[...agreementFacts,...[...comparisons,...checks].map(pair=>pair.result)];
-    requireWorld(facts.has(negotiation.opening)&&offers.size>0&&
-      [...offers.values()].every(offer=>only(offer,['id','requires','consent'])&&records(offer.requires)&&
+    const agreementFacts=[negotiation.opening,...[...offers.values()].map(offer=>offer.consent)].filter(id=>id!==undefined);
+    const derived=[...agreementFacts,...[...comparisons,...checks].map(pair=>pair.result),
+      ...[...refusals.values()].map(topic=>topic.claim),...(undertaking?[undertaking.receiptFact]:[])];
+    requireWorld((negotiation.opening===undefined||facts.has(negotiation.opening))&&offers.size>0&&
+      [...offers.values()].every(offer=>only(offer,['id','requires','consent','visibleWith','undertaking'])&&records(offer.requires)&&
+        (offer.visibleWith===undefined||records(offer.visibleWith))&&
+        (offer.undertaking===undefined||undertaking?.id===offer.undertaking&&offer.requires.includes(undertaking.receiptFact))&&
+        (!undertaking||!offer.requires.includes(undertaking.receiptFact)||offer.undertaking===undertaking.id)&&
         offer.requires.every(id=>facts.get(id).kind==='fact'&&!agreementFacts.includes(id))&&
-        facts.get(offer.consent)?.kind==='fact'&&!facts.get(offer.consent).identifies)&&
+        (offer.consent===undefined||facts.get(offer.consent)?.kind==='fact'&&!facts.get(offer.consent).identifies))&&
       new Set(derived).size===derived.length&&!direct.some(id=>derived.includes(id))&&
-      new Set(comparisons.map(pair=>facts.get(pair.result).source)).size>=world.identitySources&&
+      (identityProof||independent(comparisons.map(pair=>pair.result))>=world.identitySources)&&
       new Set(comparisons.map(pair=>pair.material)).size===comparisons.length);
   }
   if(handoff!==undefined) {
@@ -147,8 +174,10 @@ export function createSystemExploration(definition) {
   const nodes=story.nodes??[], endings=story.endings??[];
   const locations=story.locations??[], labels=story.choices??{};
   const notices=story.notices??[], legacyNotices=legacySave?.notices??[];
+  const speakers=story.speakers??{};
   const outcomes=['moved','observed','talked','focused','identified','persuaded','confronted','secured',
-    'withdrawn','operated','waited','used','compared','requested','reserved','received','acknowledged','opened','agreed','returned'];
+    'withdrawn','operated','waited','used','compared','requested','reserved','received','acknowledged','opened','agreed','returned',
+    'signed','refused'];
   const validWhen=when=>only(when,['event','target','outcome','basis','facts','acquired','offer'])&&
     outcomes.includes(when.event)&&(when.target===undefined||entities.has(when.target))&&records(when.facts??[])&&
     (when.acquired===undefined||facts.has(when.acquired))&&
@@ -158,8 +187,14 @@ export function createSystemExploration(definition) {
   const validNotices=list=>Array.isArray(list)&&list.every(n=>only(n,['when','text'])&&validWhen(n.when)&&isText(n.text));
   const receiptCopy=copy=>only(copy,['summary','steps'])&&isText(copy.summary)&&
     Array.isArray(copy.steps)&&copy.steps.every(isText);
-  requireWorld(only(story,['intro','nodes','endings','notices','locations','choices','investigation','receipt','receipts'])&&
+  const validBackdrop=backdrop=>only(backdrop,['description','image','hotspots'])&&isText(backdrop.description)&&
+    (backdrop.image===undefined||isText(backdrop.image))&&Array.isArray(backdrop.hotspots)&&backdrop.hotspots.every(point=>
+      entities.has(point?.id)||[...links.values()].some(link=>link.id===point?.id||link.hotspot?.id===point?.id));
+  requireWorld(only(story,['intro','nodes','endings','notices','locations','choices','investigation','receipt','receipts','speakers'])&&
     validNotices(notices)&&(story.receipt===undefined||receiptCopy(story.receipt))&&
+    only(speakers,Object.keys(speakers))&&Object.entries(speakers).every(([id,speaker])=>key(id)&&
+      only(speaker,['label','anchorId','role','mode'])&&isText(speaker.label)&&['field','player'].includes(speaker.role)&&
+      ['thought','speech'].includes(speaker.mode)&&(speaker.anchorId===undefined||entities.has(speaker.anchorId)))&&
     (story.receipts===undefined||only(story.receipts,[...offers.keys()])&&Object.values(story.receipts).every(receiptCopy))&&
     Array.isArray(locations)&&locations.every(row=>only(row,['at','facts','verified','fieldOnly','text'])&&
       places.has(row.at)&&records(row.facts??[])&&[row.verified,row.fieldOnly].every(value=>value===undefined||typeof value==='boolean')&&isText(row.text))&&
@@ -167,9 +202,10 @@ export function createSystemExploration(definition) {
       (row.detail===undefined||isText(row.detail)))&&
     (legacySave===undefined||only(legacySave,['version','notices'])&&isText(legacySave.version)&&
       legacySave.version!==pack.version&&validNotices(legacyNotices))&&Array.isArray(nodes)&&nodes.every(n=>
-    only(n,['when','lines'])&&validWhen(n.when)&&Array.isArray(n.lines)&&n.lines.length&&
+    only(n,['when','lines','backdrop'])&&validWhen(n.when)&&(n.backdrop===undefined||validBackdrop(n.backdrop))&&
+    Array.isArray(n.lines)&&n.lines.length&&
     n.lines.every(line=>only(line,['speaker','text','mode'])&&isText(line.text)&&
-      (line.speaker===undefined||entities.has(line.speaker))&&
+      (line.speaker===undefined||entities.has(line.speaker)||Object.hasOwn(speakers,line.speaker))&&
       (line.mode===undefined||['thought','speech'].includes(line.mode))))&&
     Array.isArray(endings)&&endings.every(r=>only(r,['when','result','label','speaker','quote','handoverSteps'])&&
       validWhen(r.when)&&r.when.event==='returned'&&isText(r.result)&&
@@ -191,6 +227,7 @@ export function createSystemExploration(definition) {
       seed:Number.isFinite(seed)?seed>>>0:0,revision:0,phase:'explore',elapsed:0,position:pack.start,
       visited:[pack.start],selected:null,verified:null,evidence:[],people:{},passages:{},
       ...(receiptRequired ? {consentReceipt:null} : {}),
+      ...(undertaking ? {undertakingReceipt:null} : {}),
       inventory:Object.fromEntries([...items].map(([id,item])=>[id,item.uses])),history:[],report:null};
   }
 
@@ -225,10 +262,22 @@ export function createSystemExploration(definition) {
     return false;
   }
   function identitySources(s,id) {
-    const proof=receiptRequired?entities.get(id)?.comparisons?.map(pair=>pair.result)??[]:null;
+    const proof=receiptRequired?identityProof??entities.get(id)?.comparisons?.map(pair=>pair.result)??[]:null;
     return new Set(s.evidence.filter(ref=>!proof||proof.includes(ref))
       .map(ref=>facts.get(ref)).filter(f=>f.identifies===id).map(f=>f.source));
   }
+
+  function signed(s) {
+    const receipt=s.undertakingReceipt;
+    const event=s.history[(receipt?.revision??0)-1]?.event;
+    return receipt?.undertakingId===undertaking.id&&receipt.signerId===undertaking.signer&&receipt.at===undertaking.at&&
+      event?.type==='signed'&&event.target===undertaking.signer&&event.undertaking===undertaking.id&&
+      event.facts?.includes(undertaking.receiptFact)&&s.evidence.includes(undertaking.receiptFact);
+  }
+
+  const negotiationStarted=s=>negotiation.opening===undefined ?
+    s.history.some(({event})=>event.type==='opened'&&event.target===subject) : s.evidence.includes(negotiation.opening);
+  const offerReady=(s,offer)=>hasFacts(s,offer.requires)&&(!offer.undertaking||signed(s));
   function returnBlock(s,entity) {
     if(s.verified!==entity.id||entity.id!==subject) return '尚未核实该对象身份。';
     const site=sites.get(s.position);
@@ -240,8 +289,8 @@ export function createSystemExploration(definition) {
         const acceptance=s.history[(receipt?.revision??0)-1]?.event;
         return offer&&receipt.recipientId===entity.id&&receipt.consent===true&&stance(s,entity.id)==='consented'&&
           acceptance?.type==='agreed'&&acceptance.target===entity.id&&acceptance.offer===offer.id&&
-          acceptance.facts?.includes(offer.consent)&&offer.consent===receipt.evidenceId&&s.evidence.includes(negotiation.opening)&&
-          hasFacts(s,[...offer.requires,offer.consent])?null:'尚未取得本人对现场方案的同意。';
+          offer.consent===receipt.evidenceId&&(offer.consent===undefined||acceptance.facts?.includes(offer.consent)&&
+            s.evidence.includes(offer.consent))&&negotiationStarted(s)&&offerReady(s,offer)?null:'尚未取得本人对现场方案的同意。';
       }
       return receipt?.recipientId===entity.id&&receipt.consent===true&&receipt.evidenceId===handoff.placement&&
         s.evidence.includes(handoff.placement)&&s.evidence.includes(handoff.consent)?null:'尚无本人核交后的送还依据。';
@@ -257,16 +306,18 @@ export function createSystemExploration(definition) {
   function candidates(s) {
     if(s.phase!=='explore') return [];
     const picks=[];
-    function add(verb,target,{label,link,item,blocked,reply,comparison,proof,offer,completed=false}={}) {
-      const spec=verbs[verb], id=[verb,target,item?.id??comparison?.material??offer?.id].filter(Boolean).join(':');
+    function add(verb,target,{label,link,item,blocked,reply,comparison,proof,offer,topic,completed=false}={}) {
+      const spec=verbs[verb], id=[verb,target,item?.id??comparison?.material??offer?.id??topic?.id].filter(Boolean).join(':');
       const args=link?{edgeId:link.id}:item?{targetId:target,instanceId:item.id}:{targetId:target};
       if(comparison) args.materialId=comparison.material;
       if(proof) args.evidenceIds=proof;
       if(offer) args.offerId=offer.id;
+      if(topic) args.topicId=topic.id;
+      if(verb==='sign') args.undertakingId=undertaking.id;
       const alreadyRead=completed||reply&&!reply.acquired.length&&hasReadReply(s,entities.get(target),reply);
       const presentation=Object.hasOwn(labels,id)?labels[id]:null;
-      picks.push({verb,id,type:spec.type??'interact',target,args,reply,comparison,offer,
-        cost:alreadyRead?0:link?.cost??(verb==='receive'?handoff.cost:spec.cost),
+      picks.push({verb,id,type:spec.type??'interact',target,args,reply,comparison,offer,topic,
+        cost:alreadyRead?0:link?.cost??(verb==='receive'?handoff.cost:verb==='sign'?undertaking.cost:spec.cost),
         label:presentation?.label??label??spec.label,enabled:!blocked&&!alreadyRead,
         ...(presentation?.detail?{detail:presentation.detail}:{}),
         disabledReason:alreadyRead?{code:'alreadyDone',text:'这段问话已记录，可回顾。'}:
@@ -330,7 +381,7 @@ export function createSystemExploration(definition) {
       comparison,completed:s.evidence.includes(comparison.result),
       blocked:s.evidence.includes(comparison.material)?null:'还缺用于当面核对的材料。',
     });
-    if(s.verified!==id) add('verify',id,{proof:comparisons.map(pair=>pair.result).filter(id=>s.evidence.includes(id)),
+    if(s.verified!==id) add('verify',id,{proof:(identityProof??comparisons.map(pair=>pair.result)).filter(id=>s.evidence.includes(id)),
       blocked:identitySources(s,id).size>=world.identitySources?null:'尚缺独立的本人核对材料。'});
   }
 
@@ -354,11 +405,19 @@ export function createSystemExploration(definition) {
     for(const comparison of entity.checks??[]) if(s.evidence.includes(comparison.material)) {
       add('compare',id,{comparison,completed:s.evidence.includes(comparison.result)});
     }
+    if(id===undertaking?.signer) add('sign',id,{completed:!!s.undertakingReceipt,
+      blocked:hasFacts(s,undertaking.requires)?null:'尚缺办理签收所需的材料。'});
+    for(const topic of refusals.values()) if(topic.target===id&&(!topic.afterIdentity||s.verified===id)) {
+      add('raise',id,{topic,completed:s.evidence.includes(topic.claim),
+        blocked:hasFacts(s,topic.requires)?null:'尚缺提出此说法所需的材料。'});
+    }
     if(id!==subject) return;
     compareAndIdentify(s,entity,add);
     if(s.verified!==id) return;
-    if(!s.evidence.includes(negotiation.opening)) add('negotiate',id);
-    else for(const offer of offers.values()) if(hasFacts(s,offer.requires)) add('offer',id,{offer});
+    if(!negotiationStarted(s)) add('negotiate',id);
+    else for(const offer of offers.values()) if(hasFacts(s,offer.visibleWith??offer.requires)) {
+      add('offer',id,{offer,blocked:offerReady(s,offer)?null:'尚缺本人核阅所需的事实或有效签收。'});
+    }
   }
 
   function storyMatches(s,event,when) {
@@ -420,7 +479,7 @@ export function createSystemExploration(definition) {
     const posture=value=>{next.people={...next.people,[target]:value};};
     function recordConsent(offerId,evidenceId) {
       posture('consented');
-      next.consentReceipt={recipientId:target,consent:true,offerId,evidenceId,
+      next.consentReceipt={recipientId:target,consent:true,offerId,...(evidenceId===undefined?{}:{evidenceId}),
         elapsed:next.elapsed,revision:next.revision};
     }
     function release() {
@@ -538,13 +597,23 @@ export function createSystemExploration(definition) {
         break;
       case 'negotiate':
         event.type='opened';
-        message=learn([negotiation.opening]);
+        message=negotiation.opening===undefined?'已听取本人的条件。':learn([negotiation.opening]);
         break;
       case 'offer':
         event.type='agreed';
         event.offer=choice.offer.id;
-        message=learn([choice.offer.consent]);
+        message=choice.offer.consent===undefined?'本人已接受方案并同意送还。':learn([choice.offer.consent]);
         recordConsent(event.offer,choice.offer.consent);
+        break;
+      case 'sign':
+        event.type='signed';
+        event.undertaking=undertaking.id;
+        message=learn([undertaking.receiptFact]);
+        next.undertakingReceipt={undertakingId:undertaking.id,signerId:target,at:s.position,revision:next.revision};
+        break;
+      case 'raise':
+        event.type='refused';
+        message=learn([choice.topic.claim]);
         break;
       case 'return': {
         event.type='returned';
@@ -589,7 +658,7 @@ export function createSystemExploration(definition) {
         .map(link=>link.to)]);
     const local=[...entities.values()].filter(entity=>entity.at===s.position);
     const localLinks=[...links.values()].filter(link=>link.from===s.position&&placeOpen(s,places.get(link.to)));
-    const appearance=(entity,label)=>({id:entity.id,label,kind:entity.portraitKind??(person(entity)?'person':'object'),
+    const appearance=(entity,label)=>({id:entity.id,label,kind:entity.visualKind??entity.portraitKind??(person(entity)?'person':'object'),
       ...(entity.portraitKind?{portraitKind:entity.portraitKind}:{}),...(person(entity)?{dialogue:true}:{}),
       u:entity.u,v:entity.v,mode:'visible'});
     const exitGroups=new Map();
@@ -616,7 +685,7 @@ export function createSystemExploration(definition) {
         .map(n=>({...n,visited:s.visited.includes(n.id)||n.id===s.position})),
       edges:[...links.values()].filter(link=>visible.has(link.from)&&visible.has(link.to))
         .map(({id,from,to,cost})=>({id,from,to,cost}))},
-      hotspots,actions:choices.map(({verb,reply,comparison,offer,...choice})=>choice),
+      hotspots,actions:choices.map(({verb,reply,comparison,offer,topic,...choice})=>choice),
       box:{width:3,height:3,items:[...items.values()].map(item=>({instanceId:item.id,itemId:item.visual,
         name:item.label,label:item.label,x:item.x,y:item.y,width:1,height:1,usesLeft:s.inventory[item.id],maxUses:item.uses}))},
       evidence,identity:{confirmed:!!s.verified,suspectId:s.verified,
@@ -624,6 +693,7 @@ export function createSystemExploration(definition) {
       investigation:projectInvestigation({...s,confirmed:!!s.verified},evidence,investigation),
       ...(receiptRequired?{consentReceipt:s.consentReceipt?{
         ...structuredClone(negotiation?story.receipts?.[s.consentReceipt.offerId]:story.receipt),...s.consentReceipt}:null}:{}),
+      ...(undertaking?{undertakingReceipt:s.undertakingReceipt?{...s.undertakingReceipt}:null}:{}),
       resultOnly:true,report:s.report?structuredClone(s.report):null};
   }
 
@@ -632,10 +702,14 @@ export function createSystemExploration(definition) {
     const event=presentationEvent(after,after.history.at(-1).event);
     const node=choice.reply ? choice.reply.node : storyNode(after,event);
     if(!node) return null;
-    const previous=v03View(before);
+    const previous=node.backdrop?null:v03View(before);
     const scene={version:1,revision:after.revision,actionId:choice.id,feedback:[],
-      backdrop:{description:locationText(before,true),image:previous.image,hotspots:previous.hotspots},
+      backdrop:node.backdrop?structuredClone(node.backdrop):
+        {description:locationText(before,true),image:previous.image,hotspots:previous.hotspots},
       beats:node.lines.map(line=>{
+        const declared=Object.hasOwn(speakers,line.speaker)?speakers[line.speaker]:null;
+        if(declared) return {mode:line.mode??declared.mode,role:declared.role,speakerId:line.speaker,
+          speakerLabel:declared.label,...(atPlace(before,declared.anchorId)?{anchorId:declared.anchorId}:{}),text:line.text};
         const speaker=entities.get(line.speaker);
         return {mode:line.mode??(speaker?'speech':'thought'),role:speaker?'field':'player',
           speakerId:speaker?.id??'investigator',speakerLabel:speaker?(receiptRequired?entityLabel(before,speaker):speaker.label):'调查员',
