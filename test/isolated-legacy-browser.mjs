@@ -28,7 +28,7 @@ const essential = {
   ],
 };
 
-async function audit(directory,storyRoot,playwrightPath) {
+async function audit(directory,storyRoot,playwrightPath,saveProtectionOnly) {
   const root = join(directory,'legacy');
   const read = async (path,digest) => {
     const bytes = await readFile(join(root,path));
@@ -108,7 +108,7 @@ async function audit(directory,storyRoot,playwrightPath) {
       assert.equal(requests.length,reads,id+' fetched a pack on selection');
       const expected = await oracle.createRun(rows.get(id).binding,seed);
       await page.click('#start');
-      await confirmIfAsked(page);
+      if (before !== null) await page.locator('#confirm:modal [value="confirm"]').click();
       await waitFor(page,0);
       assert.deepEqual(requests.slice(reads),[packPath(id)],id+' lazy opening');
       await published(page,id,expected);
@@ -183,6 +183,93 @@ async function audit(directory,storyRoot,playwrightPath) {
     assert.equal(await page.evaluate(() => localStorage.length),0);
     const officialKey = 'summoning-prohibited:single-run:1';
     await page.evaluate(key => localStorage.setItem(key,'untouched isolated-test sentinel'),officialKey);
+
+    if (saveProtectionOnly) {
+      const id = 'lost.r05', row = batch.rows.find(row => row.rowId === id);
+      const snapshot = page => page.evaluate(() => Object.fromEntries(Object.entries(localStorage)));
+      const restart = async () => {
+        await page.click('#start');
+        await page.locator('#confirm:modal [value="confirm"]').click();
+      };
+      const rejectReplacement = async (caseName,expectedCode,packReads) => {
+        await page.reload();
+        const keysAndBytes = await snapshot(page), bookmark = page.url(), reads = requests.length;
+        assert.deepEqual(await progress(page),{});
+        for (const operation of ['resume','restart']) {
+          if (operation === 'resume') await page.click('#resume');
+          else await restart();
+          await page.locator('#start:enabled').waitFor();
+          assert.equal(await code(page),expectedCode,`${caseName}: ${operation}`);
+          assert.deepEqual(await snapshot(page),keysAndBytes,`${caseName}: ${operation} changed stored bytes or keys`);
+          assert.equal(page.url(),bookmark);
+          assert.equal(await page.locator('#case-row').inputValue(),id);
+          assert.deepEqual(await progress(page),{});
+        }
+        assert.deepEqual(requests.slice(reads),Array(packReads).fill(packPath(id)));
+        return {case:caseName,code:expectedCode,rawSha256:sha256(keysAndBytes[slotKey(rows.get(id))]),packReads,
+          resumeAndRestartUnchanged:true};
+      };
+
+      assert.equal(await save(page,id),null);
+      const opening = await enter(page,id);
+      const first = firstWitnessAction(row,opening,story);
+      assert(first,id+' no B1 witness opening');
+      const revisionOne = await advance(page,id,opening,first.id);
+      assert.equal(revisionOne.view().revision,1);
+      await reopen(page,id,revisionOne);
+
+      const rejections = [];
+      for (const [field,replacement] of Object.entries({readerVersion:'2',
+        packSha256:(row.binding.packSha256[0] === '0' ? '1' : '0')+row.binding.packSha256.slice(1)})) {
+        const tampered = JSON.parse(revisionOne.raw);
+        tampered.binding[field] = replacement;
+        await put(page,id,JSON.stringify(tampered));
+        rejections.push(await rejectReplacement(field,'slot-binding-mismatch',0));
+      }
+      const invalid = JSON.parse(revisionOne.raw);
+      invalid.state.elapsed += 1;
+      await put(page,id,JSON.stringify(invalid));
+      rejections.push(await rejectReplacement('invalid-replay-state','invalid-save-state',2));
+
+      await put(page,id,revisionOne.raw);
+      const selected = new URL(packPath(id),url).href;
+      await page.route(selected,async route => {
+        const response = await route.fetch();
+        await route.fulfill({response,body:Buffer.concat([await response.body(),Buffer.from(' ')])});
+      });
+      rejections.push(await rejectReplacement('one-byte-pack-change','pack-digest-mismatch',2));
+      await page.unroute(selected);
+
+      const secondPage = await context.newPage();
+      observePage(secondPage);
+      await secondPage.goto(page.url());
+      await secondPage.click('#resume');
+      await waitFor(secondPage,1);
+      await page.click('#start');
+      await page.locator('#confirm:modal').waitFor();
+      const next = revisionOne.view().actions.find(action => action.enabled);
+      assert(next,'expected an executable action after the opening witness');
+      const winner = await advance(secondPage,id,revisionOne,next.id);
+      const winningStorage = await snapshot(page);
+      await page.locator('#confirm [value="confirm"]').click();
+      await waitFor(page,0,'stale-save');
+      assert.deepEqual(await snapshot(page),winningStorage);
+      assert.deepEqual(await progress(page),{});
+      await secondPage.close();
+      rejections.push({case:'stale-restart-confirmation',code:'stale-save',winningRawSha256:sha256(winner.raw)});
+
+      await reopen(page,id,winner);
+      const reads = requests.length;
+      await restart();
+      await waitFor(page,0);
+      await published(page,id,opening);
+      assert.deepEqual(requests.slice(reads),[packPath(id),packPath(id)],'restart cold-loads before creating a run');
+      await reopen(page,id,opening);
+      assert.deepEqual(await snapshot(page),{[officialKey]:'untouched isolated-test sentinel',[slotKey(rows.get(id))]:opening.raw});
+      assert.deepEqual(pageErrors,[]);
+      return {browser,selectableRows,testedRows:[id],emptyStartRevision:0,validColdResumeRevision:1,
+        resumedAfterStaleRevision:winner.view().revision,validRestartRevision:0,rejections};
+    }
 
     const entered = [], resumed = [], openings = [];
     for (const row of batch.rows) {
@@ -410,12 +497,12 @@ async function faults({page,context,url,packPath,save,put,waitFor,published,pres
   return results;
 }
 
-const [directory,storyRoot,playwrightPath] = process.argv.slice(2);
-if (!playwrightPath) {
-  process.stderr.write('Usage: isolated-legacy-browser.mjs BUILT_DIR STORY_DRAFTS PLAYWRIGHT_MODULE\n');
+const [directory,storyRoot,playwrightPath,mode] = process.argv.slice(2);
+if (!playwrightPath || (mode !== undefined && mode !== '--save-protection')) {
+  process.stderr.write('Usage: isolated-legacy-browser.mjs BUILT_DIR STORY_DRAFTS PLAYWRIGHT_MODULE [--save-protection]\n');
   process.exitCode = 1;
 } else {
-  audit(directory,storyRoot,playwrightPath).then(result => process.stdout.write(json(result))).catch(error => {
+  audit(directory,storyRoot,playwrightPath,mode === '--save-protection').then(result => process.stdout.write(json(result))).catch(error => {
     process.stderr.write(error.stack+'\n');
     process.exitCode = 1;
   });

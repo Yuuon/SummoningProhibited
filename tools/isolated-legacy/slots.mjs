@@ -25,6 +25,13 @@ export function createSlot(row,{storage,consumer,locks}) {
   function recheck(expected) {
     if (read() !== expected) throw failure('stale-save','此槽已由另一页更新，请继续最新档案。');
   }
+  async function coldLoad(raw) {
+    unpack(raw);
+    const fixed = await consumer();
+    const session = await fixed.loadSave(raw);
+    recheck(raw);
+    return {fixed,session};
+  }
   return {
     read,
     summary(raw) {
@@ -35,7 +42,8 @@ export function createSlot(row,{storage,consumer,locks}) {
     start(expected,seed) {
       return locked(async () => {
         recheck(expected);
-        const session = await (await consumer()).createRun(row.binding,seed);
+        const fixed = expected === null ? await consumer() : (await coldLoad(expected)).fixed;
+        const session = await fixed.createRun(row.binding,seed);
         recheck(expected);
         storage.setItem(key,session.raw);
         return session;
@@ -45,10 +53,7 @@ export function createSlot(row,{storage,consumer,locks}) {
       return locked(async () => {
         const raw = read();
         if (raw === null) throw failure('missing-save','本槽没有可继续的档案。');
-        unpack(raw);
-        const session = await (await consumer()).loadSave(raw);
-        recheck(raw);
-        return session;
+        return (await coldLoad(raw)).session;
       });
     },
     submit(session,command) {
