@@ -7,7 +7,7 @@ const resultsByOperation={
 };
 
 export function createWorldDeviceTests(config,{assert,only,index,places,entities,facts,key,positive,
-  subject,present,openedBySubject}) {
+  subject,present,openedBySubject,witnessRecord}) {
   if(config===undefined) return null;
   assert(only(config,['devices','witnesses','tests']));
   const devices=index(config.devices), witnesses=index(config.witnesses??[]), tests=index(config.tests);
@@ -52,18 +52,20 @@ export function createWorldDeviceTests(config,{assert,only,index,places,entities
     const prior=test.recheck?recorded(s,test.recheck.testId):null;
     if(test.recheck&&(!prior||prior.revision>=reading.revision)) return null;
     const entry=s.history[reading.revision-1];
+    const reception=witnessRecord(test,reading.revision);
     return entry?.id===actionId(test)&&sameJSON(entry.args,argsFor(test))&&
       sameJSON(reading,inspection(test,reading.revision,prior))&&sameJSON(entry.event,{
         type:'device-tested',target:test.target,variant:test.id,at:test.at,inspection:reading,facts:[test.outputFact],
+        ...(reception?{reading:reception}:{}),
       })?reading:null;
   }
 
-  function candidates(s,target,add) {
+  function candidates(s,target,add,witnessReady) {
     for(const test of tests.values()) {
       if(test.target!==target||test.at!==s.position||!present(s,target)) continue;
       const {recheck}=test;
       if(recheck&&(s.verified!==target||!openedBySubject(s))) continue;
-      const ready=hasInputs(s,test)&&(!recheck||
+      const ready=witnessReady?.(s,test)!==false&&hasInputs(s,test)&&(!recheck||
         recorded(s,recheck.testId)&&recheck.witnesses.every(id=>witnesses.get(id).at===s.position));
       add('testDevice',target,{variant:test.id,deviceTest:test,cost:test.cost,parameters:argsFor(test),
         completed:Boolean(recorded(s,test.id)),blocked:ready?null:'尚缺有效读数、现场人员或检验依据。'});
@@ -78,6 +80,8 @@ export function createWorldDeviceTests(config,{assert,only,index,places,entities
       next.deviceModes={...s.deviceModes,[test.deviceId]:{mode:'isolated',inspectionRevision:next.revision}};
     }
     Object.assign(event,{type:'device-tested',variant:test.id,at:s.position,inspection:reading});
+    const reception=witnessRecord(test,next.revision);
+    if(reception) event.reading=reception;
     return learn([test.outputFact]);
   }
 

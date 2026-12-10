@@ -3,10 +3,11 @@ export const objectHeldBy=(s,instanceId,actor)=>s.objectHolders?.[instanceId]===
 export function createWorldFieldwork(rule,{assert,only,index,records,facts,places,entities,links,items,atPlace,positionOf,
   subject,openedBySubject,timeLimit}) {
   if(rule===undefined) return null;
-  assert(only(rule,['actors','routes','topics','gear','photos','anchors','relocations']));
+  assert(only(rule,['actors','routes','topics','gear','photos','anchors','relocations','pickups']));
   const actors=index(rule.actors??[]), topics=index(rule.topics), routes=index(rule.routes??[]);
   const anchors=index(rule.anchors??[]), relocations=index(rule.relocations??[]);
   const {gear}=rule;
+  const pickups=index(rule.pickups??[]);
   const factList=list=>records(list??[]);
   const actor=id=>entities.get(id)?.kind==='person';
   const points=value=>Number.isFinite(value)&&value>=0&&value<=1;
@@ -44,11 +45,17 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
     (row.cost===undefined||Number.isSafeInteger(row.cost)&&row.cost>0)&&
     (row.additional===undefined||only(row.additional,['requires','records'])&&records(row.additional.requires)&&records(row.additional.records))));
   assert(gear===undefined||only(gear,['target','at','item'])&&entities.get(gear.target)?.at===gear.at&&items.has(gear.item));
+  assert(new Set([...pickups.values()].map(row=>row.item)).size===pickups.size&&[...pickups.values()].every(row=>
+    only(row,['id','target','at','item','requires','result','cost'])&&entities.get(row.target)?.at===row.at&&
+    items.get(row.item)?.origin==='world'&&items.get(row.item).uses===null&&row.item!==gear?.item&&
+    records(row.requires)&&facts.get(row.result)?.kind==='fact'&&!facts.get(row.result).identifies&&
+    Number.isSafeInteger(row.cost)&&row.cost>0));
   const photos=index(rule.photos??[]);
-  assert([...photos.values()].every(row=>only(row,['id','target','at','item','requires','result','holding','visibleWith'])&&
+  assert([...photos.values()].every(row=>only(row,['id','target','at','item','requires','result','holding','visibleWith','withoutReading'])&&
     entities.get(row.target)?.at===row.at&&items.has(row.item)&&records(row.requires)&&factList(row.visibleWith)&&
-    facts.get(row.result)?.kind==='fact'&&row.requires.includes(facts.get(row.result).derivedFrom)&&
-    facts.get(facts.get(row.result).derivedFrom).source===facts.get(row.result).source&&holding(row.holding)));
+    facts.get(row.result)?.kind==='fact'&&
+    (row.withoutReading===undefined?row.requires.includes(facts.get(row.result).derivedFrom):row.withoutReading===true)&&
+    facts.get(facts.get(row.result).derivedFrom)?.source===facts.get(row.result).source&&holding(row.holding)));
 
   function present(s,id) {
     return atPlace(s,id)&&has(s,actors.get(id)?.visibleWith)&&(anchors.get(id)?.actors??[]).every(actor=>present(s,actor));
@@ -64,6 +71,12 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
     if(gear?.target===target&&!s.firstEntrance&&!s.evidence.length&&!Object.hasOwn(s.inventory,gear.item)) {
       const item=items.get(gear.item);
       add('equip',target,{parameters:{instanceId:item.id},equipment:item,repeatable:true});
+    }
+    for(const pickup of pickups.values()) if(pickup.target===target&&pickup.at===s.position) {
+      add('takeMaterial',target,{variant:pickup.id,cost:pickup.cost,equipment:items.get(pickup.item),discovery:[pickup.result],
+        parameters:{instanceId:pickup.item},completed:s.history.some(entry=>entry.event.type==='material-taken'&&
+          entry.args.instanceId===pickup.item),
+        blocked:has(s,pickup.requires)?null:'尚缺辨明原件的现场记录。'});
     }
     for(const topic of topics.values()) if(topic.target===target&&topic.at===s.position&&has(s,topic.visibleWith)&&
       (topic.present??[]).every(id=>present(s,id))&&
@@ -100,12 +113,18 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
   }
 
   const derived=[...topics.values()].flatMap(row=>[...row.records,...(row.additional?.records??[])])
-    .concat([...photos.values()].map(photo=>photo.result));
+    .concat([...photos.values()].map(photo=>photo.result),[...pickups.values()].map(pickup=>pickup.result));
+  const origins=new Map([
+    ...[...topics.values()].map(topic=>[[topic.kind,topic.target,topic.id].join(':'),{facts:topic.records}]),
+    ...[...photos.values()].map(photo=>[['photograph',photo.target,photo.item].join(':'),{facts:[photo.result]}]),
+    ...[...pickups.values()].map(pickup=>[['takeMaterial',pickup.target,pickup.id].join(':'),
+      {facts:[pickup.result],item:pickup.item}]),
+  ]);
   function applyRelocation(next,rule,event) {
     next.actorPositions={...next.actorPositions,...Object.fromEntries(rule.actors.map(id=>[id,rule.to]))};
     Object.assign(event,{type:'relocated',variant:rule.id,from:rule.at,to:rule.to,actors:[...rule.actors]});
   }
 
-  return {present,candidates,travelBlock,travel,derived,gear,anchors,relocations,results,applyRelocation,
+  return {present,candidates,travelBlock,travel,derived,gear,anchors,relocations,results,applyRelocation,pickups,origins,
     actorIds:[...actors.keys()],layout:(id,at)=>actors.get(id)?.layouts.find(x=>x.at===at)};
 }

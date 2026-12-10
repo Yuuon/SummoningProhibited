@@ -66,10 +66,11 @@ function checkCallbacks(source,rowId) {
   for(const path of callbacks) expect(false,rowId+path,'固定源回调缺失');
 }
 
-function compile(source,ref,{offlineReturn}) {
+function compile(source,ref,{offlineReturn,workerReview}) {
   const {rowId,operation,inspectionId}=ref;
   const isolatedReturn=offlineReturn&&operation==='offline-loop-test';
   const scope=isolatedReturn?'isolated-offline-return':ref.scope;
+  const workers=workerReview&&scope==='public-recheck';
   const {profile,investigation:inv,identityRule}=source;
   const proof=identityRule.proof, subject=identityRule.suspectId;
   const sourceActions=new Map(source.actions.map((row,index)=>[row.id,{...row,path:'/actions/'+index}]));
@@ -162,6 +163,7 @@ function compile(source,ref,{offlineReturn}) {
     {event:'device-tested',target:condition.target,variant:inspectionId},'/world/deviceTests/tests/0');
   const cards={...inv.investigationCards};
   const witnesses=[];
+  let witnessReadings;
   if(scope==='public-recheck') {
     const [first,...rest]=ideal.outcome.result.split('。');
     const label=ideal.label.split('，')[0], text=first+'。';
@@ -172,9 +174,26 @@ function compile(source,ref,{offlineReturn}) {
       inputs:[...ideal.requires],outputFact:id,source:subject,cost:1,recheck:{testId:inspectionId,witnesses:['shift-workers']}});
     evidence.push({id,label,text,kind:'fact',source:subject,sourceLabel:speakers[subject].label});
     cards[id]={lane:'terms',title:label,summary:text,keywords:[label]};
-    mapAction(ideal,'testDevice:'+subject+':'+id,{event:'device-tested',target:subject,variant:id},
+    mapAction(ideal,'testDevice:'+subject+':'+id,{event:'device-tested',target:subject,variant:id,
+      ...(workers?{reading:'worker-recheck'}:{})},
       '/world/deviceTests/tests/1',{label,lines:[[inv.investigationThoughtSpeaker,text,'thought']]});
     mapped['testDevice:'+subject+':'+id].sourceSlice=ideal.path+'/outcome/result:sentence-1';
+    if(workers) {
+      const receiver='shift-workers';
+      const witnessRequest=source.evidence.findIndex(fact=>fact.id===wish.grant);
+      check(source.evidence[witnessRequest]?.text.includes('先让值班工人当场核对超压')&&
+        ideal.detail.includes('告知值班工人风险'),ideal.path+'/detail','缺值班工人实际核阅的旧源');
+      entities.push({id:receiver,at:ideal.at,kind:'person',label:'值班工人',u:0.82,v:0.68});
+      visuals[receiver]='dist/reform.mjs:17,25';
+      evidence.at(-1).capabilities=['pressure.reproduction'];
+      witnessReadings=[{id:'worker-recheck',at:ideal.at,reader:receiver,testId:id,resultSource:receiver,
+        alternatives:[{id:'current-test',inputs:[{fact:id,source:subject,action:'testDevice:'+subject+':'+id,
+          properties:['pressure.reproduction']}]}]}];
+      mapped['testDevice:'+subject+':'+id].reception={outputPointer:'/world/witnessReadings/0',
+        reader:{id:receiver,sourcePointer:'/evidence/'+witnessRequest+'/text'},
+        input:{source:subject,sourcePointer:ideal.path+'/outcome/result:sentence-1',
+          priorSourcePointer:condition.path},result:{source:receiver,sourcePointer:ideal.path+'/detail'}};
+    }
   }
   const offers=[], returnSites=[], endings=[];
   let returnChannel;
@@ -198,7 +217,7 @@ function compile(source,ref,{offlineReturn}) {
       result:ideal.outcome.result});
   }
   const {scoringPolicy}=source;
-  const id=rowId.replace('.','-')+(isolatedReturn?'-offline-comparison':'-inspection');
+  const id=rowId.replace('.','-')+(isolatedReturn?'-offline-comparison':workers?'-worker-review':'-inspection');
   const pack={id,configId:id,version:id+'-1',profile,title:source.title,regionId:source.regionId,
     start:source.start,settlement:source.settlement,timeLimit:source.timeLimit,nodes:source.nodes,
     evaluation:{ordinary:scoringPolicy.base.other,optimal:scoringPolicy.base.optimal,parTime:source.parTime,
@@ -209,6 +228,7 @@ function compile(source,ref,{offlineReturn}) {
       inventory:[{id:oldTool.instanceId,label:oldTool.label,visual:oldTool.itemId,medium:'echo',uses:oldTool.maxUses,x:0,y:0}],
       negotiation:{opening:wish.grant,openingCost:wish.cost,identity:{at:proofAction.at,cost:proofAction.cost,visibleWith:[]},offers},
       returnSites,fieldwork:{topics},deviceTests:{devices:[{id:'pressure-system',access:[condition.at,wish.at]}],witnesses,tests},
+      ...(witnessReadings?{witnessReadings}:{}),
       ...(returnChannel?{returnChannel}:{})},
     story:{intro:source.intro,nodes:scenes,choices,speakers,...(isolatedReturn?{endings}:{}),investigation:{investigationCards:cards,
       investigationLanes:inv.investigationLanes,investigationLinks:inv.investigationLinks,investigationLeads:inv.investigationLeads}},
@@ -218,27 +238,32 @@ function compile(source,ref,{offlineReturn}) {
     reason:a.id==='ideal'?'压缩结案尚未转成独立核交及送还':a.ending?'原替代结案未适配':'原案卷就地指认或等候入口未适配'}));
   if(scope==='public-recheck') omitted.push({sourceId:'ideal',sourcePointer:ideal.path+'/outcome/result:sentences-2+',
     reason:'工约生效、工人行权、本人同意和返程留待独立的裁决与验收'});
-  const sourceMap={rowId,cells:ref.cells,compiledScope:scope,source:{revision,module:modulePath,files:pins,ledgerSha256,
+  const sourceMap={rowId,cells:ref.cells,compiledScope:workers?'worker-recheck-only':scope,source:{revision,module:modulePath,files:pins,ledgerSha256,
     selector:'reform='+profile,profile,configId:source.configId,readerVersion:'v1-reform-checkpoint-1',
     tableLine:ref.line,tableRowSha256:ref.sha256,coverageLine:ref.coverageLine},
   actions:mapped,omitted,hotspots:visuals,evidence:Object.fromEntries(source.evidence.map((e,i)=>[e.id,'/evidence/'+i])),
   callbacks:{'/investigation/investigationSpeakerLabel':'/story/speakers','/investigation/investigationFeedback':[]}};
   try {catalogSession(pack);}
-  catch(error) {throw new Error(rowId+'/world：'+error.message,{cause:error});}
+  catch(error) {
+    const sourcePointer=workers&&error.message.includes('/world/witnessReadings')?ideal.path:'/world';
+    throw new Error(rowId+sourcePointer+'：'+error.message,{cause:error});
+  }
   return {pack,sourceMap,registration:{id,label:pack.title,localPreview:true}};
 }
 
-export async function compileReformComparisons(root,{offlineReturn=true}={}) {
+export async function compileReformComparisons(root,{offlineReturn=true,workerReview=false}={}) {
   const reformPack=await loadReference(resolve(root));
-  return Object.entries(references).map(([profile,ref])=>compile(reformPack(profile),ref,{offlineReturn}));
+  return Object.entries(references).filter(([profile])=>!workerReview||profile==='justice')
+    .map(([profile,ref])=>compile(reformPack(profile),ref,{offlineReturn,workerReview}));
 }
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url) {
   const [,,root,out,flag]=process.argv;
-  if(!root||!out||(flag!==undefined&&flag!=='--inspection-only')) {
-    throw new Error('Usage: reform-system-comparison.mjs FIXED_LEGACY_TREE NEW_OUTPUT_DIR [--inspection-only]');
+  if(!root||!out||(flag!==undefined&&!['--inspection-only','--worker-review'].includes(flag))) {
+    throw new Error('Usage: reform-system-comparison.mjs FIXED_LEGACY_TREE NEW_OUTPUT_DIR [--inspection-only | --worker-review]');
   }
-  compileReformComparisons(root,{offlineReturn:flag!=='--inspection-only'}).then(packs=>emitCandidateComparisons(out,packs)).catch(error=>{
+  compileReformComparisons(root,{offlineReturn:flag!=='--inspection-only',workerReview:flag==='--worker-review'})
+    .then(packs=>emitCandidateComparisons(out,packs)).catch(error=>{
     process.stderr.write(error.message+'\n');
     process.exitCode=1;
   });
