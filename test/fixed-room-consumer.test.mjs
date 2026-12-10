@@ -277,20 +277,28 @@ if (!lostOutput) test('fixed room loads original and compiled Night Ferry throug
     assert.deepEqual(boxItem(active.boot.state.bag,'echo-clip'),clip);
   });
 
-  await t.test('fixed advance with legacy initial items',async t => {
+  await t.test('fixed advance with legacy inventory',async t => {
     const clip = {instanceId:'echo-clip',itemId:'echo-clip',label:'回声夹',origin:'world',
       width:1,height:1,rotatable:false,maxUses:2};
     const parcel = {instanceId:'a-local-parcel',itemId:'local-parcel',label:'本关物件',origin:'world',
       width:1,height:1,rotatable:false,maxUses:null};
 
-    async function prepare(slot,item) {
+    const pickupId = 'collect-local-item';
+
+    async function prepare(slot,item,{pickup=false}={}) {
       const pack = await readJson(legacy.path);
-      pack.inventory = {items:[item],initial:[item.instanceId],tools:[],targets:[],endpoints:[],discardable:[]};
+      pack.inventory = {items:[item],initial:pickup?[]:[item.instanceId],tools:[],targets:[],endpoints:[],discardable:[]};
+      if (pickup) {
+        pack.actions.push({id:pickupId,type:'pickup',instanceId:item.instanceId,at:pack.start,
+          target:'arrival-clerk',label:'向登记员领取'+item.label,cost:1,entry:'hotspot'});
+        pack.hotspots[pack.start].find(point=>point.id==='arrival-clerk').actions.push(pickupId);
+      }
       const path = join(directory,`${slot}-legacy.json`);
       await writeFile(path,JSON.stringify(pack));
       const arrival = await entry(path,'legacy-v03');
       const setup = fixtureConfig(arrival,ferry,config.cases.exploration.events);
       setup.exchangePoints[item.itemId] = 0;
+      if (pickup) setup.equipment = [...setup.equipment,{cost:1,points:1,item:{...clip,origin:'bureau'},upgrades:[]}];
       const reopen = (seed=noDraw,save=slot) => open(directory,setup,[arrival,ferry],save,seed);
       const from = await reopen(()=>1);
       await begin(from);
@@ -362,6 +370,57 @@ if (!lostOutput) test('fixed room loads original and compiled Night Ferry throug
       const arrived = await send(active,'advance',{});
       assert.deepEqual(arrived.state.field.items,[carried]);
       assert.deepEqual((await reopen()).boot.state.bag,[carried]);
+    });
+
+    await t.test('rejects a pickup instance conflict and leaves the item claimable on empty arrival',async () => {
+      const seal = {...clip,itemId:'local-seal',label:'印章',maxUses:null};
+      const {reopen,carried,outgoing} = await prepare('fixed-room-pickup-conflict',seal,{pickup:true});
+      let active = await reopen();
+      const before = active.disk();
+      const blocked = await issue(active,'advance',{});
+      assert.equal(blocked.status,'rejected',JSON.stringify(blocked.state?.field?.taken));
+      assert.equal(blocked.reason.code,'arrivalInstanceConflict');
+      assert.equal(blocked.dispatchResult,undefined);
+      assert.equal(active.storage.writes,0);
+      assert.equal(active.disk(),before);
+      active = await reopen();
+      assert.deepEqual(active.boot.state,outgoing);
+      assert.deepEqual(active.boot.state.bag,[carried]);
+
+      const supply = await send(active,'resupply',{});
+      assert.deepEqual(supply.state.bag,[]);
+      assert.equal(supply.state.points,1);
+      const supplyRaw = active.disk();
+      const supplyWrites = active.storage.writes;
+      const exchange = await issue(active,'exchange',{id:seal.instanceId});
+      assert.equal(exchange.status,'rejected');
+      assert.equal(exchange.dispatchResult,undefined);
+      assert.equal(active.storage.writes,supplyWrites);
+      assert.equal(active.disk(),supplyRaw);
+
+      const arrived = await send(active,'advance',{});
+      assert.deepEqual(arrived.state.field.taken,[]);
+      assert.deepEqual(arrived.state.field.items,[]);
+      active = await reopen();
+      assert.deepEqual(active.boot.state,arrived.state);
+      const pickup = active.boot.rawView.actions.find(action=>action.id===pickupId);
+      assert(pickup?.enabled);
+      assert.equal(pickup.itemId,seal.itemId);
+      const received = await send(active,pickupId);
+      assert.deepEqual(received.state.field.taken,[seal.instanceId]);
+      assert.deepEqual(received.state.bag,[{...seal,x:0,y:0,rotation:0,usesLeft:null}]);
+      const restored = await reopen();
+      assert.deepEqual(restored.boot.state,received.state);
+      assert(!restored.boot.rawView.actions.some(action=>action.id===pickupId));
+    });
+
+    await t.test('marks a matching pickup as taken and preserves its remaining use',async () => {
+      const {reopen,carried} = await prepare('fixed-room-pickup-match',clip,{pickup:true});
+      const arrived = await send(await reopen(),'advance',{});
+      assert.deepEqual(arrived.state.field.taken,[clip.instanceId]);
+      assert.deepEqual(arrived.state.field.items,[carried]);
+      assert(!arrived.rawView.actions.some(action=>action.id===pickupId));
+      assert.deepEqual((await reopen()).boot.state,arrived.state);
     });
 
     await t.test('leaves the previous save intact when the box really is full',async () => {

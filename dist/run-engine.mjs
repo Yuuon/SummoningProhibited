@@ -19,16 +19,8 @@ function packBox(items,fixed) {
 // Let the carried placement and remaining uses differ from a fresh issue.
 const itemDefinition = ({x,y,rotation,usesLeft,...definition}) => definition;
 
-function fixedArrivalBox(initial,carry) {
-  const local = [];
-  for (const item of initial) {
-    const held = carry.find(other=>other.instanceId===item.instanceId);
-    if (held && !sameJSON(itemDefinition(item),itemDefinition(held))) {
-      return {reason:{code:'arrivalInstanceConflict',text:`携带物品与本关初始物品共用实例编号「${item.instanceId}」，但物品定义不同，无法入场。`}};
-    }
-    if (!held && item.origin!=='bureau') local.push(item);
-  }
-  return {items:packBox([...carry,...local],carry)};
+function conflictsWithOwnedItem(item,owned) {
+  return owned.some(other=>other.instanceId===item.instanceId && !sameJSON(itemDefinition(item),itemDefinition(other)));
 }
 
 // Only this adapter knows the child engine's state shape. Current actions are
@@ -37,10 +29,22 @@ export function prepareLegacyRoomCase(pack,config,{preservePlacement=false}={}) 
   const data = pack.inventory ?? emptyBox;
   validateExchangeItems(data.items,config.exchangePoints);
   const engine = createV03Engine({...pack,inventory:data});
-  function arrivalBox(state,carry) {
-    if (preservePlacement) return fixedArrivalBox(state.items,carry);
-    const local=state.items.filter(i=>i.origin!=='bureau' && !carry.some(c=>c.instanceId===i.instanceId));
-    return {items:packBox([...carry,...local])};
+  const pickupIds = pack.actions.filter(action=>action.type==='pickup').map(action=>action.instanceId);
+  const pickupDefinitions = preservePlacement ? pickupIds.map(id=>data.items.find(item=>item.instanceId===id)) : [];
+
+  function arrivalInventory(state,carry,stored) {
+    const owned = [...carry,...stored];
+    // Initial issues overlap the carried bag. Pickup claims also include stored items.
+    const conflict = preservePlacement && (state.items.find(item=>conflictsWithOwnedItem(item,carry)) ??
+      pickupDefinitions.find(item=>conflictsWithOwnedItem(item,owned)));
+    if (conflict) {
+      return {reason:{code:'arrivalInstanceConflict',text:`已有物品与本关物品共用实例编号「${conflict.instanceId}」，但物品定义不同，无法入场。`}};
+    }
+    const local = state.items.filter(item=>item.origin!=='bureau' && !carry.some(other=>other.instanceId===item.instanceId));
+    const items = packBox([...carry,...local],preservePlacement?carry:undefined);
+    if (!items) return {items};
+    const ownedIds = new Set(owned.map(item=>item.instanceId));
+    return {items,taken:pickupIds.filter(id=>ownedIds.has(id))};
   }
   return {
     ...engine,
@@ -51,13 +55,11 @@ export function prepareLegacyRoomCase(pack,config,{preservePlacement=false}={}) 
       return {phase:state.phase,revision:state.revision,bag:state.items,health:state.encounter?.health,
         actionId:typeof action==='string'?action:action?.id,evidence:state.evidence,report:state.report};
     },
-    fits:(seed,carry)=>!!arrivalBox(engine.createV03Run(seed),carry).items,
-    enter(seed,carry,health,stored) {
+    fits:(seed,carry,stored=[])=>!!arrivalInventory(engine.createV03Run(seed),carry,stored).items,
+    enter(seed,carry,health,stored=[]) {
       const state = engine.createV03Run(seed);
-      const {items,reason} = arrivalBox(state,carry);
+      const {items,reason,taken} = arrivalInventory(state,carry,stored);
       if (!items) return {reason};
-      const held = new Set([...carry,...stored].map(i=>i.instanceId));
-      const taken = pack.actions.filter(a=>a.type==='pickup' && held.has(a.instanceId)).map(a=>a.instanceId);
       const arrived=engine.enterWithItems(state,items,taken);
       if (arrived.encounter && health!==null)
         arrived.encounter={...arrived.encounter,health:Math.min(health,arrived.encounter.health)};
