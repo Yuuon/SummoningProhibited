@@ -658,7 +658,7 @@ function selectFieldAction(target, action, returnRadial=null, returnDialog=null,
     showJournal({selectedIdentifyId:live.id,sourceMeta:snapMeta});
     return;
   }
-  if(live.fieldReturn) {
+  if(live.fieldReturn || live.fieldConfirmation) {
     openConfirm(target,live,{returnRadial,returnDialog,sourceMeta:snapMeta});
     return;
   }
@@ -699,6 +699,7 @@ function selectFieldAction(target, action, returnRadial=null, returnDialog=null,
 const transitionMode=action=>action.v03Args?.mode??action.target??null;
 function confirmationMode(action) {
   if(action?.fieldReturn) return 'field-return';
+  if(action?.fieldConfirmation) return 'field-action';
   if(action?.v03Type==='discard') return 'discard';
   if(action?.v03Type==='pickup' && action.pickupPreview) return 'pickup';
   if(last?.isV04Campaign && action?.entry==='campaign') {
