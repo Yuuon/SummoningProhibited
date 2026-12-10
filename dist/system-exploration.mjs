@@ -7,6 +7,7 @@ import {createWorldFieldwork} from './world-fieldwork.mjs';
 import {createWorldObligations} from './world-obligations.mjs';
 import {createWorldProcedures} from './world-procedures.mjs';
 import {createWorldDeviceTests} from './world-device-tests.mjs';
+import {createWorldReturnChannel} from './world-return-channel.mjs';
 
 const verbs = {
   move:{type:'travel',category:'navigate',cost:1},
@@ -71,7 +72,7 @@ export function createSystemExploration(definition) {
   const pack=structuredClone(definition);
   const {world,evaluation,legacySave,story={}}=pack;
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','handoff','negotiation',
-    'identityProof','undertaking','refusals','relief','transfer','fieldwork','obligations','procedures','deviceTests'])&&
+    'identityProof','undertaking','refusals','relief','transfer','fieldwork','obligations','procedures','deviceTests','returnChannel'])&&
     Array.isArray(world.returnSites));
   const places=index(pack.nodes), entities=index(world.entities), facts=index(world.facts);
   const links=index(world.links), items=index(world.inventory);
@@ -100,12 +101,15 @@ export function createSystemExploration(definition) {
     facts,entities,subject,places,canAttend,openedBySubject});
   const deviceTests=createWorldDeviceTests(world.deviceTests,{assert:requireWorld,only,index,key,places,entities,facts,positive,
     subject,present,openedBySubject});
+  const returnChannel=createWorldReturnChannel(world.returnChannel,{assert:requireWorld,only,key,devices:deviceTests,
+    subject,present,sites,openedBySubject});
   const inspectionOnly=Boolean(deviceTests&&negotiation&&!offers.size&&!transfer&&!procedures&&!obligations&&!handoff&&!relief&&!undertaking);
   const participants=ids=>ids===undefined||Array.isArray(ids)&&ids.length>0&&new Set(ids).size===ids.length&&
     ids.every(id=>person(entities.get(id)??{}));
   const identitySite=negotiation?.identity;
   requireWorld(identitySite===undefined||only(identitySite,['at','visibleWith','present','cost'])&&canAttend(subject,identitySite.at)&&
     records(identitySite.visibleWith)&&participants(identitySite.present)&&(identitySite.cost===undefined||nonnegative(identitySite.cost)));
+  requireWorld(!returnChannel||negotiation&&offers.size>0&&!transfer&&returnChannel.at===(identitySite?.at??entities.get(subject)?.at));
   requireWorld(!(transfer||obligations||procedures)||negotiation);
   const offerKnown=id=>offers.has(id)||transfer?.quotes.has(id);
   const independent=ids=>new Set(ids.map(id=>facts.get(id).source)).size;
@@ -233,7 +237,8 @@ export function createSystemExploration(definition) {
     requireWorld((negotiation.opening===undefined||facts.has(negotiation.opening))&&
       (negotiation.openingCost===undefined||positive(negotiation.openingCost))&&(offers.size>0||transfer?.rule.immediate||inspectionOnly)&&
       [...offers.values()].every(offer=>only(offer,['id','requires','consent','visibleWith','undertaking','relief','transfer',
-        'present','excludes','obligation','procedure'])&&records(offer.requires)&&participants(offer.present)&&records(offer.excludes??[])&&
+        'present','excludes','obligation','procedure','channel'])&&records(offer.requires)&&participants(offer.present)&&
+        records(offer.excludes??[])&&
         (offer.visibleWith===undefined||records(offer.visibleWith))&&
         (offer.undertaking===undefined||undertaking?.id===offer.undertaking&&offer.requires.includes(undertaking.receiptFact))&&
         (!undertaking||!offer.requires.includes(undertaking.receiptFact)||offer.undertaking===undertaking.id)&&
@@ -245,6 +250,7 @@ export function createSystemExploration(definition) {
         (!obligations||[...obligations.byRelation.values()].every(rule=>
           !offer.requires.includes(rule.resultFact)||offer.obligation===rule.relationId))&&
         (procedures?procedures.validOffer(offer):offer.procedure===undefined)&&
+        (returnChannel?returnChannel.validOffer(offer):offer.channel===undefined)&&
         offer.requires.every(id=>facts.get(id).kind==='fact'&&!agreementFacts.includes(id))&&
         (offer.consent===undefined||facts.get(offer.consent)?.kind==='fact'&&!facts.get(offer.consent).identifies))&&
       new Set(derived).size===derived.length&&!direct.some(id=>derived.includes(id))&&
@@ -384,6 +390,7 @@ export function createSystemExploration(definition) {
       ...(obligations?{obligations:obligations.initial()}:{}),
       ...(procedures?{procedureRecords:procedures.initial()}:{}),
       ...(deviceTests?deviceTests.initial():{}),
+      ...(returnChannel?{channelOutputs:returnChannel.initial()}:{}),
       ...(transfer?.rule.gather||fieldwork?{actorPositions:Object.fromEntries([...entities.values()].filter(person).map(e=>[e.id,e.at]))}:{}),
       ...(fieldwork?{firstEntrance:null}:{}),
       inventory:Object.fromEntries([...items].filter(([id])=>fieldwork?.gear?.item!==id).map(([id,item])=>[id,item.uses])),history:[],report:null};
@@ -461,7 +468,7 @@ export function createSystemExploration(definition) {
     procedures.recorded(s,offer.procedure):null;
   const offerReady=(s,offer)=>localConditions(s,offer)&&hasComparisonRecords(s,offer.requires)&&(!offer.undertaking||signed(s))&&
     (!offer.relief||reliefOnPost(s))&&(!offer.transfer||transfer.recorded(s))&&(!offer.obligation||obligations.released(s,offer.obligation))&&
-    (!offer.procedure||procedureReceipt(s,offer));
+    (!offer.procedure||procedureReceipt(s,offer))&&(!offer.channel||returnChannel.review(s));
   function returnBlock(s,entity) {
     if(s.verified!==entity.id||entity.id!==subject) return '尚未核实该对象身份。';
     const site=sites.get(s.position);
@@ -476,6 +483,7 @@ export function createSystemExploration(definition) {
           receipt.offerId===s.transaction.offer&&receipt.revision===s.transaction.revision&&receipt.transferRevision===receipt.revision?
           null:'尚未取得本人在交割后的同意。';
         return offer&&accepted&&(!offer.transfer||receipt.transferRevision===s.transaction?.revision)&&
+          (!offer.channel||returnChannel.authorized(s,receipt,acceptance))&&
           (!offer.procedure||receipt.procedureRevision===procedureReceipt(s,offer)?.revision&&
             receipt.procedureRevision===acceptance?.procedureRevision&&receipt.revision>receipt.procedureRevision)&&
           acceptance?.type==='agreed'&&acceptance.target===entity.id&&acceptance.offer===offer.id&&
@@ -813,6 +821,7 @@ export function createSystemExploration(definition) {
         break;
       case 'testDevice':
         message=deviceTests.apply(s,next,choice.deviceTest,event,learn);
+        returnChannel?.inspected(next,choice.deviceTest);
         break;
       case 'read':
       case 'ask':
@@ -873,6 +882,10 @@ export function createSystemExploration(definition) {
           event.procedureRevision=procedureReceipt(s,choice.offer).revision;
           next.consentReceipt.procedureRevision=event.procedureRevision;
         }
+        if(choice.offer.channel) {
+          event.channelReview=returnChannel.review(s);
+          next.consentReceipt.channelReview={...event.channelReview};
+        }
         break;
       case 'prepareProcedure':
       case 'completeProcedure':
@@ -914,6 +927,7 @@ export function createSystemExploration(definition) {
         event.type='returned';
         event.basis=receiptRequired||previous==='consented'?'voluntary':'controlled';
         if(negotiation) event.offer=s.consentReceipt.offerId;
+        returnChannel?.returned(next,event);
         const ending=endings.find(r=>storyMatches(s,event,r.when));
         const ordinary=evaluation.ordinary+(evaluation.parTime-next.elapsed)*evaluation.timeWeight;
         const best=evaluation.best;
@@ -1045,6 +1059,7 @@ export function createSystemExploration(definition) {
       ...(undertaking?{undertakingReceipt:s.undertakingReceipt?{...s.undertakingReceipt}:null}:{}),
       ...(relief?{reliefRecords:structuredClone(s.reliefRecords)}:{}),
       ...(transfer?{transaction:s.transaction?structuredClone(s.transaction):null,currentQuote:s.currentQuote}:{}),
+      ...(returnChannel?{deviceReceipts:structuredClone(s.channelOutputs.deviceReceipts)}:{}),
       ...(trade?{confrontation:tradeView(s,choices)}:{}),
       ...(negotiationCopy?{confrontation:negotiationView(s,choices)}:{}),
       resultOnly:true,report:s.report?structuredClone(s.report):null};

@@ -66,8 +66,10 @@ function checkCallbacks(source,rowId) {
   for(const path of callbacks) expect(false,rowId+path,'固定源回调缺失');
 }
 
-function compile(source,ref) {
-  const {rowId,scope,operation,inspectionId}=ref;
+function compile(source,ref,{offlineReturn}) {
+  const {rowId,operation,inspectionId}=ref;
+  const isolatedReturn=offlineReturn&&operation==='offline-loop-test';
+  const scope=isolatedReturn?'isolated-offline-return':ref.scope;
   const {profile,investigation:inv,identityRule}=source;
   const proof=identityRule.proof, subject=identityRule.suspectId;
   const sourceActions=new Map(source.actions.map((row,index)=>[row.id,{...row,path:'/actions/'+index}]));
@@ -174,16 +176,41 @@ function compile(source,ref) {
       '/world/deviceTests/tests/1',{label,lines:[[inv.investigationThoughtSpeaker,text,'thought']]});
     mapped['testDevice:'+subject+':'+id].sourceSlice=ideal.path+'/outcome/result:sentence-1';
   }
-  const {scoringPolicy}=source, id=rowId.replace('.','-')+'-inspection';
+  const offers=[], returnSites=[], endings=[];
+  let returnChannel;
+  if(isolatedReturn) {
+    const receiver=source.evidence.find(fact=>fact.id===action('reform-poster').grant)?.source;
+    const [checked,...rest]=ideal.outcome.result.split('，');
+    const label=ideal.detail.split('，')[0];
+    check(Boolean(receiver&&checked&&rest.length>0&&label),ideal.path+'/outcome/result','缺原核阅、通道或回执依据');
+    returnChannel={id:'onsite-offline',at:ideal.at,deviceId:tests[0].deviceId,testId:inspectionId,
+      mode:'offline',receiver};
+    returnSites.push({at:ideal.at,policy:'voluntary'});
+    const offerId='review-paper';
+    offers.push({id:offerId,requires:[oldPaper.id],channel:returnChannel.id});
+    mapAction(ideal,'offer:'+subject+':'+offerId,{event:'agreed',target:subject,offer:offerId},
+      '/world/negotiation/offers/0',{label,lines:[[inv.investigationThoughtSpeaker,checked+'。','thought']]});
+    mapped['offer:'+subject+':'+offerId].sourceSlice=ideal.path+'/outcome/result:clause-1';
+    mapAction(ideal,'return:'+subject,{event:'returned',target:subject,basis:'voluntary'},
+      '/world/returnChannel',{label:'现场送还'});
+    mapped['return:'+subject].sourceSlice=ideal.path+'/outcome/result';
+    endings.push({when:{event:'returned',target:subject,basis:'voluntary',offer:offerId},label:ideal.label,
+      result:ideal.outcome.result});
+  }
+  const {scoringPolicy}=source;
+  const id=rowId.replace('.','-')+(isolatedReturn?'-offline-comparison':'-inspection');
   const pack={id,configId:id,version:id+'-1',profile,title:source.title,regionId:source.regionId,
     start:source.start,settlement:source.settlement,timeLimit:source.timeLimit,nodes:source.nodes,
     evaluation:{ordinary:scoringPolicy.base.other,optimal:scoringPolicy.base.optimal,parTime:source.parTime,
-      timeWeight:scoringPolicy.pointsPerUnit},
+      timeWeight:scoringPolicy.pointsPerUnit,...(isolatedReturn?{
+        best:{basis:'voluntary',offer:offers[0].id,timeWeight:scoringPolicy.pointsPerUnit},
+      }:{})},
     world:{entities,links,facts:evidence,identityProof:proof,identitySources:identityRule.candidateCheck.minSources,
       inventory:[{id:oldTool.instanceId,label:oldTool.label,visual:oldTool.itemId,medium:'echo',uses:oldTool.maxUses,x:0,y:0}],
-      negotiation:{opening:wish.grant,openingCost:wish.cost,identity:{at:proofAction.at,cost:proofAction.cost,visibleWith:[]},offers:[]},
-      returnSites:[],fieldwork:{topics},deviceTests:{devices:[{id:'pressure-system',access:[condition.at,wish.at]}],witnesses,tests}},
-    story:{intro:source.intro,nodes:scenes,choices,speakers,investigation:{investigationCards:cards,
+      negotiation:{opening:wish.grant,openingCost:wish.cost,identity:{at:proofAction.at,cost:proofAction.cost,visibleWith:[]},offers},
+      returnSites,fieldwork:{topics},deviceTests:{devices:[{id:'pressure-system',access:[condition.at,wish.at]}],witnesses,tests},
+      ...(returnChannel?{returnChannel}:{})},
+    story:{intro:source.intro,nodes:scenes,choices,speakers,...(isolatedReturn?{endings}:{}),investigation:{investigationCards:cards,
       investigationLanes:inv.investigationLanes,investigationLinks:inv.investigationLinks,investigationLeads:inv.investigationLeads}},
   };
   const used=new Set(Object.values(mapped).map(row=>row.sourceId));
@@ -201,15 +228,17 @@ function compile(source,ref) {
   return {pack,sourceMap,registration:{id,label:pack.title,localPreview:true}};
 }
 
-export async function compileReformComparisons(root) {
+export async function compileReformComparisons(root,{offlineReturn=true}={}) {
   const reformPack=await loadReference(resolve(root));
-  return Object.entries(references).map(([profile,ref])=>compile(reformPack(profile),ref));
+  return Object.entries(references).map(([profile,ref])=>compile(reformPack(profile),ref,{offlineReturn}));
 }
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url) {
-  const [,,root,out]=process.argv;
-  if(!root||!out) throw new Error('Usage: reform-system-comparison.mjs FIXED_LEGACY_TREE NEW_OUTPUT_DIR');
-  compileReformComparisons(root).then(packs=>emitCandidateComparisons(out,packs)).catch(error=>{
+  const [,,root,out,flag]=process.argv;
+  if(!root||!out||(flag!==undefined&&flag!=='--inspection-only')) {
+    throw new Error('Usage: reform-system-comparison.mjs FIXED_LEGACY_TREE NEW_OUTPUT_DIR [--inspection-only]');
+  }
+  compileReformComparisons(root,{offlineReturn:flag!=='--inspection-only'}).then(packs=>emitCandidateComparisons(out,packs)).catch(error=>{
     process.stderr.write(error.message+'\n');
     process.exitCode=1;
   });
