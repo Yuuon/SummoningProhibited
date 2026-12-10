@@ -213,7 +213,8 @@ export function createSystemExploration(definition) {
     ![...(entities.get(subject).checks??[]),...(entities.get(subject).comparisons??[])].some(pair=>pair.material===rule.resultFact)));
   const materialChecks=new Map(materialRules.map(rule=>[rule.resultFact,rule]));
   const localPassage=createWorldLocalPassage(world.localPassage,{assert:requireWorld,only,key,positive,records,facts,
-    subject,entities,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject});
+    subject,entities,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject,
+    fieldOrigins:fieldwork?.origins});
   const carriedReturn=createWorldCarriedReturn(world.carriedReturn,{assert:requireWorld,only,key,positive,records,facts,items,
     entities,subject,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject});
   const publication=createWorldLocalPublication(world.localPublication,{assert:requireWorld,only,key,positive,records,facts,

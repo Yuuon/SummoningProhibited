@@ -54,6 +54,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const mappedActions={}, mappedEdges={};
   const witnessOmissions=[];
   let undertaking, relief, transfer, identity, obligation, omitted, passage, passageCooperation, carriedReturn, localPublication;
+  let passageCheckPointers;
   for(const [index,action] of source.actions.entries()) {
     const [verb,sourceId]=mapping.actions[index];
     const path='/actions/'+index;
@@ -219,12 +220,34 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       case 'clearPassage': {
         const spec=mapping.passage;
         check(field&&spec&&!passage&&action.category==='talk'&&Boolean(spec.interference)===Boolean(passageCooperation)&&
-          requires.length===1&&requires[0]===(passageCooperation?.resultFact??spec.compared)&&
           facts.get(grant)?.kind==='fact'&&facts.get(grant).source===target,
-        path,'缺须由本人核对支持的现场通行裁决');
+        path,'现场通行须由当前本人执行并产生原事实');
+        let fieldChecks;
+        if(spec.fieldChecks!==undefined) {
+          check(spec.compared===undefined&&!passageCooperation&&Array.isArray(spec.fieldChecks)&&
+            requires.length>0&&spec.fieldChecks.length===requires.length&&new Set(spec.fieldChecks).size===requires.length&&
+            new Set(requires).size===requires.length,path+'/requires','现场勘验须逐项对应原前置，不与本人核对混用');
+          passageCheckPointers=[];
+          fieldChecks=spec.fieldChecks.map((sourceId,i)=>{
+            const fact=requires[i];
+            const sourceIndex=source.actions.findIndex(action=>action.id===sourceId);
+            const origin=source.actions[sourceIndex], originalFact=facts.get(fact);
+            const pointer=path+'/requires/'+i;
+            check(mapping.actions[sourceIndex]?.[0]==='read'&&origin.grant===fact&&
+              source.actions.filter(action=>action.grant===fact).length===1,pointer,'须回指唯一取得该事实的原勘验动作');
+            const actionPath='/actions/'+sourceIndex;
+            const evidencePath='/evidence/'+source.evidence.indexOf(originalFact);
+            check(originalFact.kind==='fact'&&originalFact.source===origin.target&&!originalFact.derivedFrom,
+              evidencePath,'通行依据须为原勘验热点直接取得的事实');
+            const target=targetId(origin.target), actionId=['read',target,id(fact)].join(':');
+            passageCheckPointers.push({actionId,action:actionPath,evidence:evidencePath,requires:pointer});
+            return {actionId,at:id(origin.at),target,fact:id(fact)};
+          });
+        } else check(requires.length===1&&requires[0]===(passageCooperation?.resultFact??spec.compared),
+          path,'缺须由本人核对支持的现场通行裁决');
         when.variant=id(spec.id);
         passage={id:when.variant,at:id(at),party:['investigator',local],blockers:spec.blockers,
-          compared:id(spec.compared),excludes:excludes.map(id),resultFact:id(grant),cost:action.cost,
+          ...(fieldChecks?{fieldChecks}:{compared:id(spec.compared)}),excludes:excludes.map(id),resultFact:id(grant),cost:action.cost,
           ...(passageCooperation?{cooperation:passageCooperation}:{})};
         break;
       }
@@ -356,6 +379,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(['clearPassage','divertPassage'].includes(verb)?{at:path+'/at',target:path+'/target',cost:path+'/cost',requires:path+'/requires',
         excludes:path+'/visibleWhen/excludes',...(openingPointer?{opening:openingPointer}:{}),result:path+'/grant',
         worldRule:'/world/localPassage'+(verb==='divertPassage'?'/cooperation':'')}:{}),
+      ...(verb==='clearPassage'&&passageCheckPointers?{fieldChecks:passageCheckPointers}:{}),
       ...(verb==='authorizeCarry'?{at:path+'/at',target:path+'/target',cost:path+'/cost',requires:path+'/requires',
         excludes:path+'/visibleWhen/excludes',opening:openingPointer,result:path+'/grant',worldRule:'/world/carriedReturn'}:{}),
       ...(['haltPublication','resolvePublicationConflict'].includes(verb)?{
@@ -384,8 +408,10 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       [...sourceActions.values()].every(action=>!missing.has(action.grant)),'/actions','待决事实须只由已省略的原动作产生');
     check(offers.every(offer=>offer.requires.some(fact=>missing.has(fact))),
       '/fieldNegotiation/agreements','局部必须保留至少一项待决的本人同意条件');
-  } else if(passage) check(materialChecks.some(rule=>rule.resultFact===passage.compared&&rule.at===passage.at),
-    '/actions','通行须回指相同现场的本人核对');
+  } else if(passage) {
+    if(!passage.fieldChecks) check(materialChecks.some(rule=>rule.resultFact===passage.compared&&rule.at===passage.at),
+      '/actions','通行须回指相同现场的本人核对');
+  }
   else if(carriedReturn) check(materialChecks.some(rule=>rule.resultFact===carriedReturn.compared&&rule.at===carriedReturn.at),
     '/actions','随身放行须回指相同现场的本人核对');
   else if(localPublication) check(materialChecks.some(rule=>
@@ -487,7 +513,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   // These fixed inputs already use valid evidence IDs, including inside board links.
   check(source.evidence.every(fact=>id(fact.id)===fact.id),'/evidence','证据标识须与案卷引用一致');
   const suffix=partial?'-obligation-partial':materialWitness?'-material-check-witness':
-    arrival?'-publication-comparison':'-comparison';
+    arrival?'-publication-comparison':passage?.fieldChecks?'-field-passage-comparison':'-comparison';
   const packId=source.id+suffix;
   const weight=source.scoringPolicy.pointsPerUnit;
   const fieldwork=field?{topics,...(!obligation||actors.length||relocations.length?{
