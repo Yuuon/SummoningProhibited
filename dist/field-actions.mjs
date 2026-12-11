@@ -43,6 +43,18 @@ export function collectFieldRecord(history, record) {
   if (record) history.records.push(record);
 }
 
+export function acquireFieldRecords(state,event,records) {
+  const acquired = records.filter(id => !state.evidence.includes(id));
+  state.evidence = [...new Set([...state.evidence,...acquired])];
+  event.facts = [...new Set(acquired)];
+  return event.facts;
+}
+
+export function observeFieldObject(state,event,entity) {
+  event.type = 'observed';
+  return acquireFieldRecords(state,event,entity.records??[]);
+}
+
 function replayOption(record) {
   const {action,scene,revision} = record;
   return {

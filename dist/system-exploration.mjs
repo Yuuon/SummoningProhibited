@@ -1,6 +1,6 @@
 import {sameJSON} from './v03-engine.mjs';
 import {parseSnapshot} from './v1-save-json.mjs';
-import {collectFieldRecord,createFieldHistory,fieldChoiceKey} from './field-actions.mjs';
+import {acquireFieldRecords,collectFieldRecord,createFieldHistory,fieldChoiceKey,observeFieldObject} from './field-actions.mjs';
 import {associateEvidenceDialogue,collectEvidenceDialogue,projectInvestigation} from './v04-investigation.mjs';
 
 const verbs = {
@@ -259,12 +259,8 @@ export function createSystemExploration(definition) {
     const entity=entities.get(target);
     const event={type:'',target}, previous=stance(s,target);
     let message;
-    function learn(ids) {
-      const acquired=ids.filter(id=>!next.evidence.includes(id));
-      next.evidence=[...new Set([...next.evidence,...acquired])];
-      event.facts=[...new Set(acquired)];
-      return event.facts.length ? '已记入案卷：'+event.facts.map(id=>facts.get(id).label).join('、')+'。' : null;
-    }
+    const learned=ids=>ids.length ? '已记入案卷：'+ids.map(id=>facts.get(id).label).join('、')+'。' : null;
+    const learn=ids=>learned(acquireFieldRecords(next,event,ids));
     const posture=value=>{next.people={...next.people,[target]:value};};
     function release() {
       next.people=Object.fromEntries(Object.entries(next.people).filter(([,value])=>!busy(value)));
@@ -280,8 +276,7 @@ export function createSystemExploration(definition) {
         break;
       }
       case 'observe':
-        event.type='observed';
-        message=learn(entity.records??[])??'现场没有新增记录。';
+        message=learned(observeFieldObject(next,event,entity))??'现场没有新增记录。';
         if(person(entity)&&!event.facts.length) {
           message=({
             controlled:'此人仍处于受控状态。',

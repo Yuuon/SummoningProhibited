@@ -29,10 +29,13 @@ export async function serveIsolatedLegacy(directory,port = 42871) {
   const root = resolve(directory);
   const entries = await files(root);
   const routes = new Map(entries.map(path => ['/'+path,path]));
-  if (!routes.has('/legacy/index.html') || !routes.has('/legacy/catalog.json')) {
+  const mounts = ['legacy','source-observation'].filter(mount =>
+    routes.has('/'+mount+'/index.html') && routes.has('/'+mount+'/catalog.json'));
+  if (mounts.length!==1) {
     throw new Error('Expected a generated isolated catalog directory');
   }
-  routes.set('/legacy/','legacy/index.html');
+  const mount = mounts[0];
+  routes.set('/'+mount+'/',mount+'/index.html');
   const server = createServer(async (request,response) => {
     const host = `127.0.0.1:${server.address().port}`;
     if (request.headers.host !== host || !['GET','HEAD'].includes(request.method)) {
@@ -57,7 +60,7 @@ export async function serveIsolatedLegacy(directory,port = 42871) {
     server.once('error',reject);
     server.listen(port,'127.0.0.1',() => { server.off('error',reject); resolve(); });
   });
-  return {server,url:`http://127.0.0.1:${server.address().port}/legacy/`};
+  return {server,url:`http://127.0.0.1:${server.address().port}/${mount}/`};
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

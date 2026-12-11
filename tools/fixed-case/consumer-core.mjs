@@ -1,6 +1,7 @@
 import {createSystemExploration} from '../../dist/system-exploration.mjs';
 import {createV03Engine,sameJSON} from '../../dist/v03-engine.mjs';
 import {parseSnapshot} from '../../dist/v1-save-json.mjs';
+import {createSourceObservationReader} from './source-observation-reader.mjs';
 
 const schema = 1;
 const fields = ['contract','caseId','configId','packVersion','packSha256','readerVersion','bundleSha256'];
@@ -10,6 +11,10 @@ const hash = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 
 // Each version names a replay contract. An incompatible reader needs its own version.
 const readers = new Map([
+  ['source-observation',new Map([['1',{
+    accepts: pack => pack.kind==='source-observation',
+    create: createSourceObservationReader,
+  }]])],
   ['system-exploration',new Map([['1',{
     accepts: pack => record(pack.world) && !Object.hasOwn(pack,'actions'),
     create: createSystemExploration,

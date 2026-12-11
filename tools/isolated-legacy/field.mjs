@@ -40,7 +40,8 @@ export function fieldView({confirm,execute}) {
     const point = objects.find(point => point.id === selectedTarget);
     if (!point) return;
     const at = history.records.filter(record => record.position === raw.position);
-    for (const choice of fieldOptions(point,point.actions,at,selectedItem)) {
+    const choices = model.fieldOptionsByTarget?.get(point.id) ?? fieldOptions(point,point.actions,at,selectedItem);
+    for (const choice of choices) {
       const cost = choice.cost > 0 ? ` · ${choice.cost} 时` : '';
       const node = button(choice.label+cost,async () => {
         if (choice.status === 'review') {
@@ -100,6 +101,10 @@ export function fieldView({confirm,execute}) {
       const title = document.createElement('summary');
       title.textContent = fact.label ?? fact.id;
       entry.append(title,paragraph(fact.text ?? ''));
+      if (raw.contractVersion==='source-observation') {
+        const source = history.records.find(record=>record.acquired.includes(fact.id));
+        if (source) entry.append(paragraph(`${source.positionLabel} · ${source.targetLabel} · 修订 ${source.revision}`));
+      }
       const recalled = history.evidence.get(fact.id);
       if (recalled?.scene) entry.append(button('回顾对白',() => showReview(beats(recalled.scene))));
       return entry;
@@ -124,14 +129,22 @@ export function fieldView({confirm,execute}) {
       raw = session.view();
       model = adaptRuntimeView(raw,{lowDifficultyHints:false});
       history = session.reviewField();
+      if (raw.contractVersion==='source-observation') {
+        const local = history.records.filter(record=>record.position===raw.position);
+        model.fieldOptionsByTarget = new Map(model.authoredHotspots.map(point=>[point.id,
+          fieldOptions(point,model.actions.filter(action=>point.actions.includes(action.id)),local,'')]));
+      }
       selectedTarget = '';
       field.hidden = false;
       renderer ??= createRenderer(canvas,{onInvalidate:paint});
       const {caseId,configId,position,revision,elapsed,phase} = raw;
       const {packVersion} = session.binding;
-      Object.assign(progress.dataset,{caseId,configId,position,revision,elapsed,phase,packVersion});
+      Object.assign(progress.dataset,{caseId,configId,position,revision,phase,packVersion});
+      if (elapsed == null) delete progress.dataset.elapsed;
+      else progress.dataset.elapsed = elapsed;
       const outcome = raw.report?.outcome?.result;
-      progress.textContent = `${model.area.name} · ${elapsed} / ${raw.timeLimit} 时`;
+      progress.textContent = raw.contractVersion==='source-observation'
+        ? model.area.name : `${model.area.name} · ${elapsed} / ${raw.timeLimit} 时`;
       items.replaceChildren(option('','未选道具'),...raw.box.items.map(item =>
         option(item.instanceId,item.label+(item.usesLeft == null ? '' : ` · 余 ${item.usesLeft}`))));
       if (!raw.box.items.some(item => item.instanceId === selectedItem)) selectedItem = '';

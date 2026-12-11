@@ -17,7 +17,29 @@ const modules = [
   'v04-confrontation.mjs','v04-investigation-ui.mjs','v04-investigation.mjs','v04-route.mjs','v04-ui.mjs',
   'v1-field-data.mjs','v1-save-json.mjs','v1-scene-points.mjs','v1-settlement.mjs','webgl.mjs',
 ];
-const pageFiles = ['browser.mjs','slots.mjs','field.mjs','directory.mjs','pins.mjs'];
+const pageFiles = ['browser.mjs','slots.mjs','field.mjs','directory.mjs'];
+
+export async function writeIsolatedShell(out,{mount='legacy',title,pins}={}) {
+  const copy = async (from,to=from) => {
+    const target = join(out,to);
+    await mkdir(dirname(target),{recursive:true});
+    await copyFile(join(repo,from),target);
+  };
+  for (const path of pageFiles) await copy('tools/isolated-legacy/'+path);
+  for (const path of ['consumer-core.mjs','source-observation-reader.mjs']) await copy('tools/fixed-case/'+path);
+  const pinsPath = 'tools/isolated-legacy/pins.mjs';
+  if (pins) await writeFile(join(out,pinsPath),pins,{flag:'wx'});
+  else await copy(pinsPath);
+  for (const path of modules) await copy('dist/'+path);
+  for (const file of await readdir(join(repo,'dist/assets'),{withFileTypes:true})) {
+    if (file.isFile() && /^[a-z0-9-]+\.(svg|png|webp)$/.test(file.name)) await copy('dist/assets/'+file.name);
+  }
+  const html = 'tools/isolated-legacy/index.html';
+  if (title) {
+    const template = await readFile(join(repo,html),'utf8');
+    await writeFile(join(out,mount,'index.html'),template.replaceAll('旧 v0.3 固定对照',title),{flag:'wx'});
+  } else await copy(html,join(mount,'index.html'));
+}
 
 export async function buildIsolatedLegacy({ledger,outlineBytes,candidateRoot,out}) {
   assert.equal(sha256(outlineBytes),outlineSha256,'original outline SHA-256');
@@ -49,22 +71,7 @@ export async function buildIsolatedLegacy({ledger,outlineBytes,candidateRoot,out
     ['catalog.json',catalogBytes],['manifest.json',manifestBytes],['source-index.json',indexBytes],
   ]) await write(path,bytes);
 
-  const copy = async (from,to) => {
-    const target = join(out,to);
-    await mkdir(dirname(target),{recursive:true});
-    await copyFile(join(repo,from),target);
-  };
-  for (const path of pageFiles) {
-    await copy('tools/isolated-legacy/'+path,'tools/isolated-legacy/'+path);
-  }
-  await copy('tools/fixed-case/consumer-core.mjs','tools/fixed-case/consumer-core.mjs');
-  for (const path of modules) await copy('dist/'+path,'dist/'+path);
-  for (const file of await readdir(join(repo,'dist/assets'),{withFileTypes:true})) {
-    if (file.isFile() && /^[a-z0-9-]+\.(svg|png|webp)$/.test(file.name)) {
-      await copy('dist/assets/'+file.name,'dist/assets/'+file.name);
-    }
-  }
-  await copy('tools/isolated-legacy/index.html','legacy/index.html');
+  await writeIsolatedShell(out);
   return {selectableRows:rows.length,manifestSha256,sourceIndexSha256,outlineSha256,catalogSha256};
 }
 

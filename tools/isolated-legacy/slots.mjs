@@ -5,7 +5,8 @@ import {failure} from './directory.mjs';
 import {catalogVersion,manifestSha256,sourceIndexSha256} from './pins.mjs';
 
 export function slotKey(row) {
-  return 'summoning-legacy-isolated:'+catalogVersion+':'+manifestSha256+':'+sourceIndexSha256+':'+
+  const namespace = row.binding.contract==='source-observation' ? 'summoning-source-observation' : 'summoning-legacy-isolated';
+  return namespace+':'+catalogVersion+':'+manifestSha256+':'+sourceIndexSha256+':'+
     row.rowId+':'+fixedBindingKey(row.binding);
 }
 

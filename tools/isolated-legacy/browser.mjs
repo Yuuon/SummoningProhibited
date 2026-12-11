@@ -29,7 +29,8 @@ function refreshMenu() {
   rowsMenu.disabled = busy;
   try {
     const mark = slot?.summary(raw);
-    summary.textContent = mark ? `已存档 · 修订 ${mark.revision} · ${mark.elapsed} 时` : '';
+    const clock = mark?.elapsed == null ? '' : ` · ${mark.elapsed} 时`;
+    summary.textContent = mark ? `已存档 · 修订 ${mark.revision}${clock}` : '';
   } catch {
     summary.textContent = '本槽档案需要核验';
   }

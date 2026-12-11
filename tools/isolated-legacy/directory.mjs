@@ -1,8 +1,13 @@
 import {createFixedCaseConsumer,fixedBindingKey} from '../fixed-case/consumer-core.mjs';
-import {catalogSha256,catalogVersion,manifestSha256,outlineSha256,readerCommit,rowCount,sourceIndexSha256} from './pins.mjs';
+import * as pins from './pins.mjs';
 
 export const failure = (code,message) => Object.assign(new Error(message),{code});
+const {catalogSha256,catalogVersion,manifestSha256,outlineSha256,rowCount,sourceIndexSha256,
+  contract='legacy-v03',basePath='/legacy/'} = pins;
 const candidatePath = /^candidate-data\/[a-z0-9]+(?:-[a-z0-9]+)*-pack\.json$/;
+const observationPath = /^cases\/[a-z0-9]+(?:-[a-z0-9]+)*\.json$/;
+const isObservation = contract==='source-observation';
+const readerField = isObservation ? 'readerSha256' : 'readerCommit';
 
 const require = (condition,code,message) => {
   if (!condition) throw failure(code,message);
@@ -15,7 +20,7 @@ export async function browserSha256(bytes) {
 
 export async function readCatalog(base = new URL('./',location.href)) {
   require(base.protocol === 'http:' && base.hostname === '127.0.0.1' &&
-    base.origin === location.origin && base.pathname === '/legacy/',
+    base.origin === location.origin && base.pathname === basePath,
   'invalid-origin','请从隔离回环入口打开目录。');
 
   const read = async relative => {
@@ -40,15 +45,15 @@ export async function readCatalog(base = new URL('./',location.href)) {
     const [manifest,index] = await Promise.all([
       pinned('manifest.json',manifestSha256),pinned('source-index.json',sourceIndexSha256),
     ]);
-    require(manifest.length === rowCount && index.rows.length === rowCount && index.readerCommit === readerCommit &&
+    require(manifest.length === rowCount && index.rows.length === rowCount && index[readerField] === pins[readerField] &&
       index.manifestSha256 === manifestSha256 && index.outlineSha256 === outlineSha256,
     'invalid-source-index','固定清单来源不符。');
     for (const [i,entry] of manifest.entries()) {
       const source = index.rows[i], row = rows.get(source.rowId);
       require(row && row.cells === source.cells && fixedBindingKey(row.binding) === fixedBindingKey(entry) &&
-        entry.contract === 'legacy-v03' && entry.readerVersion === '1' && entry.bundleSha256 === null &&
-        candidatePath.test(entry.path) && source.path === entry.path && source.caseId === entry.caseId &&
-        source.packSha256 === entry.packSha256 && source.readerCommit === readerCommit,
+        entry.contract === contract && entry.readerVersion === '1' && (entry.bundleSha256 !== null) === isObservation &&
+        (isObservation ? observationPath : candidatePath).test(entry.path) && source.path === entry.path &&
+        source.caseId === entry.caseId && source.packSha256 === entry.packSha256 && source[readerField] === pins[readerField],
       'row-binding-mismatch',`${source.rowId} 的固定绑定不符。`);
     }
     return createFixedCaseConsumer({manifest,readPack:read,sha256:browserSha256});
