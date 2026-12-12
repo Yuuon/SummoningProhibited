@@ -12,6 +12,7 @@ const eventFor={talk:'talked',observe:'observed',sign:'signed',signSubject:'sign
   raise:'refused',offer:'agreed',return:'returned',dispatch:'relief-dispatched',takeover:'relief-on-post',
   runTrial:'field-trial',recoverTrial:'trial-recovered',
   testContinuity:'continuity-tested',isolateFunction:'function-isolated',verifyContinuity:'continuity-verified',
+  witnessCustody:'custody-witnessed',sealCustody:'custody-sealed',shareCustody:'custody-shared',
   check:'compared',present:'compared',transfer:'transferred',read:'researched',ask:'researched',relocate:'relocated',use:'used',
   issueCredential:'credential-issued',releaseObligation:'obligation-released',settleObligation:'obligation-settled',clearPassage:'passage-cleared',divertPassage:'passage-cooperated',
   beginPassage:'passage-departed',preventAtSite:'site-prevented',
@@ -204,6 +205,61 @@ function compileContinuity(spec,{source,subject,returnRule,actionVerbs,sourceAct
   return {rule,pointers};
 }
 
+function compileCustody(spec,{source,subject,returnRule,actionVerbs,sourceActions,mappedActions,facts,offers,refusals,undertaking,check}) {
+  const {id,mode,role,object}=spec, shared=mode==='shared-custody';
+  check(Object.keys(spec).every(k=>['id','mode','role','object','readings','witness','seal','completion'].includes(k))&&
+    Array.isArray(spec.readings)&&offers.length===1&&refusals.length===1&&
+    (shared?role==='joint-teams'&&object==='restricted-pages'&&spec.readings.length===2&&!undertaking:
+      mode==='subject-agreement'&&role==='independent-party'&&object==='token'&&spec.readings.length===1&&
+      undertaking?.kind==='subject-agreement'),'/actions','见证、保管对象与原办理方式不符');
+  const [refusal]=refusals, [offer]=offers;
+  const pointers={agreement:'/fieldNegotiation/agreements/'+offer.id,refusal:mappedActions['raise:'+subject+':'+refusal.id]?.path};
+  function stage(name,verb,inputs,slot) {
+    const a=sourceActions.get(name), path='/actions/'+source.actions.indexOf(a);
+    check(a&&actionVerbs.get(name)===verb,path,'缺见证保管原动作 '+name);
+    const {at,target,grant,cost}=a, signing=verb==='signSubject';
+    const actionId=signing?'sign:'+subject:[verb,target,grant].join(':');
+    const entry=mappedActions[actionId], fact=facts.get(grant), index=source.hotspots[at].findIndex(p=>p.id===target);
+    const beat=source.investigation.investigationBeats[name]?.findIndex(([,text])=>text===fact?.text);
+    check(entry?.id===name&&cost===1&&fact?.kind==='fact'&&fact.source===target&&!fact.derivedFrom&&
+      !source.identityRule.proof.includes(grant)&&source.actions.filter(other=>other.grant===grant).length===1&&
+      a.label?.trim()&&beat>=0,path+'/grant','见证保管须回指原动作、唯一原事实、来源及短拍');
+    check(!a.visibleIf&&a.visibleWhen?.excludes?.length===1&&a.visibleWhen.excludes[0]===refusal.claim&&
+      (signing?target===subject&&at===returnRule.position&&a.afterIdentity===true&&
+        a.visibleWhen.completedAction===source.fieldNegotiation.opening.id:
+        a.category==='inspect'&&target!==subject&&source.hotspots[at][index]?.kind==='ledger'&&
+        a.afterIdentity===undefined&&Object.keys(a.visibleWhen).length===1),
+    path,'须保留原热点、本人签约条件和拒绝窗口');
+    check((a.requires??[]).length===inputs.length&&inputs.every((input,i)=>a.requires[i]===input.resultFact),
+      path+'/requires','见证、封存与后续手续须按原材料顺序绑定');
+    const evidence='/evidence/'+source.evidence.indexOf(fact);
+    Object.assign(entry,{at:path+'/at',target:path+'/target',cost:path+'/cost',sourceAction:path+'/id',
+      hotspot:'/hotspots/'+at+'/'+index,excludes:path+'/visibleWhen/excludes',result:path+'/grant',source:evidence+'/source',
+      resultBeat:entry.beats+'/'+beat, custodyRule:'/world/witnessedCustody/'+slot,
+      inputs:inputs.map((input,i)=>({actionId:input.actionId,requires:path+'/requires/'+i,
+        grant:mappedActions[input.actionId].result,source:mappedActions[input.actionId].source}))});
+    return {actionId,sourceAction:name,at,target,cost,resultFact:grant,requires:a.requires??[],excludes:a.visibleWhen.excludes};
+  }
+  const readings=spec.readings.map((name,i)=>stage(name,'read',[],'readings/'+i));
+  const witness={...stage(spec.witness,'witnessCustody',shared?readings:[],'witness'),role};
+  const seal={...stage(spec.seal,'sealCustody',[witness],'seal'),object};
+  const completion={...stage(spec.completion,shared?'shareCustody':'signSubject',shared?[seal]:[seal,...readings],'completion'),mode};
+  const origin=stage=>mappedActions[stage.actionId];
+  Object.assign(pointers,{readings:readings.map(input=>origin(input).path),witness:origin(witness).path,
+    seal:origin(seal).path,completion:origin(completion).path,roleSource:origin(witness).resultBeat,
+    objectSource:origin(seal).path+'/label',...(shared?{groupSource:origin(readings[0]).resultBeat,
+      editionSource:origin(readings[1]).resultBeat}:{signatureWitness:origin(completion).path+'/label'})});
+  check(witness.at===seal.at&&witness.target===seal.target&&completion.at===returnRule.position&&
+    (shared?completion.target===seal.target&&readings.every(input=>input.target!==seal.target)&&readings[0].target!==readings[1].target:
+      readings[0].target===seal.target&&undertaking.sources[0].actionId===seal.actionId&&
+      undertaking.sources[1].actionId===readings[0].actionId),
+  pointers.completion,'后续手续须沿用本次封存和原材料来源');
+  check(offer.requires.length===1&&offer.requires[0]===completion.resultFact&&refusal.excludes[0]===completion.resultFact,
+    pointers.agreement,'共管或本人签约完成后才能关闭拒绝并取得同意');
+  offer.witnessedCustody=id;
+  return {pointers,rule:{id,readings,witness,seal,completion,refusal:refusal.id,offer:offer.id}};
+}
+
 export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   function check(condition,path,message) {
     if(!condition) throw new Error(`${row}${path}：${message}`);
@@ -285,6 +341,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       runTrial:['category','requires','grant','afterIdentity'],recoverTrial:['category','requires','grant','afterIdentity'],
       testContinuity:['category','grant','requires'],isolateFunction:['category','grant','requires'],
       verifyContinuity:['category','grant','requires'],
+      witnessCustody:['category','grant','requires'],sealCustody:['category','grant','requires'],
+      shareCustody:['category','grant','requires'],
       raise:['category','requires','afterIdentity','grant'],verify:['identify'],negotiate:['afterIdentity','negotiation','category'],
       offer:['afterIdentity','negotiation','category','requires'],return:['afterIdentity','negotiation'],
       dispatch:['category','requires','grant'],takeover:['category','requires','grant'],
@@ -308,6 +366,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       'beginPassage','clearPassage','divertPassage','readyCollaborator','completeHandoff','preventAtSite',
       'issueCredential','runTrial','recoverTrial',
       'testContinuity','isolateFunction','verifyContinuity',
+      'witnessCustody','sealCustody','shareCustody',
       'authorizeCarry','haltPublication','resolvePublicationConflict','signSubject','use','omit',
       'reconcilePublicRecord','publishPublicCorrection'].includes(verb));
     for(const name of Object.keys(action)) check(common.includes(name)||fields[verb].includes(name)||
@@ -439,14 +498,25 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         const sources=requires.map((fact,i)=>{
           const producers=source.actions.map((other,j)=>other.grant===fact?j:-1).filter(j=>j>=0);
           const [j]=producers, pointer=path+'/requires/'+i;
-          check(producers.length===1&&j<index&&['present','ask','read'].includes(actionVerbs.get(source.actions[j].id))&&
+          const origin=source.actions[j]?.id, custody=mapping.witnessedCustody;
+          const sealed=custody?.mode==='subject-agreement'&&custody.completion===sourceId&&
+            custody.seal===origin&&actionVerbs.get(origin)==='sealCustody'&&i===0;
+          check(producers.length===1&&j<index&&(sealed||['present','ask','read'].includes(actionVerbs.get(origin)))&&
             facts.get(fact).kind==='fact'&&facts.get(fact).source===source.actions[j].target,
-          pointer,'签约依据须回指唯一的原核对、说明或勘验动作');
+          pointer,'签约依据须回指唯一的原核对、说明、勘验或封存动作');
           const [actionId]=Object.entries(mappedActions).find(([,record])=>record.path==='/actions/'+j);
           return {fact:id(fact),actionId};
         });
         undertaking={kind:'subject-agreement',id:id(subjectAgreement.id),signer:local,at:id(at),requires:requires.map(id),
           excludes:excludes.map(id),receiptFact:id(grant),cost:action.cost,sources};
+        break;
+      }
+      case 'witnessCustody':
+      case 'sealCustody':
+      case 'shareCustody': {
+        const slot={witnessCustody:'witness',sealCustody:'seal',shareCustody:'completion'}[verb];
+        check(field&&mapping.witnessedCustody?.[slot]===sourceId&&grant,path,'缺对应见证保管步骤或原结果');
+        when.variant=id(grant);
         break;
       }
       case 'testContinuity':
@@ -1249,6 +1319,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     {source,subject,returnRule,actionVerbs,sourceActions,mappedActions,materialChecks,facts,offers,refusals,check}):{};
   const {rule:continuityCheck,pointers:continuitySource}=mapping.continuityCheck?compileContinuity(mapping.continuityCheck,
     {source,subject,returnRule,actionVerbs,sourceActions,mappedActions,facts,offers,refusals,check}):{};
+  const {rule:witnessedCustody,pointers:custodySource}=mapping.witnessedCustody?compileCustody(mapping.witnessedCustody,
+    {source,subject,returnRule,actionVerbs,sourceActions,mappedActions,facts,offers,refusals,undertaking,check}):{};
   // Trace each material to its source. A direct stop leaves a separate
   // completion step between the subject's comparison and consent.
   const prevention=mapping.prevention, checkSpec=prevention??mapping.witnessedCheck;
@@ -1496,6 +1568,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(localHandoff?{localHandoff}:{}),
       ...(fieldTrial?{fieldTrial}:{}),
       ...(continuityCheck?{continuityCheck}:{}),
+      ...(witnessedCustody?{witnessedCustody}:{}),
       ...(carriedReturn?{carriedReturn}:{}),
       ...(localPublication?{localPublication}:{}),
       ...(publicCorrection?{publicCorrection}:{}),
@@ -1507,7 +1580,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     story:{intro:source.intro,choices,nodes:scenes,speakers,receipts,endings,
       investigation:Object.fromEntries(investigationKeys.map(key=>[key,investigation[key]]))},
   };
-  const localOnly=partial||materialWitness||checkSpec||continuityCheck||fieldTrial||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||departure||
+  const localOnly=partial||materialWitness||checkSpec||witnessedCustody||continuityCheck||fieldTrial||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||departure||
     localHandoff?.dispatchAt!==undefined||localHandoff?.kind==='hotspot'||localHandoff?.reviewBasis||
     passage?.completionTarget!==undefined||optimalOffers.length>1;
   const sourceMap={kind:partial?'partial-obligation-witness':materialWitness?mapping.scope:'isolated-comparison',row,cells:mapping.cells,
@@ -1523,6 +1596,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     ...(localHandoffSource?{localHandoff:localHandoffSource}:{}),
     ...(fieldTrial?{fieldTrial:trialSource}:{}),
     ...(continuityCheck?{continuityCheck:continuitySource}:{}),
+    ...(witnessedCustody?{witnessedCustody:custodySource}:{}),
     ...(contractSource?{contractSettlement:contractSource}:{}),
     ...(initialBindingSource?{initialBinding:initialBindingSource}:{}),
     ...(arrangementSource?{arrangement:arrangementSource}:{}),
@@ -1540,7 +1614,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     ...(mapping.sourceReference?{sourceReference:mapping.sourceReference}:{}),
   };
   try {
-    if(checkSpec||continuityCheck||fieldTrial||summoningSource||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||
+    if(checkSpec||witnessedCustody||continuityCheck||fieldTrial||summoningSource||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||
       localHandoff?.releaseInput||localHandoff?.reviewBasis) {
       validateCatalogPack(pack);
       const packSha256=digest(pack);
@@ -1574,7 +1648,7 @@ export async function emitCandidateComparisons(out,comparisons,{readerVersion}={
     const packSha256=digest(pack);
     manifest.push({contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
       packSha256,readerVersion:readerVersion?.(pack)??
-        (pack.world.negotiation?.materialChecks?.some(rule=>rule.witness||rule.prevention)||pack.world.continuityCheck||pack.world.fieldTrial||pack.world.summoningSource||
+        (pack.world.negotiation?.materialChecks?.some(rule=>rule.witness||rule.prevention)||pack.world.witnessedCustody||pack.world.continuityCheck||pack.world.fieldTrial||pack.world.summoningSource||
           pack.world.publicDisclosure||pack.world.localHandoff?.dispatchAt!==undefined||pack.world.localHandoff?.reviewBasis||
           pack.world.localHandoff?.kind==='hotspot'||pack.world.localPassage?.completionTarget!==undefined||pack.evaluation?.best?.offers||
           pack.world.obligations?.some(rule=>rule.contractSettlement||rule.initialBinding||rule.arrangement)||

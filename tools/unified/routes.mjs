@@ -17,6 +17,8 @@ const departureRoutes = {
   'desire.r07':'do-id-a do-record go-0-1 do-id-b do-letter do-escort go-1-2 identify open do-quiet do-meet agree send',
 };
 const routes = {
+  'reform.r12':'do-id-a do-sketch go-0-1 do-id-b do-joint do-manual go-1-2 do-witness do-seal do-shared identify open agree send',
+  'fall.r05':'do-id-a do-letter do-witness do-seal go-0-1 do-id-b identify open do-sign agree send',
   'despair.r11':'do-id-a do-plan go-0-1 do-id-b do-trial do-core do-beacon identify open agree send',
   'reform.r10':'do-id-a go-0-1 do-id-b do-stop do-separate go-1-2 do-backup do-drill identify open agree send',
   'lost.r12':'do-id-a do-stop go-0-1 do-id-b do-waiver identify open do-choice agree send',
@@ -141,6 +143,24 @@ export const uprisingR04OpenFirst=words('do-id-a do-hospital go-0-1 do-id-b do-r
 export const uprisingR12OpenFirst=words('do-id-b go-0-1 do-id-a go-1-2 identify open do-wire do-connect go-2-1 do-promise go-1-2 do-public agree send');
 export const trendR04Revisit=words('do-id-a go-0-1 do-id-b go-1-2 do-receipt go-2-0 do-risk go-0-2 identify open do-stop go-2-1 go-1-2 do-takeover agree send');
 export const uprisingR11PublishFirst=words('do-raw go-0-1 do-stop go-1-2 do-protect do-reveal go-2-1 do-id-a go-1-2 go-2-0 do-id-b go-0-1 go-1-2 identify open agree send');
+export function custodyDeadlines(row,steps=primaryRoutes[row],move=id=>id) {
+  const shared=row==='reform.r12';
+  return (shared?[8,9,12]:[3,9]).map(index=>{
+    const path=steps.slice(0,index);
+    if(path.length%2===0) path.push(...['go-2-0','go-0-1','go-1-2'].map(move));
+    const cycle=shared?['go-2-1','go-1-2']:index===3?['go-0-1','go-1-0']:['go-1-0','go-0-1'];
+    for(let n=path.length;n<31;n+=2) path.push(...cycle.map(move));
+    return {path,last:steps[index]};
+  });
+}
+export const custodyFirst={
+  'reform.r12':words('go-0-1 do-joint do-manual go-1-2 do-witness do-seal do-shared go-2-0 do-id-a do-sketch go-0-1 do-id-b go-1-2 identify open agree send'),
+  'fall.r05':words('do-witness do-seal do-letter do-id-a go-0-1 do-id-b identify open do-sign agree send'),
+};
+export const custodyRevisits={
+  'reform.r12':words('do-id-a do-sketch go-0-1 do-id-b do-joint do-manual go-1-2 do-witness do-seal go-2-1 go-1-2 do-shared identify open agree send'),
+  'fall.r05':words('do-id-a do-witness do-seal go-0-1 do-id-b identify open go-1-0 do-letter go-0-1 do-sign agree send'),
+};
 // Legal movement only. Both the raw-source and browser routes use these
 // prefixes, including a late verification before identification in the two-site case.
 export function continuityDeadlines(row,steps=primaryRoutes[row],move=id=>id) {
@@ -174,6 +194,8 @@ export const trialRevisits={
   'lost.r09':words('do-id-a do-piece go-0-1 do-id-b go-1-2 identify open do-cross do-trial go-2-1 go-1-2 do-recover agree send'),
 };
 export const alternateRoutes = {
+  'reform.r12':words('do-id-a do-sketch go-0-1 do-id-b go-1-2 identify open go-2-1 do-manual do-joint go-1-2 do-witness do-seal do-shared agree send'),
+  'fall.r05':words('do-id-a go-0-1 do-id-b identify open go-1-0 do-witness do-seal do-letter go-0-1 do-sign agree send'),
   'despair.r11':words('do-id-a go-0-1 do-id-b identify open go-1-0 do-plan go-0-1 do-trial do-core do-beacon agree send'),
   'reform.r10':words('do-id-a go-0-1 do-id-b go-1-2 identify open do-backup go-2-1 do-stop do-separate go-1-2 do-drill agree send'),
   'lost.r12':words('do-id-a go-0-1 do-id-b identify open do-waiver go-1-0 do-stop go-0-1 do-choice agree send'),

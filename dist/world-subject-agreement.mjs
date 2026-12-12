@@ -1,7 +1,7 @@
 import {sameJSON} from './v03-engine.mjs';
 
 export function createWorldSubjectAgreement(rule,{assert,only,key,records,facts,subject,at,present,
-  openedBySubject,comparison,comparisonRevision,fieldOrigins}) {
+  openedBySubject,comparison,comparisonRevision,fieldOrigins,custody}) {
   if(rule?.kind!=='subject-agreement') return null;
   assert(only(rule,['kind','id','signer','at','requires','excludes','receiptFact','cost','sources'])&&
     key(rule.id)&&rule.signer===subject&&rule.at===at&&rule.cost===1&&
@@ -14,6 +14,7 @@ export function createWorldSubjectAgreement(rule,{assert,only,key,records,facts,
   for(const [i,source] of rule.sources.entries()) {
     assert(only(source,['fact','actionId'])&&source.fact===rule.requires[i]&&
       facts.get(source.fact).kind==='fact'&&!facts.get(source.fact).derivedFrom);
+    if(custody?.isSeal(source)) continue;
     const check=comparison(source.fact), origin=fieldOrigins?.get(source.actionId);
     assert(check?check.target===subject&&check.at===at&&source.actionId===['compare',subject,source.fact].join(':'):
       ['read','ask'].includes(origin?.kind)&&origin.facts.includes(source.fact)&&facts.get(source.fact).source===origin.target);
@@ -31,6 +32,7 @@ export function createWorldSubjectAgreement(rule,{assert,only,key,records,facts,
   }
 
   function prerequisites(s) {
+    if(custody) return custody.prerequisites(s);
     const sources=rule.sources.map(source=>({...source,revision:originRevision(s,source)}));
     return sources.every(source=>source.revision>0&&s.evidence.includes(source.fact))?sources:null;
   }
@@ -46,6 +48,7 @@ export function createWorldSubjectAgreement(rule,{assert,only,key,records,facts,
   function apply(s,next,event) {
     const sources=prerequisites(s);
     Object.assign(event,{at,prerequisiteRevisions:sources.map(source=>source.revision)});
+    custody?.apply(s,next,event);
     return {kind:rule.kind,undertakingId:rule.id,signerId:subject,at,revision:next.revision,prerequisites:sources};
   }
 

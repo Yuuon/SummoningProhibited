@@ -6,7 +6,7 @@ import {pathToFileURL} from 'node:url';
 import {execute,loadBuild,sha} from './verify.mjs';
 import {crossSiteHandoffRoutes,pursuitR04RescueFirst,pursuitR12Revisit,trendR05OriginalRoutes,uprisingR04OpenFirst,
   uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst,trialRevisits,arrangementFirst,arrangementRevisits,
-  continuityFirst,continuityRevisits,continuityDeadlines} from './routes.mjs';
+  continuityFirst,continuityRevisits,continuityDeadlines,custodyFirst,custodyRevisits,custodyDeadlines} from './routes.mjs';
 import {serveUnified} from './serve.mjs';
 
 const [root,playwright,chrome,reportPath,output] = process.argv.slice(2);
@@ -112,6 +112,14 @@ async function traceRefusal(page,address,row,steps,{afterAction,afterReady=false
     if(row==='pursuit.r12') {
       assert.equal(JSON.parse(saved).state.obligations['pursuit-r12-dispute'],'released');
       assert(['clean','neutral'].every(id=>view.evidence.some(f=>f.id===id)));
+    }
+    if(custodyFirst[row]) {
+      const {custodyState:record,elapsed}=JSON.parse(saved).state;
+      const shared=row==='reform.r12';
+      assert.equal(elapsed,shared?(record.seal?12:8):(record.seal?9:6));
+      assert.equal(!!record.witness,!!record.seal);
+      assert.equal(record.completion,null);
+      assert(!view.actions.some(a=>a.enabled&&/^(witnessCustody|sealCustody|shareCustody|sign|offer|return):/.test(a.id)));
     }
     if(continuityFirst[row]) {
       const {continuityState:record,elapsed}=JSON.parse(saved).state;
@@ -486,6 +494,11 @@ const reviewPlans={
     initial:['read:optional-report:report'],early:8},
 };
 const transactionStages={
+  'reform.r12':{'read:point-site1-3:joint':'researched','read:point-site1-4:manual':'researched',
+    'witnessCustody:point-site2-3:witness':'custody-witnessed','sealCustody:point-site2-3:seal':'custody-sealed',
+    'shareCustody:point-site2-3:shared':'custody-shared','offer:subject:agree':'agreed'},
+  'fall.r05':{'read:point-site0-2:letter':'researched','witnessCustody:point-site0-2:witness':'custody-witnessed',
+    'sealCustody:point-site0-2:seal':'custody-sealed','sign:subject':'signed','offer:subject:agree':'agreed'},
   'despair.r11':{'read:point-site0-2:plan':'researched','testContinuity:point-site1-3:trial':'continuity-tested',
     'isolateFunction:point-site1-4:core':'function-isolated','verifyContinuity:point-site1-3:beacon':'continuity-verified',
     'offer:subject:agree':'agreed'},
@@ -568,6 +581,7 @@ const transactionStages={
 };
 
 function traceTransactionRefusal(page,address,row,steps) {
+  if(custodyFirst[row]) return traceRefusal(page,address,row,steps.filter(step=>!step.startsWith('shareCustody:')));
   if(continuityFirst[row]) return traceRefusal(page,address,row,steps.filter(step=>!step.startsWith('verifyContinuity:')));
   if(trialRevisits[row]) return traceRefusal(page,address,row,steps,{afterAction:steps.at(-4)});
   if(reviewPlans[row]) return traceRefusal(page,address,row,alternatives.find(item=>item.row===row).steps,
@@ -599,7 +613,28 @@ async function resumeTransaction(page,address,row,id,revision) {
   const findRevision=type=>history.findIndex(({event})=>event.type===type)+1;
   assert.equal(event.type,eventType);
   assert.deepEqual(inventory,{});
-  if(continuityFirst[row]) {
+  if(custodyFirst[row]) {
+    const {witness,seal,completion,instanceKey}=JSON.parse(saved).state.custodyState;
+    if(eventType==='researched') assert.equal(event.at,position);
+    if(event.custody) {
+      assert.equal(event.custody.instanceKey,instanceKey);
+      assert.deepEqual([event.custody.revision,event.custody.at,event.custody.target],[revision,position,args.targetId]);
+    }
+    if(witness) assert.equal(witness.revision,findRevision('custody-witnessed'));
+    if(seal) assert.equal(seal.witnessRevision,witness.revision);
+    if(completion) {
+      assert.equal(completion.sealRevision,seal.revision);
+      if(row==='reform.r12') assert.deepEqual([completion.teams.fact,completion.edition.fact,seal.object],
+        ['joint','manual','restricted-pages']);
+      else {
+        assert.equal(undertakingReceipt.revision,completion.revision);
+        assert.equal(undertakingReceipt.prerequisites[0].revision,seal.revision);
+        assert.deepEqual([witness.participant.at,completion.participant.at],['site0','site1']);
+      }
+    }
+    if(consentReceipt) assert.deepEqual([consentReceipt.witnessRevision,consentReceipt.sealRevision,consentReceipt.completionRevision],
+      [witness.revision,seal.revision,completion.revision]);
+  } else if(continuityFirst[row]) {
     const {trial,isolation,verification,status,instanceKey}=JSON.parse(saved).state.continuityState;
     assert.equal(status,verification?'verified':isolation?'isolated':'initial');
     if(eventType==='researched') assert.equal(event.at,position);
@@ -820,6 +855,10 @@ async function resumeTransaction(page,address,row,id,revision) {
   assert.equal(await raw(resumed,row),saved);
   const view=(await directory.consumer().loadSave(saved)).view();
   assert.equal(view.actions.some(action=>action.enabled&&action.id==='return:subject'),Boolean(consentReceipt));
+  if(custodyFirst[row]&&['custody-shared','signed'].includes(eventType)) {
+    assert(!view.actions.some(a=>a.enabled&&a.id==='raise:subject:refusal0'));
+    assert.equal(view.actions.some(a=>a.enabled&&a.id==='offer:subject:agree'),!!findRevision('opened'));
+  }
   if(continuityFirst[row]&&eventType==='continuity-verified') {
     assert(!view.actions.some(a=>a.enabled&&a.id==='raise:subject:refusal0'));
     assert.equal(view.actions.some(a=>a.enabled&&a.id==='offer:subject:agree'),!!findRevision('opened'));
@@ -873,6 +912,20 @@ async function preventionBoundaries(address,row,steps) {
     assert.deepEqual([state.preventionState.result?.revision??null,state.evidence.includes(staged?.result??'stop')],
       [staged?steps.indexOf(staged.stop)+1:null,false]);
   });
+  return {early,exhausted};
+}
+
+async function custodyBoundaries(address,row,steps) {
+  const early=await traceRefusal(await open(address),address,row,alternatives.find(item=>item.row===row).steps);
+  const exhausted={};
+  for(const {path,last} of custodyDeadlines(row,steps,id=>'move:'+id)) {
+    let prior;
+    exhausted[last]=await exhaustAction(address,row,path,last,state=>{
+      const data=[state.custodyState,state.evidence,state.consentReceipt];
+      if(state.elapsed===31) prior=data;
+      else assert.deepEqual(data,prior);
+    });
+  }
   return {early,exhausted};
 }
 
@@ -1464,6 +1517,9 @@ try {
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{transaction:true})}:{}),
         ...(stagedSteps[row]?{boundaries:await preventionBoundaries(address,row,expected.steps)}:{}),
         ...(reviewPlans[row]?{boundaries:await reviewedHandoffBoundaries(address,row,expected.steps)}:{}),
+        ...(custodyFirst[row]?{boundaries:await custodyBoundaries(address,row,expected.steps),
+          fieldFirst:await traceTransactionRoute(address,row,custodyFirst[row],row==='reform.r12'?[17,16,90]:[11,10,102]),
+          revisit:await traceTransactionRoute(address,row,custodyRevisits[row],row==='reform.r12'?[16,15,92]:[13,12,98])}:{}),
         ...(continuityFirst[row]?{boundaries:await continuityBoundaries(address,row,expected.steps),
           fieldFirst:await traceTransactionRoute(address,row,continuityFirst[row],row==='despair.r11'?[13,12,98]:[16,15,92]),
           revisit:await traceTransactionRoute(address,row,continuityRevisits[row],row==='despair.r11'?[13,12,98]:[14,13,96])}:{}),
