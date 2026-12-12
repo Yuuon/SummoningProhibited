@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>统一隔离对照</title>
+<style>
+  :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #15131a; color: #f9e7cb }
+  body { max-width: 1120px; margin: auto; padding: 1rem }
+  h1 { font-size: 1.25rem; margin-top: 0 }
+  label, button, select, output { font: inherit; margin: .2rem }
+  select { max-width: 100% }
+  canvas { display: block; width: 100%; aspect-ratio: 16/9; background: #233447; touch-action: manipulation }
+  [hidden] { display: none !important }
+  #target-actions { margin: .5rem 0; min-height: 2rem }
+  #message { min-height: 1.5em }
+  dialog { max-width: min(34rem, calc(100vw - 3rem)); color: inherit; background: #272331; border-color: #9c7350 }
+</style>
+<script type="module" src="/tools/unified/browser.mjs"></script>
+</head>
+<body>
+<main>
+  <h1>统一隔离对照</h1>
+  <label for="case-row">原表行</label>
+  <select id="case-row" disabled><option value="">选择案件</option></select>
+  <button id="start" type="button" disabled>开始新调查</button>
+  <button id="resume" type="button" disabled>继续档案</button>
+  <output id="archive-summary"></output>
+  <p id="message" role="status"></p>
+  <section id="field" hidden>
+    <p id="progress" aria-live="polite"></p>
+    <canvas id="game" width="1440" height="810" aria-label="调查现场。下方可用键盘选择同一现场目标。"></canvas>
+    <label for="target">现场目标</label><select id="target"></select>
+    <label for="items">手提箱</label><select id="items"></select>
+    <button id="journal" type="button">案卷</button>
+    <div id="target-actions" aria-live="polite"></div>
+    <div id="response"></div>
+  </section>
+  <dialog id="confirm">
+    <h2 id="confirm-title"></h2><p id="confirm-text"></p>
+    <form method="dialog">
+      <button value="cancel" autofocus>取消</button><button value="confirm">确认</button>
+    </form>
+  </dialog>
+  <dialog id="review">
+    <div id="review-content"></div>
+    <form method="dialog"><button>关闭</button></form>
+  </dialog>
+</main>
+</body>
+</html>

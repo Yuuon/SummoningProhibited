@@ -1,0 +1,245 @@
+import assert from 'node:assert/strict';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {loadBuild,sha} from './verify.mjs';
+import {serveUnified} from './serve.mjs';
+
+const [root,playwright,chrome,reportPath,output] = process.argv.slice(2);
+assert(root && playwright && chrome && reportPath && output,
+  'Usage: node tools/unified/verify-browser.mjs BUILD_ROOT PLAYWRIGHT_MODULE CHROME NODE_REPORT BROWSER_REPORT');
+const {chromium} = await import(pathToFileURL(resolve(playwright)));
+const {first,complete} = JSON.parse(await readFile(reportPath,'utf8'));
+const {directory} = await loadBuild(resolve(root));
+const {server,url} = await serveUnified(root,0);
+const profile = await mkdtemp(join(tmpdir(),'unified-chrome-'));
+const moduleResponses = new Map(), pending = [], issues = [];
+let context;
+
+function raw(page,row) {
+  return page.evaluate(row => {
+    const key = Object.keys(localStorage).find(key =>
+      key.startsWith('summoning-unified-isolated:') && key.includes(':'+row+':{'));
+    return key ? localStorage.getItem(key) : null;
+  },row);
+}
+
+async function progress(page,revision) {
+  await page.waitForFunction(revision => {
+    const dataset = document.querySelector('#progress').dataset;
+    const message = document.querySelector('#message');
+    if (message.dataset.code) throw new Error(message.textContent);
+    return dataset.revision === String(revision) && !document.querySelector('#case-row').disabled;
+  },revision);
+  return page.locator('#progress').evaluate(element => ({...element.dataset}));
+}
+
+async function open(address) {
+  const page = await context.newPage();
+  page.on('response',response => {
+    const path = new URL(response.url()).pathname.slice(1);
+    if (!Object.hasOwn(directory.fingerprints.runtime,path) || moduleResponses.has(path)) return;
+    pending.push(response.body().then(bytes => moduleResponses.set(path,sha(bytes))));
+  });
+  await page.goto(address,{waitUntil:'domcontentloaded'});
+  await page.waitForFunction(() => !document.querySelector('#case-row').disabled);
+  return page;
+}
+
+async function use(page,session,id,{cancel=false}={}) {
+  const view = session.view();
+  const action = view.actions.find(action => action.id === id && action.enabled);
+  assert(action,id+' not enabled at '+view.position);
+  const hotspot = view.hotspots.find(point => point.actions.includes(id))?.id;
+  assert(hotspot,id+' has no hotspot');
+  const instance = action.v03Args?.instanceId ?? action.args?.instanceId;
+  const item = view.box.items.find(item => item.instanceId === instance) ??
+    (id.startsWith('use:') && view.box.items.find(item => id.endsWith(':'+item.instanceId)));
+  if(item) await page.selectOption('#items',item.instanceId);
+  await page.selectOption('#target',hotspot);
+  await page.locator('button[data-action='+JSON.stringify(id)+']').click();
+  const dialog = page.locator('#confirm');
+  if (await dialog.evaluate(node => node.open)) {
+    await dialog.locator(`button[value=${cancel?'cancel':'confirm'}]`).click();
+  } else assert(!cancel,id+' lacks a confirmation');
+}
+
+async function traceD3(page,save) {
+  return page.evaluate(async save => {
+    const {readCatalog} = await import('/tools/unified/directory.mjs');
+    const {adaptRuntimeView} = await import('/dist/v04-route.mjs');
+    const {drawV04SettlementModal} = await import('/dist/v04-ui.mjs');
+    const {createRenderer} = await import('/dist/webgl.mjs');
+    const {SCENE} = await import('/dist/hud-gl.mjs');
+    const directory = await readCatalog();
+    const session = await directory.consumer().loadSave(save);
+    const view = session.view();
+    const model = adaptRuntimeView(view,{lowDifficultyHints:false});
+    const canvas = document.createElement('canvas');
+    canvas.width = 1440;
+    canvas.height = 810;
+    document.body.append(canvas);
+    const renderer = createRenderer(canvas);
+    function draw(current) {
+      if(!renderer.begin()) throw Error('No WebGL frame');
+      const calls = [];
+      const instrumented = new Proxy(renderer,{get(target,key) {
+        if(!['text','rect','line','circle'].includes(key)) return target[key];
+        return (...args) => { calls.push([key,...args]); return target[key](...args); };
+      }});
+      drawV04SettlementModal(instrumented,current,SCENE,{},()=>{});
+      renderer.end();
+      return calls;
+    }
+    function withBenchmark(parTime,resultOnly) {
+      const report = {...view.report,breakdown:{...view.report.breakdown,parTime}};
+      return draw(adaptRuntimeView({...view,resultOnly,report},{lowDifficultyHints:false}));
+    }
+    const actual = draw(model);
+    const baselineInvariant = [null,18,40].every(parTime =>
+      JSON.stringify(withBenchmark(parTime,true))===JSON.stringify(actual));
+    const detailed = withBenchmark(19,false);
+    const detailedWithout = withBenchmark(null,false);
+    const detailedOver = withBenchmark(18,false);
+    const detailedWide = withBenchmark(40,false);
+    canvas.remove();
+    const barFill = calls => calls.find(call=>call[0]==='rect'&&call[6]===0.9);
+    const labels = calls => calls.filter(call=>call[0]==='text').map(call=>call[1]);
+    const shapeCounts = calls => ['line','circle'].map(kind=>calls.filter(call=>call[0]===kind).length);
+    const clockStart = actual.findIndex(call=>call[0]==='text'&&call[1]==='行动时钟');
+    const clockEnd = actual.findIndex(call=>call[0]==='text'&&call[1].startsWith('剩余预算'));
+    const privateLabel = /基准|起评分|评分明细|耗时调整|巧解加分/;
+    const {history,consentReceipt} = JSON.parse(session.raw).state;
+    const proof = history.find(entry=>entry.event?.type==='procedure-effective')?.event.procedure;
+    const last = history.at(-1);
+    return {resultOnly:model.settlement.resultOnly,parTime:view.report.breakdown.parTime,timeLimit:view.timeLimit,
+      elapsed:view.elapsed,score:view.report.score,procedureRevision:proof?.revision,
+      receipt:consentReceipt,returned:{revision:view.revision,action:last?.id,event:last?.event.type},
+      canvasText:labels(actual).filter(label=>/最终评价|实际耗时|剩余预算|^70$/.test(label)),
+      clockShapes:shapeCounts(actual.slice(clockStart,clockEnd)),
+      baselineInvariant,canvasLeaks:labels(actual).some(label=>privateLabel.test(label)),
+      actualPageLeaks:privateLabel.test(document.body.innerText),canvasAria:document.querySelector('#game').getAttribute('aria-label'),
+      detailed:{
+        markerLabel:labels(detailed).includes('基准 19'),
+        markerShapes:shapeCounts(detailed).map((count,index)=>count-shapeCounts(detailedWithout)[index]),
+        barColors:[barFill(detailed)?.[5],barFill(detailedOver)?.[5]],
+        barWidths:[barFill(detailed)?.[3],barFill(detailedWide)?.[3]],
+      }};
+  },save);
+}
+
+try {
+  for(const route of ['/dist/index.html','/legacy/','/dist/cases/royal-mandate-r05-exploration.json']) {
+    assert.equal((await fetch(new URL(route,url))).status,404,route);
+  }
+  context = await chromium.launchPersistentContext(profile,{executablePath:chrome,headless:true,timeout:0,
+    args:['--enable-unsafe-swiftshader','--disable-background-networking','--no-first-run'],
+    viewport:{width:1440,height:960}});
+  context.setDefaultTimeout(0);
+  context.setDefaultNavigationTimeout(0);
+  // Detect a missing selector through its immediate invariant, independent of any wait limit.
+  const checks = [], completed = [], fullRows = new Set(['royal-mandate.r05','royal-mandate.r12','triumph.r10','desire.r04']);
+  let d3;
+  for(const check of first) {
+    const row = check.row;
+    let page;
+    try {
+      page = await open(url);
+      const selector = page.locator('#case-row');
+      assert.equal(await selector.locator('option').count(),39);
+      assert((await selector.locator(`option[value="${row}"]`).textContent()).startsWith(check.title+' · '+row));
+      await selector.selectOption(row);
+      assert.equal(new URL(page.url()).searchParams.get('row'),row);
+      await page.locator('#start').click();
+      const initial = await progress(page,0);
+      assert.equal(initial.caseId,check.binding.caseId);
+      assert.equal(initial.configId,check.binding.configId);
+      assert.equal(initial.packVersion,check.binding.packVersion);
+      let session = await directory.consumer().loadSave(await raw(page,row));
+      await use(page,session,check.command.actionId);
+      await progress(page,1);
+      const saved = await raw(page,row);
+      assert.equal(sha(saved),check.coldSha256);
+      await page.close();
+      const address = url+'?row='+encodeURIComponent(row);
+      page = await open(address);
+      assert.equal(await page.locator('#case-row').inputValue(),row);
+      await page.locator('#resume').click();
+      const state = await progress(page,1);
+      assert.equal(state.position,check.position);
+      assert.equal(Number(state.elapsed),check.elapsed);
+      assert.equal(await raw(page,row),saved);
+      checks.push({row,entry:new URL(address).pathname+new URL(address).search,revision:1,command:check.command,
+        position:state.position,source:check.source,packSha256:check.binding.packSha256,coldSha256:sha(saved),
+        runtimeSha256:check.runtimeSha256});
+      if (!fullRows.has(row)) continue;
+      const expected = complete.find(record => record.row === row);
+      let revision = 1;
+      for(const id of expected.steps.slice(1)) {
+        session = await directory.consumer().loadSave(await raw(page,row));
+        if (row==='triumph.r10' && id.startsWith('return:')) {
+          const before = await raw(page,row);
+          const writes = await page.evaluate(() => {
+            const original = Storage.prototype.setItem;
+            window.confirmWrites = 0;
+            Storage.prototype.setItem = function(...args) { window.confirmWrites++; return original.apply(this,args); };
+            return window.confirmWrites;
+          });
+          await use(page,session,id,{cancel:true});
+          assert.equal(await raw(page,row),before);
+          assert.equal(await page.evaluate(()=>window.confirmWrites),writes);
+        }
+        await use(page,session,id);
+        await progress(page,++revision);
+      }
+      const archive = await raw(page,row);
+      assert.equal(sha(archive),expected.coldSha256);
+      await page.close();
+      page = await open(address);
+      await page.locator('#resume').click();
+      const after = await progress(page,expected.revision);
+      assert.equal(after.phase,'complete');
+      assert.equal(await raw(page,row),archive);
+      if(row==='desire.r04') {
+        d3 = await traceD3(page,archive);
+        assert.deepEqual([d3.resultOnly,d3.parTime,d3.elapsed,d3.timeLimit,d3.score],[true,19,19,32,70]);
+        assert.equal(d3.procedureRevision,15);
+        assert.deepEqual([d3.receipt.consent,d3.receipt.revision,d3.receipt.procedureRevision],[true,17,15]);
+        assert.deepEqual(d3.returned,{revision:18,action:'return:petition-writer',event:'returned'});
+        assert.deepEqual(d3.canvasText,['最终评价','70','实际耗时：19 / 预算 32 时','剩余预算 13 时']);
+        assert.deepEqual(d3.clockShapes,[0,0]);
+        assert(d3.baselineInvariant && !d3.canvasLeaks && !d3.actualPageLeaks);
+        assert.equal(d3.canvasAria,'调查结果。用时 19 时，预算 32 时。');
+        assert.equal(await raw(page,row),archive);
+        const {markerLabel,markerShapes,barColors,barWidths} = d3.detailed;
+        assert(markerLabel);
+        assert.deepEqual(markerShapes,[1,1]);
+        assert(barColors.every(Boolean) && barColors[0]!==barColors[1]);
+        assert(barWidths.every(Boolean) && barWidths[0]!==barWidths[1]);
+      }
+      completed.push({row,revision,elapsed:expected.elapsed,score:expected.score,coldSha256:sha(archive),
+        ...(row==='triumph.r10'?{cancelWrites:0}:{})});
+    } catch(error) {
+      issues.push({row,error:error.message});
+      console.error(row,error.message);
+    } finally {
+      if(page && !page.isClosed()) await page.close();
+    }
+  }
+  await Promise.all(pending);
+  for (const [path,digest] of moduleResponses) assert.equal(digest,directory.fingerprints.runtime[path],path);
+  const required = ['tools/unified/consumer-core.mjs','dist/system-exploration.mjs','dist/world-fieldwork.mjs',
+    'dist/world-local-passage.mjs','dist/v04-route.mjs','dist/v04-ui.mjs',
+    ...Object.keys(directory.fingerprints.runtime).filter(path=>path.includes('procedure'))];
+  for (const path of required) assert(moduleResponses.has(path),'Browser did not request '+path);
+  await writeFile(output,JSON.stringify({browser:context.browser()?.version(),checks,completed,
+    moduleResponses:Object.fromEntries([...moduleResponses].sort()),d3,issues},null,2)+'\n');
+  console.log(JSON.stringify({first:checks.length,complete:completed.length,d3:!!d3,issues,modules:moduleResponses.size}));
+  if(issues.length) process.exitCode = 1;
+} finally {
+  try { await context?.close(); } finally {
+    server.close();
+    await rm(profile,{recursive:true,force:true});
+  }
+}

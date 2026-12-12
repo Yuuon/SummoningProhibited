@@ -1,0 +1,71 @@
+// Seed-7 witness vectors. Source IDs resolve through the built source map;
+// explicit runtime IDs are used where a source action covers several effects.
+const words = route => route.trim().split(/\s+/);
+const desireJustice = `read-petitions market-lodging read-lodging-book read-arrears-notice lodging-market market-rent-office
+  read-delivery-book rent-office-market match-hand match-clip confirm-identity hear-protection`;
+const campaign = `hear-war-rumor station-barracks read-royal-pledge barracks-post ask-medic ask-registrar post-warehouse
+  match-wrist match-notch confirm-identity hear-compensation`;
+const desireTrade = `show-contract compare-archive read-wrist market-clinic check-clinic clinic-market confirm-identity
+  invite-parties hear-offer`;
+const routes = {
+  'royal-mandate.r04': `act_check_buckle act_ask_caravan e-lower-court act_read_ledger act_inspect_survey e-court-lower
+    e-lower-yard act_identify_hero act_talk_hero act_persuade_hero act_repatriate_hero`,
+  'royal-mandate.r05': `observe:hs_supply_desk use:hs_exchange_shop:echo-clip move:e-lower-court talk:hs_treasury_office
+    observe:hs_protocol_window move:e-court-lower move:e-lower-lodge focus:hs_lodge_resident verify:hs_lodge_resident
+    persuade:hs_lodge_resident observe:hs_return_opening return:hs_lodge_resident`,
+  'royal-mandate.r07': 'go-0-1 do-id-b do-guard do-patrol do-exit do-safe go-1-2 identify open agree send',
+  'royal-mandate.r08': 'go-0-1 do-id-a go-1-0 do-id-b go-0-2 identify open go-2-1 do-truth go-1-2 do-private do-origin do-trust agree send',
+  'royal-mandate.r09': 'do-id-b do-supply go-0-1 do-id-a do-truth go-1-2 do-movement identify open do-verify do-escape agree send',
+  'royal-mandate.r11': 'do-id-a go-0-2 do-id-b identify open do-refusal0 do-servant go-2-1 do-home go-1-2 do-reason do-release agree send',
+  'royal-mandate.r12': 'go-0-1 do-id-a go-1-2 do-id-b identify open go-2-1 do-front do-truth go-1-2 do-fake do-abandon agree send',
+  'war.r05': `${campaign} warehouse-archive read-field-order verify-order-dispatch archive-warehouse present-dismissal return-guest`,
+  'war.r09': 'do-id-a go-0-1 do-id-b do-war go-1-2 do-mage identify open do-match do-divert do-escape agree send',
+  'war.r10': 'do-id-a go-0-1 do-id-b go-1-2 identify open do-cloak go-2-1 do-plot go-1-2 do-proof do-escape agree send',
+  'outsider.r05': `act_inspect_ducal_workorder act_inspect_twin_seals e-forger-registry act_ask_registrar_denial
+    act_compare_seal_samples e-registry-protocol act_inspect_private_summon act_inspect_payout_warrant e-protocol-forger
+    act_witness_portable_payout act_identify_hero act_talk_hero act_confirm_settlement_hero act_repatriate_hero`,
+  'outsider.r09': 'do-id-a go-0-2 do-id-b identify open go-2-0 do-receipt go-0-1 do-order go-1-2 do-chain agree send',
+  'outsider.r10': 'do-id-a go-0-1 do-id-b go-1-2 identify open do-cross go-2-0 do-meet go-0-2 do-backup do-window agree send',
+  'triumph.r05': `act_ask_scrip_inquiry act_inspect_scrip_number e-pawn-archive act_inspect_spoils_registry
+    act_inspect_portable_rule e-archive-guild act_inspect_fief_ban act_inspect_fair_table e-guild-pawn act_identify_hero
+    act_talk_hero act_settle_hero_spoils_trade act_confirm_trade_hero act_repatriate_hero`,
+  'triumph.r06': `act_inspect_repair_crest e-stall-archive act_inspect_banner_receipt act_inspect_war_end e-archive-stall
+    act_identify_hero act_talk_hero e-stall-court act_inspect_oath_expiry act_inspect_ceremonial_draft e-court-stall
+    act_witness_flag_return act_confirm_handover_hero act_repatriate_hero`,
+  'triumph.r07': `act_ask_ceremonial_proxy act_inspect_proxy_register act_urge_public_leave e-plaza-quarters
+    act_inspect_veteran_imprint act_inspect_fallen_roster act_arrange_roster_handover e-quarters-alcove
+    act_identify_captain act_persuade_without_handover act_talk_captain act_present_handover_captain act_repatriate_captain`,
+  'triumph.r08': `act_inquire_decoy_cortege act_inspect_dual_contracts act_inspect_secret_detour e-carriage-registry
+    act_inspect_postwar_registry act_retrieve_neutral_token act_question_fake_insider e-registry-alley act_identify_envoy
+    act_talk_envoy act_retell_west_watergate act_repatriate_envoy`,
+  'triumph.r10': 'do-id-a do-id-b go-0-2 identify open go-2-1 do-window go-1-2 do-side do-leave agree send',
+  'despair.r04': `act_inspect_returned_seat_slip e-camp-ferry act_rollcall_ferry e-ferry-command act_inspect_command_stay_roster
+    act_dispatch_adjutant e-command-shelter act_rollcall_shelter e-shelter-pass act_adjutant_takeover_pass act_identify_hero
+    act_talk_hero act_confirm_handover_hero act_repatriate_hero`,
+  'despair.r06': `act_inspect_bell_workorder e-gatewright-command act_inspect_solo_commission_stub act_issue_original_handover_order
+    e-command-garrison act_lead_relief_squad e-garrison-gatehouse act_confirm_relief_takeover act_identify_hero
+    act_talk_hero act_confirm_handover_hero act_repatriate_hero`,
+  'reform.r08': 'reform-copy reform-witness identify-works-eve reform-wish go-control reform-condition go-works offer:eve:review-paper return:eve',
+  'uprising.r07': 'do-id-a do-id-b go-0-1 do-proof go-1-0 do-trap do-partner go-0-1 do-neutral identify open agree send',
+  'uprising.r08': 'go-0-1 do-id-a go-1-0 do-id-b go-0-2 identify open go-2-1 do-chip go-1-0 do-trap go-0-2 do-quiet do-verify agree send',
+  'uprising.r09': 'do-id-a go-0-1 do-id-b identify open go-1-0 do-stub do-clean go-0-1 do-cross agree send',
+  'uprising.r10': 'go-0-1 do-id-a go-1-0 do-id-b go-0-2 identify open go-2-0 do-main go-0-1 do-backup go-1-2 do-sign do-escape agree send',
+  'lost.r04': `read-route-notice square-arch inspect-arrival-fold arch-square square-station hear-guide station-square match-sole
+    match-cloth confirm-traveler hear-handoff square-station reserve-bunk receive-guide station-square show-handoff return-lost-traveler`,
+  'desire.r04': `${desireJustice} market-lodging reserve-shelter check-in-lodgers lodging-market show-shelter-receipt return-writer`,
+  'desire.r05': `market-broker ask-clerk broker-market ${desireTrade} settle-one return-hero`,
+  'desire.r06': 'do-id-a go-0-2 do-id-b identify open go-2-1 do-terms go-1-2 do-empty go-2-1 do-witness go-1-2 do-breach do-cancel agree send',
+  'desire.r09': 'do-id-a go-0-1 do-id-b go-1-2 identify open go-2-0 do-delivery go-0-2 do-guest do-match do-break agree send',
+  'desire.r12': 'do-id-a go-0-1 do-id-b identify open go-1-0 do-notice go-0-1 do-name do-proof do-cancel agree send',
+  'cult.r05': 'do-id-a go-0-1 do-id-b do-list do-release identify open do-expose do-watch agree send',
+  'trend.r06': 'do-id-a go-0-1 do-id-b identify open go-1-0 do-order do-print go-0-1 do-private agree send',
+  'trend.r09': 'do-first go-0-1 do-id-a do-id-b identify open go-1-0 do-typo go-0-1 do-cross do-warn agree send',
+  'trend.r11': 'do-bill do-original go-0-1 do-id-a go-1-2 do-id-b identify open do-source go-2-0 do-stop go-0-2 do-release agree send',
+  'pursuit.r07': 'do-id-a go-0-1 do-id-b identify open do-guarantor go-1-0 do-record do-filter go-0-1 do-avoid agree send',
+  'pursuit.r08': 'do-id-a do-invite go-0-1 do-id-b do-silent identify open do-verify agree send',
+  'pursuit.r09': 'do-id-a go-0-1 do-id-b identify open go-1-0 do-missing do-tags go-0-1 do-past do-now agree send',
+};
+export const primaryRoutes = Object.fromEntries(Object.entries(routes).map(([row,route]) => [row,words(route)]));
+export const alternateRoutes = {
+  'triumph.r10':words('do-id-a do-id-b go-0-1 do-window go-1-2 identify open do-side do-leave agree send'),
+};

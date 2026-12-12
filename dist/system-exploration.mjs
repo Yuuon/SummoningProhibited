@@ -80,7 +80,7 @@ function index(rows) {
   return byId;
 }
 
-export function createSystemExploration(definition) {
+export function createSystemExploration(definition,{allowHistoricalItemExpiry=true}={}) {
   const pack=structuredClone(definition);
   const {world,evaluation,legacySave,story={}}=pack;
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','handoff','negotiation',
@@ -196,7 +196,8 @@ export function createSystemExploration(definition) {
       item?.medium===reading.medium&&item.origin==='bureau'&&item.uses===null&&!fieldItems.has(item.id)&&
       reading.once===true&&positive(reading.cost)&&records(reading.requires)&&records(reading.excludes)&&
       reading.records.length===1&&reading.records.every(id=>!reading.requires.includes(id)&&!reading.excludes.includes(id)&&
-        facts.get(id).kind==='fact'&&!facts.get(id).identifies&&!facts.get(id).derivedFrom)&&
+        facts.get(id).kind==='fact'&&!facts.get(id).derivedFrom&&
+        (!facts.get(id).identifies||identityProof?.includes(id)&&facts.get(id).identifies===subject))&&
       facts.get(reading.records[0]).source===id;
   }));
   const comparisons=[...entities.values()].flatMap(entity=>entity.comparisons??[]);
@@ -213,7 +214,8 @@ export function createSystemExploration(definition) {
     ![...(entities.get(subject).checks??[]),...(entities.get(subject).comparisons??[])].some(pair=>pair.material===rule.resultFact)));
   const materialChecks=new Map(materialRules.map(rule=>[rule.resultFact,rule]));
   const localPassage=createWorldLocalPassage(world.localPassage,{assert:requireWorld,only,key,positive,records,facts,
-    subject,entities,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject});
+    subject,entities,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject,
+    fieldOrigins:fieldwork?.origins});
   const carriedReturn=createWorldCarriedReturn(world.carriedReturn,{assert:requireWorld,only,key,positive,records,facts,items,
     entities,subject,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject});
   const publication=createWorldLocalPublication(world.localPublication,{assert:requireWorld,only,key,positive,records,facts,
@@ -1246,7 +1248,7 @@ export function createSystemExploration(definition) {
     const oldPaidTalk=replayEntry&&choice.verb==='talk'&&choice.disabledReason?.code==='alreadyDone'&&
       (isLegacy(s)||!hasReadReply(s,entities.get(choice.target),choice.reply,'previousKey'));
     // The previous reader saved this terminal action before applying the item time gate.
-    const oldItemExpiry=replayEntry&&choice.verb==='use'&&choice.disabledReason?.code==='insufficientTime'&&
+    const oldItemExpiry=allowHistoricalItemExpiry&&replayEntry&&choice.verb==='use'&&choice.disabledReason?.code==='insufficientTime'&&
       sameJSON(replayEntry.event,{type:'exhausted',target:choice.target})&&
       hasFacts(s,entities.get(choice.target).reading.requires);
     if(!choice.enabled&&!oldPaidTalk&&!oldItemExpiry) return reject(choice.disabledReason.code,choice.disabledReason.text);

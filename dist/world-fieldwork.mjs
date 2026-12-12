@@ -115,7 +115,8 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
   const derived=[...topics.values()].flatMap(row=>[...row.records,...(row.additional?.records??[])])
     .concat([...photos.values()].map(photo=>photo.result),[...pickups.values()].map(pickup=>pickup.result));
   const origins=new Map([
-    ...[...topics.values()].map(topic=>[[topic.kind,topic.target,topic.id].join(':'),{facts:topic.records}]),
+    ...[...topics.values()].map(({kind,target,id,at,records})=>
+      [[kind,target,id].join(':'),{kind,target,at,variant:id,facts:records}]),
     ...[...photos.values()].map(photo=>[['photograph',photo.target,photo.item].join(':'),{facts:[photo.result]}]),
     ...[...pickups.values()].map(pickup=>[['takeMaterial',pickup.target,pickup.id].join(':'),
       {facts:[pickup.result],item:pickup.item}]),

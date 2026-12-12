@@ -1,0 +1,129 @@
+import {execFile} from 'node:child_process';
+import {cp,mkdir,mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,relative,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {promisify} from 'node:util';
+import {digest,json,sha256} from '../story-migration/producer.mjs';
+import {readerVersion} from './consumer-core.mjs';
+import {inputPins,origins,rowToCase} from './rows.mjs';
+
+const repo=fileURLToPath(new URL('../../',import.meta.url)), exec=promisify(execFile);
+const producerDir='tools/story-migration';
+const direct=['lost-r04','expedition-r05','desire-r05'];
+const reference=['desire-r04','reform-system'];
+const candidate=['royal-r04','triumph','despair-relief','outsider-r05','field-relocation','material-check',
+  'obligation','six-material-checks','post-check-passage','post-check-effects','instance-and-recovery','outsider-r10',
+  'four-regular','regular-two','field-passage'];
+const all=[...direct,...reference,...candidate];
+const accepted=new Map([...rowToCase].map(([row,id])=>[id,row]));
+
+function require(ok,message) { if(!ok) throw new Error(message); }
+async function pinned(path,hash) {
+  const bytes=await readFile(path);
+  require(sha256(bytes)===hash,path+'，固定摘要不符');
+  return bytes;
+}
+
+async function build(output,source,legacy) {
+  const ledger=JSON.parse(await pinned(join(repo,'docs/story-migration/ledger.json'),inputPins.ledger));
+  await pinned(join(repo,'docs/节点大纲.md'),inputPins.outline);
+  require(rowToCase.size===38&&accepted.size===38,'统一目录须锁定 38 个不同原表行');
+  const scratch=await mkdtemp(join(tmpdir(),'summoning-unified-build-'));
+  const cases=new Map();
+  try {
+    for(const name of all) {
+      const scratchOut=join(scratch,name), script=join(repo,producerDir,name+'-comparison.mjs');
+      const args=direct.includes(name)?[scratchOut]:[reference.includes(name)?legacy:source,scratchOut];
+      try {await exec(process.execPath,[script,...args],{cwd:repo});}
+      catch(error){throw new Error(name+'\n'+(error.stderr||error.message),{cause:error});}
+      const baseManifest=JSON.parse(await readFile(join(scratchOut,'manifest.json')));
+      const entries=Array.isArray(baseManifest)?baseManifest:
+        Object.entries(baseManifest.files).filter(([path])=>path.startsWith('cases/')).map(([path,packSha256])=>
+          ({path,packSha256,bundleSha256:baseManifest.bundleSha256}));
+      for(const e of entries) {
+        const bytes=await pinned(join(scratchOut,e.path),e.packSha256);
+        const pack=JSON.parse(bytes), row=accepted.get(pack.id);
+        if(!row) continue;
+        require(!cases.has(row),row+' 重复来源');
+        const mapPath=Array.isArray(baseManifest)?'source-maps/'+pack.id+'.json':'source-map.json';
+        const mapBytes=await readFile(join(scratchOut,mapPath)), map=JSON.parse(mapBytes);
+        require((map.row??map.rowId??map.original?.row)===row&&(map.cells??map.original?.cells)&&
+          (!map.target?.caseId||map.target.caseId===pack.id),
+          row+' 源映射不匹配');
+        if(Array.isArray(baseManifest)) {
+          require(e.caseId===pack.id&&e.configId===pack.configId&&e.packVersion===pack.version&&
+            digest({packSha256:e.packSha256,sourceMap:map})===e.bundleSha256,row+' 包绑定不匹配');
+        } else {
+          await pinned(join(scratchOut,mapPath),baseManifest.files[mapPath]);
+          require(digest(baseManifest.files)===e.bundleSha256,row+' 专用生产器绑定不匹配');
+        }
+        const record=ledger.rows[row];
+        if(record?.candidate) {
+          require(map.source.sha256===record.candidate.sha256&&map.source.file===record.candidate.file,
+            row+' 原台账候选绑定不匹配');
+          await pinned(join(source,record.candidate.file),record.candidate.sha256);
+        } else require(record?.status==='running-reference',row+' 未获准来源');
+        cases.set(row,{name,pack,bytes,map,mapBytes,binding:e});
+      }
+    }
+    const pilotRow='royal-mandate.r05', pilot=join(repo,'dist/cases',rowToCase.get(pilotRow)+'.json');
+    const bytes=await pinned(pilot,inputPins.pilot), pack=JSON.parse(bytes);
+    const firstEntity=pack.world.entities.findIndex(({id})=>id==='hs_supply_desk');
+    require(firstEntity>=0,pilotRow+' 缺少已登记的首查现场');
+    const map={kind:'registered-world-pilot',row:pilotRow,cells:'C5:I5',actions:{
+      'observe:hs_supply_desk':{id:'observe:hs_supply_desk',path:'/world/entities/'+firstEntity+'/records'},
+    },source:{
+      file:'dist/cases/'+pack.id+'.json',sha256:inputPins.pilot,revision:'1d73b0faece363220fdfbd498a0e16cc2de4c433',
+    }};
+    cases.set(pilotRow,{name:'registered-world-pilot',pack,bytes,map,mapBytes:Buffer.from(json(map)),
+      binding:{packSha256:inputPins.pilot,bundleSha256:null}});
+    require(cases.size===38,'缺原表行 '+[...rowToCase.keys()].filter(row=>!cases.has(row)).join(', '));
+    await mkdir(output);
+    const page=join(output,'unified');
+    await mkdir(join(page,'cases'),{recursive:true});
+    await mkdir(join(page,'source-maps'));
+    await mkdir(join(output,'tools/unified'),{recursive:true});
+    const distribution=join(repo,'dist');
+    await cp(distribution,join(output,'dist'),{recursive:true,filter:path=>{
+      const file=relative(distribution,path);
+      if (!file || file==='assets') return true;
+      if (file.split('/').some(part=>part.startsWith('._'))) return false;
+      return file.startsWith('assets/') || (!file.includes('/') && /\.(mjs|json)$/.test(file));
+    }});
+    await cp(join(repo,'tools/unified/index.html'),join(page,'index.html'));
+    const browserFiles=['browser.mjs','directory.mjs','slots.mjs','field.mjs','consumer-core.mjs','rows.mjs'];
+    for(const name of browserFiles) await cp(join(repo,'tools/unified',name),join(output,'tools/unified',name));
+    const runtimePaths=(await readdir(join(output,'dist'))).filter(name=>/\.(mjs|json)$/.test(name)).map(name=>'dist/'+name)
+      .concat(browserFiles.map(name=>'tools/unified/'+name)).sort();
+    const fingerprint=async(root,paths)=>Object.fromEntries(await Promise.all(paths.map(async path=>[path,sha256(await readFile(join(root,path)))])));
+    const runtime=await fingerprint(output,runtimePaths);
+    const producers=await fingerprint(repo,[...all.map(name=>producerDir+'/'+name+'-comparison.mjs'),
+      ...['candidate-world-comparison.mjs','producer.mjs','desire-transfer-source.mjs'].map(name=>producerDir+'/'+name),
+      'tools/unified/build.mjs']);
+    const runtimeSha256=digest(runtime), manifest=[], rows=[];
+    for(const [row,caseId] of rowToCase) {
+      const {pack,bytes,map,mapBytes,binding,name}=cases.get(row);
+      const path='cases/'+caseId+'.json', sourceMap='source-maps/'+caseId+'.json';
+      const fixed={contract:'system-exploration',caseId,configId:pack.configId,packVersion:pack.version,
+        packSha256:binding.packSha256,readerVersion,bundleSha256:binding.bundleSha256,path};
+      await writeFile(join(page,path),bytes);
+      await writeFile(join(page,sourceMap),mapBytes);
+      manifest.push(fixed);
+      rows.push({rowId:row,cells:map.cells??map.original?.cells,displayTitle:pack.publicTitle??pack.title,binding:fixed,sourceMap,
+        sourceMapSha256:sha256(mapBytes),producer:name,source:map.source,runtimeSha256});
+    }
+    const catalog={version:1,runtimeSha256,rows};
+    const fingerprints={runtime,producers,origins,inputs:inputPins};
+    for(const [name,data] of Object.entries({manifest,catalog,fingerprints})) await writeFile(join(page,name+'.json'),json(data));
+    const pins={manifestSha256:digest(manifest),catalogSha256:digest(catalog),fingerprintsSha256:digest(fingerprints)};
+    await writeFile(join(output,'tools/unified/pins.mjs'),Object.entries(pins)
+      .map(([id,value])=>'export const '+id+'='+JSON.stringify(value)+';').join('\n')+'\n');
+    process.stdout.write(json({...pins,runtimeSha256,rows:rows.length}));
+  } finally {
+    await rm(scratch,{force:true,recursive:true});
+  }
+}
+const [out,source,legacy]=process.argv.slice(2);
+if(!out||!source||!legacy) throw new Error('Usage: node tools/unified/build.mjs NEW_DIRECTORY CANDIDATE_DATA PINNED_LEGACY_TREE');
+await build(resolve(out),resolve(source),resolve(legacy));

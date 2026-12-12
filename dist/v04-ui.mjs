@@ -601,6 +601,7 @@ export function drawV04SettlementModal(
   // 6. Elapsed vs parTime bar
   const tb = layout.timeBox;
   const tc = s.timeComparison;
+  const parTime = s.resultOnly ? null : tc.parTime;
   fill(r, tb, '#1c1d29');
   stroke(r, tb, '#5d4d4c', 1.5);
   f(r, s.resultOnly ? '行动时钟' : '用时与基准', tb.x + 18, tb.y + 10, { size: 14, weight: 740, color: P.brass });
@@ -610,19 +611,19 @@ export function drawV04SettlementModal(
   const bar = layout.timeBar;
   fill(r, bar, '#131520');
   stroke(r, bar, '#484d60', 1);
-  const scaleMax = Math.max(tc.timeLimit || 0, tc.elapsedTime || 0, tc.parTime || 0, 1);
+  const scaleMax = Math.max(tc.timeLimit || 0, tc.elapsedTime || 0, parTime || 0, 1);
   const elapsedRatio = Math.min(1, Math.max(0.02, (tc.elapsedTime || 0) / scaleMax));
   const elapsedW = Math.max(8, Math.round(bar.w * elapsedRatio));
-  const overPar = tc.parTime != null && tc.elapsedTime > tc.parTime;
+  const overPar = parTime != null && tc.elapsedTime > parTime;
   r.rect(bar.x + 1, bar.y + 1, elapsedW - 2, bar.h - 2, overPar ? '#c47b6c' : P.jade, 0.9);
 
-  if (tc.parTime != null) {
-    const parRatio = Math.min(0.98, Math.max(0.02, tc.parTime / scaleMax));
+  if (parTime != null) {
+    const parRatio = Math.min(0.98, Math.max(0.02, parTime / scaleMax));
     const parX = Math.round(bar.x + bar.w * parRatio);
     r.line(parX, bar.y - 7, parX, bar.y + bar.h + 7, P.brass, 2.5);
     r.circle(parX, bar.y - 7, 3.5, P.brass);
     const labelX = Math.min(bar.x + bar.w - 94, Math.max(bar.x + 4, parX + 8));
-    f(r, `基准 ${tc.parTime}`, labelX, bar.y - 15, {
+    f(r, `基准 ${parTime}`, labelX, bar.y - 15, {
       size: 11,
       color: P.brass,
       weight: 680,
