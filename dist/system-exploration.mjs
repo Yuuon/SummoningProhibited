@@ -245,7 +245,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     fieldOrigins:fieldwork?.origins});
   const localHandoff=createWorldLocalHandoff(world.localHandoff,{assert:requireWorld,only,key,positive,records,facts,
     subject,entities,sites,present,openedBySubject,hasComparisonRecords,fieldOrigins:fieldwork?.origins,
-    release:obligations?.handoffRelease});
+    release:obligations?.handoffRelease,materialChecks,comparisonRevision});
   const carriedReturn=createWorldCarriedReturn(world.carriedReturn,{assert:requireWorld,only,key,positive,records,facts,items,
     entities,subject,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject});
   const publication=createWorldLocalPublication(world.localPublication,{assert:requireWorld,only,key,positive,records,facts,
@@ -299,6 +299,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const traceContext={assert:requireWorld,only,key,text:isText,origins:fieldwork?.origins,facts,subject,at:negotiationPlace};
   const witnessedCheck=createWitnessedCheck(materialRules,traceContext);
   const prevention=createPreventionCheck(materialRules,traceContext,refusals);
+  if(prevention?.completion) requireWorld(world.localHandoff?.preventionInput===prevention.resultFact);
   if(witnessedCheck||prevention) requireWorld(!(witnessedCheck&&prevention)&&offers.size>0&&!negotiation.openingOnIdentity&&
     materialChecks.size===materialRules.length&&!transfer?.rule.immediate&&fixedBinding?.contract==='system-exploration'&&
     fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
@@ -379,7 +380,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         'publicDisclosure','disclosureResolution','summoningSource','cost','basisAction','requiredActions','witnessedCheck','prevention'])&&
         records(offer.requires)&&participants(offer.present)&&offer.witnessedCheck===witnessedCheck?.resultFact&&
         (!witnessedCheck||offer.requires.includes(witnessedCheck.resultFact))&&
-        offer.prevention===prevention?.resultFact&&(!prevention||offer.requires.includes(prevention.resultFact))&&
+        offer.prevention===prevention?.resultFact&&(!prevention||offer.requires.includes(prevention.completion??prevention.resultFact))&&
         validRequiredActions(offer)&&
         (offer.cost===undefined||positive(offer.cost))&&
         (offer.basisAction===undefined||only(offer.basisAction,['actionId','target','at','fact'])&&
@@ -1109,6 +1110,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'readyCollaborator':
       case 'completeHandoff':
         message=localHandoff.apply(s,next,verb,event,learn);
+        if(world.localHandoff.preventionInput) prevention.completed(s,next,event.handoff.preventionRevision);
         break;
       case 'divertPassage':
         message=localPassage.cooperate(s,next,event,learn);

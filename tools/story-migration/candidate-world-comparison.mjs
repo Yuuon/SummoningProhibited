@@ -553,7 +553,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           const index=source.hotspots[at].findIndex(point=>point.id===target);
           const beat=beats?.findIndex(([,text])=>text===result?.text);
           check(field&&!localHandoff&&typeof spec.id==='string'&&spec.id&&
-            Object.keys(spec).every(key=>['kind','id','hotspot','completionAt','evidenceInputs','releaseInput'].includes(key))&&
+            Object.keys(spec).every(key=>['kind','id','hotspot','completionAt','evidenceInputs','releaseInput','preventionInput'].includes(key))&&
             target===spec.hotspot&&target!==subject&&source.hotspots[at][index]?.kind==='ledger'&&
             action.category==='inspect'&&afterIdentity===undefined&&completedAction===undefined,
           path,'现场接续须在原办理热点实查，不附加协作者或开谈条件');
@@ -580,7 +580,16 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
             ...(spoken>=0?{collaboratorBeat:'/investigation/investigationBeats/'+sourceId+'/'+spoken}:{})});
         }
         localHandoff.complete={requires:requires.map(id),excludes:excludes.map(id),fact:id(grant),cost:action.cost};
-        if(onsiteHandoff||localHandoff.dispatchAt!==undefined) {
+        if(spec.preventionInput!==undefined) {
+          const stop=sourceActions.get(mapping.prevention?.action);
+          check(onsiteHandoff&&spec.completionAt===undefined&&spec.evidenceInputs===undefined&&spec.releaseInput===undefined&&
+            mapping.prevention?.completion===sourceId&&stop?.grant===spec.preventionInput&&
+            requires.length===1&&requires[0]===stop.grant&&at===stop.at,
+          path+'/requires','现场接续须单独引用同场制止结果');
+          localHandoff.preventionInput=id(stop.grant);
+          localHandoffSource.preventionInput={requires:path+'/requires/0',action:'/actions/'+source.actions.indexOf(stop),
+            result:'/evidence/'+source.evidence.indexOf(facts.get(stop.grant))};
+        } else if(onsiteHandoff||localHandoff.dispatchAt!==undefined) {
           const {evidenceInputs,releaseInput}=spec, materials=onsiteHandoff?requires:requires.filter(fact=>id(fact)!==localHandoff.ready.fact);
           check(Array.isArray(evidenceInputs)&&evidenceInputs.length===2&&new Set(evidenceInputs).size===2&&
             materials.length===2&&evidenceInputs.every((fact,i)=>onsiteHandoff?materials[i]===fact:materials.includes(fact)),
@@ -952,12 +961,13 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   '/actions','缺断源、现场保护或两个独立核验步骤');
   check(!materialInputs||materialChecks.length>0&&materialChecks.length===Object.keys(materialInputs).length,
     '/actions','缺现场材料核对映射');
-  // Both effects trace their materials to the source readings. A prevention
-  // requires a separate channel, whereas a witness participates at the site.
+  // Trace each material to its source. A direct stop leaves a separate
+  // completion step between the subject's comparison and consent.
   const prevention=mapping.prevention, checkSpec=prevention??mapping.witnessedCheck;
   check(prevention===undefined||prevention&&mapping.witnessedCheck===undefined,'/actions','现场核对结果声明冲突');
   if(checkSpec!==undefined) {
-    const {action,role,conclusion,inputs}=checkSpec;
+    const direct=prevention?.directInputs!==undefined;
+    const {action,role,conclusion}=checkSpec, inputs=direct?prevention.directInputs:checkSpec.inputs;
     const effect=prevention?'prevention':'witness';
     const original=source.actions.find(a=>a.id===action);
     const result=original?.grant, rule=materialChecks.find(r=>r.resultFact===result);
@@ -966,13 +976,14 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       original.requires?.length===rule.materials.length&&!rule.requires.length&&
       Array.isArray(inputs)&&inputs.length>=2&&new Set(inputs).size===inputs.length,
     link?.path??'/actions','现场核对须绑定原动作、材料和短拍');
+    const finalFact=direct?localHandoff?.complete?.fact:result;
     if(prevention) {
       check(rule.materials.length===2&&rule.materials.every((fact,i)=>fact===original.requires[i])&&
         inputs.length===2&&source.actions.filter(a=>a.grant===result).length===1&&
         investigation.investigationBeats[action].some(([,line])=>line===facts.get(result).text)&&
         rule.excludes.length===1&&refusals.some(r=>r.target===rule.target&&r.at===rule.at&&r.requiresOpened&&
-          r.claim===rule.excludes[0]&&r.excludes.includes(result)&&r.excludes.includes(r.claim)),
-      link.path,'制止须按原顺序呈交互校结论与独立渠道，保留结果短拍和拒绝互斥');
+          r.claim===rule.excludes[0]&&r.excludes.includes(finalFact)&&r.excludes.includes(r.claim)),
+      link.path,'制止须按原顺序呈交双材料，保留结果短拍和拒绝互斥');
     } else check(typeof role==='string'&&role.trim()&&original.label.includes(role)&&rule.materials.length===1,
       link.path,'现场见证须有原角色出处和唯一的本人核对材料');
     function origin(fact,dependencies,pointer) {
@@ -986,18 +997,27 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       return {record:{actionId,fact,source:evidence.source,at:id(a.at)},pointer:{action:prior.path,requires:pointer,
         grant:prior.path+'/grant',source:'/evidence/'+source.evidence.indexOf(evidence)+'/source',beats:prior.beats}};
     }
-    const basis=origin(rule.materials[0],inputs,link.materials[0]);
-    const rows=inputs.map((fact,i)=>origin(fact,[],basis.pointer.action+'/requires/'+i));
-    check(mappedActions[basis.record.actionId].id===conclusion&&(prevention||basis.record.at===rule.at)&&
+    const basis=direct?null:origin(rule.materials[0],inputs,link.materials[0]);
+    const rows=inputs.map((fact,i)=>origin(fact,[],direct?link.materials[i]:basis.pointer.action+'/requires/'+i));
+    check((direct||mappedActions[basis.record.actionId].id===conclusion&&(prevention||basis.record.at===rule.at))&&
       new Set(rows.map(r=>r.record.source)).size===inputs.length,
-    basis.pointer.action,'互校动作须匹配且实查来源须独立');
-    rule[effect]={...(!prevention?{role}:{}),sourceAction:action,conclusion:basis.record,inputs:rows.map(r=>r.record)};
+    basis?.pointer.action??link.path,'核对动作须匹配且实查来源须独立');
+    rule[effect]={...(!prevention?{role}:{}),sourceAction:action,...(basis?{conclusion:basis.record}:{}),inputs:rows.map(r=>r.record)};
     link[effect]={...(!prevention?{role:link.path+'/label'}:{}),action:link.path+'/id',at:link.path+'/at',target:link.path+'/target',
       identity:link.path+'/afterIdentity',opening:link.opening,excludes:link.path+'/visibleWhen/excludes',
       result:'/evidence/'+source.evidence.indexOf(facts.get(result)),beats:link.beats,
-      conclusion:basis.pointer,inputs:rows.map(r=>r.pointer),
+      ...(basis?{conclusion:basis.pointer}:{}),inputs:rows.map(r=>r.pointer),
       worldRule:'/world/negotiation/materialChecks/'+materialChecks.indexOf(rule)+'/'+effect};
-    if(prevention) {
+    if(direct) {
+      check(Object.keys(prevention).every(key=>['action','directInputs','completion'].includes(key))&&
+        materialChecks.length===1&&localHandoff?.preventionInput===result&&
+        inputs.every((fact,i)=>fact===rule.materials[i]&&!identityRule.proof.includes(fact))&&
+        rows[1].record.source===localHandoff.hotspot&&rows[1].record.at===localHandoff.at&&
+        localHandoff.complete.excludes.length===1&&localHandoff.complete.excludes[0]===rule.excludes[0],
+      link.path,'直接制止须保留两份原实查，第二份来自后续接管热点');
+      rule.prevention.completion=finalFact;
+      link.prevention.completion=localHandoffSource.complete;
+    } else if(prevention) {
       const independent=origin(rule.materials[1],[],link.materials[1]);
       const all=[...rows,basis,independent];
       check(mappedActions[independent.record.actionId].id===prevention.independent&&
@@ -1014,7 +1034,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         link.prevention.preserveOriginal={original:rows[0].pointer.requires,check:basis.pointer.action,beats:basis.pointer.beats};
       }
     }
-    check(offers.length>0&&offers.every(offer=>offer.requires.includes(result)),link.path,'本人同意须绑定当次核对结果');
+    check(offers.length>0&&offers.every(offer=>offer.requires.includes(finalFact)&&(!direct||offer.requires.length===1)),
+      link.path,'本人同意须绑定当次办理结果');
     for(const offer of offers) offer[prevention?'prevention':'witnessedCheck']=result;
   }
   check(inventory.length===Number(Boolean(itemUse)),'/actions','缺指定实例映射');
@@ -1055,7 +1076,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     comparisonChain={comparison:pointer(comparison)+'/grant',statement:pointer(action),
       statementRequires:pointer(action)+'/requires/0',agreementRequires:pointer(offer)+'/requires/0'};
   }
-  else if(materialInputs&&!obligation) check(offers.every(offer=>offer.requires.some(id=>materialChecks.some(rule=>rule.resultFact===id))),
+  else if(materialInputs&&!obligation&&!localHandoff?.preventionInput) check(offers.every(offer=>offer.requires.some(id=>materialChecks.some(rule=>rule.resultFact===id))),
     '/fieldNegotiation/agreements','同意须引用本人的现场核对结论');
   check(Boolean(undertaking?.kind==='subject-agreement')===Boolean(subjectAgreement)&&
     Boolean(undertaking&&!subjectAgreement)===Boolean(mapping.undertaking)&&!(subjectAgreement&&mapping.undertaking)&&

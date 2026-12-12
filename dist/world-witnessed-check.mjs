@@ -2,7 +2,7 @@ import {sameJSON} from './v03-engine.mjs';
 
 // Reconstruct the source readings and the subject's opening independently:
 // either can come first. Only the inputs must precede their own conclusion.
-export function createMaterialTrace(check,{conclusion,inputs},{assert,only,origins,facts,subject,at}) {
+export function createMaterialTrace(check,{conclusion,inputs},{assert,only,origins,facts,subject,at},{direct=false}={}) {
   const originActions=new Set();
   function validate(record,requires) {
     const fact=facts.get(record?.fact), origin=origins?.get(record?.actionId);
@@ -13,9 +13,13 @@ export function createMaterialTrace(check,{conclusion,inputs},{assert,only,origi
     originActions.add(record.actionId);
   }
   for(const input of inputs) validate(input,[]);
-  validate(conclusion,inputs.map(row=>row.fact));
-  assert(conclusion.fact===check.materials[0]&&
-    new Set(inputs.map(input=>input.source)).size===inputs.length);
+  const ids=inputs.map(row=>row.fact);
+  assert(new Set(inputs.map(input=>input.source)).size===inputs.length);
+  if(direct) assert(conclusion===undefined&&sameJSON(ids,check.materials));
+  else {
+    validate(conclusion,ids);
+    assert(conclusion.fact===check.materials[0]);
+  }
 
   function reading(s,record) {
     const revision=1+s.history.findIndex(({id,args,event})=>id===record.actionId&&args.targetId===record.source&&
@@ -35,11 +39,11 @@ export function createMaterialTrace(check,{conclusion,inputs},{assert,only,origi
     const openedRevision=1+s.history.findIndex(({id,args,event})=>id==='negotiate:'+subject&&args.targetId===subject&&
       event.type==='opened'&&event.target===subject);
     if(!identityRevision||identityRevision>=openedRevision||openedRevision>=revision) return null;
-    const basis=reading(s,conclusion);
-    if(!basis||basis.revision>=revision) return null;
-    const records=upstream(s,basis.revision);
+    const basis=direct?null:reading(s,conclusion);
+    if(!direct&&(!basis||basis.revision>=revision)) return null;
+    const records=upstream(s,basis?.revision??revision);
     return records?{subject,at,resultFact:check.resultFact,revision,identityRevision,openedRevision,
-      conclusion:basis,inputs:records}:null;
+      ...(basis?{conclusion:basis}:{}),inputs:records}:null;
   }
   return {originActions,validate,reading,upstream,provenance};
 }

@@ -1,6 +1,32 @@
 import {sameJSON} from './v03-engine.mjs';
 import {createMaterialTrace} from './world-witnessed-check.mjs';
 
+// A stop may leave a separate, still refusable transaction outstanding.
+// The transaction owns its receipt. Neither result fact closes the window.
+function stagedPrevention({assert,refusal,resultFact,completion,result}) {
+  const initial=()=>({status:'pending',result:null});
+  const ready=s=>s.preventionState.status==='pending'&&!s.evidence.includes(refusal.claim)&&result(s,s.revision+1);
+  function apply(s,next,event) {
+    const record=ready(s);
+    assert(record&&record.revision===next.revision);
+    event.prevention=record;
+    next.preventionState={status:'prevented',result:record};
+  }
+  function recorded(s,revision) {
+    if(!['prevented','completed'].includes(s.preventionState.status)||!s.evidence.includes(resultFact)) return false;
+    const expected=result(s,revision), step=s.history[revision-1];
+    return !!expected&&sameJSON(expected,s.preventionState.result)&&sameJSON(expected,step?.event.prevention)&&
+      sameJSON(step.event.facts,[resultFact]);
+  }
+  function completed(s,next,revision) {
+    assert(s.preventionState.status==='prevented'&&revision===s.preventionState.result.revision&&
+      next.evidence.includes(completion));
+    next.preventionState={...s.preventionState,status:'completed',completionRevision:next.revision};
+  }
+  const canRefuse=s=>['pending','prevented'].includes(s.preventionState.status)&&!s.evidence.includes(refusal.claim);
+  return {resultFact,completion,refusal,initial,ready,apply,recorded,completed,canRefuse};
+}
+
 // A comparison can stop a pending outcome. Its independent channel need not
 // precede the cross-check, and the cross-check need not be at the subject.
 export function createPreventionCheck(rules,context,refusals) {
@@ -9,14 +35,25 @@ export function createPreventionCheck(rules,context,refusals) {
   const {assert,only,key,subject,at,facts}=context;
   assert(selected.length===1);
   const [check]=selected, {prevention,resultFact,materials,excludes}=check;
-  assert(only(prevention,['sourceAction','conclusion','inputs','independent','preserveOriginal'])&&
+  const {completion}=prevention, direct=completion!==undefined;
+  assert(only(prevention,direct?['sourceAction','inputs','completion']:
+    ['sourceAction','conclusion','inputs','independent','preserveOriginal'])&&
     key(prevention.sourceAction)&&check.at===at&&materials.length===2&&!check.requires.length&&
     Array.isArray(prevention.inputs)&&prevention.inputs.length===2&&excludes.length===1);
   const {sourceAction,conclusion,inputs,independent,preserveOriginal}=prevention;
   const refusal=refusals.get(excludes[0]);
   assert(refusal?.target===subject&&refusal.at===at&&refusal.requiresOpened&&refusal.claim===excludes[0]&&
-    refusal.excludes.includes(resultFact)&&refusal.excludes.includes(refusal.claim));
-  const trace=createMaterialTrace(check,prevention,context);
+    refusal.excludes.includes(completion??resultFact)&&refusal.excludes.includes(refusal.claim));
+  const trace=createMaterialTrace(check,prevention,context,{direct});
+  if(direct) {
+    assert(key(completion)&&completion!==resultFact&&refusal.excludes.length===2&&check.cost===1&&
+      inputs.every(input=>!facts.get(input.fact).identifies));
+    const result=(s,revision)=>{
+      const basis=trace.provenance(s,revision);
+      return basis?{sourceAction,...basis}:null;
+    };
+    return {...stagedPrevention({assert,refusal,resultFact,completion,result}),originActions:trace.originActions};
+  }
   trace.validate(independent,[]);
   const records=[...inputs,conclusion,independent];
   assert(independent.fact===materials[1]&&new Set(records.map(r=>r.source)).size===records.length&&
