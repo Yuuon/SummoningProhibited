@@ -11,7 +11,13 @@ const triumphCorrectionFiles = `act_inspect_errata_handwriting e-scribe-archive 
   e-archive-clinic act_inspect_clinic_register act_inspect_bereaved_verify e-clinic-court act_inspect_eulogy_seal e-court-scribe`;
 const reformCorrectionFiles = 'do-id-a do-ticket go-0-1 do-id-b do-clock go-1-2';
 const filedDossier = 'do-draft go-0-1 do-id-a go-1-2 do-id-b identify open do-statement do-proof do-file';
+const departureRoutes = {
+  'cult.r07':'do-id-a go-0-1 do-message do-map go-1-2 do-id-b identify open do-alone do-trust agree send',
+  'fall.r07':'do-id-a do-piece go-0-1 do-id-b do-notes go-1-2 identify open do-clear do-statement agree send',
+  'desire.r07':'do-id-a do-record go-0-1 do-id-b do-letter do-escort go-1-2 identify open do-quiet do-meet agree send',
+};
 const routes = {
+  ...departureRoutes,
   'fall.r12': filedDossier+' go-2-0 do-public go-0-2 agree send',
   'royal-mandate.r04': `act_check_buckle act_ask_caravan e-lower-court act_read_ledger act_inspect_survey e-court-lower
     e-lower-yard act_identify_hero act_talk_hero act_persuade_hero act_repatriate_hero`,
@@ -98,6 +104,8 @@ export const trendR05OriginalRoutes=[
   words(trendR05AtOpening+' do-empty go-0-2 do-exit accept send'),
 ];
 export const alternateRoutes = {
+  ...Object.fromEntries(Object.entries(departureRoutes).map(([row,route])=>
+    [row,words(route.replace(/open (do-alone|do-clear|do-quiet)/,'$1 open'))])),
   'cult.r09':words('do-id-b go-0-1 do-id-a do-witness identify go-1-0 do-purge go-0-1 open do-period agree send'),
   'trend.r05':words('do-id-b do-books do-empty go-0-1 do-id-a go-1-2 identify open do-exit accept send'),
   'fall.r12':words(filedDossier+' do-hearing accept send'),

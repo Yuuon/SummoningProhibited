@@ -6,6 +6,7 @@ import {createSystemExploration} from '../../dist/system-exploration.mjs';
 import {obligationScopes} from '../../dist/world-obligations.mjs';
 import {readerVersionForPack} from '../unified/consumer-core.mjs';
 import {digest,json,sha256} from './producer.mjs';
+import {planFieldDeparture} from './field-departure.mjs';
 
 const eventFor={talk:'talked',observe:'observed',sign:'signed',signSubject:'signed',verify:'identified',negotiate:'opened',
   raise:'refused',offer:'agreed',return:'returned',dispatch:'relief-dispatched',takeover:'relief-on-post',
@@ -70,6 +71,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const actionVerbs=new Map(mapping.actions.map(([verb,id])=>[id,verb]));
   check(actionVerbs.size===mapping.actions.length&&source.actions.length===actionVerbs.size&&
     Object.keys(investigation.investigationBeats).length===(field?.beats??source.actions.length),'/actions','动作或短拍分母与映射不符');
+  const departure=planFieldDeparture(source,mapping,{id,targetId,check,actionVerbs});
   const sourceActions=new Map();
   const observations=new Map(), questions=new Map(), checks=new Map(), refusals=[], offers=[], readings=new Map();
   const inventory=[];
@@ -184,6 +186,11 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           ...(completedAction?{requiresOpened:true}:{}),...(afterIdentity?{requiresIdentity:true}:{})});
         break;
       case 'relocate': {
+        if(departure?.action===sourceId) {
+          when.variant=departure.relocation.id;
+          relocations.push(departure.relocation);
+          break;
+        }
         const moves=action.actorMoves;
         check(field&&action.category==='inspect'&&Array.isArray(moves)&&moves.length>0,path+'/actorMoves','缺现场人员迁移');
         const to=moves[0].to;
@@ -644,6 +651,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           actionId,source:mappedActions[actionId].path+'/grant',requires:path+'/requires/'+i,
         }))}:{}),
       ...(correctionSource??{}),
+      ...(departure?.action===sourceId?{worldRule:'/world/fieldwork/relocations/'+(relocations.length-1),
+        ...departure.source}:{}),
       ...(verb==='read'&&afterIdentity!==undefined?{afterIdentity:path+'/afterIdentity'}:{}),
       ...(verb==='present'?{materials:materialInputs[sourceId].map(id=>identityMaterials.includes(id)?
         '/identityRule/proof/'+identityRule.proof.indexOf(id):path+'/requires/'+requires.indexOf(id)),
@@ -776,6 +785,23 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         ...(key==='contract'?{}:{requires:pointer.path+'/requires',excludes:pointer.path+'/visibleWhen/excludes'}),
       }]))};
   }
+  if(departure) {
+    const {relocation,basisOffer,escort}=departure, agreement=compiledAgreements.get(basisOffer);
+    check(agreement&&relocations.includes(relocation),departure.source.offer,'同意缺原退场执行记录');
+    const actionId=['relocate',relocation.target,relocation.id].join(':');
+    const {offer,runtimeId}=agreement;
+    offer.requires=[...new Set([...offer.requires,relocation.resultFact])];
+    offer.basisAction={actionId,target:relocation.target,at:relocation.at,fact:relocation.resultFact};
+    mappedActions[runtimeId].departureBasis={actionId,source:departure.source.action,requires:departure.source.followupRequires};
+    if(escort) {
+      const meeting=topics.find(topic=>topic.id===escort.topic&&topic.at===relocation.at);
+      check(meeting,escort.source.meeting,'缺原现场陪同会面');
+      meeting.present=[...new Set([...(meeting.present??[]),escort.actor])];
+      offer.present=[...new Set([...(offer.present??[]),escort.actor])];
+      mappedActions[meeting.kind+':'+meeting.target+':'+meeting.id].escort=escort.source.actor;
+      mappedActions[runtimeId].escort=escort.source.actor;
+    }
+  }
   const fixedOfferActions=offers.some(offer=>offer.requiredActions);
   check(!field||identity,'/actions','缺现场身份映射');
   if(summoningSource) check(summoningSource.cut&&(mapping.summoningSource==='protection'?
@@ -867,6 +893,12 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(provenance.has(id(ref))?{evidenceSource:provenance.get(id(ref))}:{})}];
   }));
   entities.push(...attendance.values());
+  for(const {entity,existing} of departure?.actors??[]) {
+    const previous=entities.find(row=>row.id===entity.id);
+    check(existing?previous?.at===entity.at:!previous,departure.source.hotspot,'退场或陪同参与者与原现场冲突');
+    if(existing) previous.kind='person';
+    else entities.push(entity);
+  }
   const anchors=Object.entries(field?.groups??{}).map(([ref,people])=>{
     const anchor=entities.find(row=>row.id===id(ref));
     check(anchor?.kind==='object'&&people.every(actor=>actorOrigins.has(actor)&&id(actorOrigins.get(actor))===anchor.at),
@@ -878,6 +910,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     }
     return {id:anchor.id,actors:people.map(id)};
   });
+  if(departure?.anchorRule) anchors.push(departure.anchorRule);
   const links=source.edges.map(({id:ref,from,to,cost,label},index)=>{
     const points=source.hotspots[from].filter(point=>point.actions.includes(ref));
     check(points.length===1,'/edges/'+index,'缺唯一移动热点');
@@ -894,6 +927,12 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     return {id:id(ref),from:id(from),to:id(to),cost,u:point.u,v:point.v,
       ...(point.id===ref?{}:{hotspot:{id:id(point.id),label:point.label}})};
   });
+  const routes=departure?.escort?links.map(({id,from,to},index)=>{
+    const {actor,fact,source}=departure.escort;
+    mappedEdges['move:'+id].escort={worldRule:'/world/fieldwork/routes/'+index,invite:source.invite,
+      actor:source.actor,from:mappedEdges['move:'+id].path+'/from',to:mappedEdges['move:'+id].path+'/to'};
+    return {id,moves:[{actor,from,to,requires:[fact],escort:true}]};
+  }):[];
   const arrival=mapping.localPublication?.arrival;
   if(arrival!==undefined) {
     const index=source.edges.findIndex(edge=>edge.id===arrival?.edgeId);
@@ -912,14 +951,15 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const packId=source.id+suffix;
   const weight=source.scoringPolicy.pointsPerUnit;
   const fieldwork=field?{topics,...(!obligation||actors.length||relocations.length?{
-    actors:actors.map(actor=>({id:id(actor.id),layouts:actorLayouts.get(id(actor.id))??[],
-      ...(actor.visibleIf?{visibleWith:actor.visibleIf.map(id)}:{})})),routes:[],anchors,relocations,
+    actors:[...actors.map(actor=>({id:id(actor.id),layouts:actorLayouts.get(id(actor.id))??[],
+      ...(actor.visibleIf?{visibleWith:actor.visibleIf.map(id)}:{})})),...(departure?.actors.map(({actor})=>actor)??[])],
+    routes,anchors,relocations,
   }:{})}:null;
   const pack={
     id:packId,configId:packId,version:packId+'-'+(mapping.version??1),profile:source.profile,title:source.title,regionId:source.regionId,
     ...(typeof source.publicTitle==='string'&&source.publicTitle.trim()?{publicTitle:source.publicTitle}:{}),
     start:id(source.start),settlement:id(source.settlement),timeLimit:source.timeLimit,
-    nodes:source.nodes.map(node=>({...node,id:id(node.id)})),
+    nodes:[...source.nodes.map(node=>({...node,id:id(node.id)})),...(departure?[departure.destination]:[])],
     evaluation:{ordinary:source.scoringPolicy.base.other,optimal:source.scoringPolicy.base.optimal,
       parTime:source.parTime,timeWeight:weight,
       ...(optimalOffers.length?{best:{basis:'voluntary',
@@ -940,7 +980,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     story:{intro:source.intro,choices,nodes:scenes,speakers,receipts,endings,
       investigation:Object.fromEntries(investigationKeys.map(key=>[key,investigation[key]]))},
   };
-  const localOnly=partial||materialWitness||publicDisclosure||fixedOfferActions||settlementAction||optimalOffers.length>1;
+  const localOnly=partial||materialWitness||publicDisclosure||fixedOfferActions||settlementAction||departure||optimalOffers.length>1;
   const sourceMap={kind:partial?'partial-obligation-witness':materialWitness?mapping.scope:'isolated-comparison',row,cells:mapping.cells,
     source:{file:candidate.file,sha256:candidate.sha256,version:source.version,id:source.id,configId:source.configId},
     target:localOnly?{caseId:packId}:{caseId:packId,selector:'case='+packId},
@@ -953,6 +993,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     ...(comparisonChain?{comparisonChain}:{}),
     ...(localHandoffSource?{localHandoff:localHandoffSource}:{}),
     ...(contractSource?{contractSettlement:contractSource}:{}),
+    ...(departure?{departure:{...departure.source,destination:departure.destination.id,
+      ...(departure.escort?{escort:departure.escort.source}:{})}}:{}),
     ...(field?{projections,actors:Object.fromEntries(actors.map(({id},i)=>[id,'/actors/'+i])),
       evidence:Object.fromEntries(source.evidence.map(({id},i)=>[id,'/evidence/'+i]))}:{}),
     ...(materialInputs||obligation||mapping.sourceAudit?{
@@ -1000,7 +1042,7 @@ export async function emitCandidateComparisons(out,comparisons,{readerVersion}={
       packSha256,readerVersion:readerVersion?.(pack)??
         (pack.world.summoningSource||pack.world.publicDisclosure||pack.evaluation?.best?.offers||
           pack.world.obligations?.some(rule=>rule.contractSettlement)||
-          pack.world.negotiation?.offers?.some(offer=>offer.requiredActions)?
+          pack.world.negotiation?.offers?.some(offer=>offer.requiredActions||offer.basisAction)?
           readerVersionForPack(pack):'1'),
       bundleSha256:digest({packSha256,sourceMap}),path});
     outputs[path]=pack;
