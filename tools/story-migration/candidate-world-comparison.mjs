@@ -8,6 +8,7 @@ import {readerVersionForPack} from '../unified/consumer-core.mjs';
 import {protectedStages} from '../../dist/world-protected-review.mjs';
 import {compileReliefVerification} from './relief-verification.mjs';
 import {compileAccountability} from './accountability.mjs';
+import {compileWitnessedStatement} from './witnessed-statement.mjs';
 import {digest,json,sha256} from './producer.mjs';
 import {planFieldDeparture} from './field-departure.mjs';
 
@@ -27,12 +28,14 @@ const eventFor={talk:'talked',observe:'observed',sign:'signed',signSubject:'sign
   readyCollaborator:'collaborator-ready',completeHandoff:'local-handoff-completed',
   authorizeCarry:'carry-authorized',haltPublication:'publication-stopped',resolvePublicationConflict:'publication-conflict-resolved',
   reconcilePublicRecord:'public-record-reconciled',publishPublicCorrection:'public-record-corrected',
+  issueDisclosurePermit:'disclosure-permitted',signWitnessContract:'witness-contract-signed',
   preparePublicDisclosure:'public-disclosure-prepared',publishDisclosure:'material-disclosed',
   followPublicDisclosure:'public-disclosure-followed-up',fileDisclosureDossier:'dossier-filed',
   publishDossier:'dossier-published',verifyDossierHearing:'dossier-hearing-verified',
   confirmSourceProtection:'source-protection-confirmed',cutSummoningSource:'summoning-source-cut',
   verifySummoningSource:'summoning-source-verified'};
 const disclosureOperations=new Map([
+  ['issueDisclosurePermit','permit'],['signWitnessContract','contract'],
   ['preparePublicDisclosure','prepare'],['publishDisclosure','publish'],['followPublicDisclosure','followup'],
   ['fileDisclosureDossier','file'],['publishDossier','public'],['verifyDossierHearing','hearing'],
 ]);
@@ -549,11 +552,14 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   let initialBindingSource;
   const summoningSource=mapping.summoningSource?{checks:[]}:null;
   const statement=mapping.publicDisclosure==='subject-statement';
+  const witnessed=mapping.publicDisclosure==='witnessed-statement'?
+    compileWitnessedStatement(source,{actionVerbs,facts,subject,id,check}):null;
+  if(witnessed) publicDisclosure=witnessed.rule;
   const independentDisclosure=mapping.publicDisclosure==='independent-witness';
   let siteStop, siteStopSource, issuerResult;
   for(const [index,action] of source.actions.entries()) {
     const sourceId=action.id, verb=actionVerbs.get(sourceId);
-    const publishesStatement=statement&&verb==='publishDisclosure';
+    const publishesStatement=(statement||witnessed)&&verb==='publishDisclosure';
     const path='/actions/'+index;
     const {target,at,grant,requires=[],negotiation,identify,afterIdentity,label,detail}=action;
     const local=targetId(target);
@@ -825,12 +831,22 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         correctionSource={prevention:siteStopSource};
         break;
       }
+      case 'issueDisclosurePermit':
+      case 'signWitnessContract':
       case 'preparePublicDisclosure':
       case 'publishDisclosure':
       case 'followPublicDisclosure':
       case 'fileDisclosureDossier':
       case 'publishDossier':
       case 'verifyDossierHearing': {
+        if(witnessed) {
+          const step=witnessed.steps.get(sourceId);
+          check(field&&step&&step.actionId===[verb,local,publicDisclosure.recordId].join(':'),path,'见证发表动作与原办理点不符');
+          when.variant=publicDisclosure.recordId;
+          when.event=step.event;
+          break;
+        }
+        check(!['issueDisclosurePermit','signWitnessContract'].includes(verb),path,'仅见证发表可使用独立准许和见证契');
         const stage=disclosureOperations.get(verb), result=facts.get(grant);
         const recordId=fieldNegotiation.dispute?.id;
         const method=mapping.publicDisclosure;
@@ -1471,7 +1487,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         worldRule:'/world/undertaking',sources:undertaking.sources.map(({actionId},i)=>({
           actionId,source:mappedActions[actionId].path+'/grant',requires:path+'/requires/'+i,
         }))}:{}),
-      ...(correctionSource??{}),
+      ...(correctionSource??witnessed?.pointers.get(sourceId)??{}),
       ...(departure?.action===sourceId?{worldRule:'/world/fieldwork/relocations/'+(relocations.length-1),
         ...departure.source}:{}),
       ...(verb==='read'&&afterIdentity!==undefined?{afterIdentity:path+'/afterIdentity'}:{}),
@@ -1512,7 +1528,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(action.visibleIf?{visibleIf:path+'/visibleIf'}:{}),
       ...(action.visibleWhen?.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),
     });
-    const hint=mappedOffer||mapping.subjectTestimony||mapping.protectedReview||mapping.privateReview||linked||mapping.localHandoff?.reviewBasis?.escort?action.publicHints?.evidenceRequired:undefined;
+    const hint=mappedOffer||witnessed||mapping.subjectTestimony||mapping.protectedReview||mapping.privateReview||linked||mapping.localHandoff?.reviewBasis?.escort?action.publicHints?.evidenceRequired:undefined;
     const evidenceRequired=typeof hint==='string'?hint:hint?.text;
     if(evidenceRequired) mappedActions[runtimeId].evidenceRequired=path+'/publicHints/evidenceRequired';
     choices[runtimeId]={label,...(detail?{detail}:{}),...(evidenceRequired?{evidenceRequired}:{})};

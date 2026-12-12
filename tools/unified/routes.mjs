@@ -89,6 +89,7 @@ const routes = {
     act_confirm_correction_hero act_repatriate_hero`,
   'outsider.r12': 'do-id-a do-first do-second go-0-1 do-id-b go-1-2 identify open do-public do-choice agree send',
   'triumph.r11': 'do-id-a do-witness go-0-1 do-id-b go-1-2 identify open do-order do-match do-hearing agree send',
+  'triumph.r12': 'do-id-a go-0-1 do-id-b go-1-2 do-permit do-clerk identify open do-refuse do-archive agree send',
   'cult.r12': 'do-id-a do-id-b go-0-1 do-proof do-channel do-speak go-1-2 do-exit identify open agree send',
   'triumph.r10': 'do-id-a do-id-b go-0-2 identify open go-2-1 do-window go-1-2 do-side do-leave agree send',
   'despair.r04': `act_inspect_returned_seat_slip e-camp-ferry act_rollcall_ferry e-ferry-command act_inspect_command_stay_roster
@@ -340,6 +341,29 @@ export function escortedReviewCases() {
   return {branches,loop,deadlines,success:[...pad(route.slice(0,-2),2,30),'agree','send']};
 }
 
+export function witnessedStatementCases() {
+  const route=primaryRoutes['triumph.r12'];
+  const loop=['go-2-1','go-1-2'], arrive=route.slice(0,4), published=route.slice(0,9);
+  const opened=[...arrive,'identify','open'], filed=route.slice(0,10);
+  const refusals=['do-refusal0','do-refusal1'];
+  function pad(prefix,time=31) {
+    const path=[...prefix];
+    if((time-path.length)%2) path.push('go-2-0','go-0-1','go-1-2');
+    while(path.length<time) path.push(...loop);
+    return path;
+  }
+  return {
+    first:words('go-0-2 do-clerk do-permit go-2-0 do-id-a go-0-1 do-id-b go-1-2 identify open do-refuse do-archive agree send'),
+    openFirst:[...opened,'do-clerk','do-permit','do-refuse',...loop,'do-archive','agree','send'],
+    revisit:[...filed,...loop,'agree','send'],
+    branches:[opened,published].flatMap(prefix=>refusals.map(action=>[...prefix,action])),
+    deadlines:[...['do-permit','do-clerk'].map(step=>[...pad(arrive),step]),
+      [...pad(route.slice(0,8)),'do-refuse'],
+      ...['do-archive',...refusals].map(step=>[...pad(published),step]),[...pad(filed),'agree']],
+    success:[...pad(filed,30),'agree','send'],
+  };
+}
+
 export function contactHandoffCases() {
   const route=primaryRoutes['cult.r04'];
   const early=words('go-0-1 do-id-a do-id-b go-1-2 identify open do-refusal0');
@@ -444,6 +468,7 @@ export const alternateRoutes = {
   'outsider.r12':words('do-first do-second go-0-2 do-public go-2-1 do-id-b go-1-0 do-id-a go-0-2 identify open do-choice agree send'),
   'cult.r12':words('go-0-1 do-proof do-channel do-speak go-1-2 do-exit go-2-0 do-id-a do-id-b go-0-2 identify open agree send'),
   'triumph.r11':words('do-witness go-0-2 do-order do-match do-hearing go-2-1 do-id-b go-1-0 do-id-a go-0-2 identify open agree send'),
+  'triumph.r12':words('do-id-a go-0-1 do-id-b go-1-2 do-clerk do-permit identify open do-refuse do-archive agree send'),
   'uprising.r12':words('go-0-2 do-wire do-connect go-2-0 do-id-b go-0-1 do-id-a go-1-2 identify open go-2-1 do-promise go-1-2 do-public agree send'),
   'war.r07':words('read-receipt station-barracks check-barracks ask-coach barracks-station station-freight wait-freight compare-waybill ask-escort shed-post ask-medic ask-registrar post-warehouse match-wrist match-notch identify ask-both-to-leave choose-return manual-return'),
   'triumph.r09':words(`${triumphCorrectionFiles} act_reconcile_rosters act_publish_correction act_identify_hero act_talk_hero

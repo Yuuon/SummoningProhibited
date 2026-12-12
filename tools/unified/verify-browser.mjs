@@ -7,7 +7,7 @@ import {execute,loadBuild,sha} from './verify.mjs';
 import {crossSiteHandoffRoutes,pursuitR04RescueFirst,pursuitR12Revisit,trendR05OriginalRoutes,uprisingR04OpenFirst,
   uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst,privateReviewPaths,testimonyPaths,trialRevisits,arrangementFirst,arrangementRevisits,
   continuityFirst,continuityRevisits,continuityDeadlines,custodyFirst,custodyRevisits,custodyDeadlines,
-  contactHandoffCases,escortedReviewCases,escortedReviewVisit,escortedReviewEdges,
+  contactHandoffCases,witnessedStatementCases,escortedReviewCases,escortedReviewVisit,escortedReviewEdges,
   signRecovery,signAll,signRevisit,signLimits,protectedReviewPaths,
   accountabilityCases,accountabilityRevisits,primaryRoutes,reliefRecovery,reliefEarly,reliefRevisits,reliefCycles,reliefPad,relocationFirst,relocationRevisits,relocationLimits} from './routes.mjs';
 import {serveUnified} from './serve.mjs';
@@ -216,6 +216,12 @@ async function traceRefusal(page,address,row,steps,{afterAction,afterReady=false
       assert.equal(handoff.complete,null);
     }
     const disclosure=Object.values(JSON.parse(saved).state.publicDisclosureState??{})[0];
+    if(row==='triumph.r12') {
+      const published=route.some(id=>id.startsWith('publishDisclosure:'));
+      assert.deepEqual([view.elapsed,!!disclosure.publish,disclosure.followup],[published?10:7,published,null]);
+      if(published) assert.equal(disclosure.publish.contractRevision,disclosure.contract.revision);
+      assert(!view.actions.some(a=>a.enabled&&(disclosureStep(a.id)||/^(raise|offer|return):/.test(a.id))));
+    }
     if(lateDisclosure) {
       const [past,blocked]=Object.hasOwn(disclosure,'prepare')?['prepare','publish']:['publish','followup'];
       assert(disclosure[past]);
@@ -233,7 +239,7 @@ async function traceRefusal(page,address,row,steps,{afterAction,afterReady=false
     }
     return {revision:route.length,site:state.position,coldSha256:sha(saved),
       ...(afterFiling?{claim,fileRevision:disclosure.file.revision}:{}),
-      ...(lateDisclosure?{claim,disclosure}:{}),
+      ...(lateDisclosure||row==='triumph.r12'?{claim,disclosure}:{}),
       ...(afterReady?{readyRevision:handoff.ready.revision}:{})};
   } finally {
     await resumed.close();
@@ -321,8 +327,8 @@ async function resumeSummoningSource(page,address,row,id,revision,{before=false,
     records:Object.fromEntries(Object.entries(state.records).map(([fact,record])=>[fact,record.revision])),coldSha256:sha(saved)}};
 }
 
-const disclosureStep=id=>/^(preparePublicDisclosure|publishDisclosure|followPublicDisclosure):/.test(id);
-const statementCheckpoint=(row,id)=>row==='uprising.r12'&&['verify:subject','negotiate:subject','offer:subject:agree'].includes(id);
+const disclosureStep=id=>/^(issueDisclosurePermit|signWitnessContract|preparePublicDisclosure|publishDisclosure|followPublicDisclosure):/.test(id);
+const statementCheckpoint=(row,id)=>['uprising.r12','triumph.r12'].includes(row)&&['verify:subject','negotiate:subject','offer:subject:agree'].includes(id);
 
 async function resumeDisclosure(page,address,row,id,revision,{beforeIdentity=false}={}) {
   const saved=await raw(page,row);
@@ -347,7 +353,23 @@ async function resumeDisclosure(page,address,row,id,revision,{beforeIdentity=fal
       assert.equal(history[input.revision-1].id,input.actionId);
       assert(history[input.revision-1].event.facts.includes(input.fact));
     }
-    if(row==='uprising.r12') {
+    if(row==='triumph.r12') {
+      const expected={
+        permit:['disclosure-permitted','point-site2-3'],contract:['witness-contract-signed','point-site2-4'],
+        publish:['statement-published','subject'],followup:['statement-archived','point-site2-4'],
+      };
+      assert.equal(receipt.method,'witnessed-statement');
+      assert.deepEqual([event.type,receipt.target],expected[receipt.stage]);
+      if(receipt.stage==='publish') {
+        assert.deepEqual([verified,receipt.permitRevision,receipt.contractRevision],
+          ['subject',record.permit.revision,record.contract.revision]);
+        assert.equal(history[receipt.identityRevision-1].event.type,'identified');
+        assert.equal(history[receipt.openedRevision-1].event.type,'opened');
+      } else if(receipt.stage==='followup') {
+        assert.deepEqual([receipt.target,receipt.contractRevision,receipt.publicationRevision],
+          [record.contract.target,record.contract.revision,record.publish.revision]);
+      }
+    } else if(row==='uprising.r12') {
       assert.equal(receipt.method,'subject-statement');
       if(receipt.stage==='prepare') {
         assert.deepEqual([event.type,receipt.target,record.publish],['public-disclosure-prepared','point-site2-3',null]);
@@ -369,6 +391,16 @@ async function resumeDisclosure(page,address,row,id,revision,{beforeIdentity=fal
   await resumed.locator('#resume').click();
   assert.equal((await progress(resumed,revision)).phase,'explore');
   assert.equal(await raw(resumed,row),saved);
+  if(row==='triumph.r12') {
+    const view=(await directory.consumer().loadSave(saved)).view();
+    const enabled=verb=>view.actions.filter(a=>a.enabled&&a.id.startsWith(verb+':')).length;
+    const opened=history.some(e=>e.event.type==='opened');
+    assert.equal(enabled('raise'),opened&&!record.followup?2:0);
+    assert.equal(enabled('publishDisclosure'),opened&&record.permit&&record.contract&&!record.publish?1:0);
+    assert.equal(enabled('followPublicDisclosure'),record.publish&&!record.followup?1:0);
+    assert.equal(enabled('offer'),record.followup&&!consentReceipt?1:0);
+    assert.equal(enabled('return'),consentReceipt?1:0);
+  }
   if(row==='uprising.r12') {
     const view=(await directory.consumer().loadSave(saved)).view();
     const enabled=id=>view.actions.some(a=>a.enabled&&a.id===id);
@@ -1587,7 +1619,7 @@ async function traceAlternate(address,row,expected,{correction=false,summoningSo
       }
       if(disclosure&&(disclosureStep(id)||statementCheckpoint(row,id))) {
         const resumed=await resumeDisclosure(page,address,row,id,index+1,
-          {beforeIdentity:row!=='uprising.r12'&&!id.startsWith('followPublicDisclosure:subject:')});
+          {beforeIdentity:!['uprising.r12','triumph.r12'].includes(row)&&!id.startsWith('followPublicDisclosure:subject:')});
         page=resumed.page;
         coldStages.push(resumed.stage);
       }
@@ -1713,7 +1745,7 @@ try {
   const identityCheckRows = new Set(['cult.r09']);
   const contractRows = new Set(['trend.r05']);
   const filedRows = new Set(['fall.r12']);
-  const disclosureRows = new Set(['outsider.r12','cult.r12','triumph.r11','uprising.r12']);
+  const disclosureRows = new Set(['outsider.r12','cult.r12','triumph.r11','triumph.r12','uprising.r12']);
   const refusalRows = new Set(['lost.r08','desire.r08','lost.r10',...handoffRows]);
   const fullRows = new Set([
     'royal-mandate.r05','royal-mandate.r12','triumph.r10','desire.r04','pursuit.r10','trend.r10','war.r07',
@@ -1963,8 +1995,14 @@ try {
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{filed:true})}:{}),
         ...(actionOfferRows.has(row)?{coldStages,cancelWrites:0,settlement,
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{actionOffer:true})}:{}),
-        ...(disclosureRows.has(row)?{coldStages,settlement,cancelWrites:0,refusal:await traceRefusal(page,address,row,expected.steps,{lateDisclosure:true}),
+        ...(disclosureRows.has(row)?{coldStages,settlement,cancelWrites:0,
+          ...(row==='triumph.r12'?{}:{refusal:await traceRefusal(page,address,row,expected.steps,{lateDisclosure:true})}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{disclosure:true})}:{}),
+        ...(row==='triumph.r12'?{
+          boundaries:await stagedBoundaries(address,row,expected.steps,{...witnessedStatementCases(),options:{disclosure:true}}),
+          first:await traceTransactionRoute(address,row,witnessedStatementCases().first,[14,13,96],{disclosure:true}),
+          openFirst:await traceTransactionRoute(address,row,witnessedStatementCases().openFirst,[14,13,96],{disclosure:true}),
+          revisit:await traceTransactionRoute(address,row,witnessedStatementCases().revisit,[14,13,96],{disclosure:true})}:{}),
         ...(sourceRows.has(row)?{coldStages,
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{summoningSource:true})}:{}),
         ...(row==='war.r07'?{coldStages,cancelWrites:0,settlement,

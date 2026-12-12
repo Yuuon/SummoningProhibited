@@ -107,6 +107,9 @@ const verbs = {
   confirmEvacuation:{label:'确认安全撤离',category:'talk'},
   confrontOrder:{label:'当面对质',category:'talk'},
   giveTestimony:{label:'请本人出庭陈述',category:'talk'},
+  // Append verbs here to keep the public order of existing actions stable.
+  issueDisclosurePermit:{label:'取得公开准许',category:'inspect'},
+  signWitnessContract:{label:'签订见证契',category:'inspect'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -292,10 +295,12 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   if(issuer) requireWorld(fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&
     fixedBinding.packVersion===pack.version&&!transfer?.rule.immediate);
   const publicDisclosure=createWorldPublicDisclosure(world.publicDisclosure,{assert:requireWorld,only,key,records,facts,
-    entities,fieldOrigins:fieldwork?.origins,subject,openedBySubject,refusals,accountability});
+    entities,fieldOrigins:fieldwork?.origins,subject,openedBySubject,refusals,accountability,binding:fixedBinding});
   requireWorld(!publicDisclosure||negotiation&&offers.size>0&&!transfer?.rule.immediate&&
     fixedBinding?.contract==='system-exploration'&&fixedBinding.caseId===pack.id&&
     fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
+  if(world.publicDisclosure?.method==='witnessed-statement') requireWorld(offers.size===1&&
+    !negotiation.openingOnIdentity&&!undertaking&&!transfer&&!relief&&!materialRules.length);
   if(world.publicDisclosure?.method==='filed') requireWorld(offers.size===2&&
     new Set([...offers.values()].map(offer=>offer.disclosureResolution)).size===2);
   const summoningSource=createWorldSummoningSource(world.summoningSource,{assert:requireWorld,only,key,records,facts,
@@ -536,6 +541,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     'continuity-tested','function-isolated','continuity-verified',
     'custody-witnessed','custody-sealed','custody-shared',
     'public-disclosure-prepared','material-disclosed','hearing-dossier-submitted','public-disclosure-followed-up',
+    'disclosure-permitted','witness-contract-signed','statement-published','statement-archived',
     'dossier-filed','dossier-published','dossier-hearing-verified',
     'source-protection-confirmed','summoning-source-cut','summoning-source-verified','site-prevented'];
   const validWhen=when=>only(when,['event','target','outcome','basis','facts','acquired','offer','variant','before','state','reading'])&&
@@ -866,7 +872,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           witnessReading?'该项核阅已记录，可回顾。':
           procedure?'该项办理已记录。':'这段问话已记录，可回顾。'}:
           tooLate?{code:'insufficientTime',text:'剩余时间不足以完成这项操作。'}:
-            blocked?{code:'worldConditionRequired',text:offer||reviewEscort||linkedSignatures||afterReview||protectedReview?presentation?.evidenceRequired??blocked:blocked}:null,
+            blocked?{code:'worldConditionRequired',text:offer||reviewEscort||linkedSignatures||afterReview||protectedReview||
+              world.publicDisclosure?.method==='witnessed-statement'?presentation?.evidenceRequired??blocked:blocked}:null,
         entry:link?'map':verb==='discardMaterial'?'box':'hotspot',fieldChoice:{category:category??(materialCheck||obligation&&person(entities.get(target))?'talk':spec.category),
           order:Object.keys(verbs).indexOf(verb),
           node:reply?.recordKey??null,repeatable:repeatable??(!reply&&!receiptRequired),publicBlocked:verb==='return'},
@@ -1248,6 +1255,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         message=publicCorrection.apply(s,next,verb,event,learn);
         break;
       case 'preventAtSite':
+      case 'issueDisclosurePermit':
+      case 'signWitnessContract':
       case 'preparePublicDisclosure':
       case 'publishDisclosure':
       case 'followPublicDisclosure':
