@@ -10,7 +10,9 @@ const desireTrade = `show-contract compare-archive read-wrist market-clinic chec
 const triumphCorrectionFiles = `act_inspect_errata_handwriting e-scribe-archive act_inspect_war_report act_inspect_field_roster
   e-archive-clinic act_inspect_clinic_register act_inspect_bereaved_verify e-clinic-court act_inspect_eulogy_seal e-court-scribe`;
 const reformCorrectionFiles = 'do-id-a do-ticket go-0-1 do-id-b do-clock go-1-2';
+const filedDossier = 'do-draft go-0-1 do-id-a go-1-2 do-id-b identify open do-statement do-proof do-file';
 const routes = {
+  'fall.r12': filedDossier+' go-2-0 do-public go-0-2 agree send',
   'royal-mandate.r04': `act_check_buckle act_ask_caravan e-lower-court act_read_ledger act_inspect_survey e-court-lower
     e-lower-yard act_identify_hero act_talk_hero act_persuade_hero act_repatriate_hero`,
   'royal-mandate.r05': `observe:hs_supply_desk use:hs_exchange_shop:echo-clip move:e-lower-court talk:hs_treasury_office
@@ -89,6 +91,7 @@ const routes = {
 };
 export const primaryRoutes = Object.fromEntries(Object.entries(routes).map(([row,route]) => [row,words(route)]));
 export const alternateRoutes = {
+  'fall.r12':words(filedDossier+' do-hearing accept send'),
   'royal-mandate.r10':words('do-id-b go-0-1 do-id-a go-1-2 identify open do-fake do-safe accept send'),
   'outsider.r12':words('do-first do-second go-0-2 do-public go-2-1 do-id-b go-1-0 do-id-a go-0-2 identify open do-choice agree send'),
   'cult.r12':words('go-0-1 do-proof do-channel do-speak go-1-2 do-exit go-2-0 do-id-a do-id-b go-0-2 identify open agree send'),

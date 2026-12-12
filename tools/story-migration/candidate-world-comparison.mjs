@@ -15,11 +15,13 @@ const eventFor={talk:'talked',observe:'observed',sign:'signed',signSubject:'sign
   authorizeCarry:'carry-authorized',haltPublication:'publication-stopped',resolvePublicationConflict:'publication-conflict-resolved',
   reconcilePublicRecord:'public-record-reconciled',publishPublicCorrection:'public-record-corrected',
   preparePublicDisclosure:'public-disclosure-prepared',publishDisclosure:'material-disclosed',
-  followPublicDisclosure:'public-disclosure-followed-up',
+  followPublicDisclosure:'public-disclosure-followed-up',fileDisclosureDossier:'dossier-filed',
+  publishDossier:'dossier-published',verifyDossierHearing:'dossier-hearing-verified',
   confirmSourceProtection:'source-protection-confirmed',cutSummoningSource:'summoning-source-cut',
   verifySummoningSource:'summoning-source-verified'};
 const disclosureOperations=new Map([
   ['preparePublicDisclosure','prepare'],['publishDisclosure','publish'],['followPublicDisclosure','followup'],
+  ['fileDisclosureDossier','file'],['publishDossier','public'],['verifyDossierHearing','hearing'],
 ]);
 const sourceOperations=new Map([
   ['confirmSourceProtection','protection'],['cutSummoningSource','cut'],['verifySummoningSource','checks'],
@@ -104,8 +106,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       authorizeCarry:['category','requires','grant','afterIdentity'],
       haltPublication:['category','requires','grant'],resolvePublicationConflict:['category','requires','grant','afterIdentity'],
       reconcilePublicRecord:['category','requires','grant'],publishPublicCorrection:['category','requires','grant'],
-      preparePublicDisclosure:['category','requires','grant'],publishDisclosure:['category','requires','grant'],
-      followPublicDisclosure:['category','requires','grant','afterIdentity'],
+      ...Object.fromEntries([...disclosureOperations.keys()].map(verb=>[verb,
+        ['category','requires','grant',...(verb==='followPublicDisclosure'?['afterIdentity']:[])]])),
       ...Object.fromEntries([...sourceOperations.keys()].map(verb=>[verb,['category','requires','grant']])),
       use:['category','grant','requires','type','instanceId'],
       omit:['category','requires','grant']};
@@ -277,21 +279,31 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       }
       case 'preparePublicDisclosure':
       case 'publishDisclosure':
-      case 'followPublicDisclosure': {
+      case 'followPublicDisclosure':
+      case 'fileDisclosureDossier':
+      case 'publishDossier':
+      case 'verifyDossierHearing': {
         const stage=disclosureOperations.get(verb), result=facts.get(grant);
         const recordId=fieldNegotiation.dispute?.id;
         const method=mapping.publicDisclosure;
-        check(field&&typeof recordId==='string'&&!publicDisclosure?.[stage]&&
-          (stage==='prepare'?method==='hearing'&&!publicDisclosure:
-            stage==='publish'?(method==='hearing'?publicDisclosure?.prepare:method==='materials'&&!publicDisclosure):
-              method==='materials'&&publicDisclosure?.publish)&&
+        const resolution=stage==='public'||stage==='hearing';
+        const priorStep=resolution?publicDisclosure?.resolutions?.[stage]:publicDisclosure?.[stage];
+        const stageAllowed=stage==='file'?method==='filed'&&!publicDisclosure:
+          resolution?method==='filed'&&publicDisclosure?.file:
+          stage==='prepare'?method==='hearing'&&!publicDisclosure:
+          stage==='publish'?(method==='hearing'?publicDisclosure?.prepare:method==='materials'&&!publicDisclosure):
+          method==='materials'&&publicDisclosure?.publish;
+        check(field&&typeof recordId==='string'&&!priorStep&&stageAllowed&&
           ['talk','inspect'].includes(action.category)&&result?.kind==='fact'&&result.source===target&&
           (afterIdentity===undefined||stage==='followup'&&afterIdentity===true&&completedAction===opening.id)&&
           requires.length>0,path,'公开材料缺少原办理动作、地点或前置材料');
-        const earlier=stage==='followup'?publicDisclosure.publish:stage==='publish'?publicDisclosure?.prepare:null;
-        if(earlier) check(requires.includes(earlier.resultFact),path+'/requires','须引用本次公开或核定结果');
-        if(stage==='publish'&&earlier) check(earlier.at===id(at)&&earlier.target===local,path,'听证须在核定卷宗的受理点提交');
-        const inputPointers=[], inputSources=new Set();
+        const earlier=resolution?publicDisclosure.file:stage==='followup'?publicDisclosure.publish:
+          stage==='publish'?publicDisclosure?.prepare:null;
+        if(earlier) check(requires.includes(earlier.resultFact)&&(!resolution||requires.length===1),
+          path+'/requires','须引用本次入卷、公开或核定结果');
+        if(stage==='hearing'||stage==='publish'&&earlier)
+          check(earlier.at===id(at)&&earlier.target===local,path,'听证须在核定卷宗的受理点提交');
+        const inputPointers=[], inputSources=new Set(), originalStatements=[];
         const inputs=requires.map((fact,i)=>{
           const matches=Object.entries(mappedActions).filter(([,entry])=>sourceActions.get(entry.id).grant===fact);
           const [[actionId,origin]=[]]=matches;
@@ -299,25 +311,37 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           const [kind]=actionId?.split(':')??[];
           check(matches.length===1&&source.actions.filter(action=>action.grant===fact).length===1&&
             evidence.kind==='fact'&&typeof evidence.source==='string'&&!evidence.derivedFrom&&!inputSources.has(evidence.source)&&
-            (fact===earlier?.resultFact?kind===(stage==='publish'?'preparePublicDisclosure':'publishDisclosure'):
+            (fact===earlier?.resultFact?kind===(resolution?'fileDisclosureDossier':
+              stage==='publish'?'preparePublicDisclosure':'publishDisclosure'):
               ['read','ask'].includes(kind)&&sourceActions.get(origin.id).target===evidence.source),
           path+'/requires/'+i,'所用材料须回指唯一原动作和独立的来源，或本次办理记录');
           inputSources.add(evidence.source);
+          const original=sourceActions.get(origin.id);
+          if(stage==='file'&&kind==='ask') {
+            check(original.target===subject&&original.at===at&&original.afterIdentity===true&&
+              original.visibleWhen?.completedAction===opening.id,origin.path,'入卷的原陈述须由已认人开谈后的现场本人提供');
+            originalStatements.push(fact);
+          }
           inputPointers.push({actionId,requires:path+'/requires/'+i,grant:origin.path+'/grant',
-            source:'/evidence/'+source.evidence.indexOf(evidence)+'/source'});
+            source:'/evidence/'+source.evidence.indexOf(evidence)+'/source',
+            ...(stage==='file'&&kind==='ask'?{identity:origin.path+'/afterIdentity',
+              opening:origin.path+'/visibleWhen/completedAction'}:{})});
           return {fact:id(fact),source:evidence.source,actionId};
         });
-        publicDisclosure??={recordId:id(recordId),method};
+        if(stage==='file') check(inputs.length===2&&originalStatements.length===1&&
+          inputs.some(input=>input.source!==subject),path+'/requires','入卷须有现场本人原陈述与独立证物');
+        publicDisclosure??={recordId:id(recordId),method,...(stage==='file'?{resolutions:{}}:{})};
         when.variant=publicDisclosure.recordId;
         if(verb==='publishDisclosure'&&method==='hearing') when.event='hearing-dossier-submitted';
-        publicDisclosure[stage]={sourceAction:id(sourceId),at:id(at),target:local,category:action.category,cost:action.cost,
+        const stages=resolution?publicDisclosure.resolutions:publicDisclosure;
+        stages[stage]={sourceAction:id(sourceId),at:id(at),target:local,category:action.category,cost:action.cost,
           excludes:excludes.map(id),resultFact:id(grant),resultSource:result.source,inputs,
           ...(afterIdentity?{requiresIdentity:true,requiresOpened:true}:{})};
         correctionSource={recordId:'/fieldNegotiation/dispute/id',sourceAction:path+'/id',at:path+'/at',target:path+'/target',
           cost:path+'/cost',category:path+'/category',result:path+'/grant',resultSource:'/evidence/'+source.evidence.indexOf(result)+'/source',
           ...(action.visibleWhen?.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),
           ...(openingPointer?{opening:openingPointer,identity:path+'/afterIdentity'}:{}),
-          inputs:inputPointers,worldRule:'/world/publicDisclosure/'+stage};
+          inputs:inputPointers,worldRule:'/world/publicDisclosure/'+(resolution?'resolutions/':'')+stage};
         break;
       }
       case 'reconcilePublicRecord':
@@ -545,6 +569,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         break;
       case 'offer': {
         const agreement=agreements[sourceId];
+        const selectedResolutions=Object.entries(publicDisclosure?.resolutions??{}).filter(([,step])=>requires.includes(step.resultFact));
+        const selectedResolution=selectedResolutions.length===1?selectedResolutions[0][0]:null;
         check(negotiation==='agree'&&['optimal','other'].includes(agreement?.tier)&&approvedAgreements.has(sourceId)&&
           (!(mapping.undertaking||subjectAgreement)||undertaking&&requires.map(id).includes(undertaking.receiptFact))&&
           (!mapping.relief||relief?.postAt&&requires.map(id).includes(relief.onPostFact))&&
@@ -554,9 +580,9 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           (!mapping.carriedReturn||carriedReturn&&requires.includes(carriedReturn.resultFact))&&
           (!mapping.localPublication||localPublication?.conflict&&requires.includes(localPublication.conflict.resultFact))&&
           (!mapping.publicCorrection||publicCorrection?.publish&&requires.map(id).includes(publicCorrection.publish.resultFact))&&
-          (!mapping.publicDisclosure||publicDisclosure?.publish&&
-            (publicDisclosure.method==='hearing'||publicDisclosure.followup)&&
-            requires.map(id).includes((publicDisclosure.followup??publicDisclosure.publish).resultFact))&&
+          (!mapping.publicDisclosure||(publicDisclosure?.method==='filed'?selectedResolution:
+            publicDisclosure?.publish&&(publicDisclosure.method==='hearing'||publicDisclosure.followup)&&
+              requires.map(id).includes((publicDisclosure.followup??publicDisclosure.publish).resultFact)))&&
           (!summoningSource||summoningSource.cut&&(summoningSource.checks.length?
             summoningSource.checks.every(check=>requires.map(id).includes(check.resultFact)):
             requires.map(id).includes(summoningSource.cut.resultFact)))&&
@@ -575,7 +601,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         if(carriedReturn) offers.at(-1).fieldEffect=carriedReturn.id;
         if(localPublication) offers.at(-1).fieldEffect=localPublication.id;
         if(publicCorrection) offers.at(-1).publicCorrection=publicCorrection.recordId;
-        if(publicDisclosure) offers.at(-1).publicDisclosure=publicDisclosure.recordId;
+        if(publicDisclosure) offer.publicDisclosure=publicDisclosure.recordId;
+        if(selectedResolution) offer.disclosureResolution=selectedResolution;
         if(summoningSource) offers.at(-1).summoningSource=true;
         receipts[when.offer]=agreement.receipt;
         endings.push({when:{event:'returned',target:id(subject),basis:'voluntary',offer:when.offer},
@@ -636,6 +663,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     const mappedOffer=verb==='offer'&&approvedAgreements.size>1;
     if(mappedOffer) Object.assign(mappedActions[runtimeId],{
       agreement:'/fieldNegotiation/agreements/'+sourceId,identity:path+'/afterIdentity',
+      ...(publicDisclosure?.method==='filed'?{resolution:'/world/publicDisclosure/resolutions/'+
+        compiledAgreements.get(sourceId).offer.disclosureResolution}:{}),
       ...(action.requires?{requires:path+'/requires'}:{}),
       ...(action.visibleIf?{visibleIf:path+'/visibleIf'}:{}),
       ...(action.visibleWhen?.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),
@@ -650,7 +679,6 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   }
   const optimalOffers=[...compiledAgreements.values()].filter(({tier})=>tier==='optimal').map(({offer})=>offer.id);
   check(compiledAgreements.size===approvedAgreements.size,'/fieldNegotiation/agreements','缺台账指定的本人协议动作');
-  check(optimalOffers.length<=1,'/fieldNegotiation/agreements','同一案的多份最优协议尚未接入固定评分契约');
   check(Object.keys(agreementActions).every(id=>compiledAgreements.has(id)),
     '/fieldNegotiation/agreements','行动来源配置引用了未知协议');
   for(const [sourceId,{offer,runtimeId}] of compiledAgreements) {
@@ -732,7 +760,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     Boolean(localHandoff?.complete)===Boolean(mapping.localHandoff)&&
     Boolean(carriedReturn)===Boolean(mapping.carriedReturn)&&Boolean(localPublication?.conflict)===Boolean(mapping.localPublication)&&
     Boolean(publicCorrection?.publish)===Boolean(mapping.publicCorrection)&&
-    Boolean(publicDisclosure?.publish)===Boolean(mapping.publicDisclosure),
+    Boolean(publicDisclosure?.publish||publicDisclosure?.file&&publicDisclosure.resolutions.public&&publicDisclosure.resolutions.hearing)
+      ===Boolean(mapping.publicDisclosure),
   '/fieldNegotiation','现场处置与映射不符');
   const proofCount=field?identityRule.sources.length:2;
   check(proofCount>0&&identityRule.proof.length===proofCount&&identityRule.sources.length===proofCount&&
@@ -824,7 +853,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     nodes:source.nodes.map(node=>({...node,id:id(node.id)})),
     evaluation:{ordinary:source.scoringPolicy.base.other,optimal:source.scoringPolicy.base.optimal,
       parTime:source.parTime,timeWeight:weight,
-      ...(optimalOffers.length?{best:{basis:'voluntary',offer:optimalOffers[0],timeWeight:weight}}:{})},
+      ...(optimalOffers.length?{best:{basis:'voluntary',
+        ...(optimalOffers.length===1?{offer:optimalOffers[0]}:{offers:optimalOffers}),timeWeight:weight}}:{})},
     world:{entities,links,inventory,...(undertaking?{undertaking}:{}),...(relief?{relief}:{}),
       ...(transfer?{transfer}:{}),refusals,negotiation:{offers,...(identity?{identity}:{}),...(materialInputs?{materialChecks}:{})},
       ...(fieldwork?{fieldwork}:{}),...(obligation?{obligations:[obligation]}:{}),
@@ -841,7 +871,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     story:{intro:source.intro,choices,nodes:scenes,speakers,receipts,endings,
       investigation:Object.fromEntries(investigationKeys.map(key=>[key,investigation[key]]))},
   };
-  const localOnly=partial||materialWitness||publicDisclosure||fixedOfferActions;
+  const localOnly=partial||materialWitness||publicDisclosure||fixedOfferActions||optimalOffers.length>1;
   const sourceMap={kind:partial?'partial-obligation-witness':materialWitness?mapping.scope:'isolated-comparison',row,cells:mapping.cells,
     source:{file:candidate.file,sha256:candidate.sha256,version:source.version,id:source.id,configId:source.configId},
     target:localOnly?{caseId:packId}:{caseId:packId,selector:'case='+packId},
@@ -898,7 +928,8 @@ export async function emitCandidateComparisons(out,comparisons,{readerVersion}={
     const packSha256=digest(pack);
     manifest.push({contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
       packSha256,readerVersion:readerVersion?.(pack)??
-        (pack.world.summoningSource||pack.world.publicDisclosure||pack.world.negotiation?.offers?.some(offer=>offer.requiredActions)?
+        (pack.world.summoningSource||pack.world.publicDisclosure||pack.evaluation?.best?.offers||
+          pack.world.negotiation?.offers?.some(offer=>offer.requiredActions)?
           readerVersionForPack(pack):'1'),
       bundleSha256:digest({packSha256,sourceMap}),path});
     outputs[path]=pack;

@@ -73,6 +73,9 @@ const verbs = {
   preparePublicDisclosure:{label:'核定公开材料',category:'inspect'},
   publishDisclosure:{label:'提交公开材料',category:'inspect'},
   followPublicDisclosure:{label:'核实公开后的结果',category:'inspect'},
+  fileDisclosureDossier:{label:'将现场材料入卷',category:'inspect'},
+  publishDossier:{label:'公开本次卷宗',category:'inspect'},
+  verifyDossierHearing:{label:'参加卷宗听证',category:'inspect'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -160,10 +163,12 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     transfer?.rule.at===pack.settlement)&&positive(pack.timeLimit)&&
     positive(evaluation?.ordinary)&&positive(evaluation.optimal)&&evaluation.optimal>evaluation.ordinary&&
     nonnegative(evaluation.parTime)&&nonnegative(evaluation.timeWeight)&&
-    (evaluation.best===undefined||only(evaluation.best,['basis','facts','offer','timeWeight'])&&
+    (evaluation.best===undefined||only(evaluation.best,['basis','facts','offer','offers','timeWeight'])&&
       evaluation.best.basis==='voluntary'&&(negotiation?
-        offerKnown(evaluation.best.offer)&&evaluation.best.facts===undefined:
-        evaluation.best.offer===undefined&&records(evaluation.best.facts)&&evaluation.best.facts.length>0&&
+        evaluation.best.facts===undefined&&(evaluation.best.offers===undefined?offerKnown(evaluation.best.offer):
+          evaluation.best.offer===undefined&&validTopicList(evaluation.best.offers)&&evaluation.best.offers.length>0&&
+            evaluation.best.offers.every(offerKnown)):
+        evaluation.best.offer===undefined&&evaluation.best.offers===undefined&&records(evaluation.best.facts)&&evaluation.best.facts.length>0&&
           evaluation.best.facts.every(id=>facts.get(id).kind==='fact'))&&
       nonnegative(evaluation.best.timeWeight??0))&&
     travellers.length===1&&positive(world.identitySources)&&world.identitySources<=new Set(
@@ -245,6 +250,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   requireWorld(!publicDisclosure||negotiation&&offers.size>0&&!transfer?.rule.immediate&&
     fixedBinding?.contract==='system-exploration'&&fixedBinding.caseId===pack.id&&
     fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
+  if(world.publicDisclosure?.method==='filed') requireWorld(offers.size===2&&
+    new Set([...offers.values()].map(offer=>offer.disclosureResolution)).size===2);
   const summoningSource=createWorldSummoningSource(world.summoningSource,{assert:requireWorld,only,key,records,facts,
     entities,fieldOrigins:fieldwork?.origins,binding:fixedBinding,subject});
   requireWorld(!summoningSource||negotiation&&offers.size>0&&!transfer?.rule.immediate&&
@@ -355,7 +362,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       (negotiation.openingCost===undefined||positive(negotiation.openingCost))&&(offers.size>0||transfer?.rule.immediate||inspectionOnly)&&
       [...offers.values()].every(offer=>only(offer,['id','requires','consent','visibleWith','undertaking','relief','transfer',
         'present','excludes','obligation','procedure','channel','passage','fieldEffect','localHandoff','publicCorrection',
-        'publicDisclosure','summoningSource','cost','basisAction','requiredActions'])&&records(offer.requires)&&participants(offer.present)&&
+        'publicDisclosure','disclosureResolution','summoningSource','cost','basisAction','requiredActions'])&&records(offer.requires)&&participants(offer.present)&&
         validRequiredActions(offer)&&
         (offer.cost===undefined||positive(offer.cost))&&
         (offer.basisAction===undefined||only(offer.basisAction,['actionId','target','at','fact'])&&
@@ -378,7 +385,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         (localHandoff?localHandoff.validOffer(offer):offer.localHandoff===undefined)&&
         (fieldEffect?fieldEffect.validOffer(offer):offer.fieldEffect===undefined)&&
         (publicCorrection?publicCorrection.validOffer(offer):offer.publicCorrection===undefined)&&
-        (publicDisclosure?publicDisclosure.validOffer(offer):offer.publicDisclosure===undefined)&&
+        (publicDisclosure?publicDisclosure.validOffer(offer):offer.publicDisclosure===undefined&&offer.disclosureResolution===undefined)&&
         (summoningSource?summoningSource.validOffer(offer):offer.summoningSource===undefined)&&
         offer.requires.every(id=>facts.get(id).kind==='fact'&&!agreementFacts.includes(id))&&
         (offer.consent===undefined||facts.get(offer.consent)?.kind==='fact'&&!facts.get(offer.consent).identifies))&&
@@ -434,6 +441,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     'carry-authorized','publication-stopped','publication-conflict-resolved','witness-read','material-taken','material-discarded',
     'collaborator-ready','local-handoff-completed','public-record-reconciled','public-record-corrected',
     'public-disclosure-prepared','material-disclosed','hearing-dossier-submitted','public-disclosure-followed-up',
+    'dossier-filed','dossier-published','dossier-hearing-verified',
     'source-protection-confirmed','summoning-source-cut','summoning-source-verified'];
   const validWhen=when=>only(when,['event','target','outcome','basis','facts','acquired','offer','variant','before','state','reading'])&&
     outcomes.includes(when.event)&&(when.target===undefined||entities.has(when.target)||when.event==='moved'&&links.has(when.target))&&
@@ -646,7 +654,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     (!offer.procedure||procedureReceipt(s,offer))&&(!offer.channel||returnChannel.review(s))&&
     (!offer.passage||localPassage.current(s))&&(!offer.localHandoff||localHandoff.current(s))&&
     (!offer.publicCorrection||publicCorrection.current(s))&&
-    (!offer.publicDisclosure||publicDisclosure.consentBasis(s))&&
+    (!offer.publicDisclosure||publicDisclosure.consentBasis(s,offer))&&
     (!offer.summoningSource||summoningSource.current(s))&&
     (!offer.basisAction||offerBasisRevision(s,offer)>0)&&
     (!offer.requiredActions||consentActionBasis(s,offer))&&
@@ -670,7 +678,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           (!offer.passage||localPassage.authorized(s,receipt,acceptance))&&
           (!offer.localHandoff||localHandoff.authorized(s,receipt,acceptance))&&
           (!offer.publicCorrection||publicCorrection.authorized(s,receipt,acceptance))&&
-          (!offer.publicDisclosure||publicDisclosure.authorized(s,receipt,acceptance))&&
+          (!offer.publicDisclosure||publicDisclosure.authorized(s,offer,receipt,acceptance))&&
           (!offer.summoningSource||summoningSource.authorized(s,receipt,acceptance))&&
           (!offer.basisAction||receipt.basisRevision>0&&receipt.basisRevision===offerBasisRevision(s,offer)&&
             receipt.basisRevision===acceptance?.basisRevision&&receipt.revision>receipt.basisRevision)&&
@@ -1086,6 +1094,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'preparePublicDisclosure':
       case 'publishDisclosure':
       case 'followPublicDisclosure':
+      case 'fileDisclosureDossier':
+      case 'publishDossier':
+      case 'verifyDossierHearing':
         message=publicDisclosure.apply(s,next,verb,event,learn);
         break;
       case 'confirmSourceProtection':
@@ -1098,7 +1109,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'photograph':
         event.type=verb==='photograph'?'photographed':'researched';
         if(choice.variant) event.variant=choice.variant;
-        if(requiredActionIds.has(choice.id)) event.at=s.position;
+        if(requiredActionIds.has(choice.id)||publicDisclosure?.originActions?.has(choice.id)) event.at=s.position;
         if(verb==='photograph') next.inventory={...s.inventory,[args.instanceId]:s.inventory[args.instanceId]-1};
         message=learn(choice.discovery)??'现场材料与已有记录相符。';
         break;
@@ -1178,7 +1189,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           next.consentReceipt.publicCorrectionRevision=event.publicCorrectionRevision;
         }
         if(choice.offer.publicDisclosure) {
-          const basis=publicDisclosure.consentBasis(s);
+          const basis=publicDisclosure.consentBasis(s,choice.offer);
           Object.assign(event,basis);
           Object.assign(next.consentReceipt,basis);
         }
@@ -1243,7 +1254,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         const ending=endings.find(r=>storyMatches(s,event,r.when));
         const ordinary=evaluation.ordinary+(evaluation.parTime-next.elapsed)*evaluation.timeWeight;
         const best=evaluation.best;
-        const optimal=best?.basis===event.basis&&(negotiation?best.offer===event.offer:hasFacts(s,best.facts));
+        const optimal=best?.basis===event.basis&&(negotiation?(best.offers??[best.offer]).includes(event.offer):hasFacts(s,best.facts));
         const score=optimal?evaluation.optimal+(evaluation.parTime-next.elapsed)*(best.timeWeight??0):
           Math.max(0,Math.min(evaluation.optimal-1,ordinary));
         next.report={score,...(negotiation?{endingId:event.offer}:{}),
