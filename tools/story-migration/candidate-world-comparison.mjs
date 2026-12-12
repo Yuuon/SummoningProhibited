@@ -99,7 +99,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       offer:['afterIdentity','negotiation','category','requires'],return:['afterIdentity','negotiation'],
       dispatch:['category','requires','grant'],takeover:['category','requires','grant'],
       check:['category','requires','grant'],present:['category','requires','grant','afterIdentity'],transfer:['category','requires','grant'],
-      read:['category','grant','requires'],ask:['category','grant','requires','afterIdentity'],
+      read:['category','grant','requires','afterIdentity'],ask:['category','grant','requires','afterIdentity'],
       relocate:['category','requires','grant','actorMoves'],releaseObligation:['category','requires','grant','afterIdentity'],
       settleObligation:['category','requires','grant','afterIdentity'],
       clearPassage:['category','requires','grant','afterIdentity'],divertPassage:['category','requires','grant'],
@@ -140,6 +140,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       check(completedAction===opening.id&&
       target===subject&&at===returnRule.position&&afterIdentity===true,path+'/visibleWhen/completedAction','须完成原本人开谈');
     }
+    if(verb==='read'&&afterIdentity!==undefined) check(typeof afterIdentity==='boolean',
+      path+'/afterIdentity','调查身份条件须为布尔值');
     if(afterIdentity!==undefined&&['ask','releaseObligation'].includes(verb)) {
       check(afterIdentity===false||afterIdentity===true&&target===subject&&at===returnRule.position,
         path+'/afterIdentity','身份条件须绑定现场本人');
@@ -642,6 +644,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           actionId,source:mappedActions[actionId].path+'/grant',requires:path+'/requires/'+i,
         }))}:{}),
       ...(correctionSource??{}),
+      ...(verb==='read'&&afterIdentity!==undefined?{afterIdentity:path+'/afterIdentity'}:{}),
       ...(verb==='present'?{materials:materialInputs[sourceId].map(id=>identityMaterials.includes(id)?
         '/identityRule/proof/'+identityRule.proof.indexOf(id):path+'/requires/'+requires.indexOf(id)),
         dependencies:requires.flatMap((id,i)=>materialInputs[sourceId].includes(id)?[]:[path+'/requires/'+i]),

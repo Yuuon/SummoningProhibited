@@ -77,6 +77,7 @@ const routes = {
   'desire.r12': 'do-id-a go-0-1 do-id-b identify open go-1-0 do-notice go-0-1 do-name do-proof do-cancel agree send',
   'cult.r05': 'do-id-a go-0-1 do-id-b do-list do-release identify open do-expose do-watch agree send',
   'cult.r06': 'do-id-a do-order go-0-1 do-id-b do-altar go-1-2 identify open do-cut do-verify go-2-1 do-halt go-1-2 agree send',
+  'cult.r09': 'do-id-b go-0-1 do-id-a identify open go-1-0 do-purge go-0-1 do-witness do-period agree send',
   'cult.r10': 'do-id-a go-0-1 do-id-b do-false go-1-2 do-back identify open do-ready do-main do-handoff agree send',
   'cult.r11': 'do-id-a do-time go-0-1 do-id-b do-command go-1-2 identify open do-safe do-protect do-cut agree send',
   'trend.r05': 'do-id-b do-books go-0-1 do-id-a go-1-2 identify open do-money do-paid agree send',
@@ -97,6 +98,7 @@ export const trendR05OriginalRoutes=[
   words(trendR05AtOpening+' do-empty go-0-2 do-exit accept send'),
 ];
 export const alternateRoutes = {
+  'cult.r09':words('do-id-b go-0-1 do-id-a do-witness identify go-1-0 do-purge go-0-1 open do-period agree send'),
   'trend.r05':words('do-id-b do-books do-empty go-0-1 do-id-a go-1-2 identify open do-exit accept send'),
   'fall.r12':words(filedDossier+' do-hearing accept send'),
   'royal-mandate.r10':words('do-id-b go-0-1 do-id-a go-1-2 identify open do-fake do-safe accept send'),
