@@ -240,7 +240,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     subject,entities,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject,
     fieldOrigins:fieldwork?.origins});
   const localHandoff=createWorldLocalHandoff(world.localHandoff,{assert:requireWorld,only,key,positive,records,facts,
-    subject,entities,sites,present,openedBySubject,hasComparisonRecords});
+    subject,entities,sites,present,openedBySubject,hasComparisonRecords,fieldOrigins:fieldwork?.origins});
   const carriedReturn=createWorldCarriedReturn(world.carriedReturn,{assert:requireWorld,only,key,positive,records,facts,items,
     entities,subject,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject});
   const publication=createWorldLocalPublication(world.localPublication,{assert:requireWorld,only,key,positive,records,facts,

@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {execute,loadBuild,sha} from './verify.mjs';
-import {trendR05OriginalRoutes} from './routes.mjs';
+import {crossSiteHandoffRoutes,trendR05OriginalRoutes} from './routes.mjs';
 import {serveUnified} from './serve.mjs';
 
 const [root,playwright,chrome,reportPath,output] = process.argv.slice(2);
@@ -396,6 +396,11 @@ const transactionStages={
     'completeHandoff:subject:debt-handoff':'local-handoff-completed',
     'offer:subject:agree':'agreed',
   },
+  'despair.r09':{
+    'readyCollaborator:point-site0-3:engineer-handoff':'collaborator-ready',
+    'completeHandoff:subject:engineer-handoff':'local-handoff-completed',
+    'offer:subject:agree':'agreed',
+  },
   'fall.r09':{
     'read:point-site2-4:cross':'researched',
     'compare:subject:reason':'compared',
@@ -406,17 +411,32 @@ const transactionStages={
 
 async function resumeTransaction(page,address,row,id,revision) {
   const saved=await raw(page,row);
-  const {history,inventory,consentReceipt,localHandoffState,undertakingReceipt}=JSON.parse(saved).state;
+  const {history,inventory,position,consentReceipt,localHandoffState,undertakingReceipt}=JSON.parse(saved).state;
   const {event,args}=history.at(-1), eventType=transactionStages[row][id];
   const findRevision=type=>history.findIndex(({event})=>event.type===type)+1;
   assert.equal(event.type,eventType);
   assert.deepEqual(inventory,{});
   if(localHandoffState) {
     const {ready,complete}=localHandoffState;
+    const crossSite=row==='despair.r09';
+    const [site,hotspot,collaborator,readyFact,handoffFact]=crossSite?
+      ['site2','point-site0-3','engineer','engineer','transfer']:
+      ['site1','point-site1-4','witness-contact','witness','handover'];
     assert.deepEqual([ready.at,ready.hotspotId,ready.collaboratorId,ready.sourceFact,ready.revision],
-      ['site1','point-site1-4','witness-contact','witness',findRevision('collaborator-ready')]);
+      [site,hotspot,collaborator,readyFact,findRevision('collaborator-ready')]);
+    if(crossSite) {
+      assert.equal(ready.dispatchAt,'site0');
+      assert.equal(history[ready.revision-1].event.at,'site0');
+      assert.equal(position,eventType==='collaborator-ready'?'site0':'site2');
+      if(complete) {
+        const check=history.findIndex(({id})=>id==='read:point-site0-3:check')+1;
+        const capacity=history.findIndex(({id})=>id==='read:point-site2-3:capacity')+1;
+        assert(check>0&&capacity>0);
+        assert.deepEqual(complete.evidenceRevisions,{check,capacity});
+      }
+    }
     if(complete) assert.deepEqual([complete.at,complete.participants,complete.readyRevision,complete.sourceFact,complete.revision],
-      ['site1',['investigator','witness-contact','subject'],ready.revision,'handover',findRevision('local-handoff-completed')]);
+      [site,['investigator',collaborator,'subject'],ready.revision,handoffFact,findRevision('local-handoff-completed')]);
     if(consentReceipt) assert.equal(consentReceipt.handoffRevision,complete.revision);
   } else {
     const cross=history.findIndex(({id})=>id==='read:point-site2-4:cross');
@@ -519,6 +539,14 @@ async function traceDepartureReturn(address,row,steps,build) {
   const {revision,elapsed,report}=session.view();
   assert.equal(elapsed,row==='desire.r07'?14:13);
   return traceAlternate(address,row,{revision,elapsed,score:report.score,coldSha256:sha(session.raw),steps:route},{departure:true});
+}
+
+async function traceDispatchAfterOpening(address,row) {
+  const {session,steps}=await execute(build,directory.rows.get(row),crossSiteHandoffRoutes.dispatchAfterOpening);
+  const {revision,elapsed,report}=session.view();
+  assert.deepEqual([revision,elapsed,report.score],[16,15,92]);
+  return traceAlternate(address,row,{revision,elapsed,score:report.score,coldSha256:sha(session.raw),
+    steps:steps.map(({command})=>command.actionId)},{transaction:true});
 }
 
 async function traceAlternate(address,row,expected,{correction=false,summoningSource=false,warChoice=false,disclosure=false,actionOffer=false,filed=false,contract=false,identityCheck=false,departure=false,materialCheck=false,transaction=false}={}) {
@@ -889,8 +917,10 @@ try {
           }),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{materialCheck:true})}:{}),
         ...(transactionRows.has(row)?{coldStages,cancelWrites:0,settlement,
-          refusal:await traceRefusal(page,address,row,expected.steps,row==='uprising.r06'?{afterReady:true}:{afterAction:'compare:subject:reason'}),
+          refusal:await traceRefusal(page,address,row,expected.steps,row==='uprising.r06'?{afterReady:true}:
+            row==='despair.r09'?{initial:['read:optional-brief:brief']}:{afterAction:'compare:subject:reason'}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{transaction:true})}:{}),
+        ...(row==='despair.r09'?{dispatchAfterOpening:await traceDispatchAfterOpening(address,row)}:{}),
         ...(identityCheckRows.has(row)?{coldStages,cancelWrites:0,settlement,
           refusal:await traceRefusal(page,address,row,expected.steps,{initial:['read:optional-hearsay:hearsay']}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{identityCheck:true})}:{}),

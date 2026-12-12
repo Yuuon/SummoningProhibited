@@ -464,20 +464,36 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       }
       case 'readyCollaborator': {
         const spec=mapping.localHandoff;
+        const dispatch=spec?.dispatch;
         const hotspotIndex=source.hotspots[at].findIndex(point=>point.id===target);
         const hotspot=source.hotspots[at][hotspotIndex], evidence=facts.get(grant);
         const speaker=spec?.fromSpeaker?investigation.investigationSpeakers[spec.collaborator]:null;
         const hotspotPointer='/hotspots/'+at+'/'+hotspotIndex;
         check(field&&spec&&!localHandoff&&hotspot.kind==='ledger'&&target!==subject&&
-          action.category==='inspect'&&at===returnRule.position&&
+          action.category==='inspect'&&(dispatch!==undefined||at===returnRule.position)&&
           evidence?.kind==='fact'&&evidence.source===target&&
           (spec.fromSpeaker?speaker?.role==='field'&&speaker.label:evidence.sourceLabel===hotspot.label),
-        path,'协作者及就位须有同地原热点和来源');
-        localHandoff={id:id(spec.id),at:id(at),hotspot:local,subject:id(subject),collaborator:id(spec.collaborator),
+        path,'协作者及就位须有原热点和来源');
+        localHandoff={id:id(spec.id),at:id(returnRule.position),hotspot:local,subject:id(subject),collaborator:id(spec.collaborator),
           ready:{requires:requires.map(id),excludes:excludes.map(id),fact:id(grant),cost:action.cost}};
         localHandoffSource={hotspot:hotspotPointer,ready:path,
           collaborator:spec.fromSpeaker?'/investigation/investigationSpeakers/'+spec.collaborator:
             '/evidence/'+source.evidence.findIndex(fact=>fact.id===grant)+'/sourceLabel'};
+        if(dispatch!==undefined) {
+          const location=source.nodes.findIndex(node=>node.id===dispatch?.destination), destination=source.nodes[location];
+          const arrivalBeat=investigation.investigationBeats[sourceId]?.findIndex(([,text])=>
+            typeof text==='string'&&text===evidence.text&&destination?.label&&text.includes(destination.label));
+          check(dispatch&&typeof dispatch==='object'&&!Array.isArray(dispatch)&&
+            Object.keys(dispatch).every(key=>['action','destination','arrivalFact'].includes(key))&&
+            dispatch.action===sourceId&&dispatch.arrivalFact===grant&&dispatch.destination===returnRule.position&&
+            dispatch.destination!==at&&arrivalBeat>=0,path,'跨地点调派须绑定原到场事实、短拍及交班地点');
+          localHandoff.dispatchAt=id(at);
+          const arrival='/evidence/'+source.evidence.indexOf(evidence);
+          Object.assign(localHandoffSource,{collaborator:arrival+'/text',dispatch:{action:path+'/id',at:path+'/at',
+            hotspot:path+'/target',cost:path+'/cost',arrivalFact:path+'/grant',arrival,
+            arrivalBeat:'/investigation/investigationBeats/'+sourceId+'/'+arrivalBeat,
+            destination:'/nodes/'+location,returnSite:'/fieldNegotiation/returnRule/position'}});
+        }
         when.variant=localHandoff.id;
         break;
       }
@@ -492,6 +508,26 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         localHandoff.complete={requires:requires.map(id),excludes:excludes.map(id),fact:id(grant),cost:action.cost};
         Object.assign(localHandoffSource,{complete:path,readyRequires:path+'/requires/'+readyIndex,
           ...(spoken>=0?{collaboratorBeat:'/investigation/investigationBeats/'+sourceId+'/'+spoken}:{})});
+        if(localHandoff.dispatchAt!==undefined) {
+          const {evidenceInputs}=spec, materials=requires.filter(fact=>id(fact)!==localHandoff.ready.fact);
+          check(Array.isArray(evidenceInputs)&&evidenceInputs.length===2&&new Set(evidenceInputs).size===2&&
+            materials.length===2&&evidenceInputs.every(fact=>materials.includes(fact)),
+          path+'/requires','跨地点交班须保留两份原独立实查材料');
+          const sources=new Set(), pointers=[];
+          localHandoff.evidenceInputs=evidenceInputs.map(fact=>{
+            const evidence=facts.get(fact), matches=source.actions.filter(action=>action.grant===fact);
+            const [original]=matches, [actionId,entry]=Object.entries(mappedActions).find(([,entry])=>entry.id===original?.id)??[];
+            const requiresPointer=path+'/requires/'+requires.indexOf(fact);
+            check(matches.length===1&&entry&&actionVerbs.get(original.id)==='read'&&evidence?.kind==='fact'&&
+              !evidence.derivedFrom&&evidence.source===original.target&&!sources.has(original.target),
+            requiresPointer,'交班材料须各自回指原热点实查动作');
+            sources.add(original.target);
+            pointers.push({actionId,requires:requiresPointer,at:entry.path+'/at',target:entry.path+'/target',
+              grant:entry.path+'/grant',source:'/evidence/'+source.evidence.indexOf(evidence)+'/source'});
+            return {fact:id(fact),actionId};
+          });
+          localHandoffSource.evidenceInputs=pointers;
+        } else check(spec.evidenceInputs===undefined,path+'/requires','跨地点实查声明须有独立调派');
         when.variant=localHandoff.id;
         break;
       }
@@ -980,7 +1016,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     story:{intro:source.intro,choices,nodes:scenes,speakers,receipts,endings,
       investigation:Object.fromEntries(investigationKeys.map(key=>[key,investigation[key]]))},
   };
-  const localOnly=partial||materialWitness||publicDisclosure||fixedOfferActions||settlementAction||departure||optimalOffers.length>1;
+  const localOnly=partial||materialWitness||publicDisclosure||fixedOfferActions||settlementAction||departure||
+    localHandoff?.dispatchAt!==undefined||optimalOffers.length>1;
   const sourceMap={kind:partial?'partial-obligation-witness':materialWitness?mapping.scope:'isolated-comparison',row,cells:mapping.cells,
     source:{file:candidate.file,sha256:candidate.sha256,version:source.version,id:source.id,configId:source.configId},
     target:localOnly?{caseId:packId}:{caseId:packId,selector:'case='+packId},
@@ -1040,7 +1077,7 @@ export async function emitCandidateComparisons(out,comparisons,{readerVersion}={
     const packSha256=digest(pack);
     manifest.push({contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
       packSha256,readerVersion:readerVersion?.(pack)??
-        (pack.world.summoningSource||pack.world.publicDisclosure||pack.evaluation?.best?.offers||
+        (pack.world.summoningSource||pack.world.publicDisclosure||pack.world.localHandoff?.dispatchAt!==undefined||pack.evaluation?.best?.offers||
           pack.world.obligations?.some(rule=>rule.contractSettlement)||
           pack.world.negotiation?.offers?.some(offer=>offer.requiredActions||offer.basisAction)?
           readerVersionForPack(pack):'1'),
