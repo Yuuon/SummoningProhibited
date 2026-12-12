@@ -5,11 +5,14 @@ export function createWorldLocalHandoff(rule,{assert,only,key,positive,records,f
   present,openedBySubject,hasComparisonRecords,fieldOrigins}) {
   if(rule===undefined) return null;
   const onsite=rule?.kind==='hotspot';
-  assert(only(rule,onsite?['kind','id','at','hotspot','subject','complete','evidenceInputs']:
+  assert(only(rule,onsite?['kind','id','at','completionAt','hotspot','subject','complete','evidenceInputs']:
     ['id','at','dispatchAt','hotspot','subject','collaborator','ready','complete','evidenceInputs']));
   const {id,at,hotspot,collaborator,ready,complete,dispatchAt,evidenceInputs}=rule;
   const crossSite=dispatchAt!==undefined;
-  const dispatchSite=dispatchAt??at;
+  // at is always the subject's site. A remote hotspot needs no collaborator or dispatch.
+  const completionAt=rule.completionAt??at;
+  if(rule.completionAt!==undefined) assert(key(rule.completionAt)&&completionAt!==at);
+  const hotspotAt=dispatchAt??completionAt;
   const validStage=(stage,source)=>{
     if(!only(stage,['requires','excludes','fact','cost'])||!positive(stage.cost)||
       !records(stage.requires)||!records(stage.excludes)||stage.requires.includes(stage.fact)||
@@ -18,7 +21,7 @@ export function createWorldLocalHandoff(rule,{assert,only,key,positive,records,f
     return fact?.kind==='fact'&&fact.source===source&&!fact.identifies&&!fact.derivedFrom;
   };
   assert(key(id)&&rule.subject===subject&&hotspot!==subject&&
-    entities.get(subject)?.at===at&&entities.get(hotspot)?.at===dispatchSite&&entities.get(hotspot)?.kind==='object'&&
+    entities.get(subject)?.at===at&&entities.get(hotspot)?.at===hotspotAt&&entities.get(hotspot)?.kind==='object'&&
     sites.size===1&&sites.get(at)?.policy==='voluntary');
   if(onsite) assert(validStage(complete,hotspot)&&complete.cost===1);
   else assert(key(collaborator)&&new Set(['investigator',subject,hotspot,collaborator]).size===4&&
@@ -46,8 +49,8 @@ export function createWorldLocalHandoff(rule,{assert,only,key,positive,records,f
   const initial=()=>onsite?{complete:null}:{ready:null,complete:null};
   const available=(s,stage)=>hasComparisonRecords(s,stage.requires)&&
     !stage.excludes.some(fact=>s.evidence.includes(fact));
-  const atDispatch=s=>s.position===dispatchSite&&present(s,hotspot);
-  const inScope=s=>s.position===at&&(crossSite||atDispatch(s))&&present(s,subject)&&
+  const atHotspot=s=>s.position===hotspotAt&&present(s,hotspot);
+  const inScope=s=>s.position===at&&(hotspotAt!==at||atHotspot(s))&&present(s,subject)&&
     s.verified===subject&&openedBySubject(s);
 
   function readyRecord(revision) {
@@ -55,7 +58,7 @@ export function createWorldLocalHandoff(rule,{assert,only,key,positive,records,f
       ...(crossSite?{dispatchAt}:{})};
   }
   function handoffRecord(revision,readyRevision,evidenceRevisions) {
-    if(onsite) return {ruleId:id,hotspotId:hotspot,at,revision,sourceFact:complete.fact,
+    if(onsite) return {ruleId:id,hotspotId:hotspot,at:completionAt,revision,sourceFact:complete.fact,
       inputs:evidenceInputs.map(({fact,actionId})=>{
         const origin=fieldOrigins.get(actionId);
         return {actionId,fact,at:origin.at,target:origin.target,revision:evidenceRevisions[fact]};
@@ -63,9 +66,9 @@ export function createWorldLocalHandoff(rule,{assert,only,key,positive,records,f
     return {ruleId:id,subjectId:subject,collaboratorId:collaborator,at,participants:['investigator',collaborator,subject],
       readyRevision,revision,sourceFact:complete.fact,...(crossSite?{evidenceRevisions}:{})};
   }
-  const readinessEvent=record=>({type:'collaborator-ready',target:hotspot,variant:id,at:dispatchSite,
+  const readinessEvent=record=>({type:'collaborator-ready',target:hotspot,variant:id,at:hotspotAt,
     readiness:record,facts:[ready.fact]});
-  const completedEvent=record=>({type:'local-handoff-completed',target:targetId,variant:id,at,handoff:record,facts:[complete.fact]});
+  const completedEvent=record=>({type:'local-handoff-completed',target:targetId,variant:id,at:completionAt,handoff:record,facts:[complete.fact]});
 
   function recorded(s,record,actionId,args,expectedEvent) {
     const entry=s.history[record.revision-1];
@@ -86,7 +89,7 @@ export function createWorldLocalHandoff(rule,{assert,only,key,positive,records,f
   }
   function currentReady(s) {
     const record=s.localHandoffState.ready;
-    return record&&(crossSite||atDispatch(s))&&available(s,ready)&&s.evidence.includes(ready.fact)&&
+    return record&&(crossSite||atHotspot(s))&&available(s,ready)&&s.evidence.includes(ready.fact)&&
       sameJSON(record,readyRecord(record.revision))&&
       recorded(s,record,[readyVerb,hotspot,id].join(':'),readyArgs,readinessEvent(record))?record:null;
   }
@@ -103,11 +106,11 @@ export function createWorldLocalHandoff(rule,{assert,only,key,positive,records,f
   const current=s=>inScope(s)?completion(s):null;
 
   function candidates(s,target,add) {
-    if(!onsite&&target===hotspot&&atDispatch(s)&&!ready.excludes.some(fact=>s.evidence.includes(fact))) {
+    if(!onsite&&target===hotspot&&atHotspot(s)&&!ready.excludes.some(fact=>s.evidence.includes(fact))) {
       add(readyVerb,target,{variant:id,parameters:readyArgs,cost:ready.cost,completed:Boolean(currentReady(s)),
         blocked:available(s,ready)&&!s.evidence.includes(ready.fact)?null:'尚缺请协作者就位的现场依据。'});
     }
-    if(target===targetId&&(onsite?atDispatch(s):inScope(s))&&!complete.excludes.some(fact=>s.evidence.includes(fact))) {
+    if(target===targetId&&(onsite?atHotspot(s):inScope(s))&&!complete.excludes.some(fact=>s.evidence.includes(fact))) {
       const canComplete=(onsite||currentReady(s))&&available(s,complete)&&fieldEvidence(s)&&!s.evidence.includes(complete.fact);
       add(handoffVerb,target,{variant:id,parameters:handoffArgs,cost:complete.cost,completed:Boolean(completion(s)),
         ...(onsite?{category:'inspect',label:'办理现场接续'}:{}),

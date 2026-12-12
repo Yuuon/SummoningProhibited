@@ -73,6 +73,7 @@ const routes = {
   'war.r04': 'go-0-1 do-id-a go-1-2 do-id-b do-guard identify open do-leave do-escape agree send',
   'reform.r08': 'reform-copy reform-witness identify-works-eve reform-wish go-control reform-condition go-works offer:eve:review-paper return:eve',
   'reform.r11': `${reformCorrectionFiles} identify open do-hearing do-public agree send`,
+  'uprising.r04': 'do-id-a do-hospital go-0-1 do-id-b do-road do-trap go-1-2 do-receive go-2-1 do-rescue go-1-2 identify open agree send',
   'uprising.r05': 'do-id-a do-account go-0-1 do-id-b do-list identify open do-deal do-sign agree send',
   'uprising.r06': 'do-id-a do-terms do-paid go-0-1 do-id-b identify open do-cut do-witness do-handover agree send',
   'uprising.r07': 'do-id-a do-id-b go-0-1 do-proof go-1-0 do-trap do-partner go-0-1 do-neutral identify open agree send',
@@ -119,7 +120,9 @@ export const crossSiteHandoffRoutes={
   refusal:words('do-brief do-id-a go-0-1 do-id-b go-1-2 identify open do-refusal0'),
 };
 export const pursuitR12Revisit=words('do-id-a go-0-1 do-id-b identify open do-neutral go-1-0 do-clean go-0-1 do-check agree send');
+export const uprisingR04OpenFirst=words('do-id-a do-hospital go-0-1 do-id-b do-road do-trap go-1-2 identify open do-receive go-2-1 do-rescue go-1-2 agree send');
 export const alternateRoutes = {
+  'uprising.r04':words('do-id-a do-hospital go-0-2 do-receive go-2-1 do-id-b do-road do-trap do-rescue go-1-2 identify open agree send'),
   'pursuit.r12':words('do-clean do-id-a go-0-1 do-id-b identify open do-neutral do-check agree send'),
   'pursuit.r06':words('do-id-a do-id-b go-0-1 identify open do-person do-proof do-transfer agree send'),
   'despair.r12':words('do-id-a go-0-1 do-id-b identify open do-survey go-1-0 do-capacity go-0-1 do-receive agree send'),

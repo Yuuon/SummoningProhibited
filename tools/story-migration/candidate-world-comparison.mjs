@@ -539,15 +539,22 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           const index=source.hotspots[at].findIndex(point=>point.id===target);
           const beat=beats?.findIndex(([,text])=>text===result?.text);
           check(field&&!localHandoff&&typeof spec.id==='string'&&spec.id&&
-            Object.keys(spec).every(key=>['kind','id','hotspot','evidenceInputs'].includes(key))&&
-            target===spec.hotspot&&target!==subject&&at===returnRule.position&&source.hotspots[at][index]?.kind==='ledger'&&
+            Object.keys(spec).every(key=>['kind','id','hotspot','completionAt','evidenceInputs'].includes(key))&&
+            target===spec.hotspot&&target!==subject&&source.hotspots[at][index]?.kind==='ledger'&&
             action.category==='inspect'&&afterIdentity===undefined&&completedAction===undefined,
           path,'现场接续须在原办理热点实查，不附加协作者或开谈条件');
           check(result?.kind==='fact'&&result.source===target&&!result.derivedFrom&&result.text&&beat>=0&&
             source.actions.filter(other=>other.grant===grant).length===1,path+'/grant','接续须有唯一的原结果事实及对应短拍');
-          localHandoff={kind:'hotspot',id:id(spec.id),at:id(at),hotspot:local,subject:id(subject)};
+          check(spec.completionAt===undefined?at===returnRule.position:spec.completionAt===at&&at!==returnRule.position,
+            path+'/at','异地接续必须明确绑定原办理地点，并保留本人送还地点');
+          localHandoff={kind:'hotspot',id:id(spec.id),at:id(returnRule.position),hotspot:local,subject:id(subject)};
           localHandoffSource={hotspot:'/hotspots/'+at+'/'+index,complete:path,
             result:'/evidence/'+source.evidence.indexOf(result),resultBeat:'/investigation/investigationBeats/'+sourceId+'/'+beat};
+          if(spec.completionAt!==undefined) {
+            localHandoff.completionAt=id(at);
+            localHandoffSource.completionAt=path+'/at';
+            localHandoffSource.subjectAt='/fieldNegotiation/returnRule/position';
+          }
         } else {
           const spoken=spec?.fromSpeaker?beats?.findIndex(([speaker])=>speaker===spec.collaborator):-1;
           const readyIndex=requires.indexOf(localHandoff?.ready?.fact);
