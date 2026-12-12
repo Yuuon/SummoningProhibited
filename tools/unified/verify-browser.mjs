@@ -5,7 +5,7 @@ import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {execute,loadBuild,sha} from './verify.mjs';
 import {crossSiteHandoffRoutes,pursuitR04RescueFirst,pursuitR12Revisit,trendR05OriginalRoutes,uprisingR04OpenFirst,
-  uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst} from './routes.mjs';
+  uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst,trialRevisits} from './routes.mjs';
 import {serveUnified} from './serve.mjs';
 
 const [root,playwright,chrome,reportPath,output] = process.argv.slice(2);
@@ -111,6 +111,15 @@ async function traceRefusal(page,address,row,steps,{afterAction,afterReady=false
     if(row==='pursuit.r12') {
       assert.equal(JSON.parse(saved).state.obligations['pursuit-r12-dispute'],'released');
       assert(['clean','neutral'].every(id=>view.evidence.some(f=>f.id===id)));
+    }
+    if(trialRevisits[row]) {
+      const {fieldTrialState:record,history}=JSON.parse(saved).state;
+      assert(!view.actions.some(a=>a.enabled&&/^(runTrial|recoverTrial|compare|offer|return):/.test(a.id)));
+      assert.equal(record.recovery,null);
+      const trial=history.find(step=>step.event.type==='field-trial');
+      assert.equal(record.status,trial?'pending-recovery':'untried');
+      assert.deepEqual(record.trial,trial?.event.trial??null);
+      if(afterAction) assert.equal(route.length,row==='lost.r06'?8:10);
     }
     const handoff=JSON.parse(saved).state.localHandoffState;
     if(reviewPlans[row]) {
@@ -458,6 +467,9 @@ const reviewPlans={
     initial:['read:optional-report:report'],early:8},
 };
 const transactionStages={
+  'lost.r06':{'compare:subject:show':'compared','runTrial:subject:demo':'field-trial','offer:subject:agree':'agreed'},
+  'lost.r09':{'compare:subject:cross':'compared','runTrial:subject:trial':'field-trial',
+    'recoverTrial:subject:recover':'trial-recovered','offer:subject:agree':'agreed'},
   ...Object.fromEntries(Object.entries(reviewPlans).map(([row,{review,finish}])=>[row,
     {[review]:'researched',[finish]:'local-handoff-completed','offer:subject:agree':'agreed'}])),
   'uprising.r11':{[stagedSteps['uprising.r11'].stop]:'site-prevented',[stagedSteps['uprising.r11'].finish]:'material-disclosed',
@@ -528,6 +540,7 @@ const transactionStages={
 };
 
 function traceTransactionRefusal(page,address,row,steps) {
+  if(trialRevisits[row]) return traceRefusal(page,address,row,steps,{afterAction:steps.at(-4)});
   if(reviewPlans[row]) return traceRefusal(page,address,row,alternatives.find(item=>item.row===row).steps,
     {initial:reviewPlans[row].initial,afterAction:reviewPlans[row].review});
   if(row==='uprising.r11') return traceRefusal(page,address,row,alternatives.find(item=>item.row===row).steps,
@@ -557,7 +570,30 @@ async function resumeTransaction(page,address,row,id,revision) {
   const findRevision=type=>history.findIndex(({event})=>event.type===type)+1;
   assert.equal(event.type,eventType);
   assert.deepEqual(inventory,{});
-  if(reviewPlans[row]) {
+  if(trialRevisits[row]) {
+    const {trial,recovery,status}=JSON.parse(saved).state.fieldTrialState;
+    const sample=row==='lost.r09';
+    assert.equal(position,sample?'site2':'site1');
+    assert.equal(verified,'subject');
+    const compared=findRevision('compared');
+    assert.deepEqual(history[compared-1].args.materialIds,sample?['id-a','id-b']:['decay']);
+    assert.equal(status,!trial?'untried':sample&&!recovery?'pending-recovery':'completed');
+    if(trial) {
+      assert.equal(trial.comparisonRevision,compared);
+      assert.deepEqual(history[trial.revision-1].event.trial,trial);
+      if(sample) {
+        const piece=history[trial.object.revision-1];
+        assert.deepEqual([piece.id,piece.event.at,trial.object.trialRevision],['read:point-site0-3:piece','site0',trial.revision]);
+      } else assert.deepEqual(trial.preview,{at:'site1',recipientId:'subject',policy:'voluntary'});
+    }
+    if(recovery) {
+      assert.equal(recovery.trialRevision,trial.revision);
+      assert.deepEqual(recovery.object,trial.object);
+      assert.deepEqual(history[recovery.revision-1].event.recovery,recovery);
+    }
+    if(consentReceipt) for(const r of [consentReceipt,event])
+      assert.deepEqual([r.trialRevision,r.recoveryRevision],[trial.revision,recovery?.revision]);
+  } else if(reviewPlans[row]) {
     const {review,complete}=localHandoffState;
     assert.deepEqual(review,history[review.revision-1].event.review);
     for(const input of review.inputs) {
@@ -721,6 +757,11 @@ async function resumeTransaction(page,address,row,id,revision) {
   assert.equal(await raw(resumed,row),saved);
   const view=(await directory.consumer().loadSave(saved)).view();
   assert.equal(view.actions.some(action=>action.enabled&&action.id==='return:subject'),Boolean(consentReceipt));
+  if(trialRevisits[row]&&!consentReceipt) {
+    const done=JSON.parse(saved).state.fieldTrialState.status==='completed';
+    assert.equal(view.actions.some(a=>a.enabled&&a.id==='raise:subject:refusal0'),!done);
+    assert.equal(view.actions.some(a=>a.enabled&&a.id==='offer:subject:agree'),done);
+  }
   if(localHandoffState?.complete?.inputs) assert(!view.actions.some(action=>action.id==='raise:subject:refusal0'));
   if(stagedSteps[row]&&findRevision('opened')&&!consentReceipt) {
     const done=history.some(step=>step.id===stagedSteps[row].finish);
@@ -760,6 +801,20 @@ async function preventionBoundaries(address,row,steps) {
   const exhausted=await exhaustAction(address,row,route,last,state=>{
     assert.deepEqual([state.preventionState.result?.revision??null,state.evidence.includes(staged?.result??'stop')],
       [staged?steps.indexOf(staged.stop)+1:null,false]);
+  });
+  return {early,exhausted};
+}
+
+async function trialBoundaries(address,row,steps) {
+  const early=await traceRefusal(await open(address),address,row,steps);
+  const reversible=row==='lost.r09', route=steps.slice(0,-3);
+  const rounds=reversible?11:12;
+  for(let i=0;i<rounds;i++) route.push(...(reversible?['move:go-2-1','move:go-1-2']:['move:go-1-0','move:go-0-1']));
+  const exhausted=await exhaustAction(address,row,route,steps.at(-3),state=>{
+    assert.equal(state.fieldTrialState.status,reversible?'pending-recovery':'untried');
+    assert.equal(state.fieldTrialState.trial?.revision,reversible?9:undefined);
+    assert(!state.evidence.includes(reversible?'recover':'demo'));
+    assert.equal(state.fieldTrialState.recovery,null);
   });
   return {early,exhausted};
 }
@@ -1306,6 +1361,8 @@ try {
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{transaction:true})}:{}),
         ...(stagedSteps[row]?{boundaries:await preventionBoundaries(address,row,expected.steps)}:{}),
         ...(reviewPlans[row]?{boundaries:await reviewedHandoffBoundaries(address,row,expected.steps)}:{}),
+        ...(trialRevisits[row]?{boundaries:await trialBoundaries(address,row,expected.steps),
+          revisit:await traceTransactionRoute(address,row,trialRevisits[row],row==='lost.r06'?[12,11,100]:[14,13,96])}:{}),
         ...(row==='trend.r04'?{revisit:await traceTransactionRoute(address,row,trendR04Revisit,[16,15,92])}:{}),
         ...(row==='uprising.r11'?{publishFirst:await traceTransactionRoute(address,row,uprisingR11PublishFirst,[17,16,90])}:{}),
         ...(row==='despair.r09'?{dispatchAfterOpening:await traceTransactionRoute(address,row,
@@ -1345,6 +1402,7 @@ try {
   const required = ['tools/unified/consumer-core.mjs','dist/system-exploration.mjs','dist/world-fieldwork.mjs',
     'dist/world-local-passage.mjs','dist/v04-route.mjs','dist/v04-ui.mjs',
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-local-handoff.mjs')?['dist/world-local-handoff.mjs']:[]),
+    ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-field-trial.mjs')?['dist/world-field-trial.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-obligations.mjs')?['dist/world-obligations.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-subject-agreement.mjs')?['dist/world-subject-agreement.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-public-correction.mjs')?['dist/world-public-correction.mjs']:[]),
