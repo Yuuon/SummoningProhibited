@@ -1,19 +1,23 @@
 import {sameJSON} from './v03-engine.mjs';
 
-export const obligationScopes=['agreement','mistaken-association'];
+export const obligationScopes=['agreement','mistaken-association','arrangement'];
 
 export function createWorldObligations(rules,{assert,only,key,records,positive,places,entities,facts,subject,openedBySubject,
-  fieldOrigins,materialChecks,comparisonRevision,releaseInput}) {
+  fieldOrigins,materialChecks,comparisonRevision,releaseInput,refusals}) {
   if(rules===undefined) return null;
   assert(Array.isArray(rules)&&rules.length>0&&rules.every(rule=>only(rule,
     ['relationId','scope','at','target','requires','excludes','requiresOpened','requiresIdentity','resultFact','cost','contractSettlement',
-      'initialBinding','verifiedBy'])&&
+      'initialBinding','verifiedBy','arrangement'])&&
     key(rule.relationId)&&obligationScopes.includes(rule.scope)&&places.has(rule.at)&&entities.get(rule.target)?.at===rule.at&&
     records(rule.requires)&&rule.requires.every(id=>facts.get(id).kind==='fact')&&
-    (rule.initialBinding===undefined?rule.requires.length>0&&rule.verifiedBy===undefined:
+    (rule.scope==='arrangement'?rule.arrangement&&rules.length===1&&rule.initialBinding===undefined&&
+      rule.contractSettlement===undefined&&rule.verifiedBy===undefined&&rule.target!==subject&&
+      entities.get(rule.target).kind==='object'&&!rule.requires.length&&!rule.requiresOpened&&!rule.requiresIdentity&&
+      rule.cost===1&&!facts.get(rule.resultFact)?.derivedFrom:
+      rule.arrangement===undefined&&(rule.initialBinding===undefined?rule.requires.length>0&&rule.verifiedBy===undefined:
       rule.initialBinding===true&&rule.scope==='mistaken-association'&&rule.target!==subject&&
       entities.get(rule.target).kind==='object'&&!rule.requires.length&&!rule.requiresOpened&&!rule.requiresIdentity&&
-      !rule.contractSettlement&&rule.cost===1&&key(rule.verifiedBy)&&!facts.get(rule.resultFact)?.derivedFrom)&&
+      !rule.contractSettlement&&rule.cost===1&&key(rule.verifiedBy)&&!facts.get(rule.resultFact)?.derivedFrom))&&
     records(rule.excludes)&&!rule.requires.includes(rule.resultFact)&&!rule.excludes.includes(rule.resultFact)&&
     typeof rule.requiresOpened==='boolean'&&typeof rule.requiresIdentity==='boolean'&&
     (!rule.requiresOpened||rule.requiresIdentity)&&positive(rule.cost)&&facts.get(rule.resultFact)?.kind==='fact'&&
@@ -22,6 +26,40 @@ export function createWorldObligations(rules,{assert,only,key,records,positive,p
   const results=rules.flatMap(rule=>rule.contractSettlement?[rule.resultFact,rule.contractSettlement.resultFact]:[rule.resultFact]);
   assert(byRelation.size===rules.length&&new Set(results).size===results.length);
   const originActions=new Set(), verifications=new Map();
+  // A signed release and an independent check, or a credential issued by the releasing desk.
+  // Only this scope records the subject's subsequent choice. Neither step grants consent.
+  const arrangement=rules[0].arrangement;
+  if(arrangement) {
+    const [rule]=rules, {sourceAction,signedByHotspot,evidence,confirmation,offer}=arrangement;
+    const check=materialChecks?.[0], refusal=refusals?.[0];
+    assert(only(arrangement,['sourceAction','signedByHotspot','evidence','confirmation','offer'])&&key(offer)&&
+      only(evidence,['sourceAction','actionId','at','target','fact','mode','cost'])&&
+      only(confirmation,['sourceAction','at','target','resultFact','effect'])&&
+      [sourceAction,evidence.sourceAction,confirmation.sourceAction].every(key)&&
+      new Set([sourceAction,evidence.sourceAction,confirmation.sourceAction]).size===3);
+    const issued=evidence.mode==='issued-after-release', fact=facts.get(evidence.fact);
+    const materials=issued?[evidence.fact]:[rule.resultFact,evidence.fact];
+    assert(materialChecks?.length===1&&check.target===subject&&check.requiresOpened&&!check.requires.length&&
+      check.at===rule.at&&check.cost===1&&sameJSON(check.materials,materials)&&sameJSON(check.excludes,rule.excludes)&&
+      confirmation.target===subject&&confirmation.at===check.at&&confirmation.resultFact===check.resultFact&&
+      refusals?.length===1&&refusal.target===subject&&refusal.at===check.at&&refusal.requiresOpened&&refusal.afterIdentity&&
+      !refusal.requires.length&&sameJSON(rule.excludes,[refusal.claim])&&sameJSON(refusal.excludes,[check.resultFact,refusal.claim]));
+    assert(fact?.kind==='fact'&&!fact.derivedFrom&&!fact.identifies&&fact.source===evidence.target&&
+      evidence.cost===1&&evidence.target!==subject&&entities.get(evidence.target)?.at===evidence.at&&
+      new Set([check.resultFact,rule.resultFact,evidence.fact]).size===3);
+    if(issued) {
+      assert(evidence.target===rule.target&&evidence.at===rule.at&&signedByHotspot===undefined&&
+        confirmation.effect==='anonymous-exit'&&evidence.actionId===['issueCredential',rule.target,rule.relationId].join(':'));
+      results.push(evidence.fact);
+    } else {
+      const origin=fieldOrigins?.get(evidence.actionId);
+      assert(evidence.mode==='independent'&&signedByHotspot===rule.target&&confirmation.effect==='personal-timing'&&
+        evidence.target!==rule.target&&origin?.kind==='read'&&origin.target===evidence.target&&origin.at===evidence.at&&
+        sameJSON(origin.facts,[evidence.fact])&&!origin.requires.length&&!origin.requiresOpened&&!origin.requiresIdentity&&
+        sameJSON(origin.hideWith,rule.excludes));
+      originActions.add(evidence.actionId);
+    }
+  }
   for(const rule of rules) {
     if(rule.initialBinding) {
       const checks=materialChecks?.filter(check=>check.materials.includes(rule.resultFact));
@@ -63,7 +101,8 @@ export function createWorldObligations(rules,{assert,only,key,records,positive,p
   }
 
   const initial=()=>Object.fromEntries(rules.map(({relationId})=>[relationId,'active']));
-  const initialReceipts=()=>rules.some(rule=>rule.contractSettlement)?{contractReceipts:{}}:{};
+  const initialReceipts=()=>arrangement?{arrangementState:{release:null,credential:null,confirmation:null}}:
+    rules.some(rule=>rule.contractSettlement)?{contractReceipts:{}}:{};
   const argsFor=rule=>({targetId:rule.target,relationId:rule.relationId});
   const verbFor=mode=>mode==='settled'?'settleObligation':'releaseObligation';
   const releaseId=rule=>[verbFor('released'),rule.target,rule.relationId].join(':');
@@ -109,6 +148,12 @@ export function createWorldObligations(rules,{assert,only,key,records,positive,p
   function candidates(s,target,add,hasPrerequisites) {
     for(const rule of rules) {
       if(rule.at!==s.position||rule.target!==target) continue;
+      if(arrangement?.evidence.mode==='issued-after-release'&&allowed(s,rule,rule)) {
+        const releaseRevision=actualRelease(s,rule);
+        add('issueCredential',target,{variant:rule.relationId,obligation:rule,parameters:{...argsFor(rule),releaseRevision},
+          cost:arrangement.evidence.cost,completed:!!s.arrangementState.credential,
+          blocked:releaseRevision?null:'尚缺本次撤销记录。'});
+      }
       for(const mode of rule.contractSettlement?['released','settled']:['released']) {
         const step=stepFor(rule,mode);
         if(!allowed(s,rule,step)) continue;
@@ -122,8 +167,22 @@ export function createWorldObligations(rules,{assert,only,key,records,positive,p
     }
   }
 
+  function arrangementRelease(rule,revision) {
+    const {relationId,target,at,resultFact}=rule, {sourceAction,signedByHotspot}=arrangement;
+    return {relationId,target,at,resultFact,sourceAction,revision,
+      ...(signedByHotspot?{method:'signed-waiver',signedByHotspot}:{method:'cancellation'})};
+  }
+  function actualRelease(s,rule) {
+    const revision=releaseRevision(s,rule);
+    return revision&&sameJSON(s.arrangementState?.release,arrangementRelease(rule,revision))?revision:0;
+  }
+  function credentialFor(rule,releaseRevision,revision) {
+    const {sourceAction,target,at,fact}=arrangement.evidence;
+    return {relationId:rule.relationId,sourceAction,target,at,resultFact:fact,releaseRevision,revision};
+  }
   function eventFor(rule,mode,revision) {
     return {type:mode==='settled'?'obligation-settled':'obligation-released',relationId:rule.relationId,scope:rule.scope,at:rule.at,
+      ...(arrangement?{release:arrangementRelease(rule,revision)}:{}),
       materials:mode==='settled'?[rule.contractSettlement.benefit.fact]:[...rule.requires],revision};
   }
   function receiptFor(rule,mode,revision,inputs) {
@@ -133,9 +192,16 @@ export function createWorldObligations(rules,{assert,only,key,records,positive,p
       resultFact:stepFor(rule,mode).resultFact,...inputs};
   }
   function apply(s,next,rule,event,verb) {
+    if(verb==='issueCredential') {
+      const credential=credentialFor(rule,actualRelease(s,rule),next.revision);
+      next.arrangementState={...s.arrangementState,credential};
+      Object.assign(event,{type:'credential-issued',credential});
+      return credential.resultFact;
+    }
     const mode=verb==='settleObligation'?'settled':'released';
     next.obligations={...next.obligations,[rule.relationId]:mode};
     Object.assign(event,eventFor(rule,mode,next.revision));
+    if(arrangement) next.arrangementState={...s.arrangementState,release:event.release};
     if(rule.contractSettlement) {
       const receipt=receiptFor(rule,mode,next.revision,basis(s,rule,mode));
       next.contractReceipts={...s.contractReceipts,[rule.relationId]:receipt};
@@ -158,9 +224,39 @@ export function createWorldObligations(rules,{assert,only,key,records,positive,p
       sameJSON(event,{...eventFor(rule,'released',i+1),target:rule.target,facts:[rule.resultFact]}))+1;
   }
 
+  function arrangementBasis(s) {
+    const [rule]=rules, {evidence,confirmation}=arrangement;
+    if(s.position!==confirmation.at||s.verified!==subject||!openedBySubject(s)||!allowed(s,rule,rule)||
+      !s.evidence.includes(evidence.fact)) return null;
+    const releaseRevision=actualRelease(s,rule);
+    if(!releaseRevision) return null;
+    let evidenceRevision;
+    if(evidence.mode==='independent') {
+      evidenceRevision=investigatedAt(s,evidence);
+      if(!evidenceRevision) return null;
+    } else {
+      evidenceRevision=s.arrangementState.credential?.revision;
+      const entry=s.history[evidenceRevision-1], credential=credentialFor(rule,releaseRevision,evidenceRevision);
+      if(!(evidenceRevision>releaseRevision)||entry?.id!==evidence.actionId||
+        !sameJSON(entry.args,{...argsFor(rule),releaseRevision})||!sameJSON(s.arrangementState.credential,credential)||
+        !sameJSON(entry.event,{type:'credential-issued',target:evidence.target,credential,facts:[evidence.fact]})) return null;
+    }
+    return {relationId:rule.relationId,releaseRevision,evidenceRevision};
+  }
+  function confirmationFor(inputs,revision) {
+    return {...arrangement.confirmation,...inputs,revision};
+  }
+
   // A pre-existing mistaken association can be removed before meeting the subject.
   // The release event itself is the receipt. Both it and the other field record must precede comparison.
-  function comparisonBasis(s,result) {
+  function comparisonBasis(s,result,next) {
+    if(arrangement?.confirmation.resultFact===result) {
+      const inputs=arrangementBasis(s);
+      if(!inputs) return null;
+      const confirmation=confirmationFor(inputs,s.revision+1);
+      if(next) next.arrangementState={...s.arrangementState,confirmation};
+      return {confirmation};
+    }
     const verification=verifications.get(result);
     if(!verification) return null;
     const {rule,check,independent}=verification;
@@ -173,6 +269,14 @@ export function createWorldObligations(rules,{assert,only,key,records,positive,p
 
   function consentBasis(s,offer) {
     const rule=byRelation.get(offer.obligation), mode=offer.obligationOutcome;
+    if(arrangement) {
+      const inputs=arrangementBasis(s), result=arrangement.confirmation.resultFact, revision=comparisonRevision(s,result);
+      if(!inputs||inputs.releaseRevision>=revision||inputs.evidenceRevision>=revision) return null;
+      const entry=s.history[revision-1], confirmation=confirmationFor(inputs,revision);
+      return entry.id===['compare',subject,result].join(':')&&sameJSON(s.arrangementState.confirmation,confirmation)&&
+        sameJSON(entry.event.confirmation,confirmation)?
+        {...inputs,obligationOutcome:mode,comparisonRevision:revision}:null;
+    }
     if(rule.initialBinding) {
       const inputs=comparisonBasis(s,rule.verifiedBy), revision=comparisonRevision(s,rule.verifiedBy);
       if(!inputs||inputs.obligationRevision>=revision||inputs.materialRevision>=revision) return null;
@@ -199,6 +303,8 @@ export function createWorldObligations(rules,{assert,only,key,records,positive,p
   function validOffer(offer) {
     const chosen=byRelation.get(offer.obligation);
     if(offer.obligation!==undefined&&!chosen) return false;
+    if(arrangement) return chosen===rules[0]&&offer.id===arrangement.offer&&offer.obligationOutcome==='released'&&
+      sameJSON(offer.requires,[arrangement.confirmation.resultFact])&&sameJSON(offer.excludes,chosen.excludes);
     if(chosen?.initialBinding) {
       if(offer.obligationOutcome!=='released'||!sameJSON(offer.requires,[chosen.verifiedBy])) return false;
     } else if(chosen?.contractSettlement) {
@@ -214,6 +320,6 @@ export function createWorldObligations(rules,{assert,only,key,records,positive,p
   }
 
   return {byRelation,results,originActions,handoffRelease,initial,initialReceipts,candidates,apply,validOffer,consentBasis,authorized,
-    comparisonBasis,canCompare:(s,result)=>!verifications.has(result)||!!comparisonBasis(s,result),
+    arrangement,comparisonBasis,canCompare:(s,result)=>arrangement?!!arrangementBasis(s):!verifications.has(result)||!!comparisonBasis(s,result),
     ready:(s,offer)=>offer.obligationOutcome?!!consentBasis(s,offer):released(s,offer.obligation)};
 }

@@ -84,6 +84,7 @@ const verbs = {
   preventAtSite:{label:'现场叫停',category:'inspect'},
   runTrial:{label:'执行现场试验',category:'talk'},
   recoverTrial:{label:'收回试验对象',category:'talk'},
+  issueCredential:{label:'办理现场凭据',category:'inspect'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -139,8 +140,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const fieldItems=new Set([fieldwork?.gear?.item,...[...(fieldwork?.pickups.values()??[])].map(row=>row.item)]);
   const obligations=createWorldObligations(world.obligations,{assert:requireWorld,only,key,records,positive,places,entities,facts,
     subject,openedBySubject,fieldOrigins:fieldwork?.origins,materialChecks:negotiation?.materialChecks,comparisonRevision,
-    releaseInput:world.localHandoff?.releaseInput});
-  if(obligations?.originActions.size) requireWorld(!transfer?.rule.immediate&&fixedBinding?.contract==='system-exploration'&&
+    refusals:world.refusals,releaseInput:world.localHandoff?.releaseInput});
+  if(obligations?.originActions.size||obligations?.arrangement) requireWorld(!transfer?.rule.immediate&&fixedBinding?.contract==='system-exploration'&&
     fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
   const present=(s,id)=>fieldwork?fieldwork.present(s,id):atPlace(s,id);
   const canAttend=(id,at)=>entities.get(id)?.at===at||[...(fieldwork?.relocations.values()??[])].some(rule=>
@@ -465,7 +466,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const outcomes=['moved','observed','talked','focused','identified','persuaded','confronted','secured',
     'withdrawn','operated','waited','used','compared','requested','reserved','received','acknowledged','opened','agreed','returned',
     'signed','refused','relief-dispatched','relief-on-post','gathered','quoted','transferred','researched','equipped','photographed',
-    'relocated','obligation-released','obligation-settled','procedure-prepared','procedure-effective','device-tested','passage-cleared','passage-cooperated','passage-departed',
+    'relocated','obligation-released','credential-issued','obligation-settled','procedure-prepared','procedure-effective','device-tested','passage-cleared','passage-cooperated','passage-departed',
     'carry-authorized','publication-stopped','publication-conflict-resolved','witness-read','material-taken','material-discarded',
     'collaborator-ready','local-handoff-completed','public-record-reconciled','public-record-corrected',
     'field-trial','trial-recovered',
@@ -1185,6 +1186,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         fieldwork.applyRelocation(next,choice.relocation,event);
         message=learn([choice.relocation.resultFact]);
         break;
+      case 'issueCredential':
       case 'releaseObligation':
       case 'settleObligation':
         message=learn([obligations.apply(s,next,choice.obligation,event,verb)]);
@@ -1200,7 +1202,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           event.at=s.position;
           if(choice.materialCheck.witness) event.witness=witnessedCheck.participation(s,next.revision);
           if(choice.materialCheck.prevention) prevention.apply(s,next,event);
-          Object.assign(event,obligations?.comparisonBasis(s,event.variant));
+          Object.assign(event,obligations?.comparisonBasis(s,event.variant,next));
         }
         message=learn([choice.materialCheck?.resultFact??choice.comparison.result]);
         break;

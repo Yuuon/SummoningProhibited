@@ -29,13 +29,15 @@ const preventionReaderVersion = 'unified-17';
 const stagedPreventionReaderVersion = 'unified-18';
 const reviewedHandoffReaderVersion = 'unified-19';
 const fieldTrialReaderVersion = 'unified-20';
+const arrangementReaderVersion = 'unified-21';
 export const supportsReaderVersion = version =>
   [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,offerBasisReaderVersion,publicDisclosureReaderVersion,
     requiredOfferActionReaderVersion,filedDisclosureReaderVersion,contractSettlementReaderVersion,crossSiteHandoffReaderVersion,
     scenePassageReaderVersion,hotspotHandoffReaderVersion,initialAssociationReaderVersion,separateHandoffReaderVersion,
     releaseHandoffReaderVersion,subjectStatementReaderVersion,witnessedCheckReaderVersion,preventionReaderVersion,
-    stagedPreventionReaderVersion,reviewedHandoffReaderVersion,fieldTrialReaderVersion].includes(version);
+    stagedPreventionReaderVersion,reviewedHandoffReaderVersion,fieldTrialReaderVersion,arrangementReaderVersion].includes(version);
 export const readerVersionForPack = ({world,evaluation}) =>
+  world.obligations?.some(rule=>rule.scope==='arrangement')?arrangementReaderVersion:
   world.fieldTrial!==undefined?fieldTrialReaderVersion:
   world.localHandoff?.reviewBasis!==undefined?reviewedHandoffReaderVersion:
   world.localHandoff?.preventionInput!==undefined||world.publicDisclosure?.method==='independent-witness'?

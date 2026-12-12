@@ -12,7 +12,7 @@ const eventFor={talk:'talked',observe:'observed',sign:'signed',signSubject:'sign
   raise:'refused',offer:'agreed',return:'returned',dispatch:'relief-dispatched',takeover:'relief-on-post',
   runTrial:'field-trial',recoverTrial:'trial-recovered',
   check:'compared',present:'compared',transfer:'transferred',read:'researched',ask:'researched',relocate:'relocated',use:'used',
-  releaseObligation:'obligation-released',settleObligation:'obligation-settled',clearPassage:'passage-cleared',divertPassage:'passage-cooperated',
+  issueCredential:'credential-issued',releaseObligation:'obligation-released',settleObligation:'obligation-settled',clearPassage:'passage-cleared',divertPassage:'passage-cooperated',
   beginPassage:'passage-departed',preventAtSite:'site-prevented',
   readyCollaborator:'collaborator-ready',completeHandoff:'local-handoff-completed',
   authorizeCarry:'carry-authorized',haltPublication:'publication-stopped',resolvePublicationConflict:'publication-conflict-resolved',
@@ -94,6 +94,61 @@ function compileTrial(spec,{source,subject,returnRule,actionVerbs,sourceActions,
   offers[0].fieldTrial=id;
   return {pointers,rule:{id,operation,subject,at,comparison:compared.grant,inputs,action:trial,refusal:refusal.id,
     ...(restore?{sample:object,recovery:restore}:{})}};
+}
+
+function compileArrangement(spec,{source,subject,returnRule,actionVerbs,sourceActions,mappedActions,materialChecks,
+  facts,offers,refusals,check}) {
+  const {relationId,action,arrangement}=spec;
+  const {mode,signedByHotspot,evidence,confirmation,effect}=arrangement;
+  const issued=mode==='issued-after-release';
+  check(Object.keys(arrangement).every(k=>['mode','signedByHotspot','evidence','confirmation','effect'].includes(k))&&
+    (issued||mode==='independent')&&materialChecks.length===1&&offers.length===1&&refusals.length===1,
+  '/actions','既有安排须有确定的凭据模式、本人核对及唯一同意和拒绝');
+  const [rule]=materialChecks, [refusal]=refusals, [offer]=offers;
+  const pointers={relation:'/fieldNegotiation/dispute/id',agreement:'/fieldNegotiation/agreements/'+offer.id,
+    refusal:mappedActions['raise:'+subject+':'+refusal.id]?.path};
+  function locate(name,verb,requires,stage) {
+    const a=sourceActions.get(name), path='/actions/'+source.actions.indexOf(a);
+    check(a&&actionVerbs.get(name)===verb,path,'缺原办理动作 '+name);
+    const fact=facts.get(a.grant), evidencePath='/evidence/'+source.evidence.indexOf(fact);
+    const variant=verb==='present'||verb==='read'?a.grant:relationId;
+    const actionId=[verb==='present'?'compare':verb,a.target,variant].join(':');
+    const entry=mappedActions[actionId], points=source.hotspots[a.at], index=points.findIndex(p=>p.id===a.target);
+    const hotspot='/hotspots/'+a.at+'/'+index;
+    check(entry?.id===name&&a.cost===1&&fact?.kind==='fact'&&!fact.derivedFrom&&fact.source===a.target&&
+      source.actions.filter(other=>other.grant===a.grant).length===1&&
+      source.investigation.investigationBeats[name]?.some(([,text])=>text===fact.text),
+    path+'/grant','办理结果须回指唯一原事实、热点与短拍');
+    check((a.requires??[]).length===requires.length&&requires.every((id,i)=>a.requires[i]===id),
+      path+'/requires','办理依据或来源顺序不符');
+    check(a.visibleWhen?.excludes?.length===1&&a.visibleWhen.excludes[0]===refusal.claim,
+      path+'/visibleWhen','原拒绝须排除后续手续');
+    if(verb==='present') {
+      check(a.at===returnRule.position&&a.target===subject&&a.afterIdentity===true&&
+        a.visibleWhen.completedAction===source.fieldNegotiation.opening.id&&a.grant===rule.resultFact&&
+        !rule.requires.length&&rule.materials.length===requires.length&&requires.every((id,i)=>rule.materials[i]===id),
+      path,'须由原现场已开谈本人按原顺序核对全部凭据');
+    } else {
+      check(a.category==='inspect'&&a.afterIdentity===undefined&&!a.visibleWhen.completedAction&&
+        points[index]?.kind==='ledger'&&points[index].actions.includes(name)&&a.target!==subject,
+      path,'手续须在原办理热点独立执行');
+    }
+    Object.assign(entry,{result:path+'/grant',source:evidencePath+'/source',hotspot});
+    pointers[stage]=path;
+    return {a,actionId,hotspot};
+  }
+  const {a:release,hotspot}=locate(action,'releaseObligation',[],'release');
+  const {a:proof,actionId}=locate(evidence,issued?'issueCredential':'read',issued?[release.grant]:[],'evidence');
+  check(issued?signedByHotspot===undefined&&effect==='anonymous-exit'&&release.target===proof.target&&release.at===proof.at:
+    signedByHotspot===release.target&&effect==='personal-timing'&&release.target!==proof.target,
+  pointers.evidence,'签字撤单须另取独立依据，连续签发须绑定原撤销热点');
+  if(!issued) pointers.signedByHotspot=hotspot+'/label';
+  const {a:choice}=locate(confirmation,'present',issued?[proof.grant]:[release.grant,proof.grant],'confirmation');
+  check(release.at===choice.at&&offer.requires.length===1&&offer.requires[0]===choice.grant&&
+    refusal.excludes[0]===choice.grant,pointers.agreement,'本人核对完成才可关闭拒绝并取得同意');
+  return {pointers,rule:{sourceAction:action,...(issued?{}:{signedByHotspot}),offer:offer.id,
+    evidence:{mode,actionId,sourceAction:evidence,target:proof.target,at:proof.at,fact:proof.grant,cost:proof.cost},
+    confirmation:{sourceAction:confirmation,at:choice.at,target:choice.target,effect,resultFact:choice.grant}}};
 }
 
 export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
@@ -182,6 +237,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       read:['category','grant','requires','afterIdentity'],ask:['category','grant','requires','afterIdentity'],
       relocate:['category','requires','grant','actorMoves'],releaseObligation:['category','requires','grant','afterIdentity'],
       settleObligation:['category','requires','grant','afterIdentity'],
+      issueCredential:['category','requires','grant'],
       beginPassage:['category','requires','grant','afterIdentity'],preventAtSite:['category','grant'],
       clearPassage:['category','requires','grant','afterIdentity'],divertPassage:['category','requires','grant'],
       readyCollaborator:['category','requires','grant'],completeHandoff:['category','requires','grant','afterIdentity'],
@@ -195,7 +251,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       omit:['category','requires','grant']};
     const withConditions=field&&(sourceOperations.has(verb)||disclosureOperations.has(verb)||['read','ask','relocate','raise','offer','verify','present','releaseObligation','settleObligation',
       'beginPassage','clearPassage','divertPassage','readyCollaborator','completeHandoff','preventAtSite',
-      'runTrial','recoverTrial',
+      'issueCredential','runTrial','recoverTrial',
       'authorizeCarry','haltPublication','resolvePublicationConflict','signSubject','use','omit',
       'reconcilePublicRecord','publishPublicCorrection'].includes(verb));
     for(const name of Object.keys(action)) check(common.includes(name)||fields[verb].includes(name)||
@@ -817,6 +873,11 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         settlementAction=action;
         when.acquired=id(grant);
         break;
+      case 'issueCredential':
+        check(mapping.obligation?.arrangement?.mode==='issued-after-release'&&
+          mapping.obligation.arrangement.evidence===sourceId,path,'须绑定本次撤销后的签发动作');
+        when.acquired=id(grant);
+        break;
       case 'releaseObligation': {
         const relation=mapping.obligation;
         check(field&&relation?.action===sourceId&&!obligation&&obligationScopes.includes(relation.scope),path,'缺唯一、有效的源关系范围');
@@ -825,7 +886,11 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         obligation={relationId:id(relation.relationId),scope:relation.scope,at:id(at),target:local,requires:requires.map(id),
           excludes:excludes.map(id),requiresOpened:Boolean(completedAction),requiresIdentity:afterIdentity===true,
           resultFact:id(grant),cost:action.cost};
-        if(relation.initialBinding!==undefined||relation.verifiedBy!==undefined||!requires.length) {
+        if(relation.scope==='arrangement'||relation.arrangement!==undefined) {
+          check(relation.scope==='arrangement'&&relation.arrangement&&relation.relationId===fieldNegotiation.dispute?.id&&
+            relation.initialBinding===undefined&&relation.verifiedBy===undefined&&!mapping.contractSettlement&&!partial,
+          path,'须绑定原有安排，不可混用误关联或结清');
+        } else if(relation.initialBinding!==undefined||relation.verifiedBy!==undefined||!requires.length) {
           const index=source.hotspots[at].findIndex(point=>point.id===target);
           check(relation.initialBinding===true&&relation.scope==='mistaken-association'&&
             relation.relationId===fieldNegotiation.dispute?.id&&actionVerbs.get(relation.verifiedBy)==='present'&&
@@ -903,6 +968,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
             requires.map(id).includes(summoningSource.cut.resultFact)))&&
           (!mapping.obligation||obligation&&(obligation.initialBinding?
             obligation.verifiedBy&&requires.length===1&&requires[0]===obligation.verifiedBy:
+            obligation.scope==='arrangement'?requires.length===1&&requires[0]===sourceActions.get(mapping.obligation.arrangement.confirmation)?.grant:
             localHandoff?.releaseInput!==undefined?requires.length===1&&requires[0]===localHandoff.complete.fact:
               mapping.contractSettlement||requires.includes(partial?.resultFact??obligation.resultFact))),
         path,'同意缺少原包授权或前置步骤');
@@ -923,7 +989,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         if(independentDisclosure) offer.prevention=siteStop.resultFact;
         if(selectedResolution) offer.disclosureResolution=selectedResolution;
         if(summoningSource) offers.at(-1).summoningSource=true;
-        if(obligation?.initialBinding) offer.obligationOutcome='released';
+        if(obligation?.initialBinding||obligation?.scope==='arrangement') offer.obligationOutcome='released';
         receipts[when.offer]=agreement.receipt;
         endings.push({when:{event:'returned',target:id(subject),basis:'voluntary',offer:when.offer},
           label:agreement.offer.label,...agreement.outcome,handoverSteps:[...agreement.receipt.steps,copy.returnedStep]});
@@ -935,7 +1001,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         break;
     }
     const runtimeId=[['check','present'].includes(verb)?'compare':verb==='signSubject'?'sign':verb,local,
-      verb==='use'?id(action.instanceId):verb==='raise'?id(grant):verb==='check'?id(requires[0]):verb==='releaseObligation'||verb==='settleObligation'?id(mapping.obligation.relationId):
+      verb==='use'?id(action.instanceId):verb==='raise'?id(grant):verb==='check'?id(requires[0]):['releaseObligation','settleObligation','issueCredential'].includes(verb)?id(mapping.obligation.relationId):
         when.offer??when.variant].filter(Boolean).join(':');
     const beats=investigation.investigationBeats[sourceId];
     const backdrop=investigation.investigationBackdrops?.[sourceId];
@@ -1199,6 +1265,13 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     '/actions','缺办理人、原陈述或身份材料来源动作');
   let comparisonChain;
   check(Boolean(obligation)===Boolean(mapping.obligation)&&Boolean(omitted)===Boolean(partial),'/actions','缺契约关系或局部边界映射');
+  let arrangementSource;
+  if(obligation?.scope==='arrangement') {
+    const compiled=compileArrangement(mapping.obligation,{source,subject,returnRule,actionVerbs,sourceActions,mappedActions,
+      materialChecks,facts,offers,refusals,check});
+    obligation.arrangement=compiled.rule;
+    arrangementSource=compiled.pointers;
+  }
   if(initialBindingSource) check(materialChecks.length===1&&obligation.verifiedBy===materialChecks[0].resultFact,
     '/actions','起始误关联须由唯一的原本人核对结论确认');
   if(materialWitness) {
@@ -1367,7 +1440,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     story:{intro:source.intro,choices,nodes:scenes,speakers,receipts,endings,
       investigation:Object.fromEntries(investigationKeys.map(key=>[key,investigation[key]]))},
   };
-  const localOnly=partial||materialWitness||checkSpec||fieldTrial||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||departure||
+  const localOnly=partial||materialWitness||checkSpec||fieldTrial||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||departure||
     localHandoff?.dispatchAt!==undefined||localHandoff?.kind==='hotspot'||localHandoff?.reviewBasis||
     passage?.completionTarget!==undefined||optimalOffers.length>1;
   const sourceMap={kind:partial?'partial-obligation-witness':materialWitness?mapping.scope:'isolated-comparison',row,cells:mapping.cells,
@@ -1384,6 +1457,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     ...(fieldTrial?{fieldTrial:trialSource}:{}),
     ...(contractSource?{contractSettlement:contractSource}:{}),
     ...(initialBindingSource?{initialBinding:initialBindingSource}:{}),
+    ...(arrangementSource?{arrangement:arrangementSource}:{}),
     ...(departure?{departure:{...departure.source,destination:departure.destination.id,
       ...(departure.escort?{escort:departure.escort.source}:{})}}:{}),
     ...(field?{projections,actors:Object.fromEntries(actors.map(({id},i)=>[id,'/actors/'+i])),
@@ -1398,7 +1472,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     ...(mapping.sourceReference?{sourceReference:mapping.sourceReference}:{}),
   };
   try {
-    if(checkSpec||fieldTrial||summoningSource||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||
+    if(checkSpec||fieldTrial||summoningSource||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||
       localHandoff?.releaseInput||localHandoff?.reviewBasis) {
       validateCatalogPack(pack);
       const packSha256=digest(pack);
@@ -1435,7 +1509,7 @@ export async function emitCandidateComparisons(out,comparisons,{readerVersion}={
         (pack.world.negotiation?.materialChecks?.some(rule=>rule.witness||rule.prevention)||pack.world.fieldTrial||pack.world.summoningSource||
           pack.world.publicDisclosure||pack.world.localHandoff?.dispatchAt!==undefined||pack.world.localHandoff?.reviewBasis||
           pack.world.localHandoff?.kind==='hotspot'||pack.world.localPassage?.completionTarget!==undefined||pack.evaluation?.best?.offers||
-          pack.world.obligations?.some(rule=>rule.contractSettlement||rule.initialBinding)||
+          pack.world.obligations?.some(rule=>rule.contractSettlement||rule.initialBinding||rule.arrangement)||
           pack.world.negotiation?.offers?.some(offer=>offer.requiredActions||offer.basisAction)?
           readerVersionForPack(pack):'1'),
       bundleSha256:digest({packSha256,sourceMap}),path});

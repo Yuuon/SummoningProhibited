@@ -5,7 +5,7 @@ import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {execute,loadBuild,sha} from './verify.mjs';
 import {crossSiteHandoffRoutes,pursuitR04RescueFirst,pursuitR12Revisit,trendR05OriginalRoutes,uprisingR04OpenFirst,
-  uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst,trialRevisits} from './routes.mjs';
+  uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst,trialRevisits,arrangementFirst,arrangementRevisits} from './routes.mjs';
 import {serveUnified} from './serve.mjs';
 
 const [root,playwright,chrome,reportPath,output] = process.argv.slice(2);
@@ -111,6 +111,15 @@ async function traceRefusal(page,address,row,steps,{afterAction,afterReady=false
     if(row==='pursuit.r12') {
       assert.equal(JSON.parse(saved).state.obligations['pursuit-r12-dispute'],'released');
       assert(['clean','neutral'].every(id=>view.evidence.some(f=>f.id===id)));
+    }
+    if(arrangementFirst[row]) {
+      const {arrangementState:record,elapsed}=JSON.parse(saved).state;
+      const issued=row==='trend.r12', late=!!record.release;
+      assert.equal(elapsed,(issued?7:6)+(late?2:0));
+      assert.equal(record.confirmation,null);
+      assert.equal(Boolean(record.credential),issued&&late);
+      assert.equal(view.evidence.some(f=>f.id===(issued?'pass':'stop')),late);
+      assert(!view.actions.some(a=>a.enabled&&/^(releaseObligation|issueCredential|compare|offer|return):/.test(a.id)));
     }
     if(trialRevisits[row]) {
       const {fieldTrialState:record,history}=JSON.parse(saved).state;
@@ -467,6 +476,10 @@ const reviewPlans={
     initial:['read:optional-report:report'],early:8},
 };
 const transactionStages={
+  'lost.r12':{'releaseObligation:point-site1-3:lost-r12-dispute':'obligation-released',
+    'read:point-site0-2:stop':'researched','compare:subject:choice':'compared','offer:subject:agree':'agreed'},
+  'trend.r12':{'releaseObligation:point-site2-4:trend-r12-dispute':'obligation-released',
+    'issueCredential:point-site2-4:trend-r12-dispute':'credential-issued','compare:subject:leave':'compared','offer:subject:agree':'agreed'},
   'lost.r06':{'compare:subject:show':'compared','runTrial:subject:demo':'field-trial','offer:subject:agree':'agreed'},
   'lost.r09':{'compare:subject:cross':'compared','runTrial:subject:trial':'field-trial',
     'recoverTrial:subject:recover':'trial-recovered','offer:subject:agree':'agreed'},
@@ -570,7 +583,25 @@ async function resumeTransaction(page,address,row,id,revision) {
   const findRevision=type=>history.findIndex(({event})=>event.type===type)+1;
   assert.equal(event.type,eventType);
   assert.deepEqual(inventory,{});
-  if(trialRevisits[row]) {
+  if(arrangementFirst[row]) {
+    const {release,credential,confirmation}=JSON.parse(saved).state.arrangementState;
+    const issued=row==='trend.r12';
+    if(eventType==='obligation-released') {
+      assert.deepEqual(event.release,release);
+      assert.equal(release.signedByHotspot,issued?undefined:'point-site1-3');
+      assert.equal(obligations[release.relationId],'released');
+    }
+    if(eventType==='credential-issued') {
+      assert.deepEqual(event.credential,credential);
+      assert.equal(credential.releaseRevision,release.revision);
+    }
+    if(confirmation) {
+      assert.deepEqual([confirmation.target,confirmation.at,confirmation.effect,confirmation.releaseRevision,confirmation.evidenceRevision],
+        ['subject',position,issued?'anonymous-exit':'personal-timing',release.revision,
+          issued?credential.revision:1+history.findIndex(h=>h.id==='read:point-site0-2:stop')]);
+      if(consentReceipt) assert.equal(consentReceipt.comparisonRevision,confirmation.revision);
+    }
+  } else if(trialRevisits[row]) {
     const {trial,recovery,status}=JSON.parse(saved).state.fieldTrialState;
     const sample=row==='lost.r09';
     assert.equal(position,sample?'site2':'site1');
@@ -757,6 +788,10 @@ async function resumeTransaction(page,address,row,id,revision) {
   assert.equal(await raw(resumed,row),saved);
   const view=(await directory.consumer().loadSave(saved)).view();
   assert.equal(view.actions.some(action=>action.enabled&&action.id==='return:subject'),Boolean(consentReceipt));
+  if(arrangementFirst[row]&&eventType==='compared') {
+    assert(!view.actions.some(a=>a.enabled&&a.id==='raise:subject:refusal0'));
+    assert(view.actions.some(a=>a.enabled&&a.id==='offer:subject:agree'));
+  }
   if(trialRevisits[row]&&!consentReceipt) {
     const done=JSON.parse(saved).state.fieldTrialState.status==='completed';
     assert.equal(view.actions.some(a=>a.enabled&&a.id==='raise:subject:refusal0'),!done);
@@ -802,6 +837,24 @@ async function preventionBoundaries(address,row,steps) {
     assert.deepEqual([state.preventionState.result?.revision??null,state.evidence.includes(staged?.result??'stop')],
       [staged?steps.indexOf(staged.stop)+1:null,false]);
   });
+  return {early,exhausted};
+}
+
+async function arrangementBoundaries(address,row,steps) {
+  const early=await traceRefusal(await open(address),address,row,alternatives.find(item=>item.row===row).steps);
+  const issued=row==='trend.r12', exhausted={};
+  const cycle=issued?['move:go-2-1','move:go-1-2']:['move:go-1-0','move:go-0-1'];
+  for(const verb of issued?['releaseObligation','issueCredential','compare','offer']:['releaseObligation','compare']) {
+    const index=steps.findIndex(id=>id.startsWith(verb+':'));
+    const route=verb==='releaseObligation'?[issued?'move:go-0-2':'move:go-0-1']:steps.slice(0,index);
+    if(route.length%2===0) route.push('move:go-2-0','move:go-0-1','move:go-1-2');
+    for(let i=route.length;i<31;i+=2) route.push(...cycle);
+    exhausted[verb]=await exhaustAction(address,row,route,steps[index],state=>{
+      const {release,credential,confirmation}=state.arrangementState;
+      assert.deepEqual([!!release,!!credential,!!confirmation],
+        [verb!=='releaseObligation',issued&&['compare','offer'].includes(verb),verb==='offer']);
+    });
+  }
   return {early,exhausted};
 }
 
@@ -1361,6 +1414,9 @@ try {
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{transaction:true})}:{}),
         ...(stagedSteps[row]?{boundaries:await preventionBoundaries(address,row,expected.steps)}:{}),
         ...(reviewPlans[row]?{boundaries:await reviewedHandoffBoundaries(address,row,expected.steps)}:{}),
+        ...(arrangementFirst[row]?{boundaries:await arrangementBoundaries(address,row,expected.steps),
+          releaseFirst:await traceTransactionRoute(address,row,arrangementFirst[row],[12,11,100]),
+          revisit:await traceTransactionRoute(address,row,arrangementRevisits[row],row==='lost.r12'?[12,11,100]:[13,12,98])}:{}),
         ...(trialRevisits[row]?{boundaries:await trialBoundaries(address,row,expected.steps),
           revisit:await traceTransactionRoute(address,row,trialRevisits[row],row==='lost.r06'?[12,11,100]:[14,13,96])}:{}),
         ...(row==='trend.r04'?{revisit:await traceTransactionRoute(address,row,trendR04Revisit,[16,15,92])}:{}),

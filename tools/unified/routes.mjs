@@ -17,6 +17,8 @@ const departureRoutes = {
   'desire.r07':'do-id-a do-record go-0-1 do-id-b do-letter do-escort go-1-2 identify open do-quiet do-meet agree send',
 };
 const routes = {
+  'lost.r12':'do-id-a do-stop go-0-1 do-id-b do-waiver identify open do-choice agree send',
+  'trend.r12':'go-0-1 do-id-b go-1-2 do-id-a do-cancel do-pass identify open do-leave agree send',
   'lost.r06':'do-id-b go-0-1 do-id-a do-decay identify open do-show do-demo agree send',
   'lost.r09':'do-id-a do-piece go-0-1 do-id-b go-1-2 identify open do-cross do-trial do-recover agree send',
   ...departureRoutes,
@@ -137,11 +139,21 @@ export const uprisingR04OpenFirst=words('do-id-a do-hospital go-0-1 do-id-b do-r
 export const uprisingR12OpenFirst=words('do-id-b go-0-1 do-id-a go-1-2 identify open do-wire do-connect go-2-1 do-promise go-1-2 do-public agree send');
 export const trendR04Revisit=words('do-id-a go-0-1 do-id-b go-1-2 do-receipt go-2-0 do-risk go-0-2 identify open do-stop go-2-1 go-1-2 do-takeover agree send');
 export const uprisingR11PublishFirst=words('do-raw go-0-1 do-stop go-1-2 do-protect do-reveal go-2-1 do-id-a go-1-2 go-2-0 do-id-b go-0-1 go-1-2 identify open agree send');
+export const arrangementFirst={
+  'lost.r12':words('go-0-1 do-waiver do-id-b go-1-0 do-id-a do-stop go-0-1 identify open do-choice agree send'),
+  'trend.r12':words('go-0-2 do-cancel do-pass do-id-a go-2-1 do-id-b go-1-2 identify open do-leave agree send'),
+};
+export const arrangementRevisits={
+  'lost.r12':words('do-id-a do-stop go-0-1 do-id-b do-waiver identify open do-choice go-1-0 go-0-1 agree send'),
+  'trend.r12':words('go-0-1 do-id-b go-1-2 do-id-a do-cancel do-pass identify open do-leave go-2-1 go-1-2 agree send'),
+};
 export const trialRevisits={
   'lost.r06':words('do-id-b go-0-1 do-id-a do-decay identify open do-show go-1-0 go-0-1 do-demo agree send'),
   'lost.r09':words('do-id-a do-piece go-0-1 do-id-b go-1-2 identify open do-cross do-trial go-2-1 go-1-2 do-recover agree send'),
 };
 export const alternateRoutes = {
+  'lost.r12':words('do-id-a go-0-1 do-id-b identify open do-waiver go-1-0 do-stop go-0-1 do-choice agree send'),
+  'trend.r12':words('go-0-1 do-id-b go-1-2 do-id-a identify open do-cancel do-pass do-leave agree send'),
   'lost.r06':words('do-id-b go-0-1 do-id-a identify open do-decay do-show do-demo agree send'),
   'lost.r09':words('do-id-a go-0-1 do-id-b go-1-2 identify open do-cross go-2-0 do-piece go-0-2 do-trial do-recover agree send'),
   'despair.r10':words('do-id-a go-0-1 do-id-b identify open do-reserve go-1-0 do-main go-0-1 do-signal do-handoff agree send'),

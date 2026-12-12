@@ -11,8 +11,8 @@ export const origins = {
 };
 const familyRows={
   'royal-mandate':[4,5,7,8,9,10,11,12],war:[4,5,7,9,10],outsider:[5,8,9,10,12],triumph:[5,6,7,8,9,10,11],
-  despair:[4,6,9,10,12],reform:[8,9,11],uprising:[4,5,6,7,8,9,10,11,12],lost:[4,6,7,8,9,10,11],desire:[4,5,6,7,8,9,12],
-  cult:[5,6,7,8,9,10,11,12],fall:[6,7,9,10,11,12],trend:[4,5,6,9,10,11],pursuit:[4,5,6,7,8,9,10,11,12],
+  despair:[4,6,9,10,12],reform:[8,9,11],uprising:[4,5,6,7,8,9,10,11,12],lost:[4,6,7,8,9,10,11,12],desire:[4,5,6,7,8,9,12],
+  cult:[5,6,7,8,9,10,11,12],fall:[6,7,9,10,11,12],trend:[4,5,6,9,10,11,12],pursuit:[4,5,6,7,8,9,10,11,12],
 };
 const aliases={
   'royal-mandate.r04':'royal-mandate-justice-comparison',
