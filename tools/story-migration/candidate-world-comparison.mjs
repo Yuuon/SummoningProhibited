@@ -97,7 +97,12 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     const local=targetId(target);
     const validCost=['dispatch','takeover'].includes(verb)?Number.isSafeInteger(action.cost)&&action.cost>0:
       action.cost===(verb==='return'?0:1);
-    check(Object.hasOwn(eventFor,verb)&&!sourceActions.has(sourceId)&&validCost&&action.entry==='hotspot'&&
+    // omit is a partial source pointer, never a runtime verb or an event.
+    const witnessOmit=verb==='omit'&&materialWitness&&Object.hasOwn(mapping.omissions,sourceId);
+    const partialOmit=verb==='omit'&&field&&mapping.obligation&&partial?.action===sourceId;
+    const reason=witnessOmit?mapping.omissions[sourceId]:partialOmit?partial.reason:undefined;
+    check((Object.hasOwn(eventFor,verb)||typeof reason==='string'&&reason.trim())&&
+      !sourceActions.has(sourceId)&&validCost&&action.entry==='hotspot'&&
       source.hotspots[at].some(p=>p.id===target&&p.actions.includes(sourceId))&&
       Array.isArray(requires)&&requires.every(fact=>facts.has(fact))&&(!grant||facts.has(grant)),path,'动作、现场、时数或材料不符');
     const common=['id','at','target','cost','entry','label','detail','publicHints'];
@@ -125,7 +130,6 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       'beginPassage','clearPassage','divertPassage','readyCollaborator','completeHandoff','preventAtSite',
       'authorizeCarry','haltPublication','resolvePublicationConflict','signSubject','use','omit',
       'reconcilePublicRecord','publishPublicCorrection'].includes(verb));
-    const witnessOmit=materialWitness&&verb==='omit';
     for(const name of Object.keys(action)) check(common.includes(name)||fields[verb].includes(name)||
       withConditions&&(name==='visibleWhen'||name==='visibleIf'&&['verify','read','ask','offer'].includes(verb))||
       (witnessOmit||publishesStatement)&&name==='afterIdentity',
@@ -762,28 +766,30 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         when.acquired=obligation.resultFact;
         break;
       }
-      case 'omit':
+      case 'omit': {
+        const beats='/investigation/investigationBeats/'+sourceId;
+        check(Array.isArray(investigation.investigationBeats[sourceId])&&investigation.investigationBeats[sourceId].length>0,
+          beats,'待决原动作缺短拍来源');
+        check(source.actions.filter(a=>a.grant===grant).length===1&&!requires.includes(grant)&&
+          source.actions.filter(a=>a.id===sourceId).length===1,path+'/grant','待决结果须来自唯一原动作');
         if(witnessOmit) {
-          const reason=mapping.omissions[sourceId];
-          check(typeof reason==='string'&&reason.trim()&&['talk','inspect'].includes(action.category)&&
+          check(['talk','inspect'].includes(action.category)&&
             facts.get(grant)?.kind==='fact'&&facts.get(grant).source===target&&
             (afterIdentity===undefined||afterIdentity===true&&target===subject&&at===returnRule.position),
           path,'局部见证的后续影响缺匹配的原节点或原因');
-          const beats='/investigation/investigationBeats/'+sourceId;
-          check(Array.isArray(investigation.investigationBeats[sourceId])&&investigation.investigationBeats[sourceId].length>0,
-            beats,'待决原动作缺短拍来源');
           witnessOmissions.push({id:sourceId,path,result:path+'/grant',resultFact:grant,requires:path+'/requires',
             ...(openingPointer?{opening:openingPointer}:{}),
             ...(visibleWhen.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),
             beats,reason});
           continue;
         }
-        check(field&&mapping.obligation&&partial?.action===sourceId&&partial.resultFact===grant&&!omitted&&
+        check(partialOmit&&partial.resultFact===grant&&!omitted&&
           action.category==='inspect'&&requires.includes(obligation?.resultFact)&&facts.get(grant)?.kind==='fact'&&
           facts.get(grant).source===target,path,'局部对照所缺的后续裁决须有原节点');
         omitted={id:sourceId,path,result:path+'/grant',requires:path+'/requires',excludes:path+'/visibleWhen/excludes',
-          beats:'/investigation/investigationBeats/'+sourceId,reason:partial.reason};
+          beats,reason};
         continue;
+      }
       case 'transfer':
         check(mapping.transfer&&!transfer&&facts.get(grant)?.kind==='fact'&&requires.includes(mapping.transfer.allocation.warrant),
           path,'兑付须引用原核拨与实收事实');
