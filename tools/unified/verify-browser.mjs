@@ -67,8 +67,8 @@ async function use(page,session,id,{cancel=false}={}) {
   } else assert(!cancel,id+' lacks a confirmation');
 }
 
-async function traceRefusal(page,address,row,steps,{afterReady=false,lateDisclosure=false,afterFiling=false,contractProof=false,initial=[]}={}) {
-  const branch = afterReady?steps.findIndex(id=>id.startsWith('readyCollaborator:')):
+async function traceRefusal(page,address,row,steps,{afterAction,afterReady=false,lateDisclosure=false,afterFiling=false,contractProof=false,initial=[]}={}) {
+  const branch = afterAction?steps.indexOf(afterAction):afterReady?steps.findIndex(id=>id.startsWith('readyCollaborator:')):
     afterFiling?steps.findIndex(id=>id.startsWith('fileDisclosureDossier:')):
     contractProof?steps.findIndex(id=>contractStep(id))-1:steps.indexOf('negotiate:subject');
   assert(branch>=0);
@@ -385,6 +385,39 @@ async function resumeIdentityCheck(page,address,row,id,revision,earlyWitness) {
 }
 
 const departureStep=id=>/^(relocate:|offer:subject:|move:go-0-2$)/.test(id);
+const materialCheckStep=id=>/^(compare:subject:|offer:subject:agree$)/.test(id);
+const materialCheckPlans={
+  'outsider.r08':{secret:['private','page'],origin:['id-b']},
+  'fall.r10':{safe:['route','receive']},
+};
+
+async function resumeMaterialCheck(page,address,row,id,revision) {
+  const saved=await raw(page,row);
+  const {history,inventory,consentReceipt}=JSON.parse(saved).state;
+  const {event,args}=history.at(-1);
+  const result=id.split(':').at(-1), plan=materialCheckPlans[row];
+  assert.deepEqual(inventory,{});
+  const comparisons=history.filter(({event})=>event.type==='compared');
+  assert.deepEqual(comparisons.map(({event,args})=>[event.at,event.target,event.variant,args.materialIds]),
+    Object.entries(plan).slice(0,comparisons.length).map(([fact,materials])=>['site2','subject',fact,materials]));
+  if(id.startsWith('compare:')) {
+    assert.deepEqual([event.type,event.variant,event.facts,args.targetId,consentReceipt],
+      ['compared',result,[result],'subject',null]);
+  } else {
+    assert.equal(event.type,'agreed');
+    assert.equal(comparisons.length,Object.keys(plan).length);
+    assert.deepEqual([consentReceipt.recipientId,consentReceipt.offerId,consentReceipt.revision,consentReceipt.consent],
+      ['subject','agree',revision,true]);
+  }
+  await page.close();
+  const resumed=await open(address);
+  await resumed.locator('#resume').click();
+  assert.equal((await progress(resumed,revision)).phase,'explore');
+  assert.equal(await raw(resumed,row),saved);
+  const view=(await directory.consumer().loadSave(saved)).view();
+  assert.equal(view.actions.some(action=>action.enabled&&action.id==='return:subject'),Boolean(consentReceipt));
+  return {page:resumed,stage:{action:id,revision,event:event.type,materials:args.materialIds,coldSha256:sha(saved)}};
+}
 
 async function resumeDeparture(page,address,row,id,revision) {
   const saved=await raw(page,row);
@@ -437,7 +470,7 @@ async function traceDepartureReturn(address,row,steps,build) {
   return traceAlternate(address,row,{revision,elapsed,score:report.score,coldSha256:sha(session.raw),steps:route},{departure:true});
 }
 
-async function traceAlternate(address,row,expected,{correction=false,summoningSource=false,warChoice=false,disclosure=false,actionOffer=false,filed=false,contract=false,identityCheck=false,departure=false}={}) {
+async function traceAlternate(address,row,expected,{correction=false,summoningSource=false,warChoice=false,disclosure=false,actionOffer=false,filed=false,contract=false,identityCheck=false,departure=false,materialCheck=false}={}) {
   let page = await open(address);
   try {
     const coldStages=[];
@@ -451,7 +484,7 @@ async function traceAlternate(address,row,expected,{correction=false,summoningSo
         coldStages.push(resumed.stage);
       }
       const session = await directory.consumer().loadSave(await raw(page,row));
-      if((warChoice||actionOffer||filed||contract||identityCheck||departure)&&id.startsWith('return:')) {
+      if((warChoice||actionOffer||filed||contract||identityCheck||departure||materialCheck)&&id.startsWith('return:')) {
         const saved=await raw(page,row);
         await use(page,session,id,{cancel:true});
         assert.equal(await raw(page,row),saved);
@@ -465,6 +498,11 @@ async function traceAlternate(address,row,expected,{correction=false,summoningSo
       }
       if(departure&&departureStep(id)) {
         const resumed=await resumeDeparture(page,address,row,id,index+1);
+        page=resumed.page;
+        coldStages.push(resumed.stage);
+      }
+      if(materialCheck&&materialCheckStep(id)) {
+        const resumed=await resumeMaterialCheck(page,address,row,id,index+1);
         page=resumed.page;
         coldStages.push(resumed.stage);
       }
@@ -515,11 +553,11 @@ async function traceAlternate(address,row,expected,{correction=false,summoningSo
     assert.equal(Number(after.elapsed),expected.elapsed);
     assert.equal(await page.locator('#response').getByText(`${expected.score} 分`,{exact:true}).count(),1);
     assert.equal(await raw(page,row),archive);
-    const settlement=warChoice||actionOffer||filed||contract||identityCheck||departure?await traceSettlement(page,archive):null;
+    const settlement=warChoice||actionOffer||filed||contract||identityCheck||departure||materialCheck?await traceSettlement(page,archive):null;
     if(settlement) assert(settlement.resultOnly&&settlement.baselineInvariant&&!settlement.canvasLeaks&&!settlement.actualPageLeaks);
     return {revision:expected.revision,elapsed:expected.elapsed,score:expected.score,coldSha256:sha(archive),
       ...(settlement?{settlement}:{}),
-      ...(correction||summoningSource||warChoice||disclosure||actionOffer||filed||contract||identityCheck||departure?{coldStages}:{})};
+      ...(correction||summoningSource||warChoice||disclosure||actionOffer||filed||contract||identityCheck||departure||materialCheck?{coldStages}:{})};
   } finally {
     if(!page.isClosed()) await page.close();
   }
@@ -606,6 +644,7 @@ try {
   const sourceRows = new Set(['cult.r06','cult.r11']);
   const actionOfferRows = new Set(['royal-mandate.r10']);
   const departureRows = new Set(['cult.r07','fall.r07','desire.r07']);
+  const materialCheckRows = new Set(Object.keys(materialCheckPlans));
   const identityCheckRows = new Set(['cult.r09']);
   const contractRows = new Set(['trend.r05']);
   const filedRows = new Set(['fall.r12']);
@@ -613,7 +652,7 @@ try {
   const refusalRows = new Set(['lost.r08','desire.r08','lost.r10',...handoffRows]);
   const fullRows = new Set([
     'royal-mandate.r05','royal-mandate.r12','triumph.r10','desire.r04','pursuit.r10','trend.r10','war.r07',
-    ...refusalRows,...agreementRows,...correctionRows,...sourceRows,...disclosureRows,...actionOfferRows,...filedRows,...contractRows,...identityCheckRows,...departureRows,
+    ...refusalRows,...agreementRows,...correctionRows,...sourceRows,...disclosureRows,...actionOfferRows,...filedRows,...contractRows,...identityCheckRows,...departureRows,...materialCheckRows,
   ]);
   let d3;
   for(const check of first) {
@@ -659,7 +698,7 @@ try {
           coldStages.push(resumed.stage);
         }
         session = await directory.consumer().loadSave(await raw(page,row));
-        if ((['triumph.r10','war.r07'].includes(row)||actionOfferRows.has(row)||filedRows.has(row)||contractRows.has(row)||identityCheckRows.has(row)||departureRows.has(row)) && id.startsWith('return:')) {
+        if ((['triumph.r10','war.r07'].includes(row)||actionOfferRows.has(row)||filedRows.has(row)||contractRows.has(row)||identityCheckRows.has(row)||departureRows.has(row)||materialCheckRows.has(row)) && id.startsWith('return:')) {
           const before = await raw(page,row);
           const writes = await page.evaluate(() => {
             const original = Storage.prototype.setItem;
@@ -689,6 +728,10 @@ try {
           coldStages.push(resumed.stage);
         } else if(departureRows.has(row)&&departureStep(id)) {
           const resumed=await resumeDeparture(page,address,row,id,revision);
+          page=resumed.page;
+          coldStages.push(resumed.stage);
+        } else if(materialCheckRows.has(row)&&materialCheckStep(id)) {
+          const resumed=await resumeMaterialCheck(page,address,row,id,revision);
           page=resumed.page;
           coldStages.push(resumed.stage);
         } else if(identityCheckRows.has(row)&&identityCheckStep(id)) {
@@ -759,7 +802,7 @@ try {
         assert(barWidths.every(Boolean) && barWidths[0]!==barWidths[1]);
       }
       let settlement;
-      if(correctionRows.has(row)||disclosureRows.has(row)||actionOfferRows.has(row)||filedRows.has(row)||contractRows.has(row)||identityCheckRows.has(row)||departureRows.has(row)||row==='war.r07') {
+      if(correctionRows.has(row)||disclosureRows.has(row)||actionOfferRows.has(row)||filedRows.has(row)||contractRows.has(row)||identityCheckRows.has(row)||departureRows.has(row)||materialCheckRows.has(row)||row==='war.r07') {
         settlement=await traceSettlement(page,archive);
         assert(settlement.resultOnly&&settlement.baselineInvariant&&!settlement.canvasLeaks&&!settlement.actualPageLeaks,
           JSON.stringify(settlement));
@@ -779,6 +822,11 @@ try {
           refusal:await traceRefusal(page,address,row,expected.steps),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{departure:true}),
           revisit:await traceDepartureReturn(address,row,expected.steps,build)}:{}),
+        ...(materialCheckRows.has(row)?{coldStages,cancelWrites:0,settlement,
+          refusal:await traceRefusal(page,address,row,expected.steps,{
+            afterAction:row==='outsider.r08'?'compare:subject:secret':undefined,
+          }),
+          alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{materialCheck:true})}:{}),
         ...(identityCheckRows.has(row)?{coldStages,cancelWrites:0,settlement,
           refusal:await traceRefusal(page,address,row,expected.steps,{initial:['read:optional-hearsay:hearsay']}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{identityCheck:true})}:{}),

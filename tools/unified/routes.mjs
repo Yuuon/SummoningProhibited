@@ -18,6 +18,7 @@ const departureRoutes = {
 };
 const routes = {
   ...departureRoutes,
+  'fall.r10': 'do-id-a do-patrol do-route go-0-1 do-id-b go-1-2 do-receive identify open do-safe agree send',
   'fall.r12': filedDossier+' go-2-0 do-public go-0-2 agree send',
   'royal-mandate.r04': `act_check_buckle act_ask_caravan e-lower-court act_read_ledger act_inspect_survey e-court-lower
     e-lower-yard act_identify_hero act_talk_hero act_persuade_hero act_repatriate_hero`,
@@ -37,6 +38,7 @@ const routes = {
   'outsider.r05': `act_inspect_ducal_workorder act_inspect_twin_seals e-forger-registry act_ask_registrar_denial
     act_compare_seal_samples e-registry-protocol act_inspect_private_summon act_inspect_payout_warrant e-protocol-forger
     act_witness_portable_payout act_identify_hero act_talk_hero act_confirm_settlement_hero act_repatriate_hero`,
+  'outsider.r08': 'do-id-a do-page go-0-1 do-id-b go-1-2 do-private identify open do-secret do-origin agree send',
   'outsider.r09': 'do-id-a go-0-2 do-id-b identify open go-2-0 do-receipt go-0-1 do-order go-1-2 do-chain agree send',
   'outsider.r10': 'do-id-a go-0-1 do-id-b go-1-2 identify open do-cross go-2-0 do-meet go-0-2 do-backup do-window agree send',
   'triumph.r05': `act_ask_scrip_inquiry act_inspect_scrip_number e-pawn-archive act_inspect_spoils_registry
@@ -104,6 +106,8 @@ export const trendR05OriginalRoutes=[
   words(trendR05AtOpening+' do-empty go-0-2 do-exit accept send'),
 ];
 export const alternateRoutes = {
+  'outsider.r08':words('do-id-a do-page go-0-1 do-id-b go-1-2 identify open do-private do-secret do-origin agree send'),
+  'fall.r10':words('do-id-a go-0-1 do-id-b go-1-2 do-receive go-2-0 do-patrol do-route go-0-2 identify open do-safe agree send'),
   ...Object.fromEntries(Object.entries(departureRoutes).map(([row,route])=>
     [row,words(route.replace(/open (do-alone|do-clear|do-quiet)/,'$1 open'))])),
   'cult.r09':words('do-id-b go-0-1 do-id-a do-witness identify go-1-0 do-purge go-0-1 open do-period agree send'),
