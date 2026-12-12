@@ -202,7 +202,10 @@ for(const key of ['packSha256','bundleSha256','readerVersion']) {
 }
 await assert.rejects(fresh().loadSave(main[3][1].raw),{code:'unsupported-reader'});
 await assert.rejects(readers[1]().loadSave(main[3][0].raw),{code:'unsupported-reader'});
-await assert.rejects(prior.partial.consumer().loadSave(main[3][0].raw),{code:'unsupported-reader'});
+const previousFixture=prior.partial.cases.get(caseId);
+if(previousFixture) {
+  for(const track of tracks) for(const [s] of track) await cold(prior.partial.consumer,s);
+} else await assert.rejects(prior.partial.consumer().loadSave(main[3][0].raw),{code:'unsupported-reader'});
 for(const make of [directory.consumer,standard.partial.consumer])
   await assert.rejects(make().loadSave(main[3][0].raw),{code:'pack-not-registered'});
 
@@ -253,13 +256,18 @@ await forged(main[3][0],s=>{s.history=snapshot(session).history;});
 console.log('Ordinary reading, altered source, forged receipt, wrong binding and replay controls passed');
 
 for(const dir of [standard,prior,build]) {
-  assert.equal(dir.directory.rows.size,104);
-  assert(!dir.directory.rows.has(id));
-  assert.equal(dir.partial.cases.size,dir===build?3:2);
+  assert.equal(dir.directory.rows.size,dir===prior?104:105);
+  if(dir===prior) assert(!dir.directory.rows.has(id));
+  else assert.equal(dir.directory.rows.get(id).binding.caseId,'fall-r04-comparison');
+  assert.equal(dir.partial.cases.size,dir===build||dir===prior&&previousFixture?3:2);
 }
 for(const next of [standard,build]) {
   for(const [category,list,key] of [['directory','rows','slotKey'],['partial','cases','partialSlotKey']]) {
     for(const [name,oldRow] of prior[category][list]) {
+      if(name===caseId&&next===standard) {
+        assert(!next.partial.cases.has(name));
+        continue;
+      }
       const current=next[category][list].get(name);
       assert.deepEqual({...current,runtimeSha256:null},{...oldRow,runtimeSha256:null},name);
       assert.equal(next.slots[key](current),prior.slots[key](oldRow));
@@ -283,7 +291,7 @@ for(const ref of prior.partial.cases.values()) {
   assert(action);
   await cold(fresh,s.submit(prior.buildV03Command(view,action)).session);
 }
-console.log('104+2 fixed bindings, slots and bytes, three prior endings and both partial saves passed');
+console.log('104+2 prior fixed bindings, slots and bytes, three prior endings and both partial saves passed');
 
 if(playwright) {
   const {chromium}=await import(pathToFileURL(resolve(playwright)));
@@ -323,8 +331,9 @@ if(playwright) {
         assert.equal(await page.locator('button[data-action^="offer:"],button[data-action^="return:"]').count(),0);
       }
       await enter(url);
-      assert.equal(await page.locator('#case-row option').count(),105);
-      assert.equal(await page.locator('#case-row option[value="fall.r04"]').count(),0);
+      assert.equal(await page.locator('#case-row option').count(),106);
+      assert.equal(await page.locator('#case-row option[value="fall.r04"]').count(),1);
+      assert.equal(await page.locator('#case-row option[value="fall-r04-protection-witness"]').count(),0);
       await page.close();
       await enter(partialUrl);
       await page.selectOption('#case-row',caseId);

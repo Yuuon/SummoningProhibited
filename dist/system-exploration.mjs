@@ -349,10 +349,14 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   if(continuity) requireWorld(negotiation&&!negotiation.openingOnIdentity&&offers.size===1&&!transfer&&!summoningSource&&
     !localHandoff&&!world.fieldTrial&&sites.size===1&&sites.get(negotiationPlace)?.policy==='voluntary'&&
     fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
-  const protection=createWitnessProtection(world.witnessProtection,{...traceContext,entities,refusals,direct,pack,binding:fixedBinding});
-  if(protection) requireWorld(inspectionOnly&&!materialRules.length&&!items.size&&!deviceTests&&!witnessReadings&&
-    !negotiation.openingOnIdentity&&!world.fieldwork.actors?.length&&!world.fieldwork.relocations?.length&&
-    !story.endings?.length&&!Object.keys(story.receipts??{}).length);
+  const protection=createWitnessProtection(world.witnessProtection,
+    {...traceContext,entities,refusals,direct,pack,binding:fixedBinding,comparisonRevision});
+  const independentReview=protection?.review;
+  if(protection) requireWorld(!items.size&&!deviceTests&&!witnessReadings&&!negotiation.openingOnIdentity&&
+    !world.fieldwork.actors?.length&&!world.fieldwork.relocations?.length&&
+    (independentReview ? !transfer&&!handoff&&!obligations&&!procedures&&!relief&&!undertaking&&
+      sites.size===1&&sites.get(negotiationPlace)?.policy==='voluntary' :
+      inspectionOnly&&!materialRules.length&&!story.endings?.length&&!Object.keys(story.receipts??{}).length));
   const witnessedCheck=createWitnessedCheck(materialRules,traceContext);
   const fieldTrial=createFieldTrial(world.fieldTrial,{...traceContext,sites,present,checks:materialChecks,comparisonRevision,refusals});
   if(fieldTrial) requireWorld(!transfer&&!returnChannel&&!localPassage&&offers.size===1&&materialRules.length===1);
@@ -652,6 +656,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(privateReview?{privateReviewReceipt:null}:{}),
       ...(protectedReview?{protectedReview:protectedReview.initial()}:{}),
       ...(protection?{witnessProtection:{protection:null,account:null}}:{}),
+      ...(independentReview?{independentReviewReceipt:null}:{}),
       ...(continuity?{continuityState:continuity.initial()}:{}),
       ...(custody?{custodyState:custody.initial()}:{}),
       ...(carriedReturn?carriedReturn.initial():{}),
@@ -738,6 +743,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       args.targetId===rule.target&&event.facts?.includes(id)&&sameJSON(args.materialIds,rule.materials)):0;
     if(revision&&rule.witness&&!witnessedCheck.recorded(s,revision)) return 0;
     if(revision&&rule.prevention&&!prevention.recorded(s,revision)) return 0;
+    if(revision&&independentReview&&!independentReview.recorded(s,revision)) return 0;
     return revision;
   }
   function hasComparisonRecords(s,ids) {
@@ -818,6 +824,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           (!offer.localHandoff||localHandoff.authorized(s,receipt,acceptance))&&
           (!offer.fieldTrial||fieldTrial.authorized(s,receipt,acceptance))&&
           (!afterReview||afterReview.authorized(s,receipt,acceptance))&&
+          (!independentReview||independentReview.authorized(s,receipt,acceptance))&&
           (!protectedReview||protectedReview.authorized(s,receipt,acceptance))&&
           (!offer.continuityCheck||continuity.authorized(s,receipt,acceptance))&&
           (!offer.witnessedCustody||custody.authorized(s,receipt,acceptance))&&
@@ -1049,6 +1056,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         (!issuer||issuer.canCompare(s))&&
         (!rule.witness||witnessedCheck.participation(s,s.revision+1))&&
         (!afterReview||afterReview.basis(s,s.revision+1))&&
+        (!independentReview||independentReview.basis(s,s.revision+1))&&
         (!rule.prevention||prevention.ready(s));
       add('compare',id,{variant:rule.resultFact,materialCheck:rule,cost:rule.cost,parameters:{materialIds:[...rule.materials]},
         completed:s.evidence.includes(rule.resultFact),blocked:acquired&&hasComparisonRecords(s,rule.requires)?null:'尚缺现场核对所需的材料或依据。'});
@@ -1363,6 +1371,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           if(choice.materialCheck.witness) event.witness=witnessedCheck.participation(s,next.revision);
           if(testimony) event.testimonyBasis=testimony.basis(s,next.revision);
           if(privateReview) event.privateReview=privateReview.basis(s,next.revision);
+          if(independentReview) {
+            event.independentReview=independentReview.basis(s,next.revision);
+            next.independentReviewReceipt=event.independentReview;
+          }
           if(choice.materialCheck.prevention) prevention.apply(s,next,event);
           Object.assign(event,obligations?.comparisonBasis(s,event.variant,next));
         }
@@ -1396,6 +1408,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         verifiedRelief?.perform(s,next,event);
         recordConsent(event.offer,choice.offer.consent,choice.offer.transfer?s.transaction.revision:undefined);
         if(verifiedRelief) next.consentReceipt.performanceRevision=event.performanceRevision;
+        if(independentReview) {
+          event.reviewRevision=s.independentReviewReceipt.reviewRevision;
+          next.consentReceipt.reviewRevision=event.reviewRevision;
+        }
         if(choice.offer.witnessedCustody) {
           const revisions=custody.current(s);
           Object.assign(event,revisions);
@@ -1674,6 +1690,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(privateReview?{privateReviewReceipt:structuredClone(s.privateReviewReceipt)}:{}),
       ...(protectedReview?{protectedReview:structuredClone(s.protectedReview)}:{}),
       ...(protection?{witnessProtection:structuredClone(s.witnessProtection)}:{}),
+      ...(independentReview?{independentReviewReceipt:structuredClone(s.independentReviewReceipt)}:{}),
       ...(relief?{reliefRecords:structuredClone(s.reliefRecords)}:{}),
       ...(transfer?{transaction:s.transaction?structuredClone(s.transaction):null,currentQuote:s.currentQuote}:{}),
       ...(returnChannel?{deviceReceipts:structuredClone(s.channelOutputs.deviceReceipts)}:{}),

@@ -5,7 +5,7 @@ import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {execute,loadBuild,sha} from './verify.mjs';
 import {crossSiteHandoffRoutes,pursuitR04RescueFirst,pursuitR12Revisit,trendR05OriginalRoutes,uprisingR04OpenFirst,
-  uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst,privateReviewPaths,testimonyPaths,trialRevisits,arrangementFirst,arrangementRevisits,
+  uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst,privateReviewPaths,testimonyPaths,independentReviewPaths,trialRevisits,arrangementFirst,arrangementRevisits,
   continuityFirst,continuityRevisits,continuityDeadlines,custodyFirst,custodyRevisits,custodyDeadlines,
   contactHandoffCases,witnessedStatementCases,escortedReviewCases,escortedReviewVisit,escortedReviewEdges,
   signRecovery,signAll,signRevisit,signLimits,protectedReviewPaths,
@@ -111,6 +111,13 @@ async function traceRefusal(page,address,row,steps,{afterAction,afterReady=false
     assert.equal(view.consentReceipt,null);
     assert.equal(view.report,null);
     assert(!view.actions.some(action=>action.enabled&&steps.slice(-3).includes(action.id)));
+    if(row==='fall.r04') {
+      const s=JSON.parse(saved).state;
+      assert.deepEqual([s.elapsed,s.evidence.includes('scene')],route.length===8?[8,true]:[7,false]);
+      assert.deepEqual(s.witnessProtection,{protection:null,account:null});
+      assert.equal(s.independentReviewReceipt,null);
+      assert(!view.actions.some(a=>a.enabled&&/^(compare|raise|offer|return):/.test(a.id)));
+    }
     if(row==='fall.r08') {
       const s=JSON.parse(saved).state;
       assert.deepEqual([s.elapsed,s.testimonyReceipt,s.evidence.includes('private')],afterAction?[11,null,true]:[7,null,false]);
@@ -558,9 +565,11 @@ async function resumeIdentityCheck(page,address,row,id,revision,earlyWitness) {
 const departureStep=id=>/^(relocate:|offer:subject:|move:go-0-2$)/.test(id);
 const preventionSteps={'pursuit.r11':'read:point-site1-4:chain','fall.r11':'read:point-site2-3:check'};
 const materialCheckStep=(id,row)=>/^(compare:subject:|offer:subject:agree$)/.test(id)||id===preventionSteps[row]||
+  row==='fall.r04'&&['protectWitness:point-site0-3','read:point-site0-4:voice','read:point-site2-3:scene'].includes(id)||
   row==='fall.r08'&&id==='giveTestimony:subject:court'||
   row==='trend.r08'&&['negotiate:subject','destroyReviewRecord:subject:destroy'].includes(id);
 const materialCheckPlans={
+  'fall.r04':{judge:['scene','voice']},
   'fall.r08':{private:['power','chain','secret']},
   'trend.r08':{check:['id-a','id-b','copy']},
   'pursuit.r11':{stop:['chain','audit']},
@@ -1202,7 +1211,7 @@ async function stagedBoundaries(address,row,steps,{branches,deadlines,success,ex
     const path=await commands(route),last=path.pop();
     let before;
     exhausted[last]=await exhaustAction(address,row,path,last,state=>{
-      const data=[state.accountability,state.publicDisclosureState,state.obligations,state.evidence,state.privateReviewReceipt,state.testimonyReceipt,state.actorPositions,state.localHandoffState];
+      const data=[state.witnessProtection,state.independentReviewReceipt,state.accountability,state.publicDisclosureState,state.obligations,state.evidence,state.privateReviewReceipt,state.testimonyReceipt,state.actorPositions,state.localHandoffState];
       if(row==='trend.r08') {
         const disposed=last==='offer:subject:agree';
         assert.deepEqual([state.privateReviewReceipt?.revision,state.evidence.includes('check'),
@@ -1420,6 +1429,22 @@ async function resumeMaterialCheck(page,address,row,id,revision) {
   }
   assert.deepEqual(comparisons.map(({event,args})=>[event.at,event.target,event.variant,args.materialIds]),
     Object.entries(plan).slice(0,comparisons.length).map(([fact,materials])=>[row==='trend.r08'?'site1':'site2','subject',fact,materials]));
+  if(row==='fall.r04') {
+    const {witnessProtection:{protection,account},independentReviewReceipt:receipt}=JSON.parse(saved).state;
+    if(protection) assert.deepEqual(history[protection.protectionRevision-1].event.protection,protection);
+    if(account) {
+      assert.equal(account.protectionRevision,protection.protectionRevision);
+      assert.deepEqual(history[account.accountRevision-1].event.account,account);
+    }
+    if(receipt) {
+      assert.deepEqual(comparisons[0].event.independentReview,receipt);
+      assert.deepEqual([receipt.protectionRevision,receipt.accountRevision,receipt.inspectionRevision,receipt.reviewRevision],
+        [protection.protectionRevision,account.accountRevision,history.findIndex(s=>s.id==='read:point-site2-3:scene')+1,
+          history.indexOf(comparisons[0])+1]);
+      if(consentReceipt) assert.deepEqual([event.reviewRevision,consentReceipt.reviewRevision],
+        [receipt.reviewRevision,receipt.reviewRevision]);
+    } else assert(!comparisons.length&&!consentReceipt);
+  }
   if(row==='fall.r08') {
     const {testimonyReceipt:receipt,evidence}=JSON.parse(saved).state;
     const proof=comparisons[0].event.testimonyBasis;
@@ -1455,7 +1480,12 @@ async function resumeMaterialCheck(page,address,row,id,revision) {
         event.comparisonRevision,event.disposalRevision],[comparisonRevision,receipt.revision,comparisonRevision,receipt.revision]);
     } else assert(!consentReceipt&&!evidence.includes('destroy'));
   }
-  if(id==='negotiate:subject') {
+  if(row==='fall.r04'&&id.startsWith('protectWitness:')) {
+    assert.deepEqual([event.type,event.at,event.protection.protectionRevision],['witness-protected','site0',revision]);
+  } else if(row==='fall.r04'&&id.startsWith('read:')) {
+    assert.equal(event.type,'researched');
+    if(event.variant==='voice') assert.equal(event.account.accountRevision,revision);
+  } else if(id==='negotiate:subject') {
     assert.equal(event.type,'opened');
   } else if(id.startsWith('giveTestimony:')) {
     assert.deepEqual([event.type,event.receipt.testimonyRevision,consentReceipt],['subject-testified',revision,null]);
@@ -1480,6 +1510,8 @@ async function resumeMaterialCheck(page,address,row,id,revision) {
   const view=(await directory.consumer().loadSave(saved)).view();
   assert.equal(view.actions.some(action=>action.enabled&&action.id==='return:subject'),Boolean(consentReceipt));
   if(preventionState?.result) assert(!view.actions.some(a=>a.id==='raise:subject:refusal0'));
+  if(row==='fall.r04'&&view.witnessProtection.protection)
+    assert(!view.actions.some(a=>a.id==='raise:subject:refusal0'));
   if(row==='fall.r08') {
     assert.equal(view.actions.some(a=>a.enabled&&a.id==='raise:subject:refusal0'),!view.testimonyReceipt);
     assert.equal(view.actions.some(a=>a.enabled&&a.id==='offer:subject:agree'),!!view.testimonyReceipt&&!consentReceipt);
@@ -1925,10 +1957,17 @@ try {
           revisit:await traceDepartureReturn(address,row,expected.steps,build)}:{}),
         ...(materialCheckRows.has(row)?{coldStages,cancelWrites:0,settlement,
           refusal:await traceRefusal(page,address,row,expected.steps,{
+            ...(row==='fall.r04'?{refusalRoute:(await execute(build,directory.rows.get(row),independentReviewPaths().early))
+              .steps.map(step=>step.command.actionId)}:{}),
             initial:row==='fall.r06'?['read:optional-list:list']:[],
             afterAction:row==='fall.r08'?'compare:subject:private':row==='outsider.r08'?'compare:subject:secret':row==='trend.r08'?'compare:subject:check':undefined,
           }),
           ...(preventionSteps[row]?{boundaries:await preventionBoundaries(address,row,expected.steps)}:{}),
+          ...(row==='fall.r04'?{
+            boundaries:await stagedBoundaries(address,row,expected.steps,{...independentReviewPaths(),
+              branches:[independentReviewPaths().late],options:{materialCheck:true}}),
+            revisit:await traceTransactionRoute(address,row,independentReviewPaths().revisit,[14,13,96],{materialCheck:true}),
+            delayed:await traceTransactionRoute(address,row,independentReviewPaths().delayed,[14,13,96],{materialCheck:true})}:{}),
           ...(row==='fall.r08'?{
             boundaries:await stagedBoundaries(address,row,expected.steps,{...testimonyPaths(),
               branches:[testimonyPaths().early],options:{materialCheck:true}}),
@@ -2027,6 +2066,7 @@ try {
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-private-review.mjs')?['dist/world-private-review.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-subject-testimony.mjs')?['dist/world-subject-testimony.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-protected-review.mjs')?['dist/world-protected-review.mjs']:[]),
+    ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-witness-protection.mjs')?['dist/world-witness-protection.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-public-correction.mjs')?['dist/world-public-correction.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-summoning-source.mjs')?['dist/world-summoning-source.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-public-disclosure.mjs')?['dist/world-public-disclosure.mjs']:[]),

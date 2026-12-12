@@ -50,7 +50,7 @@ export async function openPartialDirectory(read) {
   for(const [caseId,ref] of Object.entries(references)) {
     const record=cases.get(caseId), binding=record?.binding, last=record?.lastEvent;
     require(record&&record.rowId===ref.rowId&&record.cells===ref.cells&&record.compiledScope===ref.compiledScope&&
-      record.seed===ref.seed&&!rowToCase.has(record.rowId)&&record.sourceMapSha256===ref.sourceMapSha256&&
+      record.seed===ref.seed&&(!rowToCase.has(record.rowId)||Object.hasOwn(pins.technicalReferences??{},caseId)&&rowToCase.get(record.rowId)!==caseId)&&record.sourceMapSha256===ref.sourceMapSha256&&
       record.runtimeSha256===manifest.runtimeSha256&&record.sourceMap==='partial/source-maps/'+caseId+'.json'&&
       binding?.contract==='system-exploration'&&binding.caseId===caseId&&supportsReaderVersion(binding.readerVersion)&&
       binding.path==='partial/cases/'+caseId+'.json'&&binding.packSha256===ref.packSha256&&binding.bundleSha256===ref.bundleSha256&&

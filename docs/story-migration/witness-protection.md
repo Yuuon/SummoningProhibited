@@ -1,5 +1,7 @@
 # 堕落 R04 安置与独立取证专项
 
+> 以下为切片 A 在 `268aba2ffba4bb09cf73f79594ffa8e0bf18b228` 的历史验收。切片 B 的完整线与 A 并存时，请按[独立审理专项](independent-review.md)复跑。
+
 父提交 `e66bd1a57dccbf7f29bdfd780078fe117106db2a`。默认目录保持 **104 完整＋2 局部**，完整新增 0。只有显式传入 `--protection-witness` 的临时构建在现有局部参照入口提供这份技术样本。选择 `/unified/partial/?case=fall-r04-protection-witness`，种子 7，固定读器 `unified-34`。完整目录没有 `fall.r04`。
 
 ## 切片边界

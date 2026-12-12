@@ -18,7 +18,7 @@ const candidate=['royal-r04','triumph','despair-relief','outsider-r05','field-re
   'four-regular','regular-two','field-passage','passage-r10','reuse-three','local-handoff','subject-agreement','public-correction',
   'summoning-source','public-disclosure','royal-r10','fall-r12','trend-r05','cult-r09','field-departure','return-material-checks',
   'return-transactions','cross-site-handoff','scene-passage','hotspot-handoff','initial-association','separate-handoff','release-handoff',
-  'subject-statement','witnessed-check','prevention','staged-prevention','reviewed-handoff','field-trial','arrangement','continuity','custody','relocated-offer','verified-relief','accountability','escorted-review','linked-signatures','private-review','protected-review','subject-testimony'];
+  'subject-statement','witnessed-check','prevention','staged-prevention','reviewed-handoff','field-trial','arrangement','continuity','custody','relocated-offer','verified-relief','accountability','escorted-review','linked-signatures','private-review','protected-review','subject-testimony','independent-review'];
 const all=[...direct,...reference,...candidate];
 const accepted=new Map([...rowToCase].map(([row,id])=>[id,row]));
 const fullSlotManifestSha256='90e1b3f12d91bd6700203740bb573f544ec42ae6149427ddb9e6c228d40a2a44';
@@ -53,7 +53,7 @@ async function buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256,f
   for(const [caseId,ref] of Object.entries(references)) {
     const fixture=Object.hasOwn(protectionFixture,caseId);
     const {rowId,cells,compiledScope,seed,producer,flags,packSha256,bundleSha256,sourceMapSha256,lastEvent}=ref;
-    require(!rowToCase.has(rowId)&&!accepted.has(caseId)&&ledger.rows[rowId]?.status===(fixture?'isolated-candidate':'running-reference'),
+    require((fixture||!rowToCase.has(rowId))&&!accepted.has(caseId)&&ledger.rows[rowId]?.status===(fixture?'isolated-candidate':'running-reference'),
       rowId+' 缺独立局部参照来源');
     const out=join(scratch,caseId), script=join(repo,producerDir,producer+'-comparison.mjs');
     try {await exec(process.execPath,[script,fixture?fixtureSource:legacy,out,...flags],{cwd:repo});}
@@ -84,7 +84,7 @@ async function buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256,f
 async function build(output,source,legacy,withFixture) {
   const ledger=JSON.parse(await pinned(join(repo,'docs/story-migration/ledger.json'),inputPins.ledger));
   await pinned(join(repo,'docs/节点大纲.md'),inputPins.outline);
-  require(rowToCase.size===104&&accepted.size===104,'统一目录须锁定 104 个不同原表行');
+  require(rowToCase.size===105&&accepted.size===105,'统一目录须锁定 105 个不同原表行');
   const scratch=await mkdtemp(join(tmpdir(),'summoning-unified-build-'));
   const cases=new Map();
   try {
@@ -159,7 +159,7 @@ async function build(output,source,legacy,withFixture) {
     const runtime=await fingerprint(output,runtimePaths);
     const producers=await fingerprint(repo,[...all.map(name=>producerDir+'/'+name+'-comparison.mjs'),
       ...['candidate-world-comparison.mjs','witnessed-statement.mjs','field-departure.mjs','relief-verification.mjs','accountability.mjs','producer.mjs','desire-transfer-source.mjs'].map(name=>producerDir+'/'+name),
-      ...(withFixture?[producerDir+'/witness-protection-comparison.mjs']:[]),
+      producerDir+'/witness-protection-comparison.mjs',
       'tools/unified/build.mjs','tools/unified/partial-references.mjs',producerDir+'/expedition-witness-comparison.mjs']);
     const runtimeSha256=digest(runtime), manifest=[], rows=[];
     for(const [row,caseId] of rowToCase) {
@@ -176,7 +176,8 @@ async function build(output,source,legacy,withFixture) {
     }
     const catalog={version:1,runtimeSha256,rows};
     const partial=await buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256,withFixture?source:null);
-    require(digest(manifest)===baselineManifestSha256,'既有 104 案的固定绑定发生变化');
+    const baseline=manifest.filter(entry=>entry.caseId!==rowToCase.get('fall.r04'));
+    require(digest(baseline)===baselineManifestSha256,'既有 104 案的固定绑定发生变化');
     const previousPartial={...partial,runtimeSha256:previousRuntimeSha256,cases:Object.fromEntries(
       Object.keys(partialReferences).map(id=>[id,{...partial.cases[id],runtimeSha256:previousRuntimeSha256}]))};
     require(digest(previousPartial)===partialSlotManifestSha256,'既有局部参照的固定槽绑定发生变化');

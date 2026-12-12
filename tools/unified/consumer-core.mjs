@@ -43,14 +43,16 @@ const subjectTestimonyReaderVersion = 'unified-31';
 const contactHandoffReaderVersion = 'unified-32';
 const witnessedStatementReaderVersion = 'unified-33';
 const witnessProtectionReaderVersion = 'unified-34';
+const independentReviewReaderVersion = 'unified-35';
 export const supportsReaderVersion = version =>
   [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,offerBasisReaderVersion,publicDisclosureReaderVersion,
     requiredOfferActionReaderVersion,filedDisclosureReaderVersion,contractSettlementReaderVersion,crossSiteHandoffReaderVersion,
     scenePassageReaderVersion,hotspotHandoffReaderVersion,initialAssociationReaderVersion,separateHandoffReaderVersion,
     releaseHandoffReaderVersion,subjectStatementReaderVersion,witnessedCheckReaderVersion,preventionReaderVersion,
     stagedPreventionReaderVersion,reviewedHandoffReaderVersion,fieldTrialReaderVersion,arrangementReaderVersion,continuityReaderVersion,custodyReaderVersion,
-    conditionalSignatureReaderVersion,verifiedReliefReaderVersion,accountabilityReaderVersion,escortedReviewReaderVersion,linkedSignatureReaderVersion,privateReviewReaderVersion,protectedReviewReaderVersion,subjectTestimonyReaderVersion,contactHandoffReaderVersion,witnessedStatementReaderVersion,witnessProtectionReaderVersion].includes(version);
+    conditionalSignatureReaderVersion,verifiedReliefReaderVersion,accountabilityReaderVersion,escortedReviewReaderVersion,linkedSignatureReaderVersion,privateReviewReaderVersion,protectedReviewReaderVersion,subjectTestimonyReaderVersion,contactHandoffReaderVersion,witnessedStatementReaderVersion,witnessProtectionReaderVersion,independentReviewReaderVersion].includes(version);
 export const readerVersionForPack = ({world,evaluation}) =>
+  world.witnessProtection?.review?independentReviewReaderVersion:
   world.witnessProtection?witnessProtectionReaderVersion:
   world.publicDisclosure?.method==='witnessed-statement'?witnessedStatementReaderVersion:
   world.localHandoff?.receiverInput!==undefined?contactHandoffReaderVersion:
