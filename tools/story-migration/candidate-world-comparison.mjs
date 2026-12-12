@@ -140,7 +140,9 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       check(actorPresent===undefined||actorOrigins.has(actorPresent),path+'/visibleWhen/actorPresent','未知在场人物');
     }
     const scenePassage=verb==='clearPassage'&&mapping.passage?.completionTarget!==undefined;
-    if(completedAction!==undefined||(verb==='clearPassage'&&!scenePassage)||['present','beginPassage','completeHandoff','authorizeCarry',
+    const onsiteHandoff=verb==='completeHandoff'&&mapping.localHandoff?.kind==='hotspot';
+    if(completedAction!==undefined||(verb==='clearPassage'&&!scenePassage)||(verb==='completeHandoff'&&!onsiteHandoff)||
+      ['present','beginPassage','authorizeCarry',
       'resolvePublicationConflict','signSubject','settleObligation'].includes(verb)) {
       check(completedAction===opening.id&&
       target===subject&&at===returnRule.position&&afterIdentity===true,path+'/visibleWhen/completedAction','须完成原本人开谈');
@@ -519,20 +521,36 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       }
       case 'completeHandoff': {
         const spec=mapping.localHandoff, beats=investigation.investigationBeats[sourceId];
-        const spoken=spec?.fromSpeaker?beats?.findIndex(([speaker])=>speaker===spec.collaborator):-1;
-        const readyIndex=requires.indexOf(localHandoff?.ready.fact);
-        check(field&&localHandoff&&!localHandoff.complete&&action.category==='talk'&&
-          id(at)===localHandoff.at&&readyIndex>=0&&
-          facts.get(grant)?.kind==='fact'&&facts.get(grant).source===target&&(!spec.fromSpeaker||spoken>=0),
-        path,'实际交接须引用同地协作者、原材料和就位');
+        const result=facts.get(grant);
+        if(onsiteHandoff) {
+          const index=source.hotspots[at].findIndex(point=>point.id===target);
+          const beat=beats?.findIndex(([,text])=>text===result?.text);
+          check(field&&!localHandoff&&typeof spec.id==='string'&&spec.id&&
+            Object.keys(spec).every(key=>['kind','id','hotspot','evidenceInputs'].includes(key))&&
+            target===spec.hotspot&&target!==subject&&at===returnRule.position&&source.hotspots[at][index]?.kind==='ledger'&&
+            action.category==='inspect'&&afterIdentity===undefined&&completedAction===undefined,
+          path,'现场接续须在原办理热点实查，不附加协作者或开谈条件');
+          check(result?.kind==='fact'&&result.source===target&&!result.derivedFrom&&result.text&&beat>=0&&
+            source.actions.filter(other=>other.grant===grant).length===1,path+'/grant','接续须有唯一的原结果事实及对应短拍');
+          localHandoff={kind:'hotspot',id:id(spec.id),at:id(at),hotspot:local,subject:id(subject)};
+          localHandoffSource={hotspot:'/hotspots/'+at+'/'+index,complete:path,
+            result:'/evidence/'+source.evidence.indexOf(result),resultBeat:'/investigation/investigationBeats/'+sourceId+'/'+beat};
+        } else {
+          const spoken=spec?.fromSpeaker?beats?.findIndex(([speaker])=>speaker===spec.collaborator):-1;
+          const readyIndex=requires.indexOf(localHandoff?.ready?.fact);
+          check(field&&localHandoff&&!localHandoff.complete&&action.category==='talk'&&
+            id(at)===localHandoff.at&&readyIndex>=0&&
+            result?.kind==='fact'&&result.source===target&&(!spec.fromSpeaker||spoken>=0),
+          path,'实际交接须引用同地协作者、原材料和就位');
+          Object.assign(localHandoffSource,{complete:path,readyRequires:path+'/requires/'+readyIndex,
+            ...(spoken>=0?{collaboratorBeat:'/investigation/investigationBeats/'+sourceId+'/'+spoken}:{})});
+        }
         localHandoff.complete={requires:requires.map(id),excludes:excludes.map(id),fact:id(grant),cost:action.cost};
-        Object.assign(localHandoffSource,{complete:path,readyRequires:path+'/requires/'+readyIndex,
-          ...(spoken>=0?{collaboratorBeat:'/investigation/investigationBeats/'+sourceId+'/'+spoken}:{})});
-        if(localHandoff.dispatchAt!==undefined) {
-          const {evidenceInputs}=spec, materials=requires.filter(fact=>id(fact)!==localHandoff.ready.fact);
+        if(onsiteHandoff||localHandoff.dispatchAt!==undefined) {
+          const {evidenceInputs}=spec, materials=onsiteHandoff?requires:requires.filter(fact=>id(fact)!==localHandoff.ready.fact);
           check(Array.isArray(evidenceInputs)&&evidenceInputs.length===2&&new Set(evidenceInputs).size===2&&
-            materials.length===2&&evidenceInputs.every(fact=>materials.includes(fact)),
-          path+'/requires','跨地点交班须保留两份原独立实查材料');
+            materials.length===2&&evidenceInputs.every((fact,i)=>onsiteHandoff?materials[i]===fact:materials.includes(fact)),
+          path+'/requires','交接须保留两份原独立实查材料');
           const sources=new Set(), pointers=[];
           localHandoff.evidenceInputs=evidenceInputs.map(fact=>{
             const evidence=facts.get(fact), matches=source.actions.filter(action=>action.grant===fact);
@@ -1039,7 +1057,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       investigation:Object.fromEntries(investigationKeys.map(key=>[key,investigation[key]]))},
   };
   const localOnly=partial||materialWitness||publicDisclosure||fixedOfferActions||settlementAction||departure||
-    localHandoff?.dispatchAt!==undefined||passage?.completionTarget!==undefined||optimalOffers.length>1;
+    localHandoff?.dispatchAt!==undefined||localHandoff?.kind==='hotspot'||passage?.completionTarget!==undefined||optimalOffers.length>1;
   const sourceMap={kind:partial?'partial-obligation-witness':materialWitness?mapping.scope:'isolated-comparison',row,cells:mapping.cells,
     source:{file:candidate.file,sha256:candidate.sha256,version:source.version,id:source.id,configId:source.configId},
     target:localOnly?{caseId:packId}:{caseId:packId,selector:'case='+packId},
@@ -1100,7 +1118,7 @@ export async function emitCandidateComparisons(out,comparisons,{readerVersion}={
     manifest.push({contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
       packSha256,readerVersion:readerVersion?.(pack)??
         (pack.world.summoningSource||pack.world.publicDisclosure||pack.world.localHandoff?.dispatchAt!==undefined||
-          pack.world.localPassage?.completionTarget!==undefined||pack.evaluation?.best?.offers||
+          pack.world.localHandoff?.kind==='hotspot'||pack.world.localPassage?.completionTarget!==undefined||pack.evaluation?.best?.offers||
           pack.world.obligations?.some(rule=>rule.contractSettlement)||
           pack.world.negotiation?.offers?.some(offer=>offer.requiredActions||offer.basisAction)?
           readerVersionForPack(pack):'1'),

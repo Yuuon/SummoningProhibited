@@ -1115,7 +1115,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'photograph':
         event.type=verb==='photograph'?'photographed':'researched';
         if(choice.variant) event.variant=choice.variant;
-        if(requiredActionIds.has(choice.id)||publicDisclosure?.originActions?.has(choice.id)||obligations?.originActions.has(choice.id))
+        if(requiredActionIds.has(choice.id)||publicDisclosure?.originActions?.has(choice.id)||
+          obligations?.originActions.has(choice.id)||localHandoff?.originActions?.has(choice.id))
           event.at=s.position;
         if(verb==='photograph') next.inventory={...s.inventory,[args.instanceId]:s.inventory[args.instanceId]-1};
         message=learn(choice.discovery)??'现场材料与已有记录相符。';

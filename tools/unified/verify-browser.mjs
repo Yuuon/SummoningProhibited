@@ -96,6 +96,10 @@ async function traceRefusal(page,address,row,steps,{afterAction,afterReady=false
     assert.equal(view.report,null);
     assert(!view.actions.some(action=>action.enabled&&steps.slice(-3).includes(action.id)));
     const handoff=JSON.parse(saved).state.localHandoffState;
+    if(handoff&&!Object.hasOwn(handoff,'ready')) {
+      assert.equal(handoff.complete,null);
+      assert(!view.actions.some(action=>action.enabled&&action.id.startsWith('completeHandoff:')));
+    }
     if (afterReady) {
       assert.equal(handoff.ready.revision,branch+1);
       assert.equal(handoff.complete,null);
@@ -391,6 +395,18 @@ const materialCheckPlans={
   'fall.r10':{safe:['route','receive']},
 };
 const transactionStages={
+  'pursuit.r06':{
+    'read:point-site1-2:proof':'researched',
+    'read:point-site1-3:person':'researched',
+    'completeHandoff:point-site1-3:protection-handoff':'local-handoff-completed',
+    'offer:subject:agree':'agreed',
+  },
+  'despair.r12':{
+    'read:point-site0-2:capacity':'researched',
+    'read:point-site1-3:survey':'researched',
+    'completeHandoff:point-site1-3:transport-handoff':'local-handoff-completed',
+    'offer:subject:agree':'agreed',
+  },
   'cult.r08':{
     'compare:subject:verify':'compared',
     'clearPassage:point-site2-3:concealed-passage':'passage-cleared',
@@ -427,13 +443,14 @@ function traceTransactionRefusal(page,address,row,steps) {
     'uprising.r06':{afterReady:true},
     'fall.r09':{afterAction:'compare:subject:reason'},
   };
-  const route=row==='war.r04'?[steps[0],'read:optional-archive:archive',...steps.slice(1)]:steps;
+  const route=row==='war.r04'?[steps[0],'read:optional-archive:archive',...steps.slice(1)]:
+    steps.filter((id,i)=>!id.startsWith('completeHandoff:')||i>steps.indexOf('negotiate:subject'));
   return traceRefusal(page,address,row,route,options[row]);
 }
 
 async function resumeTransaction(page,address,row,id,revision) {
   const saved=await raw(page,row);
-  const {history,inventory,position,consentReceipt,localHandoffState,undertakingReceipt,localPassageState}=JSON.parse(saved).state;
+  const {history,inventory,position,verified,consentReceipt,localHandoffState,undertakingReceipt,localPassageState}=JSON.parse(saved).state;
   const {event,args}=history.at(-1), eventType=transactionStages[row][id];
   const findRevision=type=>history.findIndex(({event})=>event.type===type)+1;
   assert.equal(event.type,eventType);
@@ -455,6 +472,24 @@ async function resumeTransaction(page,address,row,id,revision) {
       else assert.equal(clearance.comparedRevision,findRevision('compared'));
     }
     if(consentReceipt) assert.equal(consentReceipt.passageRevision,clearance.revision);
+  } else if(localHandoffState&&!Object.hasOwn(localHandoffState,'ready')) {
+    const {complete}=localHandoffState;
+    if(eventType==='researched') assert.equal(complete,null);
+    else {
+      const pursuit=row==='pursuit.r06';
+      assert.deepEqual([complete.at,position,complete.hotspotId,complete.sourceFact,complete.revision],
+        ['site1','site1','point-site1-3',pursuit?'transfer':'receive',findRevision('local-handoff-completed')]);
+      assert.deepEqual(complete.inputs.map(input=>input.fact),pursuit?['person','proof']:['survey','capacity']);
+      for(const input of complete.inputs) {
+        const entry=history[input.revision-1];
+        assert(input.revision<complete.revision);
+        assert.deepEqual([entry.id,entry.event.type,entry.event.at,entry.event.target,entry.event.facts],
+          [input.actionId,'researched',input.at,input.target,[input.fact]]);
+      }
+      assert.deepEqual(history[complete.revision-1].event.handoff,complete);
+      if(eventType==='local-handoff-completed') assert.equal(verified,revision===6?null:'subject');
+      if(consentReceipt) assert.equal(consentReceipt.handoffRevision,complete.revision);
+    }
   } else if(localHandoffState) {
     const {ready,complete}=localHandoffState;
     const crossSite=row==='despair.r09';
@@ -498,6 +533,7 @@ async function resumeTransaction(page,address,row,id,revision) {
   assert.equal(await raw(resumed,row),saved);
   const view=(await directory.consumer().loadSave(saved)).view();
   assert.equal(view.actions.some(action=>action.enabled&&action.id==='return:subject'),Boolean(consentReceipt));
+  if(localHandoffState?.complete?.inputs) assert(!view.actions.some(action=>action.id==='raise:subject:refusal0'));
   if(localPassageState&&['compared','passage-departed','passage-cleared'].includes(eventType)) {
     assert.equal(view.actions.some(action=>action.id==='raise:subject:refusal0'),eventType==='compared');
     assert.equal(view.localPassage.status,eventType==='passage-cleared'?'clear':'blocked');
