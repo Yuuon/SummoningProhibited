@@ -18,6 +18,7 @@ const departureRoutes = {
 };
 const routes = {
   ...departureRoutes,
+  'fall.r09': 'do-id-a do-id-b go-0-1 do-burn go-1-2 do-log do-cross identify open do-reason do-sign agree send',
   'fall.r10': 'do-id-a do-patrol do-route go-0-1 do-id-b go-1-2 do-receive identify open do-safe agree send',
   'fall.r12': filedDossier+' go-2-0 do-public go-0-2 agree send',
   'royal-mandate.r04': `act_check_buckle act_ask_caravan e-lower-court act_read_ledger act_inspect_survey e-court-lower
@@ -68,6 +69,7 @@ const routes = {
   'reform.r08': 'reform-copy reform-witness identify-works-eve reform-wish go-control reform-condition go-works offer:eve:review-paper return:eve',
   'reform.r11': `${reformCorrectionFiles} identify open do-hearing do-public agree send`,
   'uprising.r05': 'do-id-a do-account go-0-1 do-id-b do-list identify open do-deal do-sign agree send',
+  'uprising.r06': 'do-id-a do-terms do-paid go-0-1 do-id-b identify open do-cut do-witness do-handover agree send',
   'uprising.r07': 'do-id-a do-id-b go-0-1 do-proof go-1-0 do-trap do-partner go-0-1 do-neutral identify open agree send',
   'uprising.r08': 'go-0-1 do-id-a go-1-0 do-id-b go-0-2 identify open go-2-1 do-chip go-1-0 do-trap go-0-2 do-quiet do-verify agree send',
   'uprising.r09': 'do-id-a go-0-1 do-id-b identify open go-1-0 do-stub do-clean go-0-1 do-cross agree send',
@@ -106,6 +108,8 @@ export const trendR05OriginalRoutes=[
   words(trendR05AtOpening+' do-empty go-0-2 do-exit accept send'),
 ];
 export const alternateRoutes = {
+  'fall.r09':words('do-id-b do-id-a go-0-2 do-log identify open go-2-1 do-burn go-1-2 do-cross do-reason do-sign agree send'),
+  'uprising.r06':words('go-0-1 do-witness do-id-b do-cut go-1-0 do-paid do-terms do-id-a go-0-1 identify open do-handover agree send'),
   'outsider.r08':words('do-id-a do-page go-0-1 do-id-b go-1-2 identify open do-private do-secret do-origin agree send'),
   'fall.r10':words('do-id-a go-0-1 do-id-b go-1-2 do-receive go-2-0 do-patrol do-route go-0-2 identify open do-safe agree send'),
   ...Object.fromEntries(Object.entries(departureRoutes).map(([row,route])=>

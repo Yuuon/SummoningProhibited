@@ -390,6 +390,57 @@ const materialCheckPlans={
   'outsider.r08':{secret:['private','page'],origin:['id-b']},
   'fall.r10':{safe:['route','receive']},
 };
+const transactionStages={
+  'uprising.r06':{
+    'readyCollaborator:point-site1-4:debt-handoff':'collaborator-ready',
+    'completeHandoff:subject:debt-handoff':'local-handoff-completed',
+    'offer:subject:agree':'agreed',
+  },
+  'fall.r09':{
+    'read:point-site2-4:cross':'researched',
+    'compare:subject:reason':'compared',
+    'sign:subject':'signed',
+    'offer:subject:agree':'agreed',
+  },
+};
+
+async function resumeTransaction(page,address,row,id,revision) {
+  const saved=await raw(page,row);
+  const {history,inventory,consentReceipt,localHandoffState,undertakingReceipt}=JSON.parse(saved).state;
+  const {event,args}=history.at(-1), eventType=transactionStages[row][id];
+  const findRevision=type=>history.findIndex(({event})=>event.type===type)+1;
+  assert.equal(event.type,eventType);
+  assert.deepEqual(inventory,{});
+  if(localHandoffState) {
+    const {ready,complete}=localHandoffState;
+    assert.deepEqual([ready.at,ready.hotspotId,ready.collaboratorId,ready.sourceFact,ready.revision],
+      ['site1','point-site1-4','witness-contact','witness',findRevision('collaborator-ready')]);
+    if(complete) assert.deepEqual([complete.at,complete.participants,complete.readyRevision,complete.sourceFact,complete.revision],
+      ['site1',['investigator','witness-contact','subject'],ready.revision,'handover',findRevision('local-handoff-completed')]);
+    if(consentReceipt) assert.equal(consentReceipt.handoffRevision,complete.revision);
+  } else {
+    const cross=history.findIndex(({id})=>id==='read:point-site2-4:cross');
+    const materials=history.slice(0,cross).filter(({event})=>['log','burn'].includes(event.variant));
+    assert.deepEqual(materials.map(({event})=>[event.variant,event.target]).sort(),
+      [['burn','point-site1-2'],['log','point-site2-3']]);
+    if(eventType==='compared') assert.deepEqual([args.materialIds,event.target,event.at],[['cross'],'subject','site2']);
+    if(undertakingReceipt) assert.deepEqual([undertakingReceipt.signerId,undertakingReceipt.at,
+      undertakingReceipt.revision,undertakingReceipt.prerequisites],['subject','site2',findRevision('signed'),
+      [{actionId:'compare:subject:reason',fact:'reason',revision:findRevision('compared')}]]);
+    if(consentReceipt) assert.equal(consentReceipt.undertakingRevision,undertakingReceipt.revision);
+  }
+  assert.equal(Boolean(consentReceipt),eventType==='agreed');
+  if(consentReceipt) assert.deepEqual([consentReceipt.recipientId,consentReceipt.consent,consentReceipt.revision],
+    ['subject',true,revision]);
+  await page.close();
+  const resumed=await open(address);
+  await resumed.locator('#resume').click();
+  assert.equal((await progress(resumed,revision)).phase,'explore');
+  assert.equal(await raw(resumed,row),saved);
+  const view=(await directory.consumer().loadSave(saved)).view();
+  assert.equal(view.actions.some(action=>action.enabled&&action.id==='return:subject'),Boolean(consentReceipt));
+  return {page:resumed,stage:{action:id,revision,event:eventType,coldSha256:sha(saved)}};
+}
 
 async function resumeMaterialCheck(page,address,row,id,revision) {
   const saved=await raw(page,row);
@@ -470,7 +521,7 @@ async function traceDepartureReturn(address,row,steps,build) {
   return traceAlternate(address,row,{revision,elapsed,score:report.score,coldSha256:sha(session.raw),steps:route},{departure:true});
 }
 
-async function traceAlternate(address,row,expected,{correction=false,summoningSource=false,warChoice=false,disclosure=false,actionOffer=false,filed=false,contract=false,identityCheck=false,departure=false,materialCheck=false}={}) {
+async function traceAlternate(address,row,expected,{correction=false,summoningSource=false,warChoice=false,disclosure=false,actionOffer=false,filed=false,contract=false,identityCheck=false,departure=false,materialCheck=false,transaction=false}={}) {
   let page = await open(address);
   try {
     const coldStages=[];
@@ -484,7 +535,7 @@ async function traceAlternate(address,row,expected,{correction=false,summoningSo
         coldStages.push(resumed.stage);
       }
       const session = await directory.consumer().loadSave(await raw(page,row));
-      if((warChoice||actionOffer||filed||contract||identityCheck||departure||materialCheck)&&id.startsWith('return:')) {
+      if((warChoice||actionOffer||filed||contract||identityCheck||departure||materialCheck||transaction)&&id.startsWith('return:')) {
         const saved=await raw(page,row);
         await use(page,session,id,{cancel:true});
         assert.equal(await raw(page,row),saved);
@@ -503,6 +554,11 @@ async function traceAlternate(address,row,expected,{correction=false,summoningSo
       }
       if(materialCheck&&materialCheckStep(id)) {
         const resumed=await resumeMaterialCheck(page,address,row,id,index+1);
+        page=resumed.page;
+        coldStages.push(resumed.stage);
+      }
+      if(transaction&&Object.hasOwn(transactionStages[row],id)) {
+        const resumed=await resumeTransaction(page,address,row,id,index+1);
         page=resumed.page;
         coldStages.push(resumed.stage);
       }
@@ -553,11 +609,11 @@ async function traceAlternate(address,row,expected,{correction=false,summoningSo
     assert.equal(Number(after.elapsed),expected.elapsed);
     assert.equal(await page.locator('#response').getByText(`${expected.score} 分`,{exact:true}).count(),1);
     assert.equal(await raw(page,row),archive);
-    const settlement=warChoice||actionOffer||filed||contract||identityCheck||departure||materialCheck?await traceSettlement(page,archive):null;
+    const settlement=warChoice||actionOffer||filed||contract||identityCheck||departure||materialCheck||transaction?await traceSettlement(page,archive):null;
     if(settlement) assert(settlement.resultOnly&&settlement.baselineInvariant&&!settlement.canvasLeaks&&!settlement.actualPageLeaks);
     return {revision:expected.revision,elapsed:expected.elapsed,score:expected.score,coldSha256:sha(archive),
       ...(settlement?{settlement}:{}),
-      ...(correction||summoningSource||warChoice||disclosure||actionOffer||filed||contract||identityCheck||departure||materialCheck?{coldStages}:{})};
+      ...(correction||summoningSource||warChoice||disclosure||actionOffer||filed||contract||identityCheck||departure||materialCheck||transaction?{coldStages}:{})};
   } finally {
     if(!page.isClosed()) await page.close();
   }
@@ -645,6 +701,7 @@ try {
   const actionOfferRows = new Set(['royal-mandate.r10']);
   const departureRows = new Set(['cult.r07','fall.r07','desire.r07']);
   const materialCheckRows = new Set(Object.keys(materialCheckPlans));
+  const transactionRows = new Set(Object.keys(transactionStages));
   const identityCheckRows = new Set(['cult.r09']);
   const contractRows = new Set(['trend.r05']);
   const filedRows = new Set(['fall.r12']);
@@ -652,7 +709,7 @@ try {
   const refusalRows = new Set(['lost.r08','desire.r08','lost.r10',...handoffRows]);
   const fullRows = new Set([
     'royal-mandate.r05','royal-mandate.r12','triumph.r10','desire.r04','pursuit.r10','trend.r10','war.r07',
-    ...refusalRows,...agreementRows,...correctionRows,...sourceRows,...disclosureRows,...actionOfferRows,...filedRows,...contractRows,...identityCheckRows,...departureRows,...materialCheckRows,
+    ...refusalRows,...agreementRows,...correctionRows,...sourceRows,...disclosureRows,...actionOfferRows,...filedRows,...contractRows,...identityCheckRows,...departureRows,...materialCheckRows,...transactionRows,
   ]);
   let d3;
   for(const check of first) {
@@ -698,7 +755,7 @@ try {
           coldStages.push(resumed.stage);
         }
         session = await directory.consumer().loadSave(await raw(page,row));
-        if ((['triumph.r10','war.r07'].includes(row)||actionOfferRows.has(row)||filedRows.has(row)||contractRows.has(row)||identityCheckRows.has(row)||departureRows.has(row)||materialCheckRows.has(row)) && id.startsWith('return:')) {
+        if ((['triumph.r10','war.r07'].includes(row)||actionOfferRows.has(row)||filedRows.has(row)||contractRows.has(row)||identityCheckRows.has(row)||departureRows.has(row)||materialCheckRows.has(row)||transactionRows.has(row)) && id.startsWith('return:')) {
           const before = await raw(page,row);
           const writes = await page.evaluate(() => {
             const original = Storage.prototype.setItem;
@@ -732,6 +789,10 @@ try {
           coldStages.push(resumed.stage);
         } else if(materialCheckRows.has(row)&&materialCheckStep(id)) {
           const resumed=await resumeMaterialCheck(page,address,row,id,revision);
+          page=resumed.page;
+          coldStages.push(resumed.stage);
+        } else if(transactionRows.has(row)&&Object.hasOwn(transactionStages[row],id)) {
+          const resumed=await resumeTransaction(page,address,row,id,revision);
           page=resumed.page;
           coldStages.push(resumed.stage);
         } else if(identityCheckRows.has(row)&&identityCheckStep(id)) {
@@ -802,7 +863,7 @@ try {
         assert(barWidths.every(Boolean) && barWidths[0]!==barWidths[1]);
       }
       let settlement;
-      if(correctionRows.has(row)||disclosureRows.has(row)||actionOfferRows.has(row)||filedRows.has(row)||contractRows.has(row)||identityCheckRows.has(row)||departureRows.has(row)||materialCheckRows.has(row)||row==='war.r07') {
+      if(correctionRows.has(row)||disclosureRows.has(row)||actionOfferRows.has(row)||filedRows.has(row)||contractRows.has(row)||identityCheckRows.has(row)||departureRows.has(row)||materialCheckRows.has(row)||transactionRows.has(row)||row==='war.r07') {
         settlement=await traceSettlement(page,archive);
         assert(settlement.resultOnly&&settlement.baselineInvariant&&!settlement.canvasLeaks&&!settlement.actualPageLeaks,
           JSON.stringify(settlement));
@@ -827,6 +888,9 @@ try {
             afterAction:row==='outsider.r08'?'compare:subject:secret':undefined,
           }),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{materialCheck:true})}:{}),
+        ...(transactionRows.has(row)?{coldStages,cancelWrites:0,settlement,
+          refusal:await traceRefusal(page,address,row,expected.steps,row==='uprising.r06'?{afterReady:true}:{afterAction:'compare:subject:reason'}),
+          alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{transaction:true})}:{}),
         ...(identityCheckRows.has(row)?{coldStages,cancelWrites:0,settlement,
           refusal:await traceRefusal(page,address,row,expected.steps,{initial:['read:optional-hearsay:hearsay']}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{identityCheck:true})}:{}),
