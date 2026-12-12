@@ -4,14 +4,17 @@ import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {compileCandidateComparison} from '../story-migration/candidate-world-comparison.mjs';
 import {deliveryMappings} from '../story-migration/allocation-delivery-comparison.mjs';
+import {allocationReturnMappings} from '../story-migration/allocation-return-comparison.mjs';
 import {digest,json} from '../story-migration/producer.mjs';
-import {primaryRoutes} from './routes.mjs';
+import {primaryRoutes,alternateRoutes} from './routes.mjs';
 import {choose,execute,loadBuild,pointers,sha,snapshot} from './verify.mjs';
 import {serveUnified} from './serve.mjs';
 
-const [root,normal,baseline,legacy,candidates,playwright,chrome]=process.argv.slice(2);
-assert(root&&normal&&baseline&&legacy&&candidates&&!!playwright===!!chrome,
-  'Usage: verify-allocation-delivery.mjs FIXTURE DEFAULT PARENT LEGACY_READER CANDIDATE_DATA [PLAYWRIGHT_MODULE CHROME]');
+const full=process.argv[2]==='--catalog';
+const [fixtures,normal,baseline,legacy,candidates,playwright,chrome]=process.argv.slice(full?3:2);
+assert(fixtures&&normal&&baseline&&legacy&&candidates&&!!playwright===!!chrome,
+  'Usage: verify-allocation-delivery.mjs [--catalog] FIXTURE DEFAULT PARENT LEGACY_READER CANDIDATE_DATA [PLAYWRIGHT_MODULE CHROME]');
+const root=full?normal:fixtures;
 const from=(dir,file)=>import(pathToFileURL(resolve(dir,file)));
 async function catalogs(path) {
   const build=await loadBuild(resolve(path));
@@ -19,8 +22,9 @@ async function catalogs(path) {
   const slots=await from(path,'tools/unified/slots.mjs');
   return {...build,slots,partial:await openPartialDirectory(build.read)};
 }
-const [build,standard,prior]=await Promise.all([root,normal,baseline].map(catalogs));
-const {directory,read,partial,slots}=build, fresh=partial.consumer;
+const [build,standard,prior]=await Promise.all([fixtures,normal,baseline].map(catalogs));
+const {partial}=build, {directory,read,slots}=full?standard:build;
+const selected=full?directory:partial, fresh=selected.consumer;
 const world=await from(root,'tools/unified/consumer-core.mjs');
 const {createSystemExploration}=await from(root,'dist/system-exploration.mjs');
 const old=await from(legacy,'tools/fixed-case/consumer.mjs');
@@ -32,8 +36,10 @@ async function cold(make,session) {
   assert.deepEqual(restored.reviewField(),session.reviewField());
   return restored;
 }
-const id='despair.r05', caseId='despair-r05-allocation-delivery', mapping=deliveryMappings[id];
-const row=partial.cases.get(caseId), map=await partial.sourceMap(row);
+const id='despair.r05', sample='despair-r05-allocation-delivery';
+const mapping=(full?allocationReturnMappings:deliveryMappings)[id];
+const row=full?directory.rows.get(id):partial.cases.get(sample);
+const caseId=row.binding.caseId, map=await selected.sourceMap(row);
 const pack=JSON.parse(await read(row.binding.path));
 const original=await readFile(join(candidates,map.source.file)), source=JSON.parse(original);
 const ledger=JSON.parse(await readFile(new URL('../../docs/story-migration/ledger.json',import.meta.url))).rows[id];
@@ -50,9 +56,32 @@ const steps=new Map([[6,['dispatch','stock-dispatched']],[8,['preserve','seats-p
 const entry=i=>Object.values(map.actions).find(a=>a.id===names[i]);
 const point=pointer=>pointer.slice(1).split('/').reduce((obj,k)=>obj[k],source);
 assert.deepEqual([row.cells,binding.readerVersion,sha(original),digest(pack),binding.bundleSha256],
-  ['AI5:AO5','unified-41',mapping.sha256,binding.packSha256,digest({packSha256:digest(pack),sourceMap:map})]);
-assert.deepEqual([map.compiledScope,map.omitted,Object.keys(map.actions).length,pack.story.nodes.length,
-  Object.keys(map.edges).length],['allocation-delivery',[],19,19,14]);
+  ['AI5:AO5',full?'unified-42':'unified-41',mapping.sha256,binding.packSha256,digest({packSha256:digest(pack),sourceMap:map})]);
+assert.deepEqual([Object.keys(map.actions).length,pack.story.nodes.length,Object.keys(map.edges).length],[19,19,14]);
+if(full) {
+  assert.deepEqual([map.kind,map.row,map.compiledScope,map.omitted,row.displayTitle,caseId],
+    ['isolated-comparison',id,undefined,undefined,source.title,'despair-r05-comparison']);
+  assert.deepEqual(rule.delivery.returnRule,{...point(entry(18).returnRule),cost:0});
+  assert.equal(entry(18).worldRule,'/world/allocation/delivery/returnRule');
+  assert.deepEqual([pack.evaluation.best.offer,...names.slice(16,18).map(n=>point(map.agreements[n]).tier)],
+    [names[16],'optimal','other']);
+  const sites=pack.nodes.filter(n=>n.id!==pack.settlement).map(n=>n.id);
+  assert.equal(sites.length,5);
+  assert.deepEqual(sites,source.nodes.filter(n=>n.id!==source.settlement).map(n=>n.id));
+  assert.equal(pack.world.links.length,14);
+  for(const {id,from,to,cost} of pack.world.links) {
+    const e=point(map.edges['move:'+id].path);
+    assert.deepEqual([id,from,to,cost],[e.id,e.from,e.to,e.cost]);
+  }
+  for(const [i,name] of names.entries()) {
+    const p=entry(i), node=pack.story.nodes[Number(p.story.split('/').at(-1))];
+    assert.equal(p.path,'/actions/'+i);
+    assert.equal(p.beats,'/investigation/investigationBeats/'+name);
+    assert.deepEqual(node.lines.map(({speaker,text})=>[speaker,text]),point(p.beats).map(line=>line.slice(0,2)));
+  }
+  assert.deepEqual(pack.story.investigation.investigationCards,source.investigation.investigationCards);
+  assert.deepEqual(pack.story.investigation.investigationLinks,source.investigation.investigationLinks);
+} else assert.deepEqual([map.compiledScope,map.omitted],['allocation-delivery',[]]);
 const {handler,recipient,at,speaker}=rule.delivery;
 assert.deepEqual([handler,recipient,at,speaker],['hs_walkway_handover_post','hs_target_hero','reg-walkway','walkway-warden']);
 for(const i of [16,17,18]) {
@@ -170,9 +199,14 @@ for(const [sequence,offer,hours,score] of runs) {
     const {phase,elapsed,revision,report}=session.view();
     assert.deepEqual([phase,elapsed,revision,report.score??report.breakdown.total],['complete',hours,hours+1,score]);
   }
+  assert.deepEqual(state(stages.at(-1)).report.outcome,source.fieldNegotiation.agreements[names[offer]].outcome);
   traces.push({path,stages,offer,score});
 }
 const [main,inspectFirst,sealFirst,diversion,retry,after,late]=traces.map(t=>t.stages);
+if(full) {
+  assert.deepEqual(primaryRoutes[id],traces[0].path);
+  assert.deepEqual(alternateRoutes[id],traces[3].path);
+}
 assert.deepEqual(state(main[12]).transaction.basis,{dispatch:5,inspect:11,preserve:7});
 assert.deepEqual(state(diversion[11]).transaction.basis,{approve:6,divert:10});
 assert.equal(state(inspectFirst[7]).allocationState.seats,'unsealed');
@@ -195,6 +229,8 @@ for(const [i,session] of diversion[9].entries()) {
   const [locked]=fieldOptions({id:recipient,mode:'visible'},[{...choices[0],disabled:true}],[],null);
   assert.deepEqual([locked.status,locked.label,locked.redacted],['locked','条件不足',true]);
 }
+for(const [pair,n] of [[main[6],9],[sealFirst[6],9],[diversion[6],8],[diversion[7],10],
+  [await last([1,2,depot,9,'e-berth-depot']),6],[main[8],11]]) deny(pair,names[n]);
 for(const [pair,n] of [[main[11],17],[diversion[10],16],[bare,17],[main[11],18],[diversion[10],18],
   [main[12],16],[diversion[11],17],[await last([1,2,6,8,10,12]),16],[await last([1,2,6,8,10,12,13,'e-walkway-berth']),16]])
   deny(pair,names[n]);
@@ -278,6 +314,8 @@ for(const [pair,n,edit] of [
   [main[11],16,s=>{s.history[8].event.target=handler;}],
   [main[11],16,s=>{s.history[9].id='negotiate:'+handler;}],
   [diversion[9],17,s=>{s.evidence.push(action(11).grant);}],
+  [main[11],16,s=>{[s.history[4],s.history[10]]=[s.history[10],s.history[4]];}],
+  [diversion[10],17,s=>{[s.history[5],s.history[9]]=[s.history[9],s.history[5]];}],
   [diversion[10],17,s=>{s.allocationState.stranded=null;delete s.history[9].event.stranded;}],
   [diversion[10],17,s=>{s.allocationState.records.divert.priorRevision=10;}],
   [main[12],18,s=>{s.allocationState.stock='ready';}],
@@ -309,7 +347,7 @@ async function forged(session,edit,code='invalid-save-state') {
   edit(envelope.state,envelope.binding);
   await assert.rejects(fresh().loadSave(JSON.stringify(envelope)),{code});
 }
-const relabelled={...row.binding,readerVersion:'unified-40'};
+const relabelled={...row.binding,readerVersion:full?'unified-41':'unified-40'};
 const wrong=world.createFixedCaseConsumer({manifest:[relabelled],readPack:()=>read(row.binding.path),sha256:sha});
 await assert.rejects(wrong.createRun(relabelled,7),{code:'pack-reader-mismatch'});
 for(const key of ['packSha256','bundleSha256','readerVersion']) {
@@ -318,7 +356,7 @@ for(const key of ['packSha256','bundleSha256','readerVersion']) {
 await assert.rejects(fresh().loadSave(main[3][1].raw),{code:'unsupported-reader'});
 await assert.rejects(readers[1]().loadSave(main[3][0].raw),{code:'unsupported-reader'});
 await assert.rejects(prior.partial.consumer().loadSave(main[11][0].raw),{code:'unsupported-reader'});
-for(const make of [directory.consumer,standard.partial.consumer])
+for(const make of [full?partial.consumer:directory.consumer,standard.partial.consumer])
   await assert.rejects(make().loadSave(main[11][0].raw),{code:'pack-not-registered'});
 for(const edit of [
   s=>{s.actions[16].cost=0;},s=>{s.actions[17].target=handler;},s=>{s.actions[16].requires.pop();},
@@ -335,6 +373,8 @@ for(const edit of [
   w=>{w.allocation.delivery.handler=recipient;},w=>{w.allocation.delivery.preserve.offer=names[17];},
   w=>{delete w.allocation.delivery;},w=>{w.negotiation.offers[1].visibleWith=[];},
   w=>{w.negotiation.offers[1].requires=[rule.approve.resultFact];},
+  ...(full?[w=>{delete w.allocation.delivery.returnRule;},
+    w=>{w.allocation.delivery.returnRule.targetId=handler;},w=>{w.allocation.delivery.returnRule.cost=1;}]:[]),
 ]) {
   const modified=structuredClone(pack);
   edit(modified.world);
@@ -344,11 +384,13 @@ console.log('Equal-score questions, damaged records, mixed protocols, source and
 
 const priorSample='despair-r05-allocation-witness';
 const olderFixtures=[priorSample,'fall-r04-protection-witness','lost-r05-pledge-witness','desire-r10-site-trial'];
+if(full) olderFixtures.push(sample);
 for(const dir of [standard,prior,build]) {
-  assert.equal(dir.directory.rows.size,107);
-  assert(!dir.directory.rows.has(id));
-  assert.equal(dir.partial.cases.size,dir===standard?2:dir===prior?6:7);
-  assert.equal(dir.partial.cases.has(caseId),dir===build);
+  assert.equal(dir.directory.rows.size,dir===prior?107:108);
+  assert.equal(dir.directory.rows.has(id),dir!==prior);
+  assert.equal(dir.partial.cases.size,dir===standard?2:dir===prior?2+olderFixtures.length:7);
+  assert.equal(dir.partial.cases.has(sample),dir===build||full&&dir===prior);
+  assert(!dir.partial.cases.has('despair-r05-comparison'));
 }
 for(const next of [standard,build]) {
   for(const [category,list,key] of [['directory','rows','slotKey'],['partial','cases','partialSlotKey']]) {
@@ -384,7 +426,7 @@ for(const ref of prior.partial.cases.values()) {
   const s=await prior.partial.consumer().createRun(ref.binding,ref.seed), view=s.view();
   const action=view.actions.find(a=>a.enabled&&a.id.startsWith('read:'));
   assert(action);
-  await cold(fresh,s.submit(prior.buildV03Command(view,action)).session);
+  await cold(partial.consumer,s.submit(prior.buildV03Command(view,action)).session);
 }
 const a=prior.partial.cases.get(priorSample), aMap=pointers(await prior.partial.sourceMap(a));
 for(const index of [0,3]) {
@@ -393,17 +435,42 @@ for(const index of [0,3]) {
     const view=session.view();
     session=session.submit(prior.buildV03Command(view,choose(view,aMap,name))).session;
   }
-  const restored=await cold(fresh,session);
+  const restored=await cold(partial.consumer,session);
   assert.deepEqual(snapshot(restored).allocationState.records.inspect?.revision,index===0?11:undefined);
   assert.equal(snapshot(restored).allocationState.seats,index===0?'preserved':'reassigned');
   assert(!restored.view().actions.some(a=>/^(offer|return):/.test(a.id)));
 }
-console.log('107+2 and four technical samples retain bytes, bindings, slots and representative saves');
+if(full) {
+  const b=prior.partial.cases.get(sample), bMap=pointers(await prior.partial.sourceMap(b));
+  assert.deepEqual([a.binding.readerVersion,b.binding.readerVersion],['unified-40','unified-41']);
+  assert.equal(new Set([slots.partialSlotKey(a),slots.partialSlotKey(b),slots.slotKey(row)]).size,3);
+  for(const index of [0,3]) {
+    let session=await prior.partial.consumer().createRun(b.binding,7);
+    const {path,stages}=traces[index];
+    for(const [i,name] of path.entries()) {
+      const v=session.view();
+      session=session.submit(prior.buildV03Command(v,choose(v,bMap,name))).session;
+      const restored=await cold(partial.consumer,session);
+      assert.deepEqual(comparable(restored.view()),comparable(stages[i+1][0].view()));
+      if(i===path.length-2) {
+        await assert.rejects(fresh().loadSave(restored.raw),{code:'pack-not-registered'});
+        const raw=JSON.parse(restored.raw);
+        raw.binding=JSON.parse(stages[i+1][0].raw).binding;
+        await assert.rejects(fresh().loadSave(JSON.stringify(raw)),{code:'save-identity-mismatch'});
+        Object.assign(raw.state,{caseId:binding.caseId,configId:binding.configId,version:binding.packVersion});
+        await assert.rejects(fresh().loadSave(JSON.stringify(raw)),{code:'invalid-save-state'});
+        await forged(stages[i+1][0],s=>{s.transaction=snapshot(restored).transaction;});
+      }
+    }
+  }
+}
+console.log('107+2 and',olderFixtures.length,'technical samples retain bytes, bindings, slots and representative saves');
 
 if(playwright) {
   const {chromium}=await import(pathToFileURL(resolve(playwright)));
   const {server,url}=await serveUnified(root,0);
-  const partialUrl=url+'partial/', bookmark=partialUrl+'?case='+caseId, key=slots.partialSlotKey(row);
+  const bookmark=full?url+'?row='+id:url+'partial/?case='+caseId;
+  const key=full?slots.slotKey(row):slots.partialSlotKey(row);
   const modules=new Map(), pending=[], errors=[];
   let browser;
   try {
@@ -446,13 +513,16 @@ if(playwright) {
         assert(!/基准|分项|allocationBasis|transferRevision/.test(await page.locator('body').innerText()));
       }
       await enter(url);
-      assert.equal(await page.locator('#case-row option').count(),108);
-      assert.equal(await page.locator('#case-row option[value="'+id+'"]').count(),0);
-      assert.equal(await page.locator('#case-row option[value="'+caseId+'"]').count(),0);
-      await page.close();
-      await enter(partialUrl);
-      assert.equal(await page.locator('#case-row option[value="'+caseId+'"]').count(),1);
-      await page.selectOption('#case-row',caseId);
+      assert.equal(await page.locator('#case-row option').count(),109);
+      assert.equal(await page.locator('#case-row option[value="'+id+'"]').count(),1);
+      assert.equal(await page.locator('#case-row option[value="'+sample+'"]').count(),0);
+      assert.equal(await page.locator('#case-row option[value="'+priorSample+'"]').count(),0);
+      if(!full) {
+        await page.close();
+        await enter(url+'partial/');
+        assert.equal(await page.locator('#case-row option[value="'+caseId+'"]').count(),1);
+      }
+      await page.selectOption('#case-row',full?id:caseId);
       assert.equal(page.url(),bookmark);
       await page.click('#start');
       await progress(0);
@@ -500,12 +570,13 @@ if(playwright) {
       const final=track.at(-1)[0].view();
       if(final.phase==='complete') {
         const labels=await page.evaluate(async raw=>{
-          const {readPartialCatalog}=await import('/tools/unified/directory.mjs');
+          const {readPartialCatalog,readCatalog}=await import('/tools/unified/directory.mjs');
           const {adaptRuntimeView}=await import('/dist/v04-route.mjs');
           const {drawV04SettlementModal}=await import('/dist/v04-ui.mjs');
           const {createRenderer}=await import('/dist/webgl.mjs');
           const {SCENE}=await import('/dist/hud-gl.mjs');
-          const view=(await (await readPartialCatalog()).consumer().loadSave(raw)).view();
+          const directory=await (location.pathname==='/unified/'?readCatalog():readPartialCatalog());
+          const view=(await directory.consumer().loadSave(raw)).view();
           const model=adaptRuntimeView(view,{lowDifficultyHints:false});
           const canvas=document.createElement('canvas'), texts=[];
           canvas.width=1440;
@@ -518,10 +589,10 @@ if(playwright) {
           }}),model,SCENE,{},()=>{});
           renderer.end();
           canvas.remove();
-          return [...texts,document.querySelector('#game').getAttribute('aria-label')];
+          return [...texts,...Array.from(document.querySelectorAll('[aria-label]'),el=>el.getAttribute('aria-label'))];
         },await stored());
         assert(labels.includes(String(final.report.score))&&labels.some(t=>t.includes('最终评价')));
-        assert(!labels.some(t=>/基准|起评分|分项|耗时调整|快于|慢于|allocationBasis|packSha256/.test(t)));
+        assert(!labels.some(t=>/基准|起评分|分项|评分明细|行动步骤|交易修订|transferRevision|bundleSha256|耗时调整|快于|慢于|allocationBasis|packSha256/.test(t)));
       }
       await Promise.all(pending);
       console.log('Chrome',path.length,'steps, cold',checkpoints,sha(await stored()));
@@ -533,7 +604,7 @@ if(playwright) {
     }
     for(const trace of limits) await check(trace,[31,32]);
     assert.deepEqual(errors,[]);
-    for(const file of ['tools/unified/consumer-core.mjs','tools/unified/field.mjs','dist/system-exploration.mjs',
+    for(const file of ['tools/unified/consumer-core.mjs','tools/unified/field.mjs','tools/unified/rows.mjs','tools/unified/slots.mjs','dist/system-exploration.mjs',
       'dist/world-allocation.mjs','dist/world-fieldwork.mjs','dist/v04-ui.mjs']) {
       assert(modules.has(file),file);
       assert.equal(modules.get(file),directory.fingerprints.runtime[file],file);

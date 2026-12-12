@@ -14,8 +14,9 @@ export const allocationStages=[
 export function createAllocation(rule,{assert,only,key,entities,links,facts,pack,binding,subject,at,refusals,present}) {
   if(rule===undefined) return null;
   const {world,story}=pack, deliver=rule.delivery!==undefined;
+  const reader=rule.delivery?.returnRule!==undefined?'unified-42':deliver?'unified-41':'unified-40';
   assert(only(rule,['id','delivery',...allocationStages.map(stage=>stage.name)])&&key(rule.id)&&
-    binding?.contract==='system-exploration'&&binding.readerVersion===(deliver?'unified-41':'unified-40')&&
+    binding?.contract==='system-exploration'&&binding.readerVersion===reader&&
     binding.caseId===pack.id&&binding.configId===pack.configId&&binding.packVersion===pack.version&&
     [binding.packSha256,binding.bundleSha256].every(hash=>/^[0-9a-f]{64}$/.test(hash))&&
     only(world,['entities','links','inventory','facts','negotiation','identitySources','identityProof',
@@ -126,7 +127,14 @@ export function createAllocation(rule,{assert,only,key,entities,links,facts,pack
 // nor reassignment is evidence that the recipient has taken delivery.
 function createDelivery(rule,{assert,only,key,pack,identity,subject,at,present,current}) {
   const d=rule.delivery, {world,story}=pack, {offers}=world.negotiation;
-  assert(only(d,['handler','recipient','at','speaker','preserve','divert'])&&d.at===at&&d.recipient===subject&&
+  if(d.returnRule!==undefined) {
+    const r=d.returnRule;
+    assert(only(r,['actionId','targetId','position','cost'])&&key(r.actionId)&&r.targetId===subject&&
+      r.position===at&&r.cost===0&&![d.preserve?.offer,d.divert?.offer,...allocationStages.map(({name})=>rule[name].sourceAction)].includes(r.actionId)&&
+      story.nodes.some(n=>n.when.event==='returned'&&n.when.basis==='voluntary'&&
+        n.when.target===subject&&n.lines[0]?.speaker===subject));
+  }
+  assert(only(d,['handler','recipient','at','speaker','preserve','divert','returnRule'])&&d.at===at&&d.recipient===subject&&
     d.handler===rule.inspect.target&&d.speaker===rule.inspect.speaker&&story.speakers[subject]?.anchorId===subject&&
     sameJSON(world.returnSites,[{at,policy:'voluntary'}])&&
     offers.length===2&&story.endings.length===2&&Object.keys(story.receipts).length===2&&

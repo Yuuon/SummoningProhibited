@@ -16,7 +16,10 @@ const departureRoutes = {
   'fall.r07':'do-id-a do-piece go-0-1 do-id-b do-notes go-1-2 identify open do-clear do-statement agree send',
   'desire.r07':'do-id-a do-record go-0-1 do-id-b do-letter do-escort go-1-2 identify open do-quiet do-meet agree send',
 };
+const rationToDepot='act_inspect_empty_voucher_stub e-ration-logistics act_inspect_bounty_transcript e-logistics-depot';
 const routes = {
+  'despair.r05':rationToDepot+' act_dispatch_spot_bounty e-depot-berth act_verify_non_refugee_seat e-berth-walkway '+
+    'act_identify_hero act_talk_hero act_verify_spot_bounty_walkway act_handover_spot_preserve_seats act_repatriate_hero',
   'desire.r11':'do-id-a do-chain go-0-1 do-id-b do-original identify open do-compare do-cancel do-audit agree send',
   'outsider.r11':'do-id-a go-0-1 do-id-b do-fake go-1-2 do-audit do-strip identify open do-receipt agree send',
   'reform.r06':'act_inspect_return_slip e-gatestall-pumphouse act_inspect_calibration_ledger act_inspect_original_params e-pumphouse-dutyroom act_inspect_shift_roster act_summon_duty_technician e-dutyroom-demofield act_test_original_params act_tech_review_reproducible_data act_identify_eve act_talk_eve act_complete_demo_handover_eve act_repatriate_eve',
@@ -438,6 +441,8 @@ export const accountabilityRevisits={
   'outsider.r11':words('do-id-a go-0-1 do-id-b go-1-2 identify open go-2-1 do-fake go-1-2 do-audit do-strip go-2-1 go-1-2 do-receipt agree send'),
 };
 export const alternateRoutes = {
+  'despair.r05':words(rationToDepot+' e-depot-berth act_divert_refugee_seat e-berth-walkway act_identify_hero '+
+    'act_talk_hero act_execute_seat_diversion_walkway act_deal_diverted_seat_hero act_repatriate_hero'),
   'desire.r10':words('go-0-1 do-track do-limit go-1-2 do-neutral go-2-1 do-id-b go-1-0 do-id-a go-0-2 identify open do-trial agree send'),
   'lost.r05':words('do-id-a do-stall do-redeem go-0-1 do-id-b identify open do-promise do-signed do-restored agree send'),
   'outsider.r04':words(`act_inspect_tailor_order e-tailor-gatewatch act_inspect_gate_register e-gatewatch-verification

@@ -330,8 +330,8 @@ for(const edit of [
 
 const olderFixtures=['fall-r04-protection-witness','lost-r05-pledge-witness','desire-r10-site-trial'];
 for(const dir of [standard,prior,build]) {
-  assert.equal(dir.directory.rows.size,107);
-  assert(!dir.directory.rows.has(id));
+  assert.equal(dir.directory.rows.size,dir===prior?107:108);
+  assert.equal(dir.directory.rows.has(id),dir!==prior);
   assert.equal(dir.partial.cases.size,dir===standard?2:dir===prior?5:6);
   assert.equal(dir.partial.cases.has(caseId),dir===build);
 }
@@ -412,8 +412,8 @@ if(playwright) {
         assert.equal(await page.locator('button[data-action^="offer:"],button[data-action^="return:"]').count(),0);
       }
       await enter(url);
-      assert.equal(await page.locator('#case-row option').count(),108);
-      assert.equal(await page.locator('#case-row option[value="'+id+'"]').count(),0);
+      assert.equal(await page.locator('#case-row option').count(),109);
+      assert.equal(await page.locator('#case-row option[value="'+id+'"]').count(),1);
       assert.equal(await page.locator('#case-row option[value="'+caseId+'"]').count(),0);
       await page.close();
       await enter(partialUrl);

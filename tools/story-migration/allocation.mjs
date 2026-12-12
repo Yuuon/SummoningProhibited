@@ -55,7 +55,9 @@ export function compileAllocation(spec,{source,actionVerbs,facts,check,delivery}
   if(delivery) {
     const {position,targetId,actionId}=fieldNegotiation.returnRule;
     const desk=rule.inspect;
-    check(same(Object.keys(delivery).sort(),['divert','preserve'])&&desk.at===position&&
+    const full=delivery.returnAction!==undefined;
+    const keys=full?['divert','preserve','returnAction']:['divert','preserve'];
+    check(same(Object.keys(delivery).sort(),keys)&&desk.at===position&&
       desk.target!==targetId&&investigation.investigationSpeakers[targetId]?.anchorId===targetId,
     '/fieldNegotiation','交割须绑定原交割台及受领本人');
     rule.delivery={at:position,handler:desk.target,recipient:targetId,speaker:desk.speaker};
@@ -80,6 +82,12 @@ export function compileAllocation(spec,{source,actionVerbs,facts,check,delivery}
     check(actionVerbs.get(actionId)==='return'&&end.at===position&&end.target===targetId&&end.cost===0&&
       end.afterIdentity===true,path,'须由玩家在原地点向本人手动送还');
     pointers.set(actionId,{at:path+'/at',target:path+'/target',cost:path+'/cost',returnRule:'/fieldNegotiation/returnRule'});
+    if(full) {
+      check(delivery.returnAction===actionId&&end.negotiation==='return'&&
+        investigation.investigationBeats[actionId]?.[0]?.[0]===targetId,path,'须绑定原送还动作及本人短拍');
+      rule.delivery.returnRule={actionId,targetId,position,cost:end.cost};
+      pointers.get(actionId).worldRule='/world/allocation/delivery/returnRule';
+    }
   }
   return {rule,pointers,omittedOffer};
 }
