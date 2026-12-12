@@ -39,14 +39,16 @@ const escortedReviewReaderVersion = 'unified-27';
 const linkedSignatureReaderVersion = 'unified-28';
 const privateReviewReaderVersion = 'unified-29';
 const protectedReviewReaderVersion = 'unified-30';
+const subjectTestimonyReaderVersion = 'unified-31';
 export const supportsReaderVersion = version =>
   [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,offerBasisReaderVersion,publicDisclosureReaderVersion,
     requiredOfferActionReaderVersion,filedDisclosureReaderVersion,contractSettlementReaderVersion,crossSiteHandoffReaderVersion,
     scenePassageReaderVersion,hotspotHandoffReaderVersion,initialAssociationReaderVersion,separateHandoffReaderVersion,
     releaseHandoffReaderVersion,subjectStatementReaderVersion,witnessedCheckReaderVersion,preventionReaderVersion,
     stagedPreventionReaderVersion,reviewedHandoffReaderVersion,fieldTrialReaderVersion,arrangementReaderVersion,continuityReaderVersion,custodyReaderVersion,
-    conditionalSignatureReaderVersion,verifiedReliefReaderVersion,accountabilityReaderVersion,escortedReviewReaderVersion,linkedSignatureReaderVersion,privateReviewReaderVersion,protectedReviewReaderVersion].includes(version);
+    conditionalSignatureReaderVersion,verifiedReliefReaderVersion,accountabilityReaderVersion,escortedReviewReaderVersion,linkedSignatureReaderVersion,privateReviewReaderVersion,protectedReviewReaderVersion,subjectTestimonyReaderVersion].includes(version);
 export const readerVersionForPack = ({world,evaluation}) =>
+  world.subjectTestimony!==undefined?subjectTestimonyReaderVersion:
   world.protectedReview!==undefined?protectedReviewReaderVersion:
   world.privateReview!==undefined?privateReviewReaderVersion:
   world.undertaking?.priorSignature!==undefined?linkedSignatureReaderVersion:

@@ -5,7 +5,7 @@ import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {execute,loadBuild,sha} from './verify.mjs';
 import {crossSiteHandoffRoutes,pursuitR04RescueFirst,pursuitR12Revisit,trendR05OriginalRoutes,uprisingR04OpenFirst,
-  uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst,privateReviewPaths,trialRevisits,arrangementFirst,arrangementRevisits,
+  uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst,privateReviewPaths,testimonyPaths,trialRevisits,arrangementFirst,arrangementRevisits,
   continuityFirst,continuityRevisits,continuityDeadlines,custodyFirst,custodyRevisits,custodyDeadlines,
   escortedReviewCases,escortedReviewVisit,escortedReviewEdges,
   signRecovery,signAll,signRevisit,signLimits,protectedReviewPaths,
@@ -111,6 +111,11 @@ async function traceRefusal(page,address,row,steps,{afterAction,afterReady=false
     assert.equal(view.consentReceipt,null);
     assert.equal(view.report,null);
     assert(!view.actions.some(action=>action.enabled&&steps.slice(-3).includes(action.id)));
+    if(row==='fall.r08') {
+      const s=JSON.parse(saved).state;
+      assert.deepEqual([s.elapsed,s.testimonyReceipt,s.evidence.includes('private')],afterAction?[11,null,true]:[7,null,false]);
+      assert(!view.actions.some(a=>a.enabled&&/^(compare|giveTestimony|raise|offer|return):/.test(a.id)));
+    }
     if(row==='trend.r08') {
       const s=JSON.parse(saved).state;
       assert.deepEqual([s.elapsed,s.privateReviewReceipt,s.evidence.includes('check')],afterAction?[9,null,true]:[7,null,false]);
@@ -516,8 +521,10 @@ async function resumeIdentityCheck(page,address,row,id,revision,earlyWitness) {
 const departureStep=id=>/^(relocate:|offer:subject:|move:go-0-2$)/.test(id);
 const preventionSteps={'pursuit.r11':'read:point-site1-4:chain','fall.r11':'read:point-site2-3:check'};
 const materialCheckStep=(id,row)=>/^(compare:subject:|offer:subject:agree$)/.test(id)||id===preventionSteps[row]||
+  row==='fall.r08'&&id==='giveTestimony:subject:court'||
   row==='trend.r08'&&['negotiate:subject','destroyReviewRecord:subject:destroy'].includes(id);
 const materialCheckPlans={
+  'fall.r08':{private:['power','chain','secret']},
   'trend.r08':{check:['id-a','id-b','copy']},
   'pursuit.r11':{stop:['chain','audit']},
   'fall.r11':{stop:['check','appeal']},
@@ -1145,7 +1152,7 @@ async function stagedBoundaries(address,row,steps,{branches,deadlines,success,ex
     const path=await commands(route),last=path.pop();
     let before;
     exhausted[last]=await exhaustAction(address,row,path,last,state=>{
-      const data=[state.accountability,state.publicDisclosureState,state.obligations,state.evidence,state.privateReviewReceipt,state.actorPositions,state.localHandoffState];
+      const data=[state.accountability,state.publicDisclosureState,state.obligations,state.evidence,state.privateReviewReceipt,state.testimonyReceipt,state.actorPositions,state.localHandoffState];
       if(row==='trend.r08') {
         const disposed=last==='offer:subject:agree';
         assert.deepEqual([state.privateReviewReceipt?.revision,state.evidence.includes('check'),
@@ -1363,6 +1370,24 @@ async function resumeMaterialCheck(page,address,row,id,revision) {
   }
   assert.deepEqual(comparisons.map(({event,args})=>[event.at,event.target,event.variant,args.materialIds]),
     Object.entries(plan).slice(0,comparisons.length).map(([fact,materials])=>[row==='trend.r08'?'site1':'site2','subject',fact,materials]));
+  if(row==='fall.r08') {
+    const {testimonyReceipt:receipt,evidence}=JSON.parse(saved).state;
+    const proof=comparisons[0].event.testimonyBasis;
+    assert.deepEqual(proof.inputs.map(r=>r.fact),plan.private);
+    for(const r of proof.inputs) {
+      const step=history[r.revision-1];
+      assert.deepEqual([step.id,step.event.type,step.event.at,step.event.target,step.event.facts],
+        [r.actionId,'researched',r.at,r.source,[r.fact]]);
+    }
+    if(receipt) {
+      const {comparisonRevision,testimonyRevision}=receipt;
+      assert.deepEqual([receipt.at,receipt.subject,receipt.sourceAction,comparisonRevision,receipt.inputs],
+        ['site2','subject','do-court',history.indexOf(comparisons[0])+1,proof.inputs]);
+      assert.deepEqual(history[testimonyRevision-1].event.receipt,receipt);
+      if(consentReceipt) for(const record of [consentReceipt,event])
+        assert.deepEqual([record.comparisonRevision,record.testimonyRevision],[comparisonRevision,testimonyRevision]);
+    } else assert(!consentReceipt&&!evidence.includes('court'));
+  }
   if(row==='trend.r08') {
     const {privateReviewReceipt:receipt,evidence}=JSON.parse(saved).state;
     if(comparisons.length) {
@@ -1382,6 +1407,8 @@ async function resumeMaterialCheck(page,address,row,id,revision) {
   }
   if(id==='negotiate:subject') {
     assert.equal(event.type,'opened');
+  } else if(id.startsWith('giveTestimony:')) {
+    assert.deepEqual([event.type,event.receipt.testimonyRevision,consentReceipt],['subject-testified',revision,null]);
   } else if(id.startsWith('destroyReviewRecord:')) {
     assert.deepEqual([event.type,event.disposal.revision,consentReceipt],['review-record-destroyed',revision,null]);
   } else if(id===preventionSteps[row]) {
@@ -1403,6 +1430,10 @@ async function resumeMaterialCheck(page,address,row,id,revision) {
   const view=(await directory.consumer().loadSave(saved)).view();
   assert.equal(view.actions.some(action=>action.enabled&&action.id==='return:subject'),Boolean(consentReceipt));
   if(preventionState?.result) assert(!view.actions.some(a=>a.id==='raise:subject:refusal0'));
+  if(row==='fall.r08') {
+    assert.equal(view.actions.some(a=>a.enabled&&a.id==='raise:subject:refusal0'),!view.testimonyReceipt);
+    assert.equal(view.actions.some(a=>a.enabled&&a.id==='offer:subject:agree'),!!view.testimonyReceipt&&!consentReceipt);
+  }
   if(row==='trend.r08') {
     assert.equal(view.actions.some(a=>a.enabled&&a.id==='raise:subject:refusal0'),!view.privateReviewReceipt);
     assert.equal(view.actions.some(a=>a.enabled&&a.id==='offer:subject:agree'),!!view.privateReviewReceipt&&!consentReceipt);
@@ -1845,9 +1876,13 @@ try {
         ...(materialCheckRows.has(row)?{coldStages,cancelWrites:0,settlement,
           refusal:await traceRefusal(page,address,row,expected.steps,{
             initial:row==='fall.r06'?['read:optional-list:list']:[],
-            afterAction:row==='outsider.r08'?'compare:subject:secret':row==='trend.r08'?'compare:subject:check':undefined,
+            afterAction:row==='fall.r08'?'compare:subject:private':row==='outsider.r08'?'compare:subject:secret':row==='trend.r08'?'compare:subject:check':undefined,
           }),
           ...(preventionSteps[row]?{boundaries:await preventionBoundaries(address,row,expected.steps)}:{}),
+          ...(row==='fall.r08'?{
+            boundaries:await stagedBoundaries(address,row,expected.steps,{...testimonyPaths(),
+              branches:[testimonyPaths().early],options:{materialCheck:true}}),
+            revisit:await traceTransactionRoute(address,row,testimonyPaths().revisit,[15,14,94],{materialCheck:true})}:{}),
           ...(row==='trend.r08'?{
             boundaries:await stagedBoundaries(address,row,expected.steps,{...privateReviewPaths(),
               branches:[privateReviewPaths().early],expected:[31,30,62],options:{materialCheck:true}}),
@@ -1930,6 +1965,7 @@ try {
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-subject-agreement.mjs')?['dist/world-subject-agreement.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-linked-signatures.mjs')?['dist/world-linked-signatures.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-private-review.mjs')?['dist/world-private-review.mjs']:[]),
+    ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-subject-testimony.mjs')?['dist/world-subject-testimony.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-protected-review.mjs')?['dist/world-protected-review.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-public-correction.mjs')?['dist/world-public-correction.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-summoning-source.mjs')?['dist/world-summoning-source.mjs']:[]),

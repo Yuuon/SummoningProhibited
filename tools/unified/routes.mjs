@@ -22,6 +22,7 @@ const routes = {
   'reform.r06':'act_inspect_return_slip e-gatestall-pumphouse act_inspect_calibration_ledger act_inspect_original_params e-pumphouse-dutyroom act_inspect_shift_roster act_summon_duty_technician e-dutyroom-demofield act_test_original_params act_tech_review_reproducible_data act_identify_eve act_talk_eve act_complete_demo_handover_eve act_repatriate_eve',
   'outsider.r06':'act_inspect_dispatch_slip e-poststation-ceremony act_inspect_ceremony_register act_inspect_initial_oath e-ceremony-outpost act_inspect_capital_preorder e-outpost-witness act_verify_oath_order_mismatch act_arrange_witness_attendance e-witness-outpost act_complete_onsite_witness act_identify_hero act_talk_hero act_witness_resolve_oath_hero act_repatriate_hero',
   'trend.r07':'do-id-a do-letter do-leave go-0-1 do-id-b go-1-2 do-schedule identify open do-show agree send',
+  'fall.r08':'do-id-a go-0-1 do-id-b do-secret go-1-2 do-power do-chain identify open do-private do-court agree send',
   'trend.r08':'do-copy go-0-1 do-private do-id-a do-id-b identify open do-check do-destroy agree send',
   'despair.r07':'do-id-a go-0-1 do-seal go-1-2 do-id-b identify open do-quiet do-joint agree send',
   'reform.r12':'do-id-a do-sketch go-0-1 do-id-b do-joint do-manual go-1-2 do-witness do-seal do-shared identify open agree send',
@@ -225,6 +226,23 @@ export const arrangementRevisits={
   'lost.r12':words('do-id-a do-stop go-0-1 do-id-b do-waiver identify open do-choice go-1-0 go-0-1 agree send'),
   'trend.r12':words('go-0-1 do-id-b go-1-2 do-id-a do-cancel do-pass identify open do-leave go-2-1 go-1-2 agree send'),
 };
+export function testimonyPaths() {
+  const path=primaryRoutes['fall.r08'];
+  const pad=(index,time=31)=>{
+    const prefix=path.slice(0,index);
+    if((time-prefix.length)%2) prefix.push('go-2-0','go-0-1','go-1-2');
+    while(prefix.length<time) prefix.push('go-2-1','go-1-2');
+    return prefix;
+  };
+  return {
+    early:words('do-id-a go-0-1 do-id-b go-1-2 identify open do-refusal0'),
+    late:[...path.slice(0,10),'do-refusal0'],
+    revisit:[...path.slice(0,10),'go-2-1','go-1-2',...path.slice(10)],
+    deadlines:[9,10,11].map(i=>[...pad(i),path[i]]).concat([[...pad(10),'do-refusal0']]),
+    success:[...pad(11,30),'agree','send'],
+  };
+}
+
 // Two sites only. Every return to the review adds exactly two hours.
 export function privateReviewPaths() {
   const path=primaryRoutes['trend.r08'];
@@ -367,6 +385,7 @@ export const alternateRoutes = {
   'reform.r06':words('act_inspect_return_slip e-gatestall-pumphouse act_inspect_calibration_ledger act_inspect_original_params e-pumphouse-demofield act_test_original_params act_identify_eve act_talk_eve act_present_data_only_eve e-demofield-dutyroom act_inspect_shift_roster act_summon_duty_technician e-dutyroom-demofield act_present_unverified_arrival_eve act_tech_review_reproducible_data act_complete_demo_handover_eve act_repatriate_eve'),
   'outsider.r06':words('act_inspect_dispatch_slip e-poststation-ceremony act_inspect_ceremony_register act_inspect_initial_oath e-ceremony-outpost act_inspect_capital_preorder act_identify_hero act_talk_hero act_accuse_duke_motive_hero e-outpost-witness act_verify_oath_order_mismatch act_inspect_witness_statement act_arrange_witness_attendance e-witness-outpost act_present_order_without_witness_hero act_present_written_witness_only_hero act_complete_onsite_witness act_witness_resolve_oath_hero act_repatriate_hero'),
   'trend.r07':words('do-id-a go-0-1 do-id-b go-1-2 do-schedule go-2-0 do-letter do-leave go-0-2 identify open do-show agree send'),
+  'fall.r08':words('do-id-a go-0-1 do-id-b go-1-2 identify open do-chain do-power go-2-1 do-secret go-1-2 do-private do-court agree send'),
   'trend.r08':words('go-0-1 do-private do-id-b do-id-a identify open go-1-0 do-copy go-0-1 do-check do-destroy agree send'),
   'despair.r07':words('do-id-a go-0-2 do-id-b identify open do-quiet go-2-1 do-seal go-1-2 do-joint agree send'),
   'reform.r12':words('do-id-a do-sketch go-0-1 do-id-b go-1-2 identify open go-2-1 do-manual do-joint go-1-2 do-witness do-seal do-shared agree send'),

@@ -18,7 +18,7 @@ const eventFor={talk:'talked',observe:'observed',sign:'signed',signSubject:'sign
   testScenario:'scenario-tested',
   holdIssuer:'issuer-held-accountable',
   ...Object.fromEntries(protectedStages.map(({verb,type})=>[verb,type])),
-  runTrial:'field-trial',recoverTrial:'trial-recovered',destroyReviewRecord:'review-record-destroyed',
+  runTrial:'field-trial',recoverTrial:'trial-recovered',destroyReviewRecord:'review-record-destroyed',giveTestimony:'subject-testified',
   testContinuity:'continuity-tested',isolateFunction:'function-isolated',verifyContinuity:'continuity-verified',
   witnessCustody:'custody-witnessed',sealCustody:'custody-sealed',shareCustody:'custody-shared',
   check:'compared',present:'compared',transfer:'transferred',read:'researched',ask:'researched',relocate:'relocated',use:'used',
@@ -41,14 +41,9 @@ const sourceOperations=new Map([
 ]);
 const investigationKeys=['investigationLanes','investigationCards','investigationLeads','investigationLinks'];
 
-function compilePrivateReview(spec,{source,subject,returnRule,actionVerbs,sourceActions,mappedActions,materialChecks,
-  facts,offers,refusals,followup,check}) {
-  const {comparison,disposal,agreement,refusal}=spec, at=returnRule.position;
-  const [rule]=materialChecks, [rejected]=refusals;
-  check(!followup&&Object.keys(spec).every(k=>['comparison','disposal','agreement','refusal'].includes(k))&&
-    materialChecks.length===1&&refusals.length===1&&offers.length===1&&offers[0].id===agreement&&
-    [...actionVerbs.values()].filter(v=>v==='destroyReviewRecord').length===1,
-  '/actions','私验凭据须单独办理并绑定唯一协议');
+// Both private comparisons retain the original source pointers and opening gate.
+function reviewSources({source,subject,returnRule,actionVerbs,sourceActions,mappedActions,facts,check}) {
+  const at=returnRule.position;
   const same=(list,expected)=>Array.isArray(list)&&list.length===expected.length&&list.every((id,i)=>id===expected[i]);
   const locate=(name,verb)=>{
     const a=sourceActions.get(name), path='/actions/'+source.actions.indexOf(a);
@@ -68,7 +63,7 @@ function compilePrivateReview(spec,{source,subject,returnRule,actionVerbs,source
     }
     if(verb!=='read') {
       check(a.target===subject&&a.at===at&&(verb==='verify'||a.afterIdentity===true),path,'须对应同地本人');
-      if(['present','destroyReviewRecord','raise'].includes(verb)) {
+      if(['present','destroyReviewRecord','giveTestimony','raise'].includes(verb)) {
         check(a.category==='talk'&&a.visibleWhen?.completedAction===source.fieldNegotiation.opening.id,
           path+'/visibleWhen/completedAction','须已向本人开谈');
         entry.opening=path+'/visibleWhen/completedAction';
@@ -76,6 +71,55 @@ function compilePrivateReview(spec,{source,subject,returnRule,actionVerbs,source
     }
     return {a,path,entry,actionId};
   };
+  return {locate,same};
+}
+
+function compileSubjectTestimony(spec,context) {
+  const {source,subject,returnRule,actionVerbs,materialChecks,offers,refusals,followup,check}=context;
+  const {comparison,action,agreement,refusal}=spec, [rule]=materialChecks, [rejected]=refusals;
+  const {locate,same}=reviewSources(context);
+  check(!followup&&Object.keys(spec).every(k=>['comparison','action','agreement','refusal'].includes(k))&&
+    materialChecks.length===1&&refusals.length===1&&offers.length===1&&offers[0].id===agreement&&
+    [...actionVerbs.values()].filter(v=>v==='giveTestimony').length===1,
+  '/actions','出庭须绑定一次本人核对及唯一协议');
+  const identity=locate([...actionVerbs].find(([,v])=>v==='verify')?.[0],'verify');
+  const opening=locate(source.fieldNegotiation.opening.id,'negotiate');
+  const review=locate(comparison,'present'), testimony=locate(action,'giveTestimony');
+  const refusalStep=locate(refusal,'raise'), consent=locate(agreement,'offer'), send=locate(returnRule.actionId,'return');
+  check(rule.materials.length===3&&!rule.requires.length&&same(review.a.requires,rule.materials)&&
+    same(rule.excludes,[rejected.claim])&&rule.materials.every(fact=>!source.identityRule.proof.includes(fact)),
+  review.path+'/requires','本人须按原序核对三项独立实查');
+  const readings=rule.materials.map(fact=>{
+    const input=locate(source.actions.find(a=>a.grant===fact)?.id,'read'), {a,path,actionId}=input;
+    check(a.target!==subject&&!a.afterIdentity&&!a.requires?.length&&!a.visibleIf?.length&&
+      same(a.visibleWhen?.excludes,rule.excludes),path,'实查须保留原拒绝窗口');
+    return {path,record:{fact,source:a.target,at:a.at,actionId}};
+  });
+  const {a,path,entry}=testimony, resultFact=a.grant;
+  check(same(a.requires,[rule.resultFact])&&same(a.visibleWhen.excludes,rule.excludes),
+    path+'/requires','须在本人私验后独立出庭');
+  check(!rejected.requires.length&&same(rejected.excludes,[resultFact,rejected.claim]),
+    refusalStep.path+'/visibleWhen','拒绝窗口须持续至出庭');
+  check(same(consent.a.requires,[resultFact])&&same(consent.a.visibleWhen?.excludes,rule.excludes),
+    consent.path+'/requires','本人同意须依据本次出庭');
+  entry.worldRule='/world/subjectTestimony';
+  const pointers={identity:identity.path,opening:opening.path,inputs:readings.map(r=>r.path),
+    comparison:review.path,testimony:path,refusal:refusalStep.path,agreement:consent.path,
+    agreementRequires:consent.path+'/requires/0',send:send.path};
+  return {pointers,rule:{subject,at:a.at,comparison:rule.resultFact,comparisonAction:comparison,
+    inputs:readings.map(r=>r.record),sourceAction:action,requires:a.requires,excludes:rule.excludes,
+    resultFact,cost:a.cost,refusal:rejected.id,agreement}};
+}
+
+function compilePrivateReview(spec,context) {
+  const {source,subject,returnRule,actionVerbs,mappedActions,materialChecks,offers,refusals,followup,check}=context;
+  const {locate,same}=reviewSources(context);
+  const {comparison,disposal,agreement,refusal}=spec, at=returnRule.position;
+  const [rule]=materialChecks, [rejected]=refusals;
+  check(!followup&&Object.keys(spec).every(k=>['comparison','disposal','agreement','refusal'].includes(k))&&
+    materialChecks.length===1&&refusals.length===1&&offers.length===1&&offers[0].id===agreement&&
+    [...actionVerbs.values()].filter(v=>v==='destroyReviewRecord').length===1,
+  '/actions','私验凭据须单独办理并绑定唯一协议');
   const identity=locate([...actionVerbs].find(([,v])=>v==='verify')?.[0],'verify');
   const opening=locate(source.fieldNegotiation.opening.id,'negotiate');
   const review=locate(comparison,'present'), dispose=locate(disposal,'destroyReviewRecord');
@@ -529,6 +573,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       runTrial:['category','requires','grant','afterIdentity'],recoverTrial:['category','requires','grant','afterIdentity'],
       ...protectedFields,
       destroyReviewRecord:['category','requires','grant','afterIdentity'],
+      giveTestimony:['category','requires','grant','afterIdentity'],
       testContinuity:['category','grant','requires'],isolateFunction:['category','grant','requires'],
       verifyContinuity:['category','grant','requires'],
       witnessCustody:['category','grant','requires'],sealCustody:['category','grant','requires'],
@@ -558,7 +603,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     const withConditions=field&&(verb==='sign'&&departure?.sign===sourceId||sourceOperations.has(verb)||disclosureOperations.has(verb)||
       ['read','ask','relocate','raise','offer','verify','present','releaseObligation','settleObligation',
       'beginPassage','clearPassage','divertPassage','readyCollaborator','completeHandoff','preventAtSite',
-      'holdIssuer','issueCredential','runTrial','recoverTrial','destroyReviewRecord',
+      'holdIssuer','issueCredential','runTrial','recoverTrial','destroyReviewRecord','giveTestimony',
       'testContinuity','isolateFunction','verifyContinuity',
       'witnessCustody','sealCustody','shareCustody',
       'authorizeCarry','haltPublication','resolvePublicationConflict','signSubject','use','omit',
@@ -575,7 +620,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       for(const name of Object.keys(visibleWhen)) check(name==='excludes'&&verb!=='verify'||
         name==='actorPresent'&&['read','ask','verify','offer'].includes(verb)||
         name==='completedAction'&&(['raise','present','ask','releaseObligation','settleObligation','beginPassage','clearPassage','completeHandoff','authorizeCarry',
-          'resolvePublicationConflict','signSubject','followPublicDisclosure','runTrial','recoverTrial','destroyReviewRecord'].includes(verb)||publishesStatement||witnessOmit),
+          'resolvePublicationConflict','signSubject','followPublicDisclosure','runTrial','recoverTrial','destroyReviewRecord','giveTestimony'].includes(verb)||publishesStatement||witnessOmit),
       path+'/visibleWhen/'+name,'未映射条件');
       check(Array.isArray(visibleIf)&&visibleIf.every(fact=>facts.has(fact)),path+'/visibleIf','未知前置事实');
       check(Array.isArray(excludes)&&excludes.every(fact=>facts.has(fact)),path+'/visibleWhen/excludes','未知排除事实');
@@ -584,7 +629,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     const scenePassage=verb==='clearPassage'&&mapping.passage?.completionTarget!==undefined;
     const onsiteHandoff=verb==='completeHandoff'&&mapping.localHandoff?.kind==='hotspot';
     if(completedAction!==undefined||publishesStatement||(verb==='clearPassage'&&!scenePassage)||(verb==='completeHandoff'&&!onsiteHandoff)||
-      ['present','beginPassage','authorizeCarry','runTrial','recoverTrial','destroyReviewRecord',
+      ['present','beginPassage','authorizeCarry','runTrial','recoverTrial','destroyReviewRecord','giveTestimony',
       'resolvePublicationConflict','signSubject','settleObligation'].includes(verb)) {
       check(completedAction===opening.id&&
       target===subject&&at===returnRule.position&&afterIdentity===true,path+'/visibleWhen/completedAction','须完成原本人开谈');
@@ -927,6 +972,10 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           path,'缺现场比对材料或结果');
         checks.set(target,[{material:id(requires[0]),result:id(grant),showMissing:true}]);
         when.acquired=id(grant);
+        break;
+      case 'giveTestimony':
+        check(field&&mapping.subjectTestimony?.action===sourceId&&grant,path,'缺本人出庭声明或原结果');
+        when.variant=id(grant);
         break;
       case 'destroyReviewRecord':
         check(field&&mapping.privateReview?.disposal===sourceId&&grant,path,'缺私验手续或原结果');
@@ -1440,7 +1489,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(action.visibleIf?{visibleIf:path+'/visibleIf'}:{}),
       ...(action.visibleWhen?.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),
     });
-    const hint=mappedOffer||mapping.protectedReview||mapping.privateReview||linked||mapping.localHandoff?.reviewBasis?.escort?action.publicHints?.evidenceRequired:undefined;
+    const hint=mappedOffer||mapping.subjectTestimony||mapping.protectedReview||mapping.privateReview||linked||mapping.localHandoff?.reviewBasis?.escort?action.publicHints?.evidenceRequired:undefined;
     const evidenceRequired=typeof hint==='string'?hint:hint?.text;
     if(evidenceRequired) mappedActions[runtimeId].evidenceRequired=path+'/publicHints/evidenceRequired';
     choices[runtimeId]={label,...(detail?{detail}:{}),...(evidenceRequired?{evidenceRequired}:{})};
@@ -1563,8 +1612,10 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     '/actions','缺现场材料核对映射');
   const protectedReview=mapping.protectedReview?compileProtectedReview(mapping.protectedReview,
     {source,subject,returnRule,actionVerbs,sourceActions,mappedActions,facts,offers,id,check}):null;
-  const {rule:privateReview,pointers:privateReviewSource}=mapping.privateReview?compilePrivateReview(mapping.privateReview,
-    {source,subject,returnRule,actionVerbs,sourceActions,mappedActions,materialChecks,facts,offers,refusals,followup,check}):{};
+  const reviewContext={source,subject,returnRule,actionVerbs,sourceActions,mappedActions,materialChecks,facts,offers,refusals,followup,check};
+  const {rule:privateReview,pointers:privateReviewSource}=mapping.privateReview?compilePrivateReview(mapping.privateReview,reviewContext):{};
+  const {rule:subjectTestimony,pointers:testimonySource}=mapping.subjectTestimony?
+    compileSubjectTestimony(mapping.subjectTestimony,reviewContext):{};
   const {rule:fieldTrial,pointers:trialSource}=mapping.fieldTrial?compileTrial(mapping.fieldTrial,
     {source,subject,returnRule,actionVerbs,sourceActions,mappedActions,materialChecks,facts,offers,refusals,check}):{};
   const {rule:accountability,pointers:accountabilitySource}=compileAccountability(mapping.accountability,
@@ -1697,7 +1748,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     comparisonChain={comparison:pointer(comparison)+'/grant',statement:pointer(action),
       statementRequires:pointer(action)+'/requires/0',agreementRequires:pointer(offer)+'/requires/0'};
   }
-  else if(materialInputs&&!privateReview&&!fieldTrial&&!obligation&&!localHandoff?.preventionInput) check(offers.every(offer=>offer.requires.some(id=>materialChecks.some(rule=>rule.resultFact===id))),
+  else if(materialInputs&&!subjectTestimony&&!privateReview&&!fieldTrial&&!obligation&&!localHandoff?.preventionInput) check(offers.every(offer=>offer.requires.some(id=>materialChecks.some(rule=>rule.resultFact===id))),
     '/fieldNegotiation/agreements','同意须引用本人的现场核对结论');
   check(Boolean(undertaking?.kind==='subject-agreement')===Boolean(subjectAgreement)&&
     Boolean(undertaking&&!subjectAgreement)===Boolean(mapping.undertaking)&&!(subjectAgreement&&mapping.undertaking)&&
@@ -1836,6 +1887,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(passage?{localPassage:passage}:{}),
       ...(localHandoff?{localHandoff}:{}),
       ...(fieldTrial?{fieldTrial}:{}),
+      ...(subjectTestimony?{subjectTestimony}:{}),
       ...(privateReview?{privateReview}:{}),
       ...(protectedReview?{protectedReview}:{}),
       ...(continuityCheck?{continuityCheck}:{}),
@@ -1852,7 +1904,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     story:{intro:source.intro,choices,nodes:scenes,speakers,receipts,endings,
       investigation:Object.fromEntries(investigationKeys.map(key=>[key,investigation[key]]))},
   };
-  const localOnly=linked||protectedReview||privateReview||accountability||reliefSource||partial||materialWitness||checkSpec||witnessedCustody||continuityCheck||fieldTrial||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||departure||
+  const localOnly=linked||subjectTestimony||protectedReview||privateReview||accountability||reliefSource||partial||materialWitness||checkSpec||witnessedCustody||continuityCheck||fieldTrial||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||departure||
     localHandoff?.dispatchAt!==undefined||localHandoff?.kind==='hotspot'||localHandoff?.reviewBasis||
     passage?.completionTarget!==undefined||optimalOffers.length>1;
   const sourceMap={kind:partial?'partial-obligation-witness':materialWitness?mapping.scope:'isolated-comparison',row,cells:mapping.cells,
@@ -1869,6 +1921,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     ...(comparisonChain?{comparisonChain}:{}),
     ...(localHandoffSource?{localHandoff:localHandoffSource}:{}),
     ...(fieldTrial?{fieldTrial:trialSource}:{}),
+    ...(subjectTestimony?{subjectTestimony:testimonySource}:{}),
     ...(privateReview?{privateReview:privateReviewSource}:{}),
     ...(continuityCheck?{continuityCheck:continuitySource}:{}),
     ...(witnessedCustody?{witnessedCustody:custodySource}:{}),
@@ -1889,7 +1942,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     ...(mapping.sourceReference?{sourceReference:mapping.sourceReference}:{}),
   };
   try {
-    if(linked||protectedReview||privateReview||accountability||reliefSource||checkSpec||witnessedCustody||continuityCheck||fieldTrial||summoningSource||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||
+    if(linked||subjectTestimony||protectedReview||privateReview||accountability||reliefSource||checkSpec||witnessedCustody||continuityCheck||fieldTrial||summoningSource||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||
       localHandoff?.releaseInput||localHandoff?.reviewBasis) {
       validateCatalogPack(pack);
       const packSha256=digest(pack);
@@ -1923,7 +1976,7 @@ export async function emitCandidateComparisons(out,comparisons,{readerVersion}={
     const packSha256=digest(pack);
     manifest.push({contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
       packSha256,readerVersion:readerVersion?.(pack)??
-        (pack.world.protectedReview||pack.world.privateReview||pack.world.accountability||pack.world.relief?.verification||pack.world.negotiation?.materialChecks?.some(rule=>rule.witness||rule.prevention)||pack.world.witnessedCustody||pack.world.continuityCheck||pack.world.fieldTrial||pack.world.summoningSource||
+        (pack.world.subjectTestimony||pack.world.protectedReview||pack.world.privateReview||pack.world.accountability||pack.world.relief?.verification||pack.world.negotiation?.materialChecks?.some(rule=>rule.witness||rule.prevention)||pack.world.witnessedCustody||pack.world.continuityCheck||pack.world.fieldTrial||pack.world.summoningSource||
           pack.world.publicDisclosure||pack.world.localHandoff?.dispatchAt!==undefined||pack.world.localHandoff?.reviewBasis||
           pack.world.localHandoff?.kind==='hotspot'||pack.world.localPassage?.completionTarget!==undefined||pack.evaluation?.best?.offers||
           pack.world.obligations?.some(rule=>rule.contractSettlement||rule.initialBinding||rule.arrangement)||
