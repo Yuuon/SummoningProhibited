@@ -3,9 +3,10 @@ import {createMaterialTrace} from './world-witnessed-check.mjs';
 
 // Both sources precede the review. Only a subject's own handoff must
 // additionally follow identification and negotiation.
-function createReview(rule,{assert,only,key,facts,entities,fieldOrigins}) {
+function createReview(rule,context) {
+  const {assert,only,key,facts,entities,fieldOrigins,present}=context;
   const {id,at,subject,hotspot,kind,complete,reviewBasis}=rule;
-  assert(only(reviewBasis,['inputs','conclusion','completion'])&&reviewBasis.inputs?.length===2&&
+  assert(only(reviewBasis,['inputs','conclusion','completion','escort'])&&reviewBasis.inputs?.length===2&&
     Array.isArray(reviewBasis.inputs)&&complete.requires.length===1);
   const {inputs,conclusion,completion}=reviewBasis;
   assert(only(completion,['actionId','sourceAction','target','at','resultFact'])&&key(completion.sourceAction)&&
@@ -18,11 +19,15 @@ function createReview(rule,{assert,only,key,facts,entities,fieldOrigins}) {
     return !facts.get(row.fact).identifies&&entities.get(row.source)?.at===row.at&&
       !origin.requiresIdentity&&!origin.requiresOpened&&sameJSON(origin.hideWith,complete.excludes);
   }));
+  const escort=createReviewEscort(rule,trace,context);
   function basis(s,revision) {
     const sources=trace.upstream(s,revision);
-    return sources?{ruleId:id,...conclusion,inputs:sources,revision}:null;
+    if(!sources) return null;
+    const arrival=escort?.arrival(s,revision);
+    return arrival===null?null:{ruleId:id,...conclusion,inputs:sources,revision,...(arrival?{escort:arrival}:{})};
   }
   const canReview=s=>!s.localHandoffState.review&&s.position===conclusion.at&&
+    (!escort||present(s,reviewBasis.escort.actor))&&
     !complete.excludes.some(id=>s.evidence.includes(id))&&!!basis(s,s.revision+1);
   function reviewed(s,next,event) {
     const review=basis(s,next.revision);
@@ -36,10 +41,52 @@ function createReview(rule,{assert,only,key,facts,entities,fieldOrigins}) {
     const review=basis(s,reading.revision);
     if(!review||!sameJSON(review,s.localHandoffState.review)||
       !sameJSON(review,s.history[reading.revision-1].event.review)) return null;
-    const opening=kind==='subject'?trace.opening(s,before):{};
+    const opening=kind==='subject'?(escort?trace.openingRecord:trace.opening)(s,before):{};
     return opening?{reviewRevision:reading.revision,...opening}:null;
   }
-  return {originActions:trace.originActions,actionId:conclusion.actionId,canReview,reviewed,revisions};
+  return {originActions:trace.originActions,actionId:conclusion.actionId,canReview,reviewed,revisions,escort};
+}
+
+// An invitation activates only the original actor's travel on declared links.
+// Reconstruct the journey up to the review, never from later player visits.
+function createReviewEscort(rule,trace,{assert,only,links,fieldRules,readerVersion}) {
+  const {escort,inputs:[invitation],conclusion}=rule.reviewBasis;
+  if(escort===undefined) return null;
+  assert(readerVersion==='unified-27'&&only(escort,['actor','invite','requiredAt','completion'])&&
+    escort.completion==='group-evacuation'&&rule.kind==='subject'&&conclusion.at===rule.at&&
+    escort.invite===invitation.actionId&&escort.actor===invitation.source&&invitation.at!==conclusion.at&&
+    escort.requiredAt===conclusion.actionId&&rule.complete.excludes.length>0);
+  const {actor}=escort;
+  assert(fieldRules.actors?.length===1&&fieldRules.actors[0].id===actor&&!fieldRules.relocations?.length&&
+    !fieldRules.topics.find(t=>t.id===conclusion.fact)?.present);
+  const routes=new Set();
+  for(const route of fieldRules.routes??[]) {
+    const edge=links.get(route.id);
+    assert(edge&&sameJSON(route.moves,[{actor,from:edge.from,to:edge.to,requires:[invitation.fact],
+      excludes:[conclusion.fact,...rule.complete.excludes],escort:true}]));
+    routes.add(edge.id);
+  }
+  function invited(s) {
+    const prior=trace.reading(s,invitation);
+    return prior?{actor,inviteRevision:prior.revision}:null;
+  }
+  function arrival(s,revision) {
+    const invite=invited(s);
+    if(!invite||s.actorPositions?.[actor]!==conclusion.at) return null;
+    let at=invitation.at;
+    const moveRevisions=[];
+    for(let i=invite.inviteRevision;i<revision-1;i++) {
+      const entry=s.history[i];
+      if(entry.event.type!=='moved') continue;
+      const edge=links.get(entry.args.edgeId);
+      if(!edge||edge.from!==at||!routes.has(edge.id)||entry.id!=='move:'+edge.id||
+        entry.event.target!==edge.id||entry.event.outcome!=='escorted'||!sameJSON(entry.event.escort,invite)) return null;
+      moveRevisions.push(i+1);
+      at=edge.to;
+    }
+    return at===conclusion.at?{...invite,moveRevisions,at}:null;
+  }
+  return {invited,arrival};
 }
 
 // Only a staffed handoff has a readiness stage. A hotspot can instead
@@ -216,7 +263,12 @@ export function createWorldLocalHandoff(rule,context) {
       (!review||receipt.reviewRevision===record.reviewRevision&&acceptance.reviewRevision===record.reviewRevision)&&
       (staffed||acceptance.type==='agreed'&&acceptance.target===subject&&acceptance.offer===receipt.offerId));
   }
+  function groupEvacuation(s) {
+    const record=completion(s);
+    return record?{completed:true,revision:record.revision,reviewRevision:record.reviewRevision}:null;
+  }
   return {at,initial,candidates,apply,current,authorized,review,outputs:staffed?[ready.fact,complete.fact]:[complete.fact],
+    ...(review?.escort?{groupEvacuation}:{}),
     originActions:review?.originActions??(onsite&&evidenceInputs?new Set(evidenceInputs.map(input=>input.actionId)):undefined),
     validOffer:offer=>offer.localHandoff===id&&offer.requires.includes(complete.fact)&&
       (!review||offer.requires.length===1&&sameJSON(offer.excludes,complete.excludes))&&

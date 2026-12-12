@@ -319,6 +319,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   let undertaking, relief, transfer, identity, obligation, omitted, passage, passageCooperation, carriedReturn, localPublication;
   let passageDeparture, passageFieldChecks;
   let localHandoff, localHandoffSource, publicCorrection, publicDisclosure, settlementAction, contractSource;
+  let reviewEscort;
   let initialBindingSource;
   const summoningSource=mapping.summoningSource?{checks:[]}:null;
   const statement=mapping.publicDisclosure==='subject-statement';
@@ -875,7 +876,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           check(result?.kind==='fact'&&result.source===target&&!result.derivedFrom&&beat>=0&&
             source.actions.filter(a=>a.grant===grant).length===1,path+'/grant','交接缺唯一的原结果和短拍');
           check(requires.length===1&&Array.isArray(basis?.inputs)&&basis.inputs.length===2&&
-            Object.keys(basis).every(k=>['inputs','conclusion'].includes(k)),path+'/requires','交接须引用一次双源核验');
+            Object.keys(basis).every(k=>['inputs','conclusion','escort'].includes(k)),path+'/requires','交接须引用一次双源核验');
           function reading(fact,dependencies,pointer) {
             const matches=source.actions.filter(a=>a.grant===fact), original=matches[0], evidence=facts.get(fact);
             check(matches.length===1&&actionVerbs.get(original.id)==='read'&&original.target!==subject&&
@@ -902,6 +903,27 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
             result:'/evidence/'+source.evidence.indexOf(result),resultBeat:'/investigation/investigationBeats/'+sourceId+'/'+beat,
             reviewBasis:{inputs:inputs.map(input=>input.link),conclusion:review.link,completion:path,
               ...(onsite?{}:{identity:path+'/afterIdentity',opening:openingPointer})}};
+          if(basis.escort!==undefined) {
+            const spec=basis.escort, input=inputs[0], invite=sourceActions.get(spec?.invite);
+            const points=source.hotspots[invite?.at], actorIndex=points?.findIndex(point=>point.id===spec?.actor);
+            const actor=points?.[actorIndex];
+            check(!onsite&&!departure&&!actors.length&&actor?.kind==='ledger'&&actor.actions.includes(invite.id)&&
+              Object.keys(spec).every(k=>['actor','invite','requiredAt','completion'].includes(k))&&
+              spec.completion==='group-evacuation'&&spec.requiredAt===basis.conclusion&&
+              spec.invite===mappedActions[input.record.actionId].id&&invite.target===spec.actor&&
+              invite.at!==at&&input.record.source===spec.actor&&id(spec.actor)===spec.actor&&
+              review.record.at===id(at)&&review.record.source!==spec.actor&&excludes.length>0,
+              review.link.action,'同行者须由原实查热点邀请，抵达核验处后办理原集体撤离');
+            const actorPath='/hotspots/'+invite.at+'/'+actorIndex;
+            const origin={actor:actorPath,invite:input.link.action,source:input.link.source,
+              requiredAt:review.link.action,requires:input.link.requires,excludes:path+'/visibleWhen/excludes',
+              completion:localHandoffSource.resultBeat};
+            localHandoff.reviewBasis.escort={actor:spec.actor,invite:input.record.actionId,
+              requiredAt:review.record.actionId,completion:spec.completion};
+            localHandoffSource.reviewBasis.escort=origin;
+            reviewEscort={actor:spec.actor,fact:input.record.fact,source:origin,
+              excludes:[review.record.fact,...localHandoff.complete.excludes]};
+          }
           when.variant=ruleId;
           break;
         }
@@ -1220,7 +1242,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(action.visibleIf?{visibleIf:path+'/visibleIf'}:{}),
       ...(action.visibleWhen?.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),
     });
-    const hint=mappedOffer?action.publicHints?.evidenceRequired:undefined;
+    const hint=mappedOffer||mapping.localHandoff?.reviewBasis?.escort?action.publicHints?.evidenceRequired:undefined;
     const evidenceRequired=typeof hint==='string'?hint:hint?.text;
     if(evidenceRequired) mappedActions[runtimeId].evidenceRequired=path+'/publicHints/evidenceRequired';
     choices[runtimeId]={label,...(detail?{detail}:{}),...(evidenceRequired?{evidenceRequired}:{})};
@@ -1520,6 +1542,11 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(provenance.has(id(ref))?{evidenceSource:provenance.get(id(ref))}:{})}];
   }));
   entities.push(...attendance.values());
+  if(reviewEscort) {
+    const person=entities.find(e=>e.id===reviewEscort.actor);
+    check(person?.at===localHandoff.reviewBasis.inputs[0].at,reviewEscort.source.actor,'同行人初始地点与原邀约不符');
+    person.kind='person';
+  }
   if(departure?.handler) {
     const handler=entities.find(row=>row.id===departure.handler);
     check(handler,departure.source.handler,'办理人缺原现场热点');
@@ -1559,11 +1586,12 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     return {id:id(ref),from:id(from),to:id(to),cost,u:point.u,v:point.v,
       ...(point.id===ref?{}:{hotspot:{id:id(point.id),label:point.label}})};
   });
-  const routes=departure?.escort?links.map(({id,from,to},index)=>{
-    const {actor,fact,source}=departure.escort;
+  const escort=reviewEscort??departure?.escort;
+  const routes=escort?links.map(({id,from,to},index)=>{
+    const {actor,fact,source}=escort;
     mappedEdges['move:'+id].escort={worldRule:'/world/fieldwork/routes/'+index,invite:source.invite,
       actor:source.actor,from:mappedEdges['move:'+id].path+'/from',to:mappedEdges['move:'+id].path+'/to'};
-    return {id,moves:[{actor,from,to,requires:[fact],escort:true}]};
+    return {id,moves:[{actor,from,to,requires:[fact],...(reviewEscort?{excludes:reviewEscort.excludes}:{}),escort:true}]};
   }):[];
   const arrival=mapping.localPublication?.arrival;
   if(arrival!==undefined) {
@@ -1584,7 +1612,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const weight=source.scoringPolicy.pointsPerUnit;
   const fieldwork=field?{topics,...(!obligation||actors.length||relocations.length?{
     actors:[...actors.map(actor=>({id:id(actor.id),layouts:actorLayouts.get(id(actor.id))??[],
-      ...(actor.visibleIf?{visibleWith:actor.visibleIf.map(id)}:{})})),...(departure?.actors.map(({actor})=>actor)??[])],
+      ...(actor.visibleIf?{visibleWith:actor.visibleIf.map(id)}:{})})),...(departure?.actors.map(({actor})=>actor)??[]),
+      ...(reviewEscort?[{id:reviewEscort.actor,layouts:[]}]:[])],
     routes,anchors,relocations,
   }:{})}:null;
   const pack={

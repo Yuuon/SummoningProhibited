@@ -263,7 +263,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     fieldOrigins:fieldwork?.origins});
   const localHandoff=createWorldLocalHandoff(world.localHandoff,{assert:requireWorld,only,key,positive,records,facts,
     subject,entities,sites,present,openedBySubject,hasComparisonRecords,fieldOrigins:fieldwork?.origins,
+    links,fieldRules:world.fieldwork,readerVersion:fixedBinding?.readerVersion,
     release:obligations?.handoffRelease,materialChecks,comparisonRevision});
+  const reviewEscort=localHandoff?.review?.escort;
   if(localHandoff?.review) requireWorld(!negotiation?.openingOnIdentity&&fixedBinding?.contract==='system-exploration'&&
     fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
   const carriedReturn=createWorldCarriedReturn(world.carriedReturn,{assert:requireWorld,only,key,positive,records,facts,items,
@@ -831,7 +833,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           witnessReading?'该项核阅已记录，可回顾。':
           procedure?'该项办理已记录。':'这段问话已记录，可回顾。'}:
           tooLate?{code:'insufficientTime',text:'剩余时间不足以完成这项操作。'}:
-            blocked?{code:'worldConditionRequired',text:offer?presentation?.evidenceRequired??blocked:blocked}:null,
+            blocked?{code:'worldConditionRequired',text:offer||reviewEscort?presentation?.evidenceRequired??blocked:blocked}:null,
         entry:link?'map':verb==='discardMaterial'?'box':'hotspot',fieldChoice:{category:category??(materialCheck||obligation&&person(entities.get(target))?'talk':spec.category),
           order:Object.keys(verbs).indexOf(verb),
           node:reply?.recordKey??null,repeatable:repeatable??(!reply&&!receiptRequired),publicBlocked:verb==='return'},
@@ -1073,7 +1075,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         next.position=to;
         next.visited=[...new Set([...s.visited,to])];
         if(transfer?.rule.gather) next.gathered=false;
-        fieldwork?.travel(s,next,link,event);
+        const escort=reviewEscort?.invited(s);
+        if(!reviewEscort||escort) fieldwork?.travel(s,next,link,event);
+        if(escort&&event.outcome==='escorted') event.escort=escort;
         if(link.departure) learn([link.departure.record]);
         publication?.arrive(next,link,event);
         release();
@@ -1559,7 +1563,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         .map(({id,from,to,cost})=>({id,from,to,cost}))},
       hotspots,actions:choices.map(({verb,reply,comparison,offer,topic,reliefStep,tradeQuote,discovery,variant,relocation,materialCheck,obligation,
         procedure,procedureOption,deviceTest,witnessReading,...choice})=>choice),
-      ...(fieldwork?.relocations.size?{sceneActors:fieldwork.actorIds.filter(id=>present(s,id)).map(id=>({id,holds:[]}))}:{}),
+      ...(fieldwork?.relocations.size||reviewEscort?{sceneActors:fieldwork.actorIds.filter(id=>present(s,id)).map(id=>({id,holds:[]}))}:{}),
       ...(verifiedRelief?{sceneActors:s.actorPositions[relief.unit]===s.position?[{id:relief.unit,holds:[]}]:[]}:{}),
       box:{width:3,height:3,items:[...items.values()].filter(item=>Object.hasOwn(s.inventory,item.id))
         .map(item=>boxItem(item,s.inventory[item.id]))},
@@ -1575,6 +1579,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(transfer?{transaction:s.transaction?structuredClone(s.transaction):null,currentQuote:s.currentQuote}:{}),
       ...(returnChannel?{deviceReceipts:structuredClone(s.channelOutputs.deviceReceipts)}:{}),
       ...(localPassage?{localPassage:localPassage.view(s)}:{}),
+      ...(reviewEscort?{groupEvacuation:localHandoff.groupEvacuation(s)}:{}),
       ...(carriedReturn&&s.carriedReturnState.departure?{carriedDeparture:structuredClone(s.carriedReturnState.departure)}:{}),
       ...(trade?{confrontation:tradeView(s,choices)}:{}),
       ...(negotiationCopy?{confrontation:negotiationView(s,choices)}:{}),

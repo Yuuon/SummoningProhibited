@@ -7,6 +7,7 @@ import {execute,loadBuild,sha} from './verify.mjs';
 import {crossSiteHandoffRoutes,pursuitR04RescueFirst,pursuitR12Revisit,trendR05OriginalRoutes,uprisingR04OpenFirst,
   uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst,trialRevisits,arrangementFirst,arrangementRevisits,
   continuityFirst,continuityRevisits,continuityDeadlines,custodyFirst,custodyRevisits,custodyDeadlines,
+  escortedReviewCases,escortedReviewVisit,escortedReviewEdges,
   accountabilityCases,accountabilityRevisits,primaryRoutes,reliefRecovery,reliefEarly,reliefRevisits,reliefCycles,reliefPad,relocationFirst,relocationRevisits,relocationLimits} from './routes.mjs';
 import {serveUnified} from './serve.mjs';
 
@@ -82,6 +83,17 @@ async function traceRefusal(page,address,row,steps,{afterAction,afterReady=false
   await progress(page,0);
   for (const [index,id] of route.entries()) {
     const session = await directory.consumer().loadSave(await raw(page,row));
+    if(reviewPlans[row]?.escort&&id.startsWith('raise:')) {
+      const {review,escort}=reviewPlans[row],view=session.view();
+      const present=view.sceneActors.some(actor=>actor.id===escort);
+      const choice=view.actions.find(action=>action.id===review);
+      assert.equal(choice.enabled,present);
+      await page.selectOption('#target',choice.args.targetId);
+      const control=page.locator('button[data-action='+JSON.stringify(review)+']');
+      assert(await control.isVisible());
+      assert.equal(await control.isDisabled(),!present);
+      if(!present) assert.equal(await control.getAttribute('title'),choice.disabledReason.text);
+    }
     await use(page,session,id);
     await progress(page,index+1);
   }
@@ -511,6 +523,7 @@ const stagedSteps={
   'uprising.r11':{stop:'preventAtSite:point-site1-3:stop',finish:'publishDisclosure:point-site2-3:uprising-r11-dispute',result:'reveal'},
 };
 const reviewPlans={
+  'despair.r08':{review:'read:point-site2-4:verify',finish:'completeHandoff:subject:group-evacuation',escort:'point-site0-3'},
   'despair.r10':{review:'read:point-site1-3:signal',finish:'completeHandoff:subject:post-handoff',initial:[],early:6},
   'reform.r09':{review:'read:point-site2-3:retest',finish:'completeHandoff:point-site2-4:rules-handoff',
     initial:['read:optional-report:report'],early:8},
@@ -809,6 +822,18 @@ async function resumeTransaction(page,address,row,id,revision) {
   } else if(reviewPlans[row]) {
     const {review,complete}=localHandoffState;
     assert.deepEqual(review,history[review.revision-1].event.review);
+    if(reviewPlans[row].escort) {
+      const {actor,inviteRevision,moveRevisions,at}=review.escort;
+      assert.equal(actor,reviewPlans[row].escort);
+      assert.deepEqual([at,inviteRevision,JSON.parse(saved).state.actorPositions[actor]],['site2',review.inputs[0].revision,'site2']);
+      assert(moveRevisions.length);
+      for(const n of moveRevisions) {
+        assert(n>inviteRevision&&n<review.revision);
+        const move=history[n-1].event;
+        assert.deepEqual([move.outcome,move.escort],['escorted',{actor,inviteRevision}]);
+      }
+      assert(!history.slice(review.revision).some(x=>x.event.escort));
+    }
     for(const input of review.inputs) {
       const step=history[input.revision-1];
       assert(input.revision<review.revision);
@@ -819,7 +844,10 @@ async function resumeTransaction(page,address,row,id,revision) {
     else {
       assert.deepEqual(complete,history[complete.revision-1].event.handoff);
       assert.equal(complete.reviewRevision,review.revision);
-      if(row==='despair.r10') {
+      if(reviewPlans[row].escort) {
+        assert.deepEqual(history[complete.revision-1].args.materialIds,['verify']);
+        assert(complete.identityRevision<complete.openedRevision&&complete.openedRevision<complete.revision);
+      } else if(row==='despair.r10') {
         assert.deepEqual(history[complete.revision-1].args.materialIds,['signal']);
         assert(complete.openedRevision<complete.revision);
       } else if(!findRevision('opened')) assert.equal(verified,null);
@@ -970,6 +998,11 @@ async function resumeTransaction(page,address,row,id,revision) {
   assert.equal(await raw(resumed,row),saved);
   const view=(await directory.consumer().loadSave(saved)).view();
   assert.equal(view.actions.some(action=>action.enabled&&action.id==='return:'+(reliefEarly[row]?verified:'subject')),Boolean(consentReceipt));
+  if(reviewPlans[row]?.escort) {
+    const {review,complete}=localHandoffState;
+    assert(!view.actions.some(a=>a.id==='raise:subject:refusal0'));
+    assert.deepEqual(view.groupEvacuation,complete?{completed:true,revision:complete.revision,reviewRevision:review.revision}:null);
+  }
   if(relocationFirst[row]) {
     assert(!view.region.nodes.some(node=>node.id==='offscene'));
     assert(!view.actions.some(action=>action.id===relocationRefusal(row)));
@@ -1039,8 +1072,8 @@ async function preventionBoundaries(address,row,steps) {
 }
 
 const relocationRefusal=row=>row==='trend.r07'?'raise:point-site0-3:refusal0':'raise:subject:refusal0';
-async function accountabilityBoundaries(address,row,steps) {
-  const {branches,deadlines,success}=accountabilityCases(row), refused=[];
+async function stagedBoundaries(address,row,steps,{branches,deadlines,success}) {
+  const refused=[];
   const commands=async route=>(await execute(build,directory.rows.get(row),route)).steps.map(s=>s.command.actionId);
   for(const branch of branches) {
     const refusalRoute=await commands(branch);
@@ -1051,7 +1084,7 @@ async function accountabilityBoundaries(address,row,steps) {
     const path=await commands(route),last=path.pop();
     let before;
     exhausted[last]=await exhaustAction(address,row,path,last,state=>{
-      const data=[state.accountability,state.publicDisclosureState,state.obligations,state.evidence];
+      const data=[state.accountability,state.publicDisclosureState,state.obligations,state.evidence,state.actorPositions,state.localHandoffState];
       if(state.elapsed===31) before=data;
       else assert.deepEqual(data,before);
     });
@@ -1689,11 +1722,14 @@ try {
           ...(preventionSteps[row]?{boundaries:await preventionBoundaries(address,row,expected.steps)}:{}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{materialCheck:true})}:{}),
         ...(transactionRows.has(row)?{coldStages,cancelWrites:0,settlement,
-          ...(reliefEarly[row]||accountabilityRevisits[row]?{}:{refusal:await traceTransactionRefusal(page,address,row,expected.steps)}),
+          ...(reliefEarly[row]||accountabilityRevisits[row]||reviewPlans[row]?.escort?{}:{refusal:await traceTransactionRefusal(page,address,row,expected.steps)}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{transaction:true})}:{}),
         ...(stagedSteps[row]?{boundaries:await preventionBoundaries(address,row,expected.steps)}:{}),
-        ...(reviewPlans[row]?{boundaries:await reviewedHandoffBoundaries(address,row,expected.steps)}:{}),
-        ...(accountabilityRevisits[row]?{boundaries:await accountabilityBoundaries(address,row,expected.steps),
+        ...(reviewPlans[row]?.escort?{boundaries:await stagedBoundaries(address,row,expected.steps,escortedReviewCases()),
+          revisit:await traceTransactionRoute(address,row,escortedReviewVisit,[15,14,94]),
+          allEdges:await traceTransactionRoute(address,row,escortedReviewEdges,[18,17,88])}:
+          reviewPlans[row]?{boundaries:await reviewedHandoffBoundaries(address,row,expected.steps)}:{}),
+        ...(accountabilityRevisits[row]?{boundaries:await stagedBoundaries(address,row,expected.steps,accountabilityCases(row)),
           revisit:await traceTransactionRoute(address,row,accountabilityRevisits[row],row==='desire.r11'?[14,13,96]:[16,15,92])}:{}),
         ...(reliefEarly[row]?{boundaries:await reliefBoundaries(address,row,expected.steps),
           beforeOpening:await traceTransactionRoute(address,row,reliefEarly[row],row==='reform.r06'?[20,19,84]:[19,18,86]),

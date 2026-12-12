@@ -32,8 +32,8 @@ export function createMaterialTrace(check,{conclusion,inputs},{assert,only,origi
     const records=inputs.map(input=>reading(s,input));
     return records.every(r=>r&&r.revision<revision)?records:null;
   }
-  function opening(s,revision) {
-    if(s.verified!==subject||s.position!==at) return null;
+  function openingRecord(s,revision) {
+    if(s.verified!==subject) return null;
     const identityRevision=1+s.history.findIndex(({id,args,event})=>id==='verify:'+subject&&args.targetId===subject&&
       event.type==='identified'&&event.target===subject&&event.outcome==='confirmed');
     const openedRevision=1+s.history.findIndex(({id,args,event})=>id==='negotiate:'+subject&&args.targetId===subject&&
@@ -41,6 +41,7 @@ export function createMaterialTrace(check,{conclusion,inputs},{assert,only,origi
     if(!identityRevision||identityRevision>=openedRevision||openedRevision>=revision) return null;
     return {identityRevision,openedRevision};
   }
+  const opening=(s,revision)=>s.position===at?openingRecord(s,revision):null;
   function provenance(s,revision) {
     const dialogue=opening(s,revision);
     if(!dialogue||check.excludes.some(id=>s.evidence.includes(id))) return null;
@@ -50,7 +51,7 @@ export function createMaterialTrace(check,{conclusion,inputs},{assert,only,origi
     return records?{subject,at,resultFact:check.resultFact,revision,...dialogue,
       ...(basis?{conclusion:basis}:{}),inputs:records}:null;
   }
-  return {originActions,validate,reading,upstream,opening,provenance};
+  return {originActions,validate,reading,upstream,openingRecord,opening,provenance};
 }
 
 // A witness participates in just one comparison, without becoming a resident actor.

@@ -33,6 +33,7 @@ const routes = {
   'lost.r09':'do-id-a do-piece go-0-1 do-id-b go-1-2 identify open do-cross do-trial do-recover agree send',
   ...departureRoutes,
   'fall.r09': 'do-id-a do-id-b go-0-1 do-burn go-1-2 do-log do-cross identify open do-reason do-sign agree send',
+  'despair.r08': 'do-id-a do-guide go-0-1 do-mark go-1-2 do-verify do-id-b identify open do-evacuate agree send',
   'despair.r10': 'do-id-a do-main go-0-1 do-id-b do-reserve do-signal identify open do-handoff agree send',
   'reform.r09': 'do-id-a do-curve go-0-1 do-id-b do-fault go-1-2 do-retest do-rules identify open agree send',
   'uprising.r11': 'do-id-b do-raw go-0-1 do-id-a do-stop go-1-2 do-protect do-reveal identify open agree send',
@@ -242,6 +243,27 @@ export const reliefRevisits={
   'reform.r06':words('act_inspect_return_slip e-gatestall-pumphouse act_inspect_calibration_ledger act_inspect_original_params e-pumphouse-dutyroom act_inspect_rushed_params act_inspect_shift_roster act_summon_duty_technician e-dutyroom-demofield act_test_original_params act_test_wrong_params act_tech_review_reproducible_data act_identify_eve act_talk_eve e-demofield-dutyroom e-dutyroom-demofield act_complete_demo_handover_eve act_repatriate_eve'),
   'outsider.r06':words('act_inspect_dispatch_slip e-poststation-ceremony act_inspect_ceremony_register act_inspect_initial_oath e-ceremony-outpost act_inspect_capital_preorder e-outpost-witness act_verify_oath_order_mismatch act_arrange_witness_attendance e-witness-outpost act_complete_onsite_witness act_identify_hero act_talk_hero e-outpost-witness e-witness-outpost act_witness_resolve_oath_hero act_repatriate_hero'),
 };
+export const escortedReviewVisit=words('do-id-a do-guide go-0-2 do-id-b identify open go-2-1 do-mark go-1-2 do-verify go-2-1 go-1-2 do-evacuate agree send');
+export const escortedReviewEdges=words('do-id-a do-guide go-0-1 do-mark go-1-0 go-0-2 go-2-1 go-1-2 go-2-0 go-0-1 go-1-2 do-verify do-id-b identify open do-evacuate agree send');
+export function escortedReviewCases() {
+  const route=primaryRoutes['despair.r08'];
+  const branches=[
+    words('do-official do-id-a go-0-2 do-id-b identify open do-refusal0'),
+    words('do-official do-id-a do-guide go-0-1 do-mark go-1-2 do-id-b identify open do-refusal0'),
+  ];
+  const loop=words('go-2-1 go-1-2');
+  function pad(prefix,at,time) {
+    const path=[...prefix];
+    if((time-path.length)%2) path.push(...words(at===0?'go-0-1 go-1-2 go-2-0':'go-2-0 go-0-1 go-1-2'));
+    while(path.length<time) path.push(...(at===0?['go-0-1','go-1-0']:loop));
+    if(path.length!==time) throw Error('No legal map padding');
+    return path;
+  }
+  const deadlines=[1,2,5,9,10].map(index=>[...pad(route.slice(0,index),index<3?0:2,31),route[index]]);
+  deadlines.push([...pad(branches[0].slice(0,-1),2,31),'do-refusal0']);
+  return {branches,loop,deadlines,success:[...pad(route.slice(0,-2),2,30),'agree','send']};
+}
+
 export function accountabilityCases(row) {
   const route=primaryRoutes[row], visit=accountabilityRevisits[row];
   if(row==='desire.r11') {
@@ -275,6 +297,7 @@ export const accountabilityRevisits={
   'outsider.r11':words('do-id-a go-0-1 do-id-b go-1-2 identify open go-2-1 do-fake go-1-2 do-audit do-strip go-2-1 go-1-2 do-receipt agree send'),
 };
 export const alternateRoutes = {
+  'despair.r08':words('do-official do-id-a go-0-1 do-mark go-1-0 do-guide go-0-2 do-id-b identify open do-verify do-evacuate agree send'),
   'desire.r11':words('do-id-a go-0-1 do-id-b identify open do-original go-1-0 do-chain go-0-1 do-compare do-cancel do-audit agree send'),
   'outsider.r11':words('go-0-2 do-audit go-2-0 do-id-a go-0-1 do-id-b do-fake go-1-2 identify open do-strip do-receipt agree send'),
   'reform.r06':words('act_inspect_return_slip e-gatestall-pumphouse act_inspect_calibration_ledger act_inspect_original_params e-pumphouse-demofield act_test_original_params act_identify_eve act_talk_eve act_present_data_only_eve e-demofield-dutyroom act_inspect_shift_roster act_summon_duty_technician e-dutyroom-demofield act_present_unverified_arrival_eve act_tech_review_reproducible_data act_complete_demo_handover_eve act_repatriate_eve'),
