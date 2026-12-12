@@ -14,7 +14,7 @@ const direct=['lost-r04','expedition-r05','desire-r05'];
 const reference=['desire-r04','reform-system'];
 const candidate=['royal-r04','triumph','despair-relief','outsider-r05','field-relocation','material-check',
   'obligation','six-material-checks','post-check-passage','post-check-effects','instance-and-recovery','outsider-r10',
-  'four-regular','regular-two','field-passage'];
+  'four-regular','regular-two','field-passage','passage-r10'];
 const all=[...direct,...reference,...candidate];
 const accepted=new Map([...rowToCase].map(([row,id])=>[id,row]));
 
@@ -28,7 +28,7 @@ async function pinned(path,hash) {
 async function build(output,source,legacy) {
   const ledger=JSON.parse(await pinned(join(repo,'docs/story-migration/ledger.json'),inputPins.ledger));
   await pinned(join(repo,'docs/节点大纲.md'),inputPins.outline);
-  require(rowToCase.size===38&&accepted.size===38,'统一目录须锁定 38 个不同原表行');
+  require(rowToCase.size===40&&accepted.size===40,'统一目录须锁定 40 个不同原表行');
   const scratch=await mkdtemp(join(tmpdir(),'summoning-unified-build-'));
   const cases=new Map();
   try {
@@ -78,7 +78,7 @@ async function build(output,source,legacy) {
     }};
     cases.set(pilotRow,{name:'registered-world-pilot',pack,bytes,map,mapBytes:Buffer.from(json(map)),
       binding:{packSha256:inputPins.pilot,bundleSha256:null}});
-    require(cases.size===38,'缺原表行 '+[...rowToCase.keys()].filter(row=>!cases.has(row)).join(', '));
+    require(cases.size===rowToCase.size,'缺原表行 '+[...rowToCase.keys()].filter(row=>!cases.has(row)).join(', '));
     await mkdir(output);
     const page=join(output,'unified');
     await mkdir(join(page,'cases'),{recursive:true});

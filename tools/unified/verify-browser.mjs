@@ -139,7 +139,9 @@ try {
   context.setDefaultTimeout(0);
   context.setDefaultNavigationTimeout(0);
   // Detect a missing selector through its immediate invariant, independent of any wait limit.
-  const checks = [], completed = [], fullRows = new Set(['royal-mandate.r05','royal-mandate.r12','triumph.r10','desire.r04']);
+  const checks = [], completed = [], fullRows = new Set([
+    'royal-mandate.r05','royal-mandate.r12','triumph.r10','desire.r04','pursuit.r10','trend.r10',
+  ]);
   let d3;
   for(const check of first) {
     const row = check.row;
@@ -147,7 +149,7 @@ try {
     try {
       page = await open(url);
       const selector = page.locator('#case-row');
-      assert.equal(await selector.locator('option').count(),39);
+      assert.equal(await selector.locator('option').count(),directory.rows.size+1);
       assert((await selector.locator(`option[value="${row}"]`).textContent()).startsWith(check.title+' · '+row));
       await selector.selectOption(row);
       assert.equal(new URL(page.url()).searchParams.get('row'),row);

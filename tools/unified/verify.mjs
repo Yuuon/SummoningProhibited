@@ -58,7 +58,7 @@ export async function execute(build,row,route) {
   return {session:await cold(session),steps,source};
 }
 
-async function verify(root,output,onlyRow) {
+async function verify(root,output,selectedRows) {
   const resolved = await realpath(root);
   const base = pathToFileURL(resolved+'/').href, loaded = new Set();
   const hooks = registerHooks({load(url,context,nextLoad) {
@@ -70,13 +70,14 @@ async function verify(root,output,onlyRow) {
   try { build = await loadBuild(resolved); } finally { hooks.deregister(); }
   const {directory,read} = build;
   assert.deepEqual(Object.keys(primaryRoutes).sort(),[...directory.rows.keys()].sort());
-  if (onlyRow) assert(directory.rows.has(onlyRow),'Unknown row: '+onlyRow);
+  for (const row of selectedRows) assert(directory.rows.has(row),'Unknown row: '+row);
+  const included = row => selectedRows.length === 0 || selectedRows.includes(row);
   for(const [path,digest] of Object.entries(directory.fingerprints.runtime)) {
     assert.equal(sha(await readFile(join(root,path))),digest,path);
   }
   const first = [], complete = [], gaps = [];
   for(const row of directory.rows.values()) {
-    if (onlyRow && row.rowId !== onlyRow) continue;
+    if (!included(row.rowId)) continue;
     const route = primaryRoutes[row.rowId];
     try {
       const {session,steps} = await execute(build,row,route.slice(0,1));
@@ -108,7 +109,7 @@ async function verify(root,output,onlyRow) {
   }
   const alternatives = [];
   for(const [key,route] of Object.entries(alternateRoutes)) {
-    if (onlyRow && key !== onlyRow) continue;
+    if (!included(key)) continue;
     const {session} = await execute(build,directory.rows.get(key),route);
     const {revision,elapsed,report} = session.view();
     alternatives.push({row:key,revision,elapsed,score:report.score,coldSha256:sha(session.raw)});
@@ -125,7 +126,7 @@ async function verify(root,output,onlyRow) {
 }
 
 if(process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  const [root,output,onlyRow] = process.argv.slice(2);
-  assert(root && output,'Usage: node tools/unified/verify.mjs BUILD_ROOT REPORT.json [ROW]');
-  await verify(resolve(root),resolve(output),onlyRow);
+  const [root,output,...selectedRows] = process.argv.slice(2);
+  assert(root && output,'Usage: node tools/unified/verify.mjs BUILD_ROOT REPORT.json [ROW ...]');
+  await verify(resolve(root),resolve(output),selectedRows);
 }

@@ -12,7 +12,7 @@ export const origins = {
 const familyRows={
   'royal-mandate':[4,5,7,8,9,11,12],war:[5,9,10],outsider:[5,9,10],triumph:[5,6,7,8,10],
   despair:[4,6],reform:[8],uprising:[7,8,9,10],lost:[4],desire:[4,5,6,9,12],
-  cult:[5],trend:[6,9,11],pursuit:[7,8,9],
+  cult:[5],trend:[6,9,10,11],pursuit:[7,8,9,10],
 };
 const aliases={
   'royal-mandate.r04':'royal-mandate-justice-comparison',
@@ -22,6 +22,7 @@ const aliases={
   'trend.r11':'trend-r11-publication-comparison',
   'triumph.r10':'triumph-r10-field-passage-comparison',
   'uprising.r10':'uprising-r10-field-passage-comparison',
+  'pursuit.r10':'pursuit-r10-field-passage-comparison',
 };
 export const rowToCase = new Map(Object.entries(familyRows).flatMap(([family,numbers])=>numbers.map(n=>{
   const row=family+'.r'+String(n).padStart(2,'0');

@@ -60,10 +60,12 @@ const routes = {
   'cult.r05': 'do-id-a go-0-1 do-id-b do-list do-release identify open do-expose do-watch agree send',
   'trend.r06': 'do-id-a go-0-1 do-id-b identify open go-1-0 do-order do-print go-0-1 do-private agree send',
   'trend.r09': 'do-first go-0-1 do-id-a do-id-b identify open go-1-0 do-typo go-0-1 do-cross do-warn agree send',
+  'trend.r10': 'do-id-b do-alley go-0-1 do-id-a go-1-2 identify open do-standby do-anon do-leave agree send',
   'trend.r11': 'do-bill do-original go-0-1 do-id-a go-1-2 do-id-b identify open do-source go-2-0 do-stop go-0-2 do-release agree send',
   'pursuit.r07': 'do-id-a go-0-1 do-id-b identify open do-guarantor go-1-0 do-record do-filter go-0-1 do-avoid agree send',
   'pursuit.r08': 'do-id-a do-invite go-0-1 do-id-b do-silent identify open do-verify agree send',
   'pursuit.r09': 'do-id-a go-0-1 do-id-b identify open go-1-0 do-missing do-tags go-0-1 do-past do-now agree send',
+  'pursuit.r10': 'do-id-a go-0-1 do-id-b do-main go-1-2 do-spare identify open do-time do-escape agree send',
 };
 export const primaryRoutes = Object.fromEntries(Object.entries(routes).map(([row,route]) => [row,words(route)]));
 export const alternateRoutes = {
