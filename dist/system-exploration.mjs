@@ -20,6 +20,7 @@ import {createWorldSubjectAgreement} from './world-subject-agreement.mjs';
 import {createWorldPublicCorrection} from './world-public-correction.mjs';
 import {createWorldPublicDisclosure} from './world-public-disclosure.mjs';
 import {createWorldSummoningSource} from './world-summoning-source.mjs';
+import {createContinuityCheck} from './world-continuity.mjs';
 
 const verbs = {
   move:{type:'travel',category:'navigate',cost:1},
@@ -85,6 +86,9 @@ const verbs = {
   runTrial:{label:'执行现场试验',category:'talk'},
   recoverTrial:{label:'收回试验对象',category:'talk'},
   issueCredential:{label:'办理现场凭据',category:'inspect'},
+  testContinuity:{label:'完成现场试验',category:'inspect'},
+  isolateFunction:{label:'确认功能隔离',category:'inspect'},
+  verifyContinuity:{label:'完成现场复验',category:'inspect'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -112,7 +116,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const {world,evaluation,legacySave,story={}}=pack;
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','handoff','negotiation',
     'identityProof','undertaking','refusals','relief','transfer','fieldwork','obligations','procedures','deviceTests','returnChannel',
-    'localPassage','localHandoff','carriedReturn','localPublication','witnessReadings','publicCorrection','publicDisclosure','summoningSource','fieldTrial'])&&
+    'localPassage','localHandoff','carriedReturn','localPublication','witnessReadings','publicCorrection','publicDisclosure','summoningSource','fieldTrial','continuityCheck'])&&
     Array.isArray(world.returnSites));
   const places=index(pack.nodes), entities=index(world.entities), facts=index(world.facts);
   const links=index(world.links), items=index(world.inventory);
@@ -304,6 +308,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     independent(identityProof)>=world.identitySources);
   const negotiationPlace=identitySite?.at??entities.get(subject)?.at;
   const traceContext={assert:requireWorld,only,key,text:isText,origins:fieldwork?.origins,facts,subject,at:negotiationPlace};
+  const continuity=createContinuityCheck(world.continuityCheck,{...traceContext,entities,refusals,binding:fixedBinding});
+  if(continuity) requireWorld(negotiation&&!negotiation.openingOnIdentity&&offers.size===1&&!transfer&&!summoningSource&&
+    !localHandoff&&!world.fieldTrial&&sites.size===1&&sites.get(negotiationPlace)?.policy==='voluntary'&&
+    fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
   const witnessedCheck=createWitnessedCheck(materialRules,traceContext);
   const fieldTrial=createFieldTrial(world.fieldTrial,{...traceContext,sites,present,checks:materialChecks,comparisonRevision,refusals});
   if(fieldTrial) requireWorld(!transfer&&!returnChannel&&!localPassage&&offers.size===1&&materialRules.length===1);
@@ -377,7 +385,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...reliefSteps.map(step=>step.fact),...(transfer?.derived??[]),...relocationResults,...materialRules.map(rule=>rule.resultFact),
       ...(obligations?.results??[]),...(procedures?.results??[]),...(deviceTests?.outputs??[]),...(localPassage?.outputs??[]),
       ...(fieldEffect?.outputs??[]),...(localHandoff?.outputs??[]),...(publicCorrection?.outputs??[]),
-      ...(publicDisclosure?.outputs??[]),...(summoningSource?.outputs??[]),...(fieldTrial?.outputs??[]),...boundResults];
+      ...(publicDisclosure?.outputs??[]),...(summoningSource?.outputs??[]),...(fieldTrial?.outputs??[]),...(continuity?.outputs??[]),...boundResults];
     for(const id of witnessReadings?.outputs??[]) {
       if(direct.includes(id)||derived.includes(id)) {
         const i=world.witnessReadings.findIndex(rule=>rule.resultFact===id);
@@ -389,7 +397,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       (negotiation.openingCost===undefined||positive(negotiation.openingCost))&&(offers.size>0||transfer?.rule.immediate||inspectionOnly)&&
       [...offers.values()].every(offer=>only(offer,['id','requires','consent','visibleWith','undertaking','relief','transfer',
         'present','excludes','obligation','obligationOutcome','procedure','channel','passage','fieldEffect','localHandoff','publicCorrection',
-        'publicDisclosure','disclosureResolution','summoningSource','cost','basisAction','requiredActions','witnessedCheck','prevention','fieldTrial'])&&
+        'publicDisclosure','disclosureResolution','summoningSource','cost','basisAction','requiredActions','witnessedCheck','prevention','fieldTrial','continuityCheck'])&&
         records(offer.requires)&&participants(offer.present)&&offer.witnessedCheck===witnessedCheck?.resultFact&&
         (!witnessedCheck||offer.requires.includes(witnessedCheck.resultFact))&&
         offer.prevention===prevention?.resultFact&&(!prevention||offer.requires.includes(prevention.completion??prevention.resultFact))&&
@@ -412,6 +420,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         (localPassage?localPassage.validOffer(offer):offer.passage===undefined)&&
         (localHandoff?localHandoff.validOffer(offer):offer.localHandoff===undefined)&&
         (fieldTrial?fieldTrial.validOffer(offer):offer.fieldTrial===undefined)&&
+        (continuity?continuity.validOffer(offer):offer.continuityCheck===undefined)&&
         (fieldEffect?fieldEffect.validOffer(offer):offer.fieldEffect===undefined)&&
         (publicCorrection?publicCorrection.validOffer(offer):offer.publicCorrection===undefined)&&
         (publicDisclosure?publicDisclosure.validOffer(offer):offer.publicDisclosure===undefined&&offer.disclosureResolution===undefined)&&
@@ -470,6 +479,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     'carry-authorized','publication-stopped','publication-conflict-resolved','witness-read','material-taken','material-discarded',
     'collaborator-ready','local-handoff-completed','public-record-reconciled','public-record-corrected',
     'field-trial','trial-recovered',
+    'continuity-tested','function-isolated','continuity-verified',
     'public-disclosure-prepared','material-disclosed','hearing-dossier-submitted','public-disclosure-followed-up',
     'dossier-filed','dossier-published','dossier-hearing-verified',
     'source-protection-confirmed','summoning-source-cut','summoning-source-verified','site-prevented'];
@@ -568,6 +578,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(localPassage?{localPassageState:localPassage.initial()}:{}),
       ...(localHandoff?{localHandoffState:localHandoff.initial()}:{}),
       ...(fieldTrial?{fieldTrialState:fieldTrial.initial()}:{}),
+      ...(continuity?{continuityState:continuity.initial()}:{}),
       ...(carriedReturn?carriedReturn.initial():{}),
       ...(publication?{localPublicationState:publication.initial()}:{}),
       ...(publicCorrection?{publicCorrectionState:publicCorrection.initial()}:{}),
@@ -689,6 +700,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     (!offer.procedure||procedureReceipt(s,offer))&&(!offer.channel||returnChannel.review(s))&&
     (!offer.passage||localPassage.current(s))&&(!offer.localHandoff||localHandoff.current(s))&&
     (!offer.fieldTrial||fieldTrial.completed(s))&&
+    (!offer.continuityCheck||continuity.current(s))&&
     (!offer.publicCorrection||publicCorrection.current(s))&&
     (!offer.publicDisclosure||publicDisclosure.consentBasis(s,offer))&&
     (!offer.summoningSource||summoningSource.current(s))&&
@@ -720,6 +732,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           (!offer.passage||localPassage.authorized(s,receipt,acceptance))&&
           (!offer.localHandoff||localHandoff.authorized(s,receipt,acceptance))&&
           (!offer.fieldTrial||fieldTrial.authorized(s,receipt,acceptance))&&
+          (!offer.continuityCheck||continuity.authorized(s,receipt,acceptance))&&
           (!offer.publicCorrection||publicCorrection.authorized(s,receipt,acceptance))&&
           (!offer.publicDisclosure||publicDisclosure.authorized(s,offer,receipt,acceptance))&&
           (!offer.summoningSource||summoningSource.authorized(s,receipt,acceptance))&&
@@ -838,6 +851,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       publicCorrection?.candidates(s,id,add);
       publicDisclosure?.candidates(s,id,add);
       summoningSource?.candidates(s,id,add);
+      continuity?.candidates(s,id,add);
       for(const comparison of entity.checks??[]) if(comparison.showMissing||s.evidence.includes(comparison.material)) {
         add('compare',id,{comparison,completed:s.evidence.includes(comparison.result),
           blocked:s.evidence.includes(comparison.material)?null:'尚缺用于查验的材料。'});
@@ -1162,6 +1176,11 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'verifySummoningSource':
         message=summoningSource.apply(s,next,choice.variant,event,learn);
         break;
+      case 'testContinuity':
+      case 'isolateFunction':
+      case 'verifyContinuity':
+        message=continuity.apply(s,next,choice.variant,event,learn);
+        break;
       case 'read':
       case 'ask':
       case 'photograph':
@@ -1170,6 +1189,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         if(requiredActionIds.has(choice.id)||witnessedCheck?.originActions.has(choice.id)||materialPrevention?.originActions.has(choice.id)||
           publicDisclosure?.originActions?.has(choice.id)||
           fieldTrial?.originActions.has(choice.id)||
+          continuity?.originActions.has(choice.id)||
           obligations?.originActions.has(choice.id)||localHandoff?.originActions?.has(choice.id))
           event.at=s.position;
         if(verb==='photograph') next.inventory={...s.inventory,[args.instanceId]:s.inventory[args.instanceId]-1};
@@ -1232,6 +1252,11 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         event.offer=choice.offer.id;
         message=choice.offer.consent===undefined?'本人已接受方案并同意送还。':learn([choice.offer.consent]);
         recordConsent(event.offer,choice.offer.consent,choice.offer.transfer?s.transaction.revision:undefined);
+        if(choice.offer.continuityCheck) {
+          const revisions=continuity.current(s);
+          Object.assign(event,revisions);
+          Object.assign(next.consentReceipt,revisions);
+        }
         if(choice.offer.fieldTrial) {
           const revisions=fieldTrial.completed(s);
           Object.assign(event,revisions);

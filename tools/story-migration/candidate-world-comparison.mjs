@@ -11,6 +11,7 @@ import {planFieldDeparture} from './field-departure.mjs';
 const eventFor={talk:'talked',observe:'observed',sign:'signed',signSubject:'signed',verify:'identified',negotiate:'opened',
   raise:'refused',offer:'agreed',return:'returned',dispatch:'relief-dispatched',takeover:'relief-on-post',
   runTrial:'field-trial',recoverTrial:'trial-recovered',
+  testContinuity:'continuity-tested',isolateFunction:'function-isolated',verifyContinuity:'continuity-verified',
   check:'compared',present:'compared',transfer:'transferred',read:'researched',ask:'researched',relocate:'relocated',use:'used',
   issueCredential:'credential-issued',releaseObligation:'obligation-released',settleObligation:'obligation-settled',clearPassage:'passage-cleared',divertPassage:'passage-cooperated',
   beginPassage:'passage-departed',preventAtSite:'site-prevented',
@@ -151,6 +152,58 @@ function compileArrangement(spec,{source,subject,returnRule,actionVerbs,sourceAc
     confirmation:{sourceAction:confirmation,at:choice.at,target:choice.target,effect,resultFact:choice.grant}}};
 }
 
+// Only the two source-backed sequences are supported. Resolve source actions
+// by ID, and trace every dependency to its single producer and original hotspot.
+function compileContinuity(spec,{source,subject,returnRule,actionVerbs,sourceActions,mappedActions,facts,offers,refusals,check}) {
+  const {id,trial,independentEvidence}=spec;
+  check(Object.keys(spec).every(k=>['id','prerequisite','trial','isolation','independentEvidence','verification'].includes(k))&&
+    (trial?independentEvidence===undefined:trial===undefined&&independentEvidence)&&offers.length===1&&refusals.length===1,
+  '/actions','复验须有原试验或独立依据、唯一的本人同意及拒绝');
+  const [refusal]=refusals, [offer]=offers;
+  const pointers={agreement:'/fieldNegotiation/agreements/'+offer.id,refusal:mappedActions['raise:'+subject+':'+refusal.id]?.path};
+  const rule={id,offer:offer.id,refusal:refusal.id};
+  function stage(slot,verb,inputs) {
+    const name=spec[slot], a=sourceActions.get(name), path='/actions/'+source.actions.indexOf(a);
+    check(a&&actionVerbs.get(name)===verb,path,'复验缺原现场动作 '+name);
+    const {target,at,grant,cost}=a, actionId=[verb,target,grant].join(':');
+    const entry=mappedActions[actionId], fact=facts.get(grant), points=source.hotspots[at];
+    const index=points.findIndex(point=>point.id===target);
+    check(entry?.id===name&&target!==subject&&a.category==='inspect'&&points[index]?.kind==='ledger'&&
+      cost===1&&a.afterIdentity===undefined&&!a.visibleIf&&Object.keys(a.visibleWhen??{}).length===1&&
+      a.visibleWhen.excludes?.length===1&&a.visibleWhen.excludes[0]===refusal.claim,
+    path,'复验须保留原独立热点、耗时与拒绝窗口');
+    check(fact?.kind==='fact'&&fact.source===target&&!fact.derivedFrom&&!source.identityRule.proof.includes(grant)&&
+      source.actions.filter(other=>other.grant===grant).length===1&&
+      source.investigation.investigationBeats[name]?.some(([,text])=>text===fact.text),
+    path+'/grant','缺唯一原实查结果、来源或短拍');
+    check((a.requires??[]).length===inputs.length&&inputs.every((input,i)=>input.resultFact===a.requires[i]),
+      path+'/requires','现场前置须按原顺序逐项绑定');
+    pointers[slot]=path;
+    Object.assign(entry,{sourceAction:path+'/id',at:path+'/at',target:path+'/target',cost:path+'/cost',
+      hotspot:'/hotspots/'+at+'/'+index,excludes:path+'/visibleWhen/excludes',result:path+'/grant',
+      source:'/evidence/'+source.evidence.indexOf(fact)+'/source',worldRule:'/world/continuityCheck/'+slot,
+      inputs:inputs.map((input,i)=>({actionId:input.actionId,requires:path+'/requires/'+i,
+        grant:mappedActions[input.actionId].result,source:mappedActions[input.actionId].source}))});
+    const result={actionId,sourceAction:name,at,target,cost,resultFact:grant,requires:a.requires??[],excludes:a.visibleWhen.excludes};
+    rule[slot]=result;
+    return result;
+  }
+  const first=stage('prerequisite','read',[]);
+  const before=trial?stage('trial','testContinuity',[first]):first;
+  const changed=stage('isolation','isolateFunction',[before]);
+  const inputs=[changed];
+  if(independentEvidence) inputs.push(stage('independentEvidence','read',[]));
+  const final=stage('verification','verifyContinuity',inputs);
+  check(final.at===returnRule.position&&final.target!==changed.target&&
+    (trial?before.target===final.target&&before.at===changed.at&&![changed.target,final.target].includes(first.target):
+      first.target===changed.target&&inputs[1].target===final.target),
+  pointers.verification,'须在原保留功能热点复验，不得代用隔离对象');
+  check(offer.requires.length===1&&offer.requires[0]===final.resultFact&&refusal.excludes[0]===final.resultFact,
+    pointers.agreement,'复验完成后才关闭拒绝并允许本人同意');
+  offer.continuityCheck=id;
+  return {rule,pointers};
+}
+
 export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   function check(condition,path,message) {
     if(!condition) throw new Error(`${row}${path}：${message}`);
@@ -230,6 +283,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     const fields={talk:['category','grant'],observe:['category','grant'],sign:['category','requires','grant'],
       signSubject:['category','requires','grant','afterIdentity'],
       runTrial:['category','requires','grant','afterIdentity'],recoverTrial:['category','requires','grant','afterIdentity'],
+      testContinuity:['category','grant','requires'],isolateFunction:['category','grant','requires'],
+      verifyContinuity:['category','grant','requires'],
       raise:['category','requires','afterIdentity','grant'],verify:['identify'],negotiate:['afterIdentity','negotiation','category'],
       offer:['afterIdentity','negotiation','category','requires'],return:['afterIdentity','negotiation'],
       dispatch:['category','requires','grant'],takeover:['category','requires','grant'],
@@ -252,6 +307,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     const withConditions=field&&(sourceOperations.has(verb)||disclosureOperations.has(verb)||['read','ask','relocate','raise','offer','verify','present','releaseObligation','settleObligation',
       'beginPassage','clearPassage','divertPassage','readyCollaborator','completeHandoff','preventAtSite',
       'issueCredential','runTrial','recoverTrial',
+      'testContinuity','isolateFunction','verifyContinuity',
       'authorizeCarry','haltPublication','resolvePublicationConflict','signSubject','use','omit',
       'reconcilePublicRecord','publishPublicCorrection'].includes(verb));
     for(const name of Object.keys(action)) check(common.includes(name)||fields[verb].includes(name)||
@@ -391,6 +447,14 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         });
         undertaking={kind:'subject-agreement',id:id(subjectAgreement.id),signer:local,at:id(at),requires:requires.map(id),
           excludes:excludes.map(id),receiptFact:id(grant),cost:action.cost,sources};
+        break;
+      }
+      case 'testContinuity':
+      case 'isolateFunction':
+      case 'verifyContinuity': {
+        const stage={testContinuity:'trial',isolateFunction:'isolation',verifyContinuity:'verification'}[verb];
+        check(field&&mapping.continuityCheck?.[stage]===sourceId&&grant,path,'缺对应现场复验步骤或原结果');
+        when.variant=id(grant);
         break;
       }
       case 'confirmSourceProtection':
@@ -1183,6 +1247,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     '/actions','缺现场材料核对映射');
   const {rule:fieldTrial,pointers:trialSource}=mapping.fieldTrial?compileTrial(mapping.fieldTrial,
     {source,subject,returnRule,actionVerbs,sourceActions,mappedActions,materialChecks,facts,offers,refusals,check}):{};
+  const {rule:continuityCheck,pointers:continuitySource}=mapping.continuityCheck?compileContinuity(mapping.continuityCheck,
+    {source,subject,returnRule,actionVerbs,sourceActions,mappedActions,facts,offers,refusals,check}):{};
   // Trace each material to its source. A direct stop leaves a separate
   // completion step between the subject's comparison and consent.
   const prevention=mapping.prevention, checkSpec=prevention??mapping.witnessedCheck;
@@ -1429,6 +1495,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(passage?{localPassage:passage}:{}),
       ...(localHandoff?{localHandoff}:{}),
       ...(fieldTrial?{fieldTrial}:{}),
+      ...(continuityCheck?{continuityCheck}:{}),
       ...(carriedReturn?{carriedReturn}:{}),
       ...(localPublication?{localPublication}:{}),
       ...(publicCorrection?{publicCorrection}:{}),
@@ -1440,7 +1507,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     story:{intro:source.intro,choices,nodes:scenes,speakers,receipts,endings,
       investigation:Object.fromEntries(investigationKeys.map(key=>[key,investigation[key]]))},
   };
-  const localOnly=partial||materialWitness||checkSpec||fieldTrial||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||departure||
+  const localOnly=partial||materialWitness||checkSpec||continuityCheck||fieldTrial||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||departure||
     localHandoff?.dispatchAt!==undefined||localHandoff?.kind==='hotspot'||localHandoff?.reviewBasis||
     passage?.completionTarget!==undefined||optimalOffers.length>1;
   const sourceMap={kind:partial?'partial-obligation-witness':materialWitness?mapping.scope:'isolated-comparison',row,cells:mapping.cells,
@@ -1455,6 +1522,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     ...(comparisonChain?{comparisonChain}:{}),
     ...(localHandoffSource?{localHandoff:localHandoffSource}:{}),
     ...(fieldTrial?{fieldTrial:trialSource}:{}),
+    ...(continuityCheck?{continuityCheck:continuitySource}:{}),
     ...(contractSource?{contractSettlement:contractSource}:{}),
     ...(initialBindingSource?{initialBinding:initialBindingSource}:{}),
     ...(arrangementSource?{arrangement:arrangementSource}:{}),
@@ -1472,7 +1540,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     ...(mapping.sourceReference?{sourceReference:mapping.sourceReference}:{}),
   };
   try {
-    if(checkSpec||fieldTrial||summoningSource||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||
+    if(checkSpec||continuityCheck||fieldTrial||summoningSource||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||
       localHandoff?.releaseInput||localHandoff?.reviewBasis) {
       validateCatalogPack(pack);
       const packSha256=digest(pack);
@@ -1506,7 +1574,7 @@ export async function emitCandidateComparisons(out,comparisons,{readerVersion}={
     const packSha256=digest(pack);
     manifest.push({contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
       packSha256,readerVersion:readerVersion?.(pack)??
-        (pack.world.negotiation?.materialChecks?.some(rule=>rule.witness||rule.prevention)||pack.world.fieldTrial||pack.world.summoningSource||
+        (pack.world.negotiation?.materialChecks?.some(rule=>rule.witness||rule.prevention)||pack.world.continuityCheck||pack.world.fieldTrial||pack.world.summoningSource||
           pack.world.publicDisclosure||pack.world.localHandoff?.dispatchAt!==undefined||pack.world.localHandoff?.reviewBasis||
           pack.world.localHandoff?.kind==='hotspot'||pack.world.localPassage?.completionTarget!==undefined||pack.evaluation?.best?.offers||
           pack.world.obligations?.some(rule=>rule.contractSettlement||rule.initialBinding||rule.arrangement)||
