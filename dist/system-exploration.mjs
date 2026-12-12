@@ -8,6 +8,7 @@ import {createWitnessProtection} from './world-witness-protection.mjs';
 import {createPledgedProperty} from './world-pledged-property.mjs';
 import {createFieldTrial} from './world-field-trial.mjs';
 import {siteTrialStages} from './world-site-trial.mjs';
+import {allocationStages,createAllocation} from './world-allocation.mjs';
 import {createSubjectTestimony} from './world-subject-testimony.mjs';
 import {createPrivateReview} from './world-private-review.mjs';
 import {createProtectedReview,protectedStages} from './world-protected-review.mjs';
@@ -119,6 +120,7 @@ const verbs = {
   releaseTracking:{category:'inspect'},
   checkContractRange:{category:'inspect'},
   checkReturnSite:{category:'inspect'},
+  allocate:{category:'talk'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -146,7 +148,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const {world,evaluation,legacySave,story={}}=pack;
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','handoff','negotiation',
     'identityProof','undertaking','refusals','relief','transfer','fieldwork','obligations','procedures','deviceTests','returnChannel',
-    'localPassage','localHandoff','carriedReturn','localPublication','witnessReadings','publicCorrection','publicDisclosure','accountability','summoningSource','fieldTrial','privateReview','subjectTestimony','protectedReview','continuityCheck','witnessedCustody','witnessProtection'])&&
+    'localPassage','localHandoff','carriedReturn','localPublication','witnessReadings','publicCorrection','publicDisclosure','accountability','summoningSource','fieldTrial','privateReview','subjectTestimony','protectedReview','continuityCheck','witnessedCustody','witnessProtection','allocation'])&&
     Array.isArray(world.returnSites));
   const places=index(pack.nodes), entities=index(world.entities), facts=index(world.facts);
   const links=index(world.links), items=index(world.inventory);
@@ -197,7 +199,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const siteTrial=world.fieldTrial?.operation==='site-return-preview';
   const previewOnly=siteTrial&&world.fieldTrial.settlement===undefined;
   const inspectionOnly=Boolean(negotiation&&!offers.size&&!transfer&&!procedures&&!obligations&&!handoff&&!relief&&
-    (pledged?undertaking:(previewOnly||deviceTests||witnessReadings||world.witnessProtection)&&!undertaking));
+    (pledged?undertaking:(world.allocation||previewOnly||deviceTests||witnessReadings||world.witnessProtection)&&!undertaking));
   const participants=ids=>ids===undefined||Array.isArray(ids)&&ids.length>0&&new Set(ids).size===ids.length&&
     ids.every(id=>person(entities.get(id)??{}));
   const identitySite=negotiation?.identity;
@@ -351,6 +353,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     independent(identityProof)>=world.identitySources);
   const negotiationPlace=identitySite?.at??entities.get(subject)?.at;
   const traceContext={assert:requireWorld,only,key,text:isText,origins:fieldwork?.origins,facts,subject,at:negotiationPlace};
+  const allocation=createAllocation(world.allocation,{...traceContext,entities,links,pack,binding:fixedBinding,refusals});
   const property=pledged?createPledgedProperty(world.carriedReturn,
     {...traceContext,entities,pack,undertaking,refusals,direct,present,binding:fixedBinding}):null;
   const custody=createWitnessedCustody(world.witnessedCustody,{...traceContext,entities,refusals,undertaking,binding:fixedBinding});
@@ -461,6 +464,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(protectedReview?.outputs??[]),
       ...(protection?[protection.resultFact]:[]),
       ...(property?.outputs??[]),
+      ...(allocation?.outputs??[]),
       ...(verifiedRelief?.outputs??[]),...reliefSteps.map(step=>step.fact),...(transfer?.derived??[]),...relocationResults,...materialRules.map(rule=>rule.resultFact),
       ...(obligations?.results??[]),...(procedures?.results??[]),...(deviceTests?.outputs??[]),...(localPassage?.outputs??[]),
       ...(fieldEffect?.outputs??[]),...(localHandoff?.outputs??[]),...(publicCorrection?.outputs??[]),
@@ -564,6 +568,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     'collaborator-ready','local-handoff-completed','public-record-reconciled','public-record-corrected',
     'field-trial','trial-recovered','review-record-destroyed','subject-testified',
     ...(siteTrial?siteTrialStages.map(step=>step.type):[]),
+    ...(allocation?allocationStages.map(step=>step.type):[]),
     ...(protection?['witness-protected']:[]),
     ...(property?['pledge-redeemed','property-restored']:[]),
     ...protectedStages.map(stage=>stage.type),
@@ -669,6 +674,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(localPassage?{localPassageState:localPassage.initial()}:{}),
       ...(localHandoff?{localHandoffState:localHandoff.initial()}:{}),
       ...(fieldTrial?{fieldTrialState:fieldTrial.initial()}:{}),
+      ...(allocation?{allocationState:allocation.initial()}:{}),
       ...(testimony?{testimonyReceipt:null}:{}),
       ...(privateReview?{privateReviewReceipt:null}:{}),
       ...(protectedReview?{protectedReview:protectedReview.initial()}:{}),
@@ -910,7 +916,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           witnessReading?'该项核阅已记录，可回顾。':
           procedure?'该项办理已记录。':'这段问话已记录，可回顾。'}:
           tooLate?{code:'insufficientTime',text:'剩余时间不足以完成这项操作。'}:
-            blocked?{code:'worldConditionRequired',text:offer||siteTrial||reviewEscort||linkedSignatures||afterReview||protectedReview||protection||
+            blocked?{code:'worldConditionRequired',text:offer||allocation||siteTrial||reviewEscort||linkedSignatures||afterReview||protectedReview||protection||
               world.publicDisclosure?.method==='witnessed-statement'?presentation?.evidenceRequired??blocked:blocked}:null,
         entry:link?'map':verb==='discardMaterial'?'box':'hotspot',fieldChoice:{category:category??(materialCheck||obligation&&person(entities.get(target))?'talk':spec.category),
           order:Object.keys(verbs).indexOf(verb),
@@ -975,6 +981,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       summoningSource?.candidates(s,id,add);
       continuity?.candidates(s,id,add);
       fieldTrial?.environmentCandidates?.(s,id,add);
+      allocation?.candidates(s,id,add);
       protectedReview?.candidates(s,id,add);
       protection?.candidates(s,id,add);
       custody?.candidates(s,id,add);
@@ -1391,6 +1398,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'checkReturnSite':
         message=fieldTrial.applyEnvironment(s,next,verb,event,learn);
         break;
+      case 'allocate':
+        message=allocation.apply(s,next,args.stage,event,learn);
+        break;
       case 'runTrial':
       case 'recoverTrial':
         message=fieldTrial.apply(s,next,verb,event,learn);
@@ -1726,6 +1736,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(protection?{witnessProtection:structuredClone(s.witnessProtection)}:{}),
       ...(property?{carriedReturnState:structuredClone(s.carriedReturnState)}:{}),
       ...(siteTrial?{fieldTrialState:structuredClone(s.fieldTrialState)}:{}),
+      ...(allocation?{allocationState:structuredClone(s.allocationState)}:{}),
       ...(independentReview?{independentReviewReceipt:structuredClone(s.independentReviewReceipt)}:{}),
       ...(relief?{reliefRecords:structuredClone(s.reliefRecords)}:{}),
       ...(transfer?{transaction:s.transaction?structuredClone(s.transaction):null,currentQuote:s.currentQuote}:{}),
