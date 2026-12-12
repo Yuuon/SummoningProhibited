@@ -68,6 +68,9 @@ const routes = {
   'triumph.r05': `act_ask_scrip_inquiry act_inspect_scrip_number e-pawn-archive act_inspect_spoils_registry
     act_inspect_portable_rule e-archive-guild act_inspect_fief_ban act_inspect_fair_table e-guild-pawn act_identify_hero
     act_talk_hero act_settle_hero_spoils_trade act_confirm_trade_hero act_repatriate_hero`,
+  'triumph.r04': `act_inspect_army_seal act_inspect_shortage_list e-clinic-archive act_inspect_modest_merit
+    act_inspect_allotment_ledger e-archive-commissariat act_complete_kin_signoff e-commissariat-clinic
+    act_execute_clinic_handover act_identify_hero act_talk_hero act_confirm_handover_hero act_repatriate_hero`,
   'triumph.r06': `act_inspect_repair_crest e-stall-archive act_inspect_banner_receipt act_inspect_war_end e-archive-stall
     act_identify_hero act_talk_hero e-stall-court act_inspect_oath_expiry act_inspect_ceremonial_draft e-court-stall
     act_witness_flag_return act_confirm_handover_hero act_repatriate_hero`,
@@ -243,6 +246,29 @@ export const reliefRevisits={
   'reform.r06':words('act_inspect_return_slip e-gatestall-pumphouse act_inspect_calibration_ledger act_inspect_original_params e-pumphouse-dutyroom act_inspect_rushed_params act_inspect_shift_roster act_summon_duty_technician e-dutyroom-demofield act_test_original_params act_test_wrong_params act_tech_review_reproducible_data act_identify_eve act_talk_eve e-demofield-dutyroom e-dutyroom-demofield act_complete_demo_handover_eve act_repatriate_eve'),
   'outsider.r06':words('act_inspect_dispatch_slip e-poststation-ceremony act_inspect_ceremony_register act_inspect_initial_oath e-ceremony-outpost act_inspect_capital_preorder e-outpost-witness act_verify_oath_order_mismatch act_arrange_witness_attendance e-witness-outpost act_complete_onsite_witness act_identify_hero act_talk_hero e-outpost-witness e-witness-outpost act_witness_resolve_oath_hero act_repatriate_hero'),
 };
+export const signRecovery=words(`act_inspect_army_seal e-clinic-archive act_inspect_modest_merit act_inspect_allotment_ledger
+  e-archive-commissariat act_inspect_withheld_copy e-commissariat-clinic act_identify_hero
+  act_urge_leave_hero act_incite_accountability_hero act_talk_hero e-clinic-commissariat act_complete_kin_signoff
+  e-commissariat-clinic act_inspect_shortage_list act_execute_clinic_handover act_confirm_handover_hero act_repatriate_hero`);
+export const signAll=words(`act_ask_cloth_delay act_inspect_army_seal act_inspect_shortage_list e-clinic-archive
+  act_inspect_modest_merit act_inspect_allotment_ledger e-archive-commissariat act_complete_kin_signoff
+  act_inspect_withheld_copy e-commissariat-clinic act_execute_clinic_handover act_identify_hero act_talk_hero
+  act_urge_leave_hero act_incite_accountability_hero act_confirm_handover_hero act_repatriate_hero`);
+const signatureRoute=primaryRoutes['triumph.r04'];
+export const signRevisit=[...signatureRoute.slice(0,9),'e-clinic-archive','e-archive-clinic',...signatureRoute.slice(9)];
+export function signLimits() {
+  function pad(route,index,time=27) {
+    const prefix=route.slice(0,index);
+    const at=route[index]==='act_complete_kin_signoff'?'commissariat':'clinic';
+    const other=at==='clinic'?'commissariat':'clinic';
+    if((time-index)%2) prefix.push('e-'+at+'-archive','e-archive-'+other,'e-'+other+'-'+at);
+    while(prefix.length<time) prefix.push('e-'+at+'-archive','e-archive-'+at);
+    return [...prefix,route[index]];
+  }
+  return {deadlines:[pad(signatureRoute,6),pad(signatureRoute,8),pad(signRecovery,8),pad(signRecovery,9),
+    pad(signatureRoute,11)],success:[...pad(signatureRoute,11,26),signatureRoute.at(-1)]};
+}
+
 export const escortedReviewVisit=words('do-id-a do-guide go-0-2 do-id-b identify open go-2-1 do-mark go-1-2 do-verify go-2-1 go-1-2 do-evacuate agree send');
 export const escortedReviewEdges=words('do-id-a do-guide go-0-1 do-mark go-1-0 go-0-2 go-2-1 go-1-2 go-2-0 go-0-1 go-1-2 do-verify do-id-b identify open do-evacuate agree send');
 export function escortedReviewCases() {
@@ -297,6 +323,9 @@ export const accountabilityRevisits={
   'outsider.r11':words('do-id-a go-0-1 do-id-b go-1-2 identify open go-2-1 do-fake go-1-2 do-audit do-strip go-2-1 go-1-2 do-receipt agree send'),
 };
 export const alternateRoutes = {
+  'triumph.r04':words(`act_inspect_army_seal e-clinic-archive act_inspect_modest_merit act_inspect_allotment_ledger
+    e-archive-commissariat act_complete_kin_signoff e-commissariat-clinic act_inspect_shortage_list act_identify_hero
+    act_talk_hero act_execute_clinic_handover act_confirm_handover_hero act_repatriate_hero`),
   'despair.r08':words('do-official do-id-a go-0-1 do-mark go-1-0 do-guide go-0-2 do-id-b identify open do-verify do-evacuate agree send'),
   'desire.r11':words('do-id-a go-0-1 do-id-b identify open do-original go-1-0 do-chain go-0-1 do-compare do-cancel do-audit agree send'),
   'outsider.r11':words('go-0-2 do-audit go-2-0 do-id-a go-0-1 do-id-b do-fake go-1-2 identify open do-strip do-receipt agree send'),

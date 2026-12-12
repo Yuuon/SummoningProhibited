@@ -265,6 +265,54 @@ function compileCustody(spec,{source,subject,returnRule,actionVerbs,sourceAction
   return {pointers,rule:{id,readings,witness,seal,completion,refusal:refusal.id,offer:offer.id}};
 }
 
+// Bind the two independent signers to their original speech and evidence.
+// Only the last input of the second signature may come from another receipt.
+function compileLinkedSignatures(spec,{source,actionVerbs,facts,subject,check,id}) {
+  const {investigationBeats,investigationSpeakers}=source.investigation;
+  const signers=[...actionVerbs].filter(([,verb])=>verb==='sign');
+  check(signers.length===2&&Object.keys(spec).every(k=>['id','subjectOfTransfer','priorSignature','completion'].includes(k)),
+    '/actions','关联签认须声明两次原办理');
+  const pointers={};
+  function stage(ref,prior) {
+    const index=source.actions.findIndex(a=>a.id===ref?.action);
+    const a=source.actions[index], path='/actions/'+index;
+    check(a&&actionVerbs.get(a.id)==='sign'&&a.category==='talk'&&a.target!==subject&&
+      !a.visibleWhen&&a.requires?.length===(prior?3:1)&&Object.keys(ref).every(k=>['action','beat'].includes(k)),
+      path,'签认须绑定原第三方、材料和单独办理动作');
+    const evidence=facts.get(a.grant), point=source.hotspots[a.at].findIndex(p=>p.id===a.target);
+    const speaker=investigationBeats[a.id]?.[ref.beat]?.[0];
+    check(Number.isInteger(ref.beat)&&source.hotspots[a.at][point]?.dialogue&&
+      investigationSpeakers[speaker]?.anchorId===a.target&&evidence?.kind==='fact'&&!evidence.derivedFrom&&
+      source.actions.filter(other=>other.grant===a.grant).length===1,path,'缺签认人原话、现场或唯一签认凭据');
+    const key='sign:'+id(a.target);
+    pointers[key]={worldRule:'/world/undertaking'+(prior?'':'/priorSignature'),cost:path+'/cost',
+      hotspot:'/hotspots/'+a.at+'/'+point,source:'/evidence/'+source.evidence.indexOf(evidence)+'/source',
+      performance:'/investigation/investigationBeats/'+a.id+'/'+ref.beat,
+      speaker:'/investigation/investigationSpeakers/'+speaker,
+      inputs:a.requires.map((fact,i)=>({requires:path+'/requires/'+i,
+        action:'/actions/'+source.actions.findIndex(origin=>origin.grant===fact),
+        source:'/evidence/'+source.evidence.findIndex(e=>e.id===fact)+'/source'}))};
+    return {sourceAction:a.id,signer:id(a.target),at:id(a.at),requires:a.requires.map(id),
+      evidenceSource:evidence.source,receiptFact:id(a.grant),cost:a.cost};
+  }
+  const priorSignature=stage(spec.priorSignature,false), final=stage(spec.completion,true);
+  check(priorSignature.signer!==final.signer&&priorSignature.at!==final.at&&
+    final.requires[1]===priorSignature.requires[0]&&final.requires[2]===priorSignature.receiptFact,
+  '/actions','接收人须凭独立清单、同一分配依据和真实前签办理');
+  const readings=final.requires.slice(0,2).map(fact=>{
+    const origins=source.actions.filter(a=>a.grant===fact), [a]=origins, evidence=facts.get(fact);
+    check(origins.length===1&&actionVerbs.get(a.id)==='read'&&!a.requires?.length&&
+      evidence?.kind==='fact'&&!evidence.derivedFrom&&!source.identityRule.proof.includes(fact),
+    '/actions','签认材料须来自唯一原实查');
+    return {fact,actionId:['read',id(a.target),fact].join(':'),sourceAction:a.id,
+      target:id(a.target),at:id(a.at),source:evidence.source};
+  });
+  const offer=source.actions.filter(a=>actionVerbs.get(a.id)==='offer');
+  check(offer.length===1&&JSON.stringify(offer[0].requires)===JSON.stringify([...final.requires,final.receiptFact]),
+    '/fieldNegotiation/agreements','同意须保留原四项依据');
+  return {rule:{id:spec.id,subjectOfTransfer:spec.subjectOfTransfer,...final,priorSignature,readings},pointers};
+}
+
 export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   function check(condition,path,message) {
     if(!condition) throw new Error(`${row}${path}：${message}`);
@@ -317,6 +365,9 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const mappedActions={}, mappedEdges={};
   const witnessOmissions=[];
   let undertaking, relief, transfer, identity, obligation, omitted, passage, passageCooperation, carriedReturn, localPublication;
+  const linked=mapping.undertaking?.priorSignature===undefined?null:
+    compileLinkedSignatures(mapping.undertaking,{source,actionVerbs,facts,subject,check,id});
+  if(linked) undertaking=linked.rule;
   let passageDeparture, passageFieldChecks;
   let localHandoff, localHandoffSource, publicCorrection, publicDisclosure, settlementAction, contractSource;
   let reviewEscort;
@@ -498,6 +549,10 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         break;
       }
       case 'sign':
+        if(linked) {
+          check(field&&linked.pointers['sign:'+local],path,'缺关联签认原主体');
+          break;
+        }
         check(!undertaking&&requires.length===2&&facts.get(grant)?.kind==='fact',path,'缺签收材料或签收凭据');
         check(mapping.undertaking?.excludes===undefined,path+'/visibleWhen','签认排除条件只能取自原行动');
         undertaking={...mapping.undertaking,signer:id(target),at:id(at),requires:requires.map(id),
@@ -1195,6 +1250,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(handler?{handler:{id:participant,hotspot:'/hotspots/'+at+'/'+source.hotspots[at].findIndex(point=>point.id===target),
         result:path+'/grant'}}:{}),
       ...(verb==='sign'&&field&&mapping.sourceAudit?{signer:path+'/target',location:path+'/at',materials:path+'/requires',receipt:path+'/grant'}:{}),
+      ...(verb==='sign'&&linked?linked.pointers[runtimeId]:{}),
       ...(verb==='sign'&&excludes.length?{excludes:path+'/visibleWhen/excludes',cost:path+'/cost',worldRule:'/world/undertaking'}:{}),
       ...(verb==='signSubject'?{signer:path+'/target',location:path+'/at',cost:path+'/cost',identity:path+'/afterIdentity',
         opening:openingPointer,requires:path+'/requires',excludes:path+'/visibleWhen/excludes',receipt:path+'/grant',
@@ -1242,7 +1298,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(action.visibleIf?{visibleIf:path+'/visibleIf'}:{}),
       ...(action.visibleWhen?.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),
     });
-    const hint=mappedOffer||mapping.localHandoff?.reviewBasis?.escort?action.publicHints?.evidenceRequired:undefined;
+    const hint=mappedOffer||linked||mapping.localHandoff?.reviewBasis?.escort?action.publicHints?.evidenceRequired:undefined;
     const evidenceRequired=typeof hint==='string'?hint:hint?.text;
     if(evidenceRequired) mappedActions[runtimeId].evidenceRequired=path+'/publicHints/evidenceRequired';
     choices[runtimeId]={label,...(detail?{detail}:{}),...(evidenceRequired?{evidenceRequired}:{})};
@@ -1516,6 +1572,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const layouts={}, projections={}, actorLayouts=new Map();
   const provenance=new Map();
   if(undertaking&&!subjectAgreement) provenance.set(undertaking.signer,facts.get(undertaking.receiptFact).source);
+  if(linked) provenance.set(undertaking.priorSignature.signer,undertaking.priorSignature.evidenceSource);
   if(relief) {
     provenance.set(relief.dispatcher,facts.get(relief.dispatchFact).source);
     provenance.set(relief.postTarget,facts.get(relief.onPostFact).source);
@@ -1645,7 +1702,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     story:{intro:source.intro,choices,nodes:scenes,speakers,receipts,endings,
       investigation:Object.fromEntries(investigationKeys.map(key=>[key,investigation[key]]))},
   };
-  const localOnly=accountability||reliefSource||partial||materialWitness||checkSpec||witnessedCustody||continuityCheck||fieldTrial||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||departure||
+  const localOnly=linked||accountability||reliefSource||partial||materialWitness||checkSpec||witnessedCustody||continuityCheck||fieldTrial||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||departure||
     localHandoff?.dispatchAt!==undefined||localHandoff?.kind==='hotspot'||localHandoff?.reviewBasis||
     passage?.completionTarget!==undefined||optimalOffers.length>1;
   const sourceMap={kind:partial?'partial-obligation-witness':materialWitness?mapping.scope:'isolated-comparison',row,cells:mapping.cells,
@@ -1681,7 +1738,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     ...(mapping.sourceReference?{sourceReference:mapping.sourceReference}:{}),
   };
   try {
-    if(accountability||reliefSource||checkSpec||witnessedCustody||continuityCheck||fieldTrial||summoningSource||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||
+    if(linked||accountability||reliefSource||checkSpec||witnessedCustody||continuityCheck||fieldTrial||summoningSource||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||
       localHandoff?.releaseInput||localHandoff?.reviewBasis) {
       validateCatalogPack(pack);
       const packSha256=digest(pack);

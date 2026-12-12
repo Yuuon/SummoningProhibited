@@ -17,6 +17,7 @@ import {createWorldCarriedReturn} from './world-carried-return.mjs';
 import {createWorldLocalPublication} from './world-local-publication.mjs';
 import {createWorldWitnessReadings} from './world-witness-readings.mjs';
 import {createWorldSubjectAgreement} from './world-subject-agreement.mjs';
+import {createLinkedSignatures} from './world-linked-signatures.mjs';
 import {createWorldPublicCorrection} from './world-public-correction.mjs';
 import {createWorldPublicDisclosure} from './world-public-disclosure.mjs';
 import {createWorldSummoningSource} from './world-summoning-source.mjs';
@@ -362,7 +363,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   }
   const subjectAgreement=createWorldSubjectAgreement(undertaking,{assert:requireWorld,only,key,records,facts,subject,
     at:negotiationPlace,present,openedBySubject,comparison:id=>materialChecks.get(id),comparisonRevision,fieldOrigins:fieldwork?.origins,custody:custody?.signature});
-  requireWorld(undertaking===undefined||negotiation&&(subjectAgreement&&offers.size>0&&!transfer?.rule.immediate||
+  const linkedSignatures=createLinkedSignatures(undertaking,{...traceContext,entities,offers,binding:fixedBinding,pack,present});
+  requireWorld(undertaking===undefined||negotiation&&((subjectAgreement||linkedSignatures)&&offers.size>0&&!transfer?.rule.immediate||
     only(undertaking,
     ['id','subjectOfTransfer','signer','at','requires','receiptFact','cost','excludes'])&&
     (undertaking.excludes===undefined||records(undertaking.excludes)&&undertaking.excludes.length>0&&
@@ -408,6 +410,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     const agreementFacts=[negotiation.opening,...[...offers.values()].map(offer=>offer.consent)].filter(id=>id!==undefined);
     const derived=[...agreementFacts,...[...comparisons,...checks].map(pair=>pair.result),
       ...[...refusals.values()].map(topic=>topic.claim),...(undertaking?[undertaking.receiptFact]:[]),
+      ...(linkedSignatures?[undertaking.priorSignature.receiptFact]:[]),
       ...(verifiedRelief?.outputs??[]),...reliefSteps.map(step=>step.fact),...(transfer?.derived??[]),...relocationResults,...materialRules.map(rule=>rule.resultFact),
       ...(obligations?.results??[]),...(procedures?.results??[]),...(deviceTests?.outputs??[]),...(localPassage?.outputs??[]),
       ...(fieldEffect?.outputs??[]),...(localHandoff?.outputs??[]),...(publicCorrection?.outputs??[]),
@@ -601,6 +604,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(receiptRequired ? {consentReceipt:null} : {}),
       ...(prevention?{preventionState:prevention.initial()}:{}),
       ...(undertaking ? {undertakingReceipt:null} : {}),
+      ...(linkedSignatures?{priorSignatureReceipt:null}:{}),
       ...(relief ? {reliefRecords:{dispatch:null,takeover:null,...(verifiedRelief?{checks:{},performance:null}:{})}} : {}),
       ...(transfer?transfer.initial():{}),
       ...(obligations?{obligations:obligations.initial(),...obligations.initialReceipts()}:{}),
@@ -662,6 +666,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
 
   function signed(s) {
     if(subjectAgreement) return !!subjectAgreement.current(s);
+    if(linkedSignatures) return !!linkedSignatures.current(s);
     const receipt=s.undertakingReceipt;
     const event=s.history[(receipt?.revision??0)-1]?.event;
     return receipt?.undertakingId===undertaking.id&&receipt.signerId===undertaking.signer&&receipt.at===undertaking.at&&
@@ -761,6 +766,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         return offer&&accepted&&(!offer.transfer||receipt.transferRevision===s.transaction?.revision)&&
           (!verifiedRelief||verifiedRelief.authorized(s,receipt,acceptance))&&
           (!subjectAgreement||subjectAgreement.authorized(s,receipt,acceptance))&&
+          (!linkedSignatures||linkedSignatures.authorized(s,receipt,acceptance))&&
           (!witnessedCheck||receipt.witnessRevision>0&&receipt.witnessRevision<receipt.revision&&
             receipt.witnessRevision===acceptance?.witnessRevision&&
             receipt.witnessRevision===comparisonRevision(s,offer.witnessedCheck))&&
@@ -833,7 +839,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           witnessReading?'该项核阅已记录，可回顾。':
           procedure?'该项办理已记录。':'这段问话已记录，可回顾。'}:
           tooLate?{code:'insufficientTime',text:'剩余时间不足以完成这项操作。'}:
-            blocked?{code:'worldConditionRequired',text:offer||reviewEscort?presentation?.evidenceRequired??blocked:blocked}:null,
+            blocked?{code:'worldConditionRequired',text:offer||reviewEscort||linkedSignatures?presentation?.evidenceRequired??blocked:blocked}:null,
         entry:link?'map':verb==='discardMaterial'?'box':'hotspot',fieldChoice:{category:category??(materialCheck||obligation&&person(entities.get(target))?'talk':spec.category),
           order:Object.keys(verbs).indexOf(verb),
           node:reply?.recordKey??null,repeatable:repeatable??(!reply&&!receiptRequired),publicBlocked:verb==='return'},
@@ -968,7 +974,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
 
   function negotiationChoices(s,entity,add) {
     const {id}=entity;
-    if(!subjectAgreement&&id===undertaking?.signer&&localConditions(s,undertaking)) add('sign',id,{completed:!!s.undertakingReceipt,
+    if(linkedSignatures) linkedSignatures.candidates(s,id,add);
+    else if(!subjectAgreement&&id===undertaking?.signer&&localConditions(s,undertaking)) add('sign',id,{completed:!!s.undertakingReceipt,
       blocked:hasFacts(s,undertaking.requires)?null:'尚缺办理签收所需的材料。'});
     for(const step of reliefSteps) if(id===step.target&&s.position===step.at) {
       const ready=hasFacts(s,step.requires)&&(step.verb==='dispatch'||reliefRecorded(s,reliefSteps[0]))&&
@@ -1249,6 +1256,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           fieldTrial?.originActions.has(choice.id)||
           continuity?.originActions.has(choice.id)||
           custody?.originActions.has(choice.id)||
+          linkedSignatures?.originActions.has(choice.id)||
           verifiedRelief?.originActions.has(choice.id)||
           obligations?.originActions.has(choice.id)||localHandoff?.originActions?.has(choice.id))
           event.at=s.position;
@@ -1344,6 +1352,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           event.undertakingRevision=subjectAgreement.current(s).revision;
           next.consentReceipt.undertakingRevision=event.undertakingRevision;
         }
+        linkedSignatures?.consent(s,next.consentReceipt,event);
         if(choice.offer.procedure) {
           event.procedureRevision=procedureReceipt(s,choice.offer).revision;
           next.consentReceipt.procedureRevision=event.procedureRevision;
@@ -1406,6 +1415,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'sign':
         event.type='signed';
         event.undertaking=undertaking.id;
+        if(linkedSignatures) {
+          message=linkedSignatures.apply(s,next,event,learn);
+          break;
+        }
         message=learn([undertaking.receiptFact]);
         next.undertakingReceipt=subjectAgreement?subjectAgreement.apply(s,next,event):
           {undertakingId:undertaking.id,signerId:target,at:s.position,revision:next.revision};
@@ -1575,6 +1588,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(receiptRequired?{consentReceipt:s.consentReceipt?{
         ...structuredClone(negotiation?story.receipts?.[s.consentReceipt.offerId]:story.receipt),...s.consentReceipt}:null}:{}),
       ...(undertaking?{undertakingReceipt:structuredClone(s.undertakingReceipt)}:{}),
+      ...(linkedSignatures?{priorSignatureReceipt:structuredClone(s.priorSignatureReceipt)}:{}),
       ...(relief?{reliefRecords:structuredClone(s.reliefRecords)}:{}),
       ...(transfer?{transaction:s.transaction?structuredClone(s.transaction):null,currentQuote:s.currentQuote}:{}),
       ...(returnChannel?{deviceReceipts:structuredClone(s.channelOutputs.deviceReceipts)}:{}),

@@ -18,11 +18,11 @@ const candidate=['royal-r04','triumph','despair-relief','outsider-r05','field-re
   'four-regular','regular-two','field-passage','passage-r10','reuse-three','local-handoff','subject-agreement','public-correction',
   'summoning-source','public-disclosure','royal-r10','fall-r12','trend-r05','cult-r09','field-departure','return-material-checks',
   'return-transactions','cross-site-handoff','scene-passage','hotspot-handoff','initial-association','separate-handoff','release-handoff',
-  'subject-statement','witnessed-check','prevention','staged-prevention','reviewed-handoff','field-trial','arrangement','continuity','custody','relocated-offer','verified-relief','accountability','escorted-review'];
+  'subject-statement','witnessed-check','prevention','staged-prevention','reviewed-handoff','field-trial','arrangement','continuity','custody','relocated-offer','verified-relief','accountability','escorted-review','linked-signatures'];
 const all=[...direct,...reference,...candidate];
 const accepted=new Map([...rowToCase].map(([row,id])=>[id,row]));
 const fullSlotManifestSha256='90e1b3f12d91bd6700203740bb573f544ec42ae6149427ddb9e6c228d40a2a44';
-const baselineManifestSha256='471f9d59d7a552f46fa0586a35078a764b6a7e32de5bc5a324dcdd111b2816f8';
+const baselineManifestSha256='65c558675c531e12c70bb09f0079c9fcda2c93a035b4375b8525095cc3dab1f6';
 const partialSlotManifestSha256='a15b7d015e181ddf54a76a233100f0df50b329fa7a5b2091243e1805dfa3bce1';
 const previousRuntimeSha256='1350c41203435cf8f6e894d73f5edebaabbbc5a68d8078b951d717ac885693d7';
 
@@ -69,7 +69,7 @@ async function buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256) 
 async function build(output,source,legacy) {
   const ledger=JSON.parse(await pinned(join(repo,'docs/story-migration/ledger.json'),inputPins.ledger));
   await pinned(join(repo,'docs/节点大纲.md'),inputPins.outline);
-  require(rowToCase.size===98&&accepted.size===98,'统一目录须锁定 98 个不同原表行');
+  require(rowToCase.size===99&&accepted.size===99,'统一目录须锁定 99 个不同原表行');
   const scratch=await mkdtemp(join(tmpdir(),'summoning-unified-build-'));
   const cases=new Map();
   try {
@@ -160,8 +160,8 @@ async function build(output,source,legacy) {
     }
     const catalog={version:1,runtimeSha256,rows};
     const partial=await buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256);
-    const baselineManifest=manifest.filter((_,i)=>rows[i].producer!=='escorted-review');
-    require(digest(baselineManifest)===baselineManifestSha256,'既有 97 案的固定绑定发生变化');
+    const baselineManifest=manifest.filter((_,i)=>rows[i].producer!=='linked-signatures');
+    require(digest(baselineManifest)===baselineManifestSha256,'既有 98 案的固定绑定发生变化');
     const previousPartial={...partial,runtimeSha256:previousRuntimeSha256,cases:Object.fromEntries(
       Object.entries(partial.cases).map(([id,record])=>[id,{...record,runtimeSha256:previousRuntimeSha256}]))};
     require(digest(previousPartial)===partialSlotManifestSha256,'既有局部参照的固定槽绑定发生变化');
