@@ -86,8 +86,10 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   let localHandoff, localHandoffSource, publicCorrection, publicDisclosure, settlementAction, contractSource;
   let initialBindingSource;
   const summoningSource=mapping.summoningSource?{checks:[]}:null;
+  const statement=mapping.publicDisclosure==='subject-statement';
   for(const [index,action] of source.actions.entries()) {
     const sourceId=action.id, verb=actionVerbs.get(sourceId);
+    const publishesStatement=statement&&verb==='publishDisclosure';
     const path='/actions/'+index;
     const {target,at,grant,requires=[],negotiation,identify,afterIdentity,label,detail}=action;
     const local=targetId(target);
@@ -124,7 +126,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     const witnessOmit=materialWitness&&verb==='omit';
     for(const name of Object.keys(action)) check(common.includes(name)||fields[verb].includes(name)||
       withConditions&&(name==='visibleWhen'||name==='visibleIf'&&['verify','read','ask','offer'].includes(verb))||
-      witnessOmit&&name==='afterIdentity',
+      (witnessOmit||publishesStatement)&&name==='afterIdentity',
     path+'/'+name,'动作含未映射字段');
     const {visibleIf=[],visibleWhen={}}=action;
     check(!withConditions||visibleWhen&&typeof visibleWhen==='object'&&!Array.isArray(visibleWhen),
@@ -134,7 +136,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       for(const name of Object.keys(visibleWhen)) check(name==='excludes'&&verb!=='verify'||
         name==='actorPresent'&&['read','ask','verify','offer'].includes(verb)||
         name==='completedAction'&&(['raise','present','ask','releaseObligation','settleObligation','beginPassage','clearPassage','completeHandoff','authorizeCarry',
-          'resolvePublicationConflict','signSubject','followPublicDisclosure'].includes(verb)||witnessOmit),
+          'resolvePublicationConflict','signSubject','followPublicDisclosure'].includes(verb)||publishesStatement||witnessOmit),
       path+'/visibleWhen/'+name,'未映射条件');
       check(Array.isArray(visibleIf)&&visibleIf.every(fact=>facts.has(fact)),path+'/visibleIf','未知前置事实');
       check(Array.isArray(excludes)&&excludes.every(fact=>facts.has(fact)),path+'/visibleWhen/excludes','未知排除事实');
@@ -142,7 +144,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     }
     const scenePassage=verb==='clearPassage'&&mapping.passage?.completionTarget!==undefined;
     const onsiteHandoff=verb==='completeHandoff'&&mapping.localHandoff?.kind==='hotspot';
-    if(completedAction!==undefined||(verb==='clearPassage'&&!scenePassage)||(verb==='completeHandoff'&&!onsiteHandoff)||
+    if(completedAction!==undefined||publishesStatement||(verb==='clearPassage'&&!scenePassage)||(verb==='completeHandoff'&&!onsiteHandoff)||
       ['present','beginPassage','authorizeCarry',
       'resolvePublicationConflict','signSubject','settleObligation'].includes(verb)) {
       check(completedAction===opening.id&&
@@ -307,18 +309,24 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         const priorStep=resolution?publicDisclosure?.resolutions?.[stage]:publicDisclosure?.[stage];
         const stageAllowed=stage==='file'?method==='filed'&&!publicDisclosure:
           resolution?method==='filed'&&publicDisclosure?.file:
-          stage==='prepare'?method==='hearing'&&!publicDisclosure:
-          stage==='publish'?(method==='hearing'?publicDisclosure?.prepare:method==='materials'&&!publicDisclosure):
+          stage==='prepare'?(method==='hearing'||statement)&&!publicDisclosure:
+          stage==='publish'?(method==='hearing'||statement?publicDisclosure?.prepare:method==='materials'&&!publicDisclosure):
           method==='materials'&&publicDisclosure?.publish;
         check(field&&typeof recordId==='string'&&!priorStep&&stageAllowed&&
           ['talk','inspect'].includes(action.category)&&result?.kind==='fact'&&result.source===target&&
-          (afterIdentity===undefined||stage==='followup'&&afterIdentity===true&&completedAction===opening.id)&&
+          (afterIdentity===undefined||publishesStatement||stage==='followup'&&afterIdentity===true&&completedAction===opening.id)&&
           requires.length>0,path,'公开材料缺少原办理动作、地点或前置材料');
         const earlier=resolution?publicDisclosure.file:stage==='followup'?publicDisclosure.publish:
           stage==='publish'?publicDisclosure?.prepare:null;
         if(earlier) check(requires.includes(earlier.resultFact)&&(!resolution||requires.length===1),
           path+'/requires','须引用本次入卷、公开或核定结果');
-        if(stage==='hearing'||stage==='publish'&&earlier)
+        if(statement) {
+          check(stage==='prepare'?target!==subject&&action.category==='inspect'&&requires.length===1:
+            earlier.at===id(at)&&target===subject&&action.category==='talk'&&requires.length===2,
+          path,'本人声明须先在同地独立热点准备，再由已开谈的本人发表');
+          check(investigation.investigationBeats[sourceId]?.some(([,text])=>text===result.text),
+            path+'/grant','准备与发表须各自回指原结果短拍');
+        } else if(stage==='hearing'||stage==='publish'&&earlier)
           check(earlier.at===id(at)&&earlier.target===local,path,'听证须在核定卷宗的受理点提交');
         const inputPointers=[], inputSources=new Set(), originalStatements=[];
         const inputs=requires.map((fact,i)=>{
@@ -334,6 +342,11 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           path+'/requires/'+i,'所用材料须回指唯一原动作和独立的来源，或本次办理记录');
           inputSources.add(evidence.source);
           const original=sourceActions.get(origin.id);
+          if(statement&&fact!==earlier?.resultFact) {
+            check(kind==='read'&&(stage==='prepare'?original.at===at&&original.target===target:
+              original.target!==subject&&original.target!==earlier.target),
+            path+'/requires/'+i,'准备须核实原渠道，发表须另有独立实查依据');
+          }
           if(stage==='file'&&kind==='ask') {
             check(original.target===subject&&original.at===at&&original.afterIdentity===true&&
               original.visibleWhen?.completedAction===opening.id,origin.path,'入卷的原陈述须由已认人开谈后的现场本人提供');
@@ -721,7 +734,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           (!mapping.localPublication||localPublication?.conflict&&requires.includes(localPublication.conflict.resultFact))&&
           (!mapping.publicCorrection||publicCorrection?.publish&&requires.map(id).includes(publicCorrection.publish.resultFact))&&
           (!mapping.publicDisclosure||(publicDisclosure?.method==='filed'?selectedResolution:
-            publicDisclosure?.publish&&(publicDisclosure.method==='hearing'||publicDisclosure.followup)&&
+            publicDisclosure?.publish&&(statement||publicDisclosure.method==='hearing'||publicDisclosure.followup)&&
               requires.map(id).includes((publicDisclosure.followup??publicDisclosure.publish).resultFact)))&&
           (!summoningSource||summoningSource.cut&&(summoningSource.checks.length?
             summoningSource.checks.every(check=>requires.map(id).includes(check.resultFact)):

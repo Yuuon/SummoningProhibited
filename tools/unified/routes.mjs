@@ -81,6 +81,7 @@ const routes = {
   'uprising.r08': 'go-0-1 do-id-a go-1-0 do-id-b go-0-2 identify open go-2-1 do-chip go-1-0 do-trap go-0-2 do-quiet do-verify agree send',
   'uprising.r09': 'do-id-a go-0-1 do-id-b identify open go-1-0 do-stub do-clean go-0-1 do-cross agree send',
   'uprising.r10': 'go-0-1 do-id-a go-1-0 do-id-b go-0-2 identify open go-2-0 do-main go-0-1 do-backup go-1-2 do-sign do-escape agree send',
+  'uprising.r12': 'do-id-b go-0-1 do-id-a do-promise go-1-2 do-wire do-connect identify open do-public agree send',
   'lost.r04': `read-route-notice square-arch inspect-arrival-fold arch-square square-station hear-guide station-square match-sole
     match-cloth confirm-traveler hear-handoff square-station reserve-bunk receive-guide station-square show-handoff return-lost-traveler`,
   'lost.r07': 'do-id-a do-slips go-0-1 do-id-b identify open do-escort do-record do-handoff agree send',
@@ -123,6 +124,7 @@ export const crossSiteHandoffRoutes={
 export const pursuitR12Revisit=words('do-id-a go-0-1 do-id-b identify open do-neutral go-1-0 do-clean go-0-1 do-check agree send');
 export const pursuitR04RescueFirst=words('do-id-a go-0-2 do-rescue go-2-1 do-local go-1-0 do-clear go-0-2 do-safe do-id-b identify open agree send');
 export const uprisingR04OpenFirst=words('do-id-a do-hospital go-0-1 do-id-b do-road do-trap go-1-2 identify open do-receive go-2-1 do-rescue go-1-2 agree send');
+export const uprisingR12OpenFirst=words('do-id-b go-0-1 do-id-a go-1-2 identify open do-wire do-connect go-2-1 do-promise go-1-2 do-public agree send');
 export const alternateRoutes = {
   'uprising.r04':words('do-id-a do-hospital go-0-2 do-receive go-2-1 do-id-b do-road do-trap do-rescue go-1-2 identify open agree send'),
   'pursuit.r12':words('do-clean do-id-a go-0-1 do-id-b identify open do-neutral do-check agree send'),
@@ -145,6 +147,7 @@ export const alternateRoutes = {
   'outsider.r12':words('do-first do-second go-0-2 do-public go-2-1 do-id-b go-1-0 do-id-a go-0-2 identify open do-choice agree send'),
   'cult.r12':words('go-0-1 do-proof do-channel do-speak go-1-2 do-exit go-2-0 do-id-a do-id-b go-0-2 identify open agree send'),
   'triumph.r11':words('do-witness go-0-2 do-order do-match do-hearing go-2-1 do-id-b go-1-0 do-id-a go-0-2 identify open agree send'),
+  'uprising.r12':words('go-0-2 do-wire do-connect go-2-0 do-id-b go-0-1 do-id-a go-1-2 identify open go-2-1 do-promise go-1-2 do-public agree send'),
   'war.r07':words('read-receipt station-barracks check-barracks ask-coach barracks-station station-freight wait-freight compare-waybill ask-escort shed-post ask-medic ask-registrar post-warehouse match-wrist match-notch identify ask-both-to-leave choose-return manual-return'),
   'triumph.r09':words(`${triumphCorrectionFiles} act_reconcile_rosters act_publish_correction act_identify_hero act_talk_hero
     act_confirm_correction_hero act_repatriate_hero`),
