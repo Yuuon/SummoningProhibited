@@ -22,7 +22,7 @@ const candidate=['royal-r04','triumph','despair-relief','outsider-r05','field-re
 const all=[...direct,...reference,...candidate];
 const accepted=new Map([...rowToCase].map(([row,id])=>[id,row]));
 const fullSlotManifestSha256='90e1b3f12d91bd6700203740bb573f544ec42ae6149427ddb9e6c228d40a2a44';
-const baselineManifestSha256='97d33385373f577469baf9fff53b6879dfe391363f059d2097f4d7a78549156c';
+const baselineManifestSha256='c128d1d14c867cc51bf94a72c828347d4fa12882143ff555045b86a58378b240';
 const partialSlotManifestSha256='a15b7d015e181ddf54a76a233100f0df50b329fa7a5b2091243e1805dfa3bce1';
 const previousRuntimeSha256='1350c41203435cf8f6e894d73f5edebaabbbc5a68d8078b951d717ac885693d7';
 
@@ -33,7 +33,7 @@ async function pinned(path,hash) {
   return bytes;
 }
 
-// Opt-in technical fixture. It is never part of the full manifest or the two default references.
+// Opt-in technical samples never enter the full manifest or the two default references.
 const protectionFixture={
   'fall-r04-protection-witness':{
     rowId:'fall.r04',cells:'CM4:CS4',compiledScope:'witness-protection-only',seed:7,
@@ -44,14 +44,24 @@ const protectionFixture={
     lastEvent:{type:'researched',target:'point-site0-4',fact:'voice',actionIds:['read:point-site0-4:voice']},
   },
 };
+const pledgeFixture={
+  'lost-r05-pledge-witness':{
+    rowId:'lost.r05',cells:'BG5:BM5',compiledScope:'pledged-property-only',seed:7,
+    producer:'pledged-property',flags:[],
+    packSha256:'98d1fd2e0c3ba4c9426943b69379fac1be8f579259643636fb4f93b972d30ea8',
+    sourceMapSha256:'976979f514529ff74699be27e1e47e90b8476e3ff05b928d2fe701b3c4fcb61e',
+    bundleSha256:'4aeaa13517ba5da46d3a800e6ea0c56b890670456485944efd7df87801398790',
+    lastEvent:{type:'property-restored',target:'subject',fact:'restored',actionIds:['restoreProperty:subject']},
+  },
+};
 
-async function buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256,fixtureSource) {
+async function buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256,fixtureSource,technicalReferences) {
   await mkdir(join(page,'partial/cases'),{recursive:true});
   await mkdir(join(page,'partial/source-maps'));
   const cases={};
-  const references=fixtureSource?{...partialReferences,...protectionFixture}:partialReferences;
+  const references={...partialReferences,...technicalReferences};
   for(const [caseId,ref] of Object.entries(references)) {
-    const fixture=Object.hasOwn(protectionFixture,caseId);
+    const fixture=Object.hasOwn(technicalReferences,caseId);
     const {rowId,cells,compiledScope,seed,producer,flags,packSha256,bundleSha256,sourceMapSha256,lastEvent}=ref;
     require((fixture||!rowToCase.has(rowId))&&!accepted.has(caseId)&&ledger.rows[rowId]?.status===(fixture?'isolated-candidate':'running-reference'),
       rowId+' 缺独立局部参照来源');
@@ -81,7 +91,7 @@ async function buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256,f
   return {version:1,runtimeSha256,cases};
 }
 
-async function build(output,source,legacy,withFixture) {
+async function build(output,source,legacy,technicalReferences) {
   const ledger=JSON.parse(await pinned(join(repo,'docs/story-migration/ledger.json'),inputPins.ledger));
   await pinned(join(repo,'docs/节点大纲.md'),inputPins.outline);
   require(rowToCase.size===105&&accepted.size===105,'统一目录须锁定 105 个不同原表行');
@@ -159,7 +169,7 @@ async function build(output,source,legacy,withFixture) {
     const runtime=await fingerprint(output,runtimePaths);
     const producers=await fingerprint(repo,[...all.map(name=>producerDir+'/'+name+'-comparison.mjs'),
       ...['candidate-world-comparison.mjs','witnessed-statement.mjs','field-departure.mjs','relief-verification.mjs','accountability.mjs','producer.mjs','desire-transfer-source.mjs'].map(name=>producerDir+'/'+name),
-      producerDir+'/witness-protection-comparison.mjs',
+      producerDir+'/witness-protection-comparison.mjs',producerDir+'/pledged-property.mjs',producerDir+'/pledged-property-comparison.mjs',
       'tools/unified/build.mjs','tools/unified/partial-references.mjs',producerDir+'/expedition-witness-comparison.mjs']);
     const runtimeSha256=digest(runtime), manifest=[], rows=[];
     for(const [row,caseId] of rowToCase) {
@@ -175,9 +185,8 @@ async function build(output,source,legacy,withFixture) {
         ...(map.seed!==undefined?{seed:map.seed}:{}),runtimeSha256});
     }
     const catalog={version:1,runtimeSha256,rows};
-    const partial=await buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256,withFixture?source:null);
-    const baseline=manifest.filter(entry=>entry.caseId!==rowToCase.get('fall.r04'));
-    require(digest(baseline)===baselineManifestSha256,'既有 104 案的固定绑定发生变化');
+    const partial=await buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256,source,technicalReferences);
+    require(digest(manifest)===baselineManifestSha256,'既有 105 案的固定绑定发生变化');
     const previousPartial={...partial,runtimeSha256:previousRuntimeSha256,cases:Object.fromEntries(
       Object.keys(partialReferences).map(id=>[id,{...partial.cases[id],runtimeSha256:previousRuntimeSha256}]))};
     require(digest(previousPartial)===partialSlotManifestSha256,'既有局部参照的固定槽绑定发生变化');
@@ -185,17 +194,18 @@ async function build(output,source,legacy,withFixture) {
     for(const [name,data] of Object.entries({manifest,catalog,fingerprints})) await writeFile(join(page,name+'.json'),json(data));
     await writeFile(join(page,'partial/manifest.json'),json(partial));
     const pins={manifestSha256:digest(manifest),catalogSha256:digest(catalog),fingerprintsSha256:digest(fingerprints),
-      ...(withFixture?{technicalReferences:protectionFixture}:{}),
+      ...(Object.keys(technicalReferences).length?{technicalReferences}:{}),
       partialManifestSha256:digest(partial),fullSlotManifestSha256,partialSlotManifestSha256};
     await writeFile(join(output,'tools/unified/pins.mjs'),Object.entries(pins)
       .map(([id,value])=>'export const '+id+'='+JSON.stringify(value)+';').join('\n')+'\n');
     process.stdout.write(json({...pins,runtimeSha256,rows:rows.length,partial:Object.keys(partialReferences).length,
-      technical:withFixture?Object.keys(protectionFixture).length:0}));
+      technical:Object.keys(technicalReferences).length}));
   } finally {
     await rm(scratch,{force:true,recursive:true});
   }
 }
-const [out,source,legacy,option,...extra]=process.argv.slice(2);
-if(!out||!source||!legacy||extra.length||option!==undefined&&option!=='--protection-witness')
-  throw new Error('Usage: node tools/unified/build.mjs NEW_DIRECTORY CANDIDATE_DATA PINNED_LEGACY_TREE [--protection-witness]');
-await build(resolve(out),resolve(source),resolve(legacy),option==='--protection-witness');
+const [out,source,legacy,...options]=process.argv.slice(2);
+const fixtures=new Map([['--protection-witness',protectionFixture],['--pledge-witness',pledgeFixture]]);
+if(!out||!source||!legacy||new Set(options).size!==options.length||options.some(key=>!fixtures.has(key)))
+  throw new Error('Usage: node tools/unified/build.mjs NEW_DIRECTORY CANDIDATE_DATA PINNED_LEGACY_TREE [--protection-witness] [--pledge-witness]');
+await build(resolve(out),resolve(source),resolve(legacy),Object.assign({},...options.map(key=>fixtures.get(key))));

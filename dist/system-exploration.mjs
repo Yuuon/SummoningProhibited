@@ -5,6 +5,7 @@ import {associateEvidenceDialogue,collectEvidenceDialogue,projectInvestigation} 
 import {createWorldTransfer} from './world-transfer.mjs';
 import {createWitnessedCheck} from './world-witnessed-check.mjs';
 import {createWitnessProtection} from './world-witness-protection.mjs';
+import {createPledgedProperty} from './world-pledged-property.mjs';
 import {createFieldTrial} from './world-field-trial.mjs';
 import {createSubjectTestimony} from './world-subject-testimony.mjs';
 import {createPrivateReview} from './world-private-review.mjs';
@@ -112,6 +113,8 @@ const verbs = {
   issueDisclosurePermit:{label:'取得公开准许',category:'inspect'},
   signWitnessContract:{label:'签订见证契',category:'inspect'},
   protectWitness:{label:'安置',category:'inspect'},
+  redeemPledge:{label:'赎回原物',category:'inspect'},
+  restoreProperty:{label:'交还原物',category:'talk'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -186,8 +189,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     }});
   const returnChannel=createWorldReturnChannel(world.returnChannel,{assert:requireWorld,only,key,devices:deviceTests,
     subject,present,sites,openedBySubject});
-  const inspectionOnly=Boolean((deviceTests||witnessReadings||world.witnessProtection)&&negotiation&&!offers.size&&
-    !transfer&&!procedures&&!obligations&&!handoff&&!relief&&!undertaking);
+  const pledged=world.carriedReturn?.mode==='pledged';
+  const inspectionOnly=Boolean(negotiation&&!offers.size&&!transfer&&!procedures&&!obligations&&!handoff&&!relief&&
+    (pledged?undertaking:(deviceTests||witnessReadings||world.witnessProtection)&&!undertaking));
   const participants=ids=>ids===undefined||Array.isArray(ids)&&ids.length>0&&new Set(ids).size===ids.length&&
     ids.every(id=>person(entities.get(id)??{}));
   const identitySite=negotiation?.identity;
@@ -282,7 +286,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const reviewEscort=localHandoff?.review?.escort;
   if(localHandoff?.review) requireWorld(!negotiation?.openingOnIdentity&&fixedBinding?.contract==='system-exploration'&&
     fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
-  const carriedReturn=createWorldCarriedReturn(world.carriedReturn,{assert:requireWorld,only,key,positive,records,facts,items,
+  const carriedReturn=pledged?null:createWorldCarriedReturn(world.carriedReturn,{assert:requireWorld,only,key,positive,records,facts,items,
     entities,subject,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject});
   const publication=createWorldLocalPublication(world.localPublication,{assert:requireWorld,only,key,positive,records,facts,
     entities,links,subject,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject});
@@ -341,6 +345,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     independent(identityProof)>=world.identitySources);
   const negotiationPlace=identitySite?.at??entities.get(subject)?.at;
   const traceContext={assert:requireWorld,only,key,text:isText,origins:fieldwork?.origins,facts,subject,at:negotiationPlace};
+  const property=pledged?createPledgedProperty(world.carriedReturn,
+    {...traceContext,entities,pack,undertaking,refusals,direct,present,binding:fixedBinding}):null;
   const custody=createWitnessedCustody(world.witnessedCustody,{...traceContext,entities,refusals,undertaking,binding:fixedBinding});
   if(custody) requireWorld(negotiation&&!negotiation.openingOnIdentity&&offers.size===1&&!transfer&&!materialRules.length&&
     !localHandoff&&!world.continuityCheck&&sites.size===1&&sites.get(negotiationPlace)?.policy==='voluntary'&&
@@ -397,7 +403,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const subjectAgreement=createWorldSubjectAgreement(undertaking,{assert:requireWorld,only,key,records,facts,subject,
     at:negotiationPlace,present,openedBySubject,comparison:id=>materialChecks.get(id),comparisonRevision,fieldOrigins:fieldwork?.origins,custody:custody?.signature});
   const linkedSignatures=createLinkedSignatures(undertaking,{...traceContext,entities,offers,binding:fixedBinding,pack,present});
-  requireWorld(undertaking===undefined||negotiation&&((subjectAgreement||linkedSignatures)&&offers.size>0&&!transfer?.rule.immediate||
+  requireWorld(undertaking===undefined||negotiation&&(property||(subjectAgreement||linkedSignatures)&&offers.size>0&&!transfer?.rule.immediate||
     only(undertaking,
     ['id','subjectOfTransfer','signer','at','requires','receiptFact','cost','excludes'])&&
     (undertaking.excludes===undefined||records(undertaking.excludes)&&undertaking.excludes.length>0&&
@@ -446,6 +452,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(linkedSignatures?[undertaking.priorSignature.receiptFact]:[]),
       ...(protectedReview?.outputs??[]),
       ...(protection?[protection.resultFact]:[]),
+      ...(property?.outputs??[]),
       ...(verifiedRelief?.outputs??[]),...reliefSteps.map(step=>step.fact),...(transfer?.derived??[]),...relocationResults,...materialRules.map(rule=>rule.resultFact),
       ...(obligations?.results??[]),...(procedures?.results??[]),...(deviceTests?.outputs??[]),...(localPassage?.outputs??[]),
       ...(fieldEffect?.outputs??[]),...(localHandoff?.outputs??[]),...(publicCorrection?.outputs??[]),
@@ -549,6 +556,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     'collaborator-ready','local-handoff-completed','public-record-reconciled','public-record-corrected',
     'field-trial','trial-recovered','review-record-destroyed','subject-testified',
     ...(protection?['witness-protected']:[]),
+    ...(property?['pledge-redeemed','property-restored']:[]),
     ...protectedStages.map(stage=>stage.type),
     'continuity-tested','function-isolated','continuity-verified',
     'custody-witnessed','custody-sealed','custody-shared',
@@ -660,6 +668,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(continuity?{continuityState:continuity.initial()}:{}),
       ...(custody?{custodyState:custody.initial()}:{}),
       ...(carriedReturn?carriedReturn.initial():{}),
+      ...(property?property.initial():{}),
       ...(publication?{localPublicationState:publication.initial()}:{}),
       ...(publicCorrection?{publicCorrectionState:publicCorrection.initial()}:{}),
       ...(publicDisclosure?{publicDisclosureState:publicDisclosure.initial()}:{}),
@@ -948,6 +957,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       localPassage?.candidates(s,id,add);
       localHandoff?.candidates(s,id,add);
       carriedReturn?.candidates(s,id,add);
+      property?.candidates(s,id,add);
       publication?.candidates(s,id,add);
       publicCorrection?.candidates(s,id,add);
       publicDisclosure?.candidates(s,id,add);
@@ -1029,7 +1039,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   function negotiationChoices(s,entity,add) {
     const {id}=entity;
     if(linkedSignatures) linkedSignatures.candidates(s,id,add);
-    else if(!subjectAgreement&&id===undertaking?.signer&&localConditions(s,undertaking)) add('sign',id,{completed:!!s.undertakingReceipt,
+    else if(!property&&!subjectAgreement&&id===undertaking?.signer&&localConditions(s,undertaking)) add('sign',id,{completed:!!s.undertakingReceipt,
       blocked:hasFacts(s,undertaking.requires)?null:'尚缺办理签收所需的材料。'});
     for(const step of reliefSteps) if(id===step.target&&s.position===step.at) {
       const ready=hasFacts(s,step.requires)&&(step.verb==='dispatch'||reliefRecorded(s,reliefSteps[0]))&&
@@ -1316,6 +1326,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           afterReview?.originActions.has(choice.id)||
           protectedReview?.originActions.has(choice.id)||
           protection?.originActions.has(choice.id)||
+          property?.originActions.has(choice.id)||
           continuity?.originActions.has(choice.id)||
           custody?.originActions.has(choice.id)||
           linkedSignatures?.originActions.has(choice.id)||
@@ -1344,6 +1355,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'releaseObligation':
       case 'settleObligation':
         message=learn([obligations.apply(s,next,choice.obligation,event,verb)]);
+        break;
+      case 'redeemPledge':
+      case 'restoreProperty':
+        message=property.apply(s,next,event,learn);
         break;
       case 'protectWitness':
         message=protection.protect(next,event,learn);
@@ -1517,7 +1532,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           break;
         }
         message=learn([undertaking.receiptFact]);
-        next.undertakingReceipt=subjectAgreement?subjectAgreement.apply(s,next,event):
+        next.undertakingReceipt=property?property.signAt(s,next,event):subjectAgreement?subjectAgreement.apply(s,next,event):
           {undertakingId:undertaking.id,signerId:target,at:s.position,revision:next.revision};
         break;
       case 'raise':
@@ -1690,6 +1705,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(privateReview?{privateReviewReceipt:structuredClone(s.privateReviewReceipt)}:{}),
       ...(protectedReview?{protectedReview:structuredClone(s.protectedReview)}:{}),
       ...(protection?{witnessProtection:structuredClone(s.witnessProtection)}:{}),
+      ...(property?{carriedReturnState:structuredClone(s.carriedReturnState)}:{}),
       ...(independentReview?{independentReviewReceipt:structuredClone(s.independentReviewReceipt)}:{}),
       ...(relief?{reliefRecords:structuredClone(s.reliefRecords)}:{}),
       ...(transfer?{transaction:s.transaction?structuredClone(s.transaction):null,currentQuote:s.currentQuote}:{}),

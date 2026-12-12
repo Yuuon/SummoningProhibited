@@ -1,0 +1,122 @@
+import {sameJSON} from './v03-engine.mjs';
+import {objectHeldBy} from './world-fieldwork.mjs';
+import {createMaterialTrace} from './world-witnessed-check.mjs';
+
+// A single pledged object is local to this binding. Redemption doesn't specify
+// a custodian. Only restoration makes the subject the recorded holder.
+export function createPledgedProperty(rule,context) {
+  const {assert,only,key,entities,facts,subject,at,pack,binding,undertaking:sign,refusals,present,direct}=context;
+  const {world,story}=pack;
+  assert(only(rule,['mode','relation','origin','redemption','restoration','refusal'])&&rule.mode==='pledged'&&
+    key(rule.relation)&&binding?.contract==='system-exploration'&&binding.readerVersion==='unified-36'&&
+    binding.caseId===pack.id&&binding.configId===pack.configId&&binding.packVersion===pack.version&&
+    [binding.packSha256,binding.bundleSha256].every(hash=>/^[0-9a-f]{64}$/.test(hash)));
+  // The technical prefix grants no offer, settlement or return channel.
+  assert(only(world,['entities','links','inventory','facts','negotiation','identitySources','identityProof',
+    'fieldwork','undertaking','refusals','carriedReturn','returnSites'])&&!world.inventory.length&&
+    only(world.negotiation,['identity','offers'])&&!world.negotiation.offers.length&&!world.returnSites.length&&
+    !story.endings?.length&&!Object.keys(story.receipts??{}).length&&
+    only(world.fieldwork,['topics','routes','anchors','actors','relocations'])&&
+    ['routes','anchors','actors','relocations'].every(name=>!world.fieldwork[name]?.length));
+  const {origin,redemption,restoration,refusal}=rule;
+  const denied=refusals.get(refusal);
+  assert(only(sign,['id','signer','actionTarget','sourceAction','at','promise','requires','excludes','receiptFact','cost'])&&
+    sign.id===rule.relation&&sign.at===at&&sign.signer!==subject&&sign.cost===1&&sign.promise?.target===sign.signer&&
+    sign.promise.at===at&&sameJSON(sign.requires,[sign.promise.fact])&&sameJSON(sign.excludes,[refusal])&&
+    entities.get(sign.signer)?.kind==='person'&&entities.get(sign.actionTarget)?.kind==='object'&&
+    story.speakers[sign.signer]?.anchorId===sign.signer&&story.speakers[sign.signer].role==='field'&&
+    refusals.size===1&&denied?.claim===refusal&&denied.target===subject&&denied.at===at&&
+    denied.afterIdentity&&denied.requiresOpened&&!denied.requires.length&&
+    sameJSON(denied.excludes,[restoration.fact,sign.receiptFact,refusal]));
+  const {promise,signer,actionTarget}=sign;
+  const signature={sourceAction:sign.sourceAction,at,target:actionTarget,fact:sign.receiptFact};
+  const steps=[origin,promise,signature,redemption,restoration];
+  for(const step of steps) {
+    const fact=facts.get(step.fact), entity=entities.get(step.target);
+    assert(only(step,['sourceAction','at','target','fact'])&&key(step.sourceAction)&&
+      entity?.at===step.at&&fact?.kind==='fact'&&fact.source===step.target&&!fact.identifies&&!fact.derivedFrom);
+  }
+  assert(['sourceAction','fact'].every(k=>new Set(steps.map(s=>s[k])).size===steps.length)&&
+    origin.at!==at&&entities.get(origin.target).kind==='object'&&redemption.at===origin.at&&
+    redemption.target===origin.target&&restoration.target===subject&&restoration.at===at&&
+    [origin,promise].every(r=>direct.filter(id=>id===r.fact).length===1)&&
+    world.identityProof.length===2&&world.identityProof.some(id=>facts.get(id)?.source===signer));
+  const stallId='read:'+origin.target+':'+origin.fact, promiseId='ask:'+signer+':'+promise.fact;
+  const input={actionId:stallId,source:origin.target,at:origin.at,fact:origin.fact};
+  const trace=createMaterialTrace({materials:[origin.fact]},{inputs:[input]},context,{direct:true});
+  for(const [step,kind] of [[origin,'read'],[promise,'ask']]) {
+    assert(world.fieldwork.topics.some(topic=>sameJSON(topic,{id:step.fact,kind,target:step.target,at:step.at,
+      records:[step.fact],requires:[],hideWith:[refusal]})));
+  }
+
+  const {packSha256,bundleSha256}=binding;
+  const instanceId=[packSha256,rule.relation,redemption.sourceAction].join(':');
+  const initial=()=>({objectHolders:{},carriedReturnState:{instanceId,phase:'pledged',redemption:null,restoration:null}});
+  const stallRevision=s=>trace.reading(s,input)?.revision;
+  function promiseRevision(s) {
+    return s.evidence.includes(promise.fact)&&1+s.history.findIndex(({id,args,event})=>
+      id===promiseId&&args.targetId===signer&&event.type==='researched'&&event.target===signer&&event.at===at&&
+      event.variant===promise.fact&&sameJSON(event.facts,[promise.fact]));
+  }
+  function receipt(s,step,revision) {
+    const base={sourceAction:step.sourceAction,target:step.target,at:step.at,revision,packSha256,bundleSha256};
+    if(step===signature) {
+      const ref=promiseRevision(s);
+      return ref&&ref<revision?{...base,undertakingId:sign.id,signerId:signer,promiseRevision:ref}:null;
+    }
+    if(step===redemption) {
+      const ref=stallRevision(s);
+      return ref&&ref<revision?{...base,instanceId,originRevision:ref}:null;
+    }
+    const ref=s.carriedReturnState.redemption?.revision, opening=trace.opening(s,revision);
+    return ref&&ref<revision&&opening?{...base,instanceId,holderId:subject,redemptionRevision:ref,...opening}:null;
+  }
+  function recorded(s,step,verb,type,saved) {
+    const id=verb+':'+step.target, index=s.history.findIndex(h=>h.id===id);
+    if(index<0) return saved===null&&!s.evidence.includes(step.fact);
+    const {args,event}=s.history[index], expected=receipt(s,step,index+1);
+    return expected&&sameJSON(saved,expected)&&sameJSON(event.receipt,expected)&&
+      args.targetId===step.target&&event.type===type&&event.target===step.target&&event.at===step.at&&
+      (step!==signature||event.undertaking===sign.id&&args.undertakingId===sign.id)&&
+      s.evidence.includes(step.fact)&&sameJSON(event.facts,[step.fact]);
+  }
+  function valid(s) {
+    const property=s.carriedReturnState;
+    if(!property||property.instanceId!==instanceId||!only(property,['phase','instanceId','redemption','restoration'])) return false;
+    const {redemption:redeemed,restoration:restored}=property;
+    return property.phase===(restored?'restored':redeemed?'redeemed':'pledged')&&
+      (restored?objectHeldBy(s,instanceId,subject)&&sameJSON(s.objectHolders,{[instanceId]:subject}):sameJSON(s.objectHolders,{}))&&
+      recorded(s,redemption,'redeemPledge','pledge-redeemed',redeemed)&&
+      recorded(s,restoration,'restoreProperty','property-restored',restored)&&
+      recorded(s,signature,'sign','signed',s.undertakingReceipt);
+  }
+  function candidates(s,target,add) {
+    if(s.evidence.includes(refusal)) return;
+    if(target===actionTarget&&present(s,signer))
+      add('sign',target,{completed:!!s.undertakingReceipt,
+        blocked:promiseRevision(s)&&valid(s)?null:'尚缺签署依据。'});
+    if(target===origin.target)
+      add('redeemPledge',target,{cost:1,completed:!!s.carriedReturnState?.redemption,
+        blocked:stallRevision(s)&&valid(s)?null:'尚缺抵押依据。'});
+    if(target===subject&&trace.opening(s,s.revision+1))
+      add('restoreProperty',target,{cost:1,completed:!!s.carriedReturnState?.restoration,
+        blocked:valid(s)&&s.carriedReturnState.phase==='redeemed'?null:'尚缺原物赎回记录。'});
+  }
+  function apply(s,next,event,learn) {
+    const redeem=event.target===origin.target;
+    const step=redeem?redemption:restoration;
+    event.type=redeem?'pledge-redeemed':'property-restored';
+    event.at=s.position;
+    event.receipt=receipt(s,step,next.revision);
+    next.carriedReturnState={...s.carriedReturnState,phase:redeem?'redeemed':'restored',
+      [redeem?'redemption':'restoration']:event.receipt};
+    if(!redeem) next.objectHolders={[instanceId]:subject};
+    return learn([step.fact]);
+  }
+  function signAt(s,next,event) {
+    event.at=s.position;
+    event.receipt=receipt(s,signature,next.revision);
+    return event.receipt;
+  }
+  return {initial,candidates,apply,signAt,originActions:new Set([stallId,promiseId]),outputs:[redemption.fact,restoration.fact]};
+}
