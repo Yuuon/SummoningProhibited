@@ -6,6 +6,7 @@ import {createWorldTransfer} from './world-transfer.mjs';
 import {createWitnessedCheck} from './world-witnessed-check.mjs';
 import {createFieldTrial} from './world-field-trial.mjs';
 import {createPrivateReview} from './world-private-review.mjs';
+import {createProtectedReview,protectedStages} from './world-protected-review.mjs';
 import {createPreventionCheck} from './world-prevention.mjs';
 import {createWorldFieldwork} from './world-fieldwork.mjs';
 import {createWorldObligations} from './world-obligations.mjs';
@@ -101,6 +102,9 @@ const verbs = {
   testScenario:{label:'现场检验',category:'inspect'},
   holdIssuer:{label:'核实签发人责任',category:'inspect'},
   destroyReviewRecord:{label:'毁弃查验纸条',category:'talk'},
+  liftDetention:{label:'解除扣押',category:'talk'},
+  confirmEvacuation:{label:'确认安全撤离',category:'talk'},
+  confrontOrder:{label:'当面对质',category:'talk'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -128,7 +132,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const {world,evaluation,legacySave,story={}}=pack;
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','handoff','negotiation',
     'identityProof','undertaking','refusals','relief','transfer','fieldwork','obligations','procedures','deviceTests','returnChannel',
-    'localPassage','localHandoff','carriedReturn','localPublication','witnessReadings','publicCorrection','publicDisclosure','accountability','summoningSource','fieldTrial','privateReview','continuityCheck','witnessedCustody'])&&
+    'localPassage','localHandoff','carriedReturn','localPublication','witnessReadings','publicCorrection','publicDisclosure','accountability','summoningSource','fieldTrial','privateReview','protectedReview','continuityCheck','witnessedCustody'])&&
     Array.isArray(world.returnSites));
   const places=index(pack.nodes), entities=index(world.entities), facts=index(world.facts);
   const links=index(world.links), items=index(world.inventory);
@@ -343,6 +347,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     comparisonRevision,refusals,identityProof,offers,binding:fixedBinding});
   if(privateReview) requireWorld(!transfer&&!returnChannel&&!localPassage&&!localHandoff&&!fieldTrial&&
     !world.publicDisclosure&&!world.publicCorrection&&!world.localPublication&&!undertaking&&!world.procedures);
+  const protectedReview=createProtectedReview(world.protectedReview,{...traceContext,entities,offers,binding:fixedBinding,pack,present});
+  if(protectedReview) requireWorld(!transfer&&!undertaking&&!relief&&!materialRules.length&&!negotiation.openingOnIdentity&&
+    sites.size===1&&sites.get(negotiationPlace)?.policy==='voluntary');
   const materialPrevention=createPreventionCheck(materialRules,traceContext,refusals);
   if(materialPrevention?.completion) requireWorld(world.localHandoff?.preventionInput===materialPrevention.resultFact);
   requireWorld(!(materialPrevention&&publicDisclosure?.prevention));
@@ -417,6 +424,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     const derived=[...agreementFacts,...[...comparisons,...checks].map(pair=>pair.result),
       ...[...refusals.values()].map(topic=>topic.claim),...(undertaking?[undertaking.receiptFact]:[]),
       ...(linkedSignatures?[undertaking.priorSignature.receiptFact]:[]),
+      ...(protectedReview?.outputs??[]),
       ...(verifiedRelief?.outputs??[]),...reliefSteps.map(step=>step.fact),...(transfer?.derived??[]),...relocationResults,...materialRules.map(rule=>rule.resultFact),
       ...(obligations?.results??[]),...(procedures?.results??[]),...(deviceTests?.outputs??[]),...(localPassage?.outputs??[]),
       ...(fieldEffect?.outputs??[]),...(localHandoff?.outputs??[]),...(publicCorrection?.outputs??[]),
@@ -519,6 +527,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     'carry-authorized','publication-stopped','publication-conflict-resolved','witness-read','material-taken','material-discarded',
     'collaborator-ready','local-handoff-completed','public-record-reconciled','public-record-corrected',
     'field-trial','trial-recovered','review-record-destroyed',
+    ...protectedStages.map(stage=>stage.type),
     'continuity-tested','function-isolated','continuity-verified',
     'custody-witnessed','custody-sealed','custody-shared',
     'public-disclosure-prepared','material-disclosed','hearing-dossier-submitted','public-disclosure-followed-up',
@@ -621,6 +630,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(localHandoff?{localHandoffState:localHandoff.initial()}:{}),
       ...(fieldTrial?{fieldTrialState:fieldTrial.initial()}:{}),
       ...(privateReview?{privateReviewReceipt:null}:{}),
+      ...(protectedReview?{protectedReview:protectedReview.initial()}:{}),
       ...(continuity?{continuityState:continuity.initial()}:{}),
       ...(custody?{custodyState:custody.initial()}:{}),
       ...(carriedReturn?carriedReturn.initial():{}),
@@ -750,6 +760,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     (!offer.passage||localPassage.current(s))&&(!offer.localHandoff||localHandoff.current(s))&&
     (!offer.fieldTrial||fieldTrial.completed(s))&&
     (!privateReview||privateReview.completed(s))&&
+    (!protectedReview||protectedReview.current(s))&&
     (!offer.continuityCheck||continuity.current(s))&&
     (!offer.witnessedCustody||custody.current(s))&&
     (!offer.publicCorrection||publicCorrection.current(s))&&
@@ -786,6 +797,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           (!offer.localHandoff||localHandoff.authorized(s,receipt,acceptance))&&
           (!offer.fieldTrial||fieldTrial.authorized(s,receipt,acceptance))&&
           (!privateReview||privateReview.authorized(s,receipt,acceptance))&&
+          (!protectedReview||protectedReview.authorized(s,receipt,acceptance))&&
           (!offer.continuityCheck||continuity.authorized(s,receipt,acceptance))&&
           (!offer.witnessedCustody||custody.authorized(s,receipt,acceptance))&&
           (!offer.publicCorrection||publicCorrection.authorized(s,receipt,acceptance))&&
@@ -848,7 +860,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           witnessReading?'该项核阅已记录，可回顾。':
           procedure?'该项办理已记录。':'这段问话已记录，可回顾。'}:
           tooLate?{code:'insufficientTime',text:'剩余时间不足以完成这项操作。'}:
-            blocked?{code:'worldConditionRequired',text:offer||reviewEscort||linkedSignatures||privateReview?presentation?.evidenceRequired??blocked:blocked}:null,
+            blocked?{code:'worldConditionRequired',text:offer||reviewEscort||linkedSignatures||privateReview||protectedReview?presentation?.evidenceRequired??blocked:blocked}:null,
         entry:link?'map':verb==='discardMaterial'?'box':'hotspot',fieldChoice:{category:category??(materialCheck||obligation&&person(entities.get(target))?'talk':spec.category),
           order:Object.keys(verbs).indexOf(verb),
           node:reply?.recordKey??null,repeatable:repeatable??(!reply&&!receiptRequired),publicBlocked:verb==='return'},
@@ -910,6 +922,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       publicDisclosure?.candidates(s,id,add);
       summoningSource?.candidates(s,id,add);
       continuity?.candidates(s,id,add);
+      protectedReview?.candidates(s,id,add);
       custody?.candidates(s,id,add);
       for(const comparison of entity.checks??[]) if(comparison.showMissing||s.evidence.includes(comparison.material)) {
         add('compare',id,{comparison,completed:s.evidence.includes(comparison.result),
@@ -1266,6 +1279,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           accountability?.originActions.has(choice.id)||
           fieldTrial?.originActions.has(choice.id)||
           privateReview?.originActions.has(choice.id)||
+          protectedReview?.originActions.has(choice.id)||
           continuity?.originActions.has(choice.id)||
           custody?.originActions.has(choice.id)||
           linkedSignatures?.originActions.has(choice.id)||
@@ -1293,6 +1307,11 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'releaseObligation':
       case 'settleObligation':
         message=learn([obligations.apply(s,next,choice.obligation,event,verb)]);
+        break;
+      case 'liftDetention':
+      case 'confirmEvacuation':
+      case 'confrontOrder':
+        message=protectedReview.apply(s,next,verb,event,learn);
         break;
       case 'destroyReviewRecord':
         message=privateReview.apply(s,next,event,learn);
@@ -1348,6 +1367,11 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         }
         if(choice.offer.continuityCheck) {
           const revisions=continuity.current(s);
+          Object.assign(event,revisions);
+          Object.assign(next.consentReceipt,revisions);
+        }
+        if(protectedReview) {
+          const revisions=protectedReview.current(s);
           Object.assign(event,revisions);
           Object.assign(next.consentReceipt,revisions);
         }
@@ -1611,6 +1635,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(undertaking?{undertakingReceipt:structuredClone(s.undertakingReceipt)}:{}),
       ...(linkedSignatures?{priorSignatureReceipt:structuredClone(s.priorSignatureReceipt)}:{}),
       ...(privateReview?{privateReviewReceipt:structuredClone(s.privateReviewReceipt)}:{}),
+      ...(protectedReview?{protectedReview:structuredClone(s.protectedReview)}:{}),
       ...(relief?{reliefRecords:structuredClone(s.reliefRecords)}:{}),
       ...(transfer?{transaction:s.transaction?structuredClone(s.transaction):null,currentQuote:s.currentQuote}:{}),
       ...(returnChannel?{deviceReceipts:structuredClone(s.channelOutputs.deviceReceipts)}:{}),

@@ -60,6 +60,9 @@ const routes = {
   'war.r07': 'read-receipt station-gate sign-gate register-gate ask-medic ask-registrar post-warehouse match-wrist match-notch identify explain-return personal-confirm manual-return',
   'war.r09': 'do-id-a go-0-1 do-id-b do-war go-1-2 do-mage identify open do-match do-divert do-escape agree send',
   'war.r10': 'do-id-a go-0-1 do-id-b go-1-2 identify open do-cloak go-2-1 do-plot go-1-2 do-proof do-escape agree send',
+  'outsider.r04':`act_inspect_tailor_order e-tailor-gatewatch act_inspect_gate_register act_inspect_gate_dispatch
+    e-gatewatch-verification act_inspect_detention_roster e-verification-muster act_lift_family_detention
+    act_confirm_families_evacuated act_expose_fake_dispatch act_identify_hero act_talk_hero act_agree_hero act_repatriate_hero`,
   'outsider.r05': `act_inspect_ducal_workorder act_inspect_twin_seals e-forger-registry act_ask_registrar_denial
     act_compare_seal_samples e-registry-protocol act_inspect_private_summon act_inspect_payout_warrant e-protocol-forger
     act_witness_portable_payout act_identify_hero act_talk_hero act_confirm_settlement_hero act_repatriate_hero`,
@@ -268,6 +271,20 @@ export const signAll=words(`act_ask_cloth_delay act_inspect_army_seal act_inspec
   act_inspect_modest_merit act_inspect_allotment_ledger e-archive-commissariat act_complete_kin_signoff
   act_inspect_withheld_copy e-commissariat-clinic act_execute_clinic_handover act_identify_hero act_talk_hero
   act_urge_leave_hero act_incite_accountability_hero act_confirm_handover_hero act_repatriate_hero`);
+export function protectedReviewPaths() {
+  const route=primaryRoutes['outsider.r04'], entrance=route.slice(0,7);
+  const acts=route.slice(7,10), talk=route.slice(10,12), finish=route.slice(12);
+  const refusals=words('act_block_minister_first act_urge_hero_missing_proof act_urge_hero_only_dispatch act_urge_hero_only_roster');
+  const early=[...entrance,...talk,...refusals,...acts,...finish];
+  const late=[...entrance,...acts,...talk,...refusals,...finish];
+  const beforeTalk=[...entrance,refusals[0],talk[0],...refusals.slice(1),talk[1],...acts,...finish];
+  const all=['act_ask_cloak_colors',...entrance.slice(0,5),'act_ask_verification_pretext',...entrance.slice(5),
+    acts[0],acts[1],refusals[0],acts[2],...talk,...refusals.slice(1),...finish];
+  const pad=(path,n,time=35)=>[...reliefPad(path.slice(0,n),'muster',['muster','gatewatch','verification'],time),path[n]];
+  const deadlines=[pad(route,7),pad(route,8),pad(route,9),pad(beforeTalk,7),pad(beforeTalk,9),pad(route,12)];
+  return {early,late,beforeTalk,all,deadlines,success:[...pad(route,12,34),finish[1]]};
+}
+
 const signatureRoute=primaryRoutes['triumph.r04'];
 export const signRevisit=[...signatureRoute.slice(0,9),'e-clinic-archive','e-archive-clinic',...signatureRoute.slice(9)];
 export function signLimits() {
@@ -337,6 +354,10 @@ export const accountabilityRevisits={
   'outsider.r11':words('do-id-a go-0-1 do-id-b go-1-2 identify open go-2-1 do-fake go-1-2 do-audit do-strip go-2-1 go-1-2 do-receipt agree send'),
 };
 export const alternateRoutes = {
+  'outsider.r04':words(`act_inspect_tailor_order e-tailor-gatewatch act_inspect_gate_register e-gatewatch-verification
+    act_inspect_detention_roster e-verification-muster act_lift_family_detention act_confirm_families_evacuated
+    act_identify_hero act_talk_hero act_urge_hero_only_roster e-muster-gatewatch act_inspect_gate_dispatch
+    e-gatewatch-muster act_expose_fake_dispatch act_agree_hero act_repatriate_hero`),
   'triumph.r04':words(`act_inspect_army_seal e-clinic-archive act_inspect_modest_merit act_inspect_allotment_ledger
     e-archive-commissariat act_complete_kin_signoff e-commissariat-clinic act_inspect_shortage_list act_identify_hero
     act_talk_hero act_execute_clinic_handover act_confirm_handover_hero act_repatriate_hero`),

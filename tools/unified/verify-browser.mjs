@@ -8,7 +8,7 @@ import {crossSiteHandoffRoutes,pursuitR04RescueFirst,pursuitR12Revisit,trendR05O
   uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst,privateReviewPaths,trialRevisits,arrangementFirst,arrangementRevisits,
   continuityFirst,continuityRevisits,continuityDeadlines,custodyFirst,custodyRevisits,custodyDeadlines,
   escortedReviewCases,escortedReviewVisit,escortedReviewEdges,
-  signRecovery,signAll,signRevisit,signLimits,
+  signRecovery,signAll,signRevisit,signLimits,protectedReviewPaths,
   accountabilityCases,accountabilityRevisits,primaryRoutes,reliefRecovery,reliefEarly,reliefRevisits,reliefCycles,reliefPad,relocationFirst,relocationRevisits,relocationLimits} from './routes.mjs';
 import {serveUnified} from './serve.mjs';
 
@@ -537,6 +537,12 @@ const reviewPlans={
     initial:['read:optional-report:report'],early:8},
 };
 const transactionStages={
+  'outsider.r04':{
+    'liftDetention:hs_detention_guards':'detention-lifted','confirmEvacuation:hs_safe_exit_post':'evacuation-confirmed',
+    'confrontOrder:hs_minister':'order-confronted','offer:hs_target_hero:act_agree_hero':'agreed',
+    'raise:hs_minister:note_refuse_block_minister_first':'refused','raise:hs_target_hero:note_refuse_missing_proof':'refused',
+    'raise:hs_target_hero:note_refuse_dispatch_before_rescue':'refused','raise:hs_target_hero:note_refuse_missing_dispatch_expose':'refused',
+  },
   'triumph.r04':{'sign:hs_bereaved_rep':'signed','sign:hs_clinic_receiver':'signed',
     'raise:hs_target_hero:note_refuse_unsettled_leave':'refused','raise:hs_target_hero:note_refuse_royal_feud':'refused',
     'offer:hs_target_hero:act_confirm_handover_hero':'agreed'},
@@ -688,7 +694,27 @@ async function resumeTransaction(page,address,row,id,revision) {
   const findRevision=type=>history.findIndex(({event})=>event.type===type)+1;
   assert.equal(event.type,eventType);
   assert.deepEqual(inventory,{});
-  if(row==='triumph.r04') {
+  if(row==='outsider.r04') {
+    const {release,confirmation,confrontation}=JSON.parse(saved).state.protectedReview;
+    for(const [record,type,target,source] of [
+      [release,'detention-lifted','hs_detention_guards','muster-detention-guards'],
+      [confirmation,'evacuation-confirmed','hs_safe_exit_post','muster-safe-exit-post'],
+      [confrontation,'order-confronted','hs_minister','muster-minister-confront'],
+    ]) {
+      assert.equal(record?.revision??0,findRevision(type));
+      if(!record) continue;
+      assert.deepEqual(history[record.revision-1].event.receipt,record);
+      assert.deepEqual([record.at,record.target,record.source],['reg-muster',target,source]);
+    }
+    if(confirmation) assert.deepEqual([confirmation.releaseRevision,confirmation.groupEvacuated],[release.revision,true]);
+    if(confrontation) {
+      assert.equal(confrontation.confirmationRevision,confirmation.revision);
+      assert.deepEqual(confrontation.materials.map(r=>r.source),['verification-roster-desk','gate-dispatch-desk']);
+    }
+    if(consentReceipt) for(const proof of [event,consentReceipt])
+      assert.deepEqual([proof.releaseRevision,proof.confirmationRevision,proof.confrontationRevision],
+        [release.revision,confirmation.revision,confrontation.revision]);
+  } else if(row==='triumph.r04') {
     const {priorSignatureReceipt:first}=JSON.parse(saved).state;
     if(eventType==='refused') assert.equal(event.target,'hs_target_hero');
     if(first) {
@@ -1017,7 +1043,7 @@ async function resumeTransaction(page,address,row,id,revision) {
       [{actionId:'compare:subject:reason',fact:'reason',revision:findRevision('compared')}]]);
     if(consentReceipt) assert.equal(consentReceipt.undertakingRevision,undertakingReceipt.revision);
   }
-  const recipient=row==='triumph.r04'?'hs_target_hero':reliefEarly[row]?verified:'subject';
+  const recipient=['triumph.r04','outsider.r04'].includes(row)?'hs_target_hero':reliefEarly[row]?verified:'subject';
   assert.equal(Boolean(consentReceipt),eventType==='agreed');
   if(consentReceipt) assert.deepEqual([consentReceipt.recipientId,consentReceipt.consent,consentReceipt.revision],
     [recipient,true,revision]);
@@ -1028,6 +1054,11 @@ async function resumeTransaction(page,address,row,id,revision) {
   assert.equal(await raw(resumed,row),saved);
   const view=(await directory.consumer().loadSave(saved)).view();
   assert.equal(view.actions.some(action=>action.enabled&&action.id==='return:'+recipient),Boolean(consentReceipt));
+  if(row==='outsider.r04') {
+    assert.deepEqual(view.protectedReview,JSON.parse(saved).state.protectedReview);
+    assert.equal(view.actions.some(a=>a.enabled&&a.id==='offer:hs_target_hero:act_agree_hero'),
+      Boolean(view.protectedReview.confrontation&&findRevision('opened')&&!consentReceipt));
+  }
   if(reviewPlans[row]?.escort) {
     const {review,complete}=localHandoffState;
     assert(!view.actions.some(a=>a.id==='raise:subject:refusal0'));
@@ -1127,19 +1158,30 @@ async function stagedBoundaries(address,row,steps,{branches,deadlines,success,ex
   return {refused,exhausted,success:await traceTransactionRoute(address,row,success,expected,options)};
 }
 
-async function signatureBoundaries(address,row) {
-  const {deadlines,success}=signLimits(), exhausted={};
+async function receiptBoundaries(address,row,{deadlines,success},limit,score) {
+  const exhausted={};
   for(const path of deadlines) {
     const {steps}=await execute(build,directory.rows.get(row),path);
     const ids=steps.map(({command})=>command.actionId), last=ids.pop();
     let before;
     exhausted[last]=await exhaustAction(address,row,ids,last,state=>{
-      const data=[state.evidence,state.priorSignatureReceipt,state.undertakingReceipt];
-      if(state.elapsed===27) before=data;
+      const data=[state.evidence,state.protectedReview,state.priorSignatureReceipt,state.undertakingReceipt];
+      if(state.elapsed===limit-1) before=data;
       else assert.deepEqual(data,before);
-    },28);
+    },limit);
   }
-  return {exhausted,success:await traceTransactionRoute(address,row,success,[28,27,62])};
+  return {exhausted,success:await traceTransactionRoute(address,row,success,[limit,limit-1,score])};
+}
+
+async function protectedReviewRoutes(address,row) {
+  const paths=protectedReviewPaths();
+  return {
+    recovery:await traceTransactionRoute(address,row,paths.early,[18,17,88]),
+    beforeTalk:await traceTransactionRoute(address,row,paths.beforeTalk,[18,17,88]),
+    late:await traceTransactionRoute(address,row,paths.late,[18,17,88]),
+    allActions:await traceTransactionRoute(address,row,paths.all,[20,19,84]),
+    boundaries:await receiptBoundaries(address,row,paths,36,52),
+  };
 }
 
 async function reliefBoundaries(address,row,steps) {
@@ -1784,7 +1826,7 @@ try {
         settlement=await traceSettlement(page,archive);
         assert(settlement.resultOnly&&settlement.baselineInvariant&&!settlement.canvasLeaks&&!settlement.actualPageLeaks,
           JSON.stringify(settlement));
-        const budget=row==='triumph.r04'?28:row==='war.r07'?36:reliefEarly[row]?34:32;
+        const budget=row==='triumph.r04'?28:['war.r07','outsider.r04'].includes(row)?36:reliefEarly[row]?34:32;
         assert.deepEqual(settlement.canvasText,['最终评价',String(expected.score),`实际耗时：${expected.elapsed} / 预算 ${budget} 时`,
           `剩余预算 ${budget-expected.elapsed} 时`]);
         assert.deepEqual(settlement.clockShapes,[0,0]);
@@ -1812,10 +1854,11 @@ try {
             revisit:await traceTransactionRoute(address,row,privateReviewPaths().revisit,[13,12,98],{materialCheck:true})}:{}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{materialCheck:true})}:{}),
         ...(transactionRows.has(row)?{coldStages,cancelWrites:0,settlement,
-          ...(row==='triumph.r04'||reliefEarly[row]||accountabilityRevisits[row]||reviewPlans[row]?.escort?{}:{refusal:await traceTransactionRefusal(page,address,row,expected.steps)}),
+          ...(['triumph.r04','outsider.r04'].includes(row)||reliefEarly[row]||accountabilityRevisits[row]||reviewPlans[row]?.escort?{}:{refusal:await traceTransactionRefusal(page,address,row,expected.steps)}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{transaction:true})}:{}),
         ...(stagedSteps[row]?{boundaries:await preventionBoundaries(address,row,expected.steps)}:{}),
-        ...(row==='triumph.r04'?{boundaries:await signatureBoundaries(address,row),
+        ...(row==='outsider.r04'?await protectedReviewRoutes(address,row):{}),
+        ...(row==='triumph.r04'?{boundaries:await receiptBoundaries(address,row,signLimits(),28,62),
           recovery:await traceTransactionRoute(address,row,signRecovery,[18,17,82]),
           allActions:await traceTransactionRoute(address,row,signAll,[17,16,84]),
           revisit:await traceTransactionRoute(address,row,signRevisit,[15,14,88])}:{}),
@@ -1887,6 +1930,7 @@ try {
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-subject-agreement.mjs')?['dist/world-subject-agreement.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-linked-signatures.mjs')?['dist/world-linked-signatures.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-private-review.mjs')?['dist/world-private-review.mjs']:[]),
+    ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-protected-review.mjs')?['dist/world-protected-review.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-public-correction.mjs')?['dist/world-public-correction.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-summoning-source.mjs')?['dist/world-summoning-source.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-public-disclosure.mjs')?['dist/world-public-disclosure.mjs']:[]),
