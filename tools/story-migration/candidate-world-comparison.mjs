@@ -535,11 +535,12 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       case 'completeHandoff': {
         const spec=mapping.localHandoff, beats=investigation.investigationBeats[sourceId];
         const result=facts.get(grant);
+        check(spec?.releaseInput===undefined||onsiteHandoff,path+'/requires','仅原热点交接可引用解除记录');
         if(onsiteHandoff) {
           const index=source.hotspots[at].findIndex(point=>point.id===target);
           const beat=beats?.findIndex(([,text])=>text===result?.text);
           check(field&&!localHandoff&&typeof spec.id==='string'&&spec.id&&
-            Object.keys(spec).every(key=>['kind','id','hotspot','completionAt','evidenceInputs'].includes(key))&&
+            Object.keys(spec).every(key=>['kind','id','hotspot','completionAt','evidenceInputs','releaseInput'].includes(key))&&
             target===spec.hotspot&&target!==subject&&source.hotspots[at][index]?.kind==='ledger'&&
             action.category==='inspect'&&afterIdentity===undefined&&completedAction===undefined,
           path,'现场接续须在原办理热点实查，不附加协作者或开谈条件');
@@ -567,18 +568,35 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         }
         localHandoff.complete={requires:requires.map(id),excludes:excludes.map(id),fact:id(grant),cost:action.cost};
         if(onsiteHandoff||localHandoff.dispatchAt!==undefined) {
-          const {evidenceInputs}=spec, materials=onsiteHandoff?requires:requires.filter(fact=>id(fact)!==localHandoff.ready.fact);
+          const {evidenceInputs,releaseInput}=spec, materials=onsiteHandoff?requires:requires.filter(fact=>id(fact)!==localHandoff.ready.fact);
           check(Array.isArray(evidenceInputs)&&evidenceInputs.length===2&&new Set(evidenceInputs).size===2&&
             materials.length===2&&evidenceInputs.every((fact,i)=>onsiteHandoff?materials[i]===fact:materials.includes(fact)),
           path+'/requires','交接须保留两份原独立实查材料');
+          if(releaseInput!==undefined) {
+            check(onsiteHandoff&&materials.includes(releaseInput)&&obligation?.resultFact===id(releaseInput)&&
+              obligation.scope==='mistaken-association'&&mapping.obligation.relationId===fieldNegotiation.dispute?.id&&
+              !obligation.initialBinding&&!mapping.contractSettlement&&!partial&&obligation.requires.length===1&&
+              !obligation.requiresIdentity&&!materials.map(id).includes(obligation.requires[0]),
+            path+'/requires','交接须引用本案凭独立材料实际解除的原误关联');
+            localHandoff.releaseInput=id(releaseInput);
+          }
           const sources=new Set(), pointers=[];
           localHandoff.evidenceInputs=evidenceInputs.map(fact=>{
             const evidence=facts.get(fact), matches=source.actions.filter(action=>action.grant===fact);
             const [original]=matches, [actionId,entry]=Object.entries(mappedActions).find(([,entry])=>entry.id===original?.id)??[];
             const requiresPointer=path+'/requires/'+requires.indexOf(fact);
-            check(matches.length===1&&entry&&actionVerbs.get(original.id)==='read'&&evidence?.kind==='fact'&&
+            const release=fact===releaseInput;
+            check(matches.length===1&&entry&&actionVerbs.get(original.id)===(release?'releaseObligation':'read')&&evidence?.kind==='fact'&&
               !evidence.derivedFrom&&evidence.source===original.target&&!sources.has(original.target),
-            requiresPointer,'交班材料须各自回指原热点实查动作');
+            requiresPointer,'交接依据须各自回指原热点实查或指定的解除动作');
+            if(release) {
+              const [basis]=original.requires, actions=source.actions.filter(a=>a.grant===basis);
+              check(actions.length===1&&actionVerbs.get(actions[0].id)==='read'&&facts.get(basis)?.source===actions[0].target,
+                entry.path+'/requires','解除须有独立实查来源');
+              localHandoffSource.releaseInput={relation:'/fieldNegotiation/dispute/id',action:entry.path,
+                prerequisite:entry.path+'/requires/0',investigation:'/actions/'+source.actions.indexOf(actions[0]),
+                source:'/evidence/'+source.evidence.indexOf(facts.get(basis))+'/source'};
+            }
             sources.add(original.target);
             pointers.push({actionId,requires:requiresPointer,at:entry.path+'/at',target:entry.path+'/target',
               grant:entry.path+'/grant',source:'/evidence/'+source.evidence.indexOf(evidence)+'/source'});
@@ -710,7 +728,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
             requires.map(id).includes(summoningSource.cut.resultFact)))&&
           (!mapping.obligation||obligation&&(obligation.initialBinding?
             obligation.verifiedBy&&requires.length===1&&requires[0]===obligation.verifiedBy:
-            mapping.contractSettlement||requires.includes(partial?.resultFact??obligation.resultFact))),
+            localHandoff?.releaseInput!==undefined?requires.length===1&&requires[0]===localHandoff.complete.fact:
+              mapping.contractSettlement||requires.includes(partial?.resultFact??obligation.resultFact))),
         path,'同意缺少原包授权或前置步骤');
         when.offer=id(sourceId);
         const offer={id:when.offer,requires:requires.filter(fact=>facts.get(fact).kind==='fact').map(id),
@@ -1121,7 +1140,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     ...(mapping.sourceReference?{sourceReference:mapping.sourceReference}:{}),
   };
   try {
-    if(summoningSource||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource) {
+    if(summoningSource||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||localHandoff?.releaseInput) {
       validateCatalogPack(pack);
       const packSha256=digest(pack);
       createSystemExploration(pack,{fixedBinding:{contract:'system-exploration',caseId:pack.id,configId:pack.configId,

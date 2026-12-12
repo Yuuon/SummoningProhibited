@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {execute,loadBuild,sha} from './verify.mjs';
-import {crossSiteHandoffRoutes,pursuitR12Revisit,trendR05OriginalRoutes,uprisingR04OpenFirst} from './routes.mjs';
+import {crossSiteHandoffRoutes,pursuitR04RescueFirst,pursuitR12Revisit,trendR05OriginalRoutes,uprisingR04OpenFirst} from './routes.mjs';
 import {serveUnified} from './serve.mjs';
 
 const [root,playwright,chrome,reportPath,output] = process.argv.slice(2);
@@ -403,6 +403,15 @@ const materialCheckPlans={
   'fall.r10':{safe:['route','receive']},
 };
 const transactionStages={
+  'pursuit.r04':{
+    'read:point-site1-2:local':'researched',
+    'releaseObligation:point-site0-3:pursuit-r04-dispute':'obligation-released',
+    'move:go-0-2':'moved',
+    'read:point-site2-4:rescue':'researched',
+    'completeHandoff:point-site2-5:patient-handoff':'local-handoff-completed',
+    'negotiate:subject':'opened',
+    'offer:subject:agree':'agreed',
+  },
   'uprising.r04':{
     'read:point-site1-4:trap':'researched',
     'read:point-site2-3:receive':'researched',
@@ -458,6 +467,7 @@ const transactionStages={
 };
 
 function traceTransactionRefusal(page,address,row,steps) {
+  if(row==='pursuit.r04') return traceRefusal(page,address,row,alternatives.find(entry=>entry.row===row).steps);
   if(row==='uprising.r04') {
     const receive=steps.indexOf('read:point-site2-3:receive');
     assert(receive>0);
@@ -481,7 +491,28 @@ async function resumeTransaction(page,address,row,id,revision) {
   const findRevision=type=>history.findIndex(({event})=>event.type===type)+1;
   assert.equal(event.type,eventType);
   assert.deepEqual(inventory,{});
-  if(row==='pursuit.r12') {
+  if(row==='pursuit.r04') {
+    const relation='pursuit-r04-dispute', release=findRevision('obligation-released');
+    const research=fact=>history.findIndex(({event})=>event.type==='researched'&&event.variant===fact)+1;
+    const local=research('local'), rescue=research('rescue'), done=findRevision('local-handoff-completed');
+    assert.deepEqual(obligations,{[relation]:release?'released':'active'});
+    if(release) {
+      assert(local>0&&local<release);
+      assert.deepEqual(history[release-1].event,{type:'obligation-released',target:'point-site0-3',at:'site0',
+        scope:'mistaken-association',materials:['local'],facts:['clear'],revision:release,relationId:relation});
+    }
+    if(!done) assert.equal(localHandoffState.complete,null);
+    else {
+      assert(release&&rescue&&done>Math.max(release,rescue));
+      const record=localHandoffState.complete;
+      assert.deepEqual([record.at,record.hotspotId,record.revision,record.sourceFact],['site2','point-site2-5',done,'safe']);
+      assert.deepEqual(record.inputs.map(input=>[input.fact,input.actionId,input.revision]),[
+        ['clear',history[release-1].id,release],['rescue',history[rescue-1].id,rescue]]);
+      assert.deepEqual(history[done-1].event.handoff,record);
+      if(done===revision) assert.equal(verified,done===12?'subject':null);
+      if(consentReceipt) assert.equal(consentReceipt.handoffRevision,done);
+    }
+  } else if(row==='pursuit.r12') {
     const relation='pursuit-r12-dispute', release=findRevision('obligation-released'), check=findRevision('compared');
     assert.deepEqual(obligations,{[relation]:release?'released':'active'});
     if(release) {
@@ -581,6 +612,10 @@ async function resumeTransaction(page,address,row,id,revision) {
   const view=(await directory.consumer().loadSave(saved)).view();
   assert.equal(view.actions.some(action=>action.enabled&&action.id==='return:subject'),Boolean(consentReceipt));
   if(localHandoffState?.complete?.inputs) assert(!view.actions.some(action=>action.id==='raise:subject:refusal0'));
+  if(row==='pursuit.r04'&&position==='site2'&&findRevision('opened')&&!consentReceipt) {
+    assert.equal(view.actions.some(a=>a.enabled&&a.id==='raise:subject:refusal0'),!findRevision('obligation-released'));
+    assert.equal(view.actions.some(a=>a.enabled&&a.id==='offer:subject:agree'),!!localHandoffState.complete);
+  }
   if(row==='uprising.r04'&&position==='site2') {
     assert(!view.actions.some(a=>a.id.startsWith('completeHandoff:')));
     if(findRevision('opened')&&!consentReceipt) {
@@ -1055,6 +1090,7 @@ try {
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{transaction:true})}:{}),
         ...(row==='despair.r09'?{dispatchAfterOpening:await traceTransactionRoute(address,row,
           crossSiteHandoffRoutes.dispatchAfterOpening,[16,15,92])}:{}),
+        ...(row==='pursuit.r04'?{rescueFirst:await traceTransactionRoute(address,row,pursuitR04RescueFirst,[14,13,96])}:{}),
         ...(row==='pursuit.r12'?{revisit:await traceTransactionRoute(address,row,pursuitR12Revisit,[12,11,100])}:{}),
         ...(row==='uprising.r04'?{openFirst:await traceTransactionRoute(address,row,uprisingR04OpenFirst,[15,14,94])}:{}),
         ...(identityCheckRows.has(row)?{coldStages,cancelWrites:0,settlement,
@@ -1088,6 +1124,7 @@ try {
   const required = ['tools/unified/consumer-core.mjs','dist/system-exploration.mjs','dist/world-fieldwork.mjs',
     'dist/world-local-passage.mjs','dist/v04-route.mjs','dist/v04-ui.mjs',
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-local-handoff.mjs')?['dist/world-local-handoff.mjs']:[]),
+    ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-obligations.mjs')?['dist/world-obligations.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-subject-agreement.mjs')?['dist/world-subject-agreement.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-public-correction.mjs')?['dist/world-public-correction.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-summoning-source.mjs')?['dist/world-summoning-source.mjs']:[]),

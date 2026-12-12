@@ -68,6 +68,7 @@ const routes = {
     act_talk_hero act_confirm_handover_hero act_repatriate_hero`,
   'despair.r09': 'do-id-a do-check do-engineer go-0-1 do-id-b go-1-2 do-capacity identify open do-transfer agree send',
   'despair.r12': 'do-id-a do-capacity go-0-1 do-id-b do-survey do-receive identify open agree send',
+  'pursuit.r04': 'do-id-a go-0-1 do-local go-1-0 do-clear go-0-2 do-id-b do-rescue do-safe identify open agree send',
   'pursuit.r06': 'do-id-a do-id-b go-0-1 do-proof do-person do-transfer identify open agree send',
   'cult.r08': 'do-id-b do-patrol go-0-1 do-id-a do-sign do-watch go-1-2 identify open do-verify do-avoid agree send',
   'war.r04': 'go-0-1 do-id-a go-1-2 do-id-b do-guard identify open do-leave do-escape agree send',
@@ -120,10 +121,12 @@ export const crossSiteHandoffRoutes={
   refusal:words('do-brief do-id-a go-0-1 do-id-b go-1-2 identify open do-refusal0'),
 };
 export const pursuitR12Revisit=words('do-id-a go-0-1 do-id-b identify open do-neutral go-1-0 do-clean go-0-1 do-check agree send');
+export const pursuitR04RescueFirst=words('do-id-a go-0-2 do-rescue go-2-1 do-local go-1-0 do-clear go-0-2 do-safe do-id-b identify open agree send');
 export const uprisingR04OpenFirst=words('do-id-a do-hospital go-0-1 do-id-b do-road do-trap go-1-2 identify open do-receive go-2-1 do-rescue go-1-2 agree send');
 export const alternateRoutes = {
   'uprising.r04':words('do-id-a do-hospital go-0-2 do-receive go-2-1 do-id-b do-road do-trap do-rescue go-1-2 identify open agree send'),
   'pursuit.r12':words('do-clean do-id-a go-0-1 do-id-b identify open do-neutral do-check agree send'),
+  'pursuit.r04':words('do-id-a go-0-2 do-id-b identify open do-rescue go-2-1 do-local go-1-0 do-clear go-0-2 do-safe agree send'),
   'pursuit.r06':words('do-id-a do-id-b go-0-1 identify open do-person do-proof do-transfer agree send'),
   'despair.r12':words('do-id-a go-0-1 do-id-b identify open do-survey go-1-0 do-capacity go-0-1 do-receive agree send'),
   'cult.r08':words('do-id-b go-0-1 do-id-a go-1-2 identify open go-2-0 do-patrol go-0-1 do-sign do-watch go-1-2 do-verify do-avoid agree send'),

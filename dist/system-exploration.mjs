@@ -132,7 +132,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     items,atPlace,positionOf,subject,openedBySubject,timeLimit:pack.timeLimit});
   const fieldItems=new Set([fieldwork?.gear?.item,...[...(fieldwork?.pickups.values()??[])].map(row=>row.item)]);
   const obligations=createWorldObligations(world.obligations,{assert:requireWorld,only,key,records,positive,places,entities,facts,
-    subject,openedBySubject,fieldOrigins:fieldwork?.origins,materialChecks:negotiation?.materialChecks,comparisonRevision});
+    subject,openedBySubject,fieldOrigins:fieldwork?.origins,materialChecks:negotiation?.materialChecks,comparisonRevision,
+    releaseInput:world.localHandoff?.releaseInput});
   if(obligations?.originActions.size) requireWorld(!transfer?.rule.immediate&&fixedBinding?.contract==='system-exploration'&&
     fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
   const present=(s,id)=>fieldwork?fieldwork.present(s,id):atPlace(s,id);
@@ -241,7 +242,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     subject,entities,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject,
     fieldOrigins:fieldwork?.origins});
   const localHandoff=createWorldLocalHandoff(world.localHandoff,{assert:requireWorld,only,key,positive,records,facts,
-    subject,entities,sites,present,openedBySubject,hasComparisonRecords,fieldOrigins:fieldwork?.origins});
+    subject,entities,sites,present,openedBySubject,hasComparisonRecords,fieldOrigins:fieldwork?.origins,
+    release:obligations?.handoffRelease});
   const carriedReturn=createWorldCarriedReturn(world.carriedReturn,{assert:requireWorld,only,key,positive,records,facts,items,
     entities,subject,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject});
   const publication=createWorldLocalPublication(world.localPublication,{assert:requireWorld,only,key,positive,records,facts,

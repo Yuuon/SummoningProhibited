@@ -2,12 +2,12 @@ import {sameJSON} from './v03-engine.mjs';
 
 // Only a staffed handoff has a readiness stage. A hotspot uses its two field records directly.
 export function createWorldLocalHandoff(rule,{assert,only,key,positive,records,facts,subject,entities,sites,
-  present,openedBySubject,hasComparisonRecords,fieldOrigins}) {
+  present,openedBySubject,hasComparisonRecords,fieldOrigins,release}) {
   if(rule===undefined) return null;
   const onsite=rule?.kind==='hotspot';
-  assert(only(rule,onsite?['kind','id','at','completionAt','hotspot','subject','complete','evidenceInputs']:
+  assert(only(rule,onsite?['kind','id','at','completionAt','hotspot','subject','complete','evidenceInputs','releaseInput']:
     ['id','at','dispatchAt','hotspot','subject','collaborator','ready','complete','evidenceInputs']));
-  const {id,at,hotspot,collaborator,ready,complete,dispatchAt,evidenceInputs}=rule;
+  const {id,at,hotspot,collaborator,ready,complete,dispatchAt,evidenceInputs,releaseInput}=rule;
   const crossSite=dispatchAt!==undefined;
   // at is always the subject's site. A remote hotspot needs no collaborator or dispatch.
   const completionAt=rule.completionAt??at;
@@ -30,13 +30,21 @@ export function createWorldLocalHandoff(rule,{assert,only,key,positive,records,f
   if(crossSite) assert(key(dispatchAt)&&dispatchAt!==at);
   if(crossSite||onsite) {
     assert(Array.isArray(evidenceInputs)&&evidenceInputs.length===2&&complete.requires.length===(onsite?2:3));
+    if(releaseInput!==undefined) assert(onsite&&release&&complete.requires.includes(releaseInput));
     const sources=new Set();
     for(const [i,input] of evidenceInputs.entries()) {
       assert(only(input,['fact','actionId'])&&complete.requires.includes(input.fact)&&input.fact!==ready?.fact);
+      if(onsite) assert(complete.requires[i]===input.fact);
+      if(release&&input.fact===releaseInput) {
+        assert(input.actionId===release.actionId);
+        sources.add(release.target);
+        continue;
+      }
       const origin=fieldOrigins?.get(input.actionId), fact=facts.get(input.fact);
       assert(origin?.kind==='read'&&origin.facts.includes(input.fact)&&
         fact?.kind==='fact'&&fact.source===origin.target&&!fact.derivedFrom);
-      if(onsite) assert(complete.requires[i]===input.fact&&entities.get(origin.target)?.at===origin.at);
+      if(release) assert(origin.target!==release.prerequisite.target&&!fact.identifies);
+      if(onsite) assert(entities.get(origin.target)?.at===origin.at);
       sources.add(origin.target);
     }
     assert(sources.size===evidenceInputs.length);
@@ -60,7 +68,7 @@ export function createWorldLocalHandoff(rule,{assert,only,key,positive,records,f
   function handoffRecord(revision,readyRevision,evidenceRevisions) {
     if(onsite) return {ruleId:id,hotspotId:hotspot,at:completionAt,revision,sourceFact:complete.fact,
       inputs:evidenceInputs.map(({fact,actionId})=>{
-        const origin=fieldOrigins.get(actionId);
+        const origin=fact===releaseInput?release:fieldOrigins.get(actionId);
         return {actionId,fact,at:origin.at,target:origin.target,revision:evidenceRevisions[fact]};
       })};
     return {ruleId:id,subjectId:subject,collaboratorId:collaborator,at,participants:['investigator',collaborator,subject],
@@ -78,6 +86,12 @@ export function createWorldLocalHandoff(rule,{assert,only,key,positive,records,f
     if(!crossSite&&!onsite) return {};
     const revisions={};
     for(const {fact,actionId} of evidenceInputs) {
+      if(release&&fact===releaseInput) {
+        const revision=release.revision(s);
+        if(!revision) return null;
+        revisions[fact]=revision;
+        continue;
+      }
       const {target,variant,at}=fieldOrigins.get(actionId);
       const revision=s.history.findIndex(({id,args,event})=>id===actionId&&args.targetId===target&&
         (!onsite||event.at===at)&&
@@ -138,5 +152,6 @@ export function createWorldLocalHandoff(rule,{assert,only,key,positive,records,f
   }
   return {at,initial,candidates,apply,current,authorized,outputs:onsite?[complete.fact]:[ready.fact,complete.fact],
     originActions:onsite?new Set(evidenceInputs.map(input=>input.actionId)):undefined,
-    validOffer:offer=>offer.localHandoff===id&&offer.requires.includes(complete.fact)};
+    validOffer:offer=>offer.localHandoff===id&&offer.requires.includes(complete.fact)&&
+      (!release||offer.obligation===release.relationId&&offer.requires.length===1)};
 }

@@ -3,7 +3,7 @@ import {sameJSON} from './v03-engine.mjs';
 export const obligationScopes=['agreement','mistaken-association'];
 
 export function createWorldObligations(rules,{assert,only,key,records,positive,places,entities,facts,subject,openedBySubject,
-  fieldOrigins,materialChecks,comparisonRevision}) {
+  fieldOrigins,materialChecks,comparisonRevision,releaseInput}) {
   if(rules===undefined) return null;
   assert(Array.isArray(rules)&&rules.length>0&&rules.every(rule=>only(rule,
     ['relationId','scope','at','target','requires','excludes','requiresOpened','requiresIdentity','resultFact','cost','contractSettlement',
@@ -66,6 +66,27 @@ export function createWorldObligations(rules,{assert,only,key,records,positive,p
   const initialReceipts=()=>rules.some(rule=>rule.contractSettlement)?{contractReceipts:{}}:{};
   const argsFor=rule=>({targetId:rule.target,relationId:rule.relationId});
   const verbFor=mode=>mode==='settled'?'settleObligation':'releaseObligation';
+  const releaseId=rule=>[verbFor('released'),rule.target,rule.relationId].join(':');
+  // A handoff can cite one mistaken association released on independent field evidence.
+  let handoffRelease, prerequisite;
+  if(releaseInput!==undefined) {
+    const [rule]=rules;
+    assert(fieldOrigins&&rules.length===1&&rule.scope==='mistaken-association'&&rule.resultFact===releaseInput&&
+      !rule.initialBinding&&!rule.contractSettlement&&!rule.requiresIdentity&&rule.requires.length===1&&
+      entities.get(rule.target).kind==='object'&&!facts.get(releaseInput).derivedFrom);
+    const [fact]=rule.requires, origins=[...fieldOrigins].filter(([,origin])=>origin.facts.includes(fact));
+    assert(origins.length===1);
+    const [[actionId,origin]]=origins;
+    assert(origin.kind==='read'&&origin.target!==rule.target&&entities.get(origin.target)?.at===origin.at&&
+      facts.get(fact).source===origin.target&&!facts.get(fact).derivedFrom&&!facts.get(fact).identifies);
+    originActions.add(actionId);
+    prerequisite={actionId,fact,at:origin.at,target:origin.target};
+    handoffRelease={actionId:releaseId(rule),relationId:rule.relationId,at:rule.at,target:rule.target,prerequisite,
+      revision(s) {
+        const prior=investigatedAt(s,prerequisite), revision=releaseRevision(s,rule);
+        return prior&&prior<revision&&allowed(s,rule,rule)&&s.evidence.includes(fact)?revision:0;
+      }};
+  }
   function stepFor(rule,mode) {
     return mode==='settled'?rule.contractSettlement:rule;
   }
@@ -93,7 +114,8 @@ export function createWorldObligations(rules,{assert,only,key,records,positive,p
         if(!allowed(s,rule,step)) continue;
         const status=s.obligations[rule.relationId];
         const ready=status==='active'&&!s.evidence.includes(step.resultFact)&&
-          (rule.contractSettlement?basis(s,rule,mode):hasPrerequisites(s,rule.requires));
+          (rule.contractSettlement?basis(s,rule,mode):hasPrerequisites(s,rule.requires)&&
+            (!prerequisite||investigatedAt(s,prerequisite)>0));
         add(verbFor(mode),target,{variant:rule.relationId,obligation:rule,parameters:argsFor(rule),cost:step.cost,
           completed:status===mode,blocked:ready?null:mode==='settled'?'尚缺核验合同及可兑现部分的记录。':'尚缺现场解除所需的材料或依据。'});
       }
@@ -130,6 +152,12 @@ export function createWorldObligations(rules,{assert,only,key,records,positive,p
         sameJSON(event.materials,rule.requires)&&sameJSON(args,argsFor(rule))&&event.facts?.includes(rule.resultFact));
   }
 
+  function releaseRevision(s,rule) {
+    if(s.obligations[rule.relationId]!=='released'||!s.evidence.includes(rule.resultFact)) return 0;
+    return s.history.findIndex(({id,args,event},i)=>id===releaseId(rule)&&sameJSON(args,argsFor(rule))&&
+      sameJSON(event,{...eventFor(rule,'released',i+1),target:rule.target,facts:[rule.resultFact]}))+1;
+  }
+
   // A pre-existing mistaken association can be removed before meeting the subject.
   // The release event itself is the receipt. Both it and the other field record must precede comparison.
   function comparisonBasis(s,result) {
@@ -137,10 +165,8 @@ export function createWorldObligations(rules,{assert,only,key,records,positive,p
     if(!verification) return null;
     const {rule,check,independent}=verification;
     if(s.position!==check.at||s.verified!==subject||!openedBySubject(s)||!allowed(s,rule,rule)||
-      s.obligations[rule.relationId]!=='released'||!s.evidence.includes(rule.resultFact)||!s.evidence.includes(independent.fact)) return null;
-    const obligationRevision=s.history.findIndex(({id,args,event},i)=>
-      id===['releaseObligation',rule.target,rule.relationId].join(':')&&sameJSON(args,argsFor(rule))&&
-      sameJSON(event,{...eventFor(rule,'released',i+1),target:rule.target,facts:[rule.resultFact]}))+1;
+      !s.evidence.includes(independent.fact)) return null;
+    const obligationRevision=releaseRevision(s,rule);
     const materialRevision=investigatedAt(s,independent);
     return obligationRevision&&materialRevision?{obligationRelationId:rule.relationId,obligationRevision,materialRevision}:null;
   }
@@ -187,7 +213,7 @@ export function createWorldObligations(rules,{assert,only,key,records,positive,p
     });
   }
 
-  return {byRelation,results,originActions,initial,initialReceipts,candidates,apply,validOffer,consentBasis,authorized,
+  return {byRelation,results,originActions,handoffRelease,initial,initialReceipts,candidates,apply,validOffer,consentBasis,authorized,
     comparisonBasis,canCompare:(s,result)=>!verifications.has(result)||!!comparisonBasis(s,result),
     ready:(s,offer)=>offer.obligationOutcome?!!consentBasis(s,offer):released(s,offer.obligation)};
 }
