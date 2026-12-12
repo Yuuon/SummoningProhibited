@@ -2,15 +2,22 @@ import {fixedBindingKey} from './consumer-core.mjs';
 import {parseSnapshot} from '../../dist/v1-save-json.mjs';
 import {withV03SlotLock} from '../../dist/v03-storage.mjs';
 import {failure} from './directory.mjs';
-import {manifestSha256} from './pins.mjs';
+import {manifestSha256,partialManifestSha256} from './pins.mjs';
 
 export function slotKey(row) {
   return 'summoning-unified-isolated:'+manifestSha256+':'+
     row.rowId+':'+fixedBindingKey(row.binding);
 }
 
-export function createSlot(row,{storage,consumer,locks}) {
-  const key = slotKey(row);
+export function partialSlotKey(reference) {
+  return 'summoning-unified-partial:'+partialManifestSha256+':'+
+    reference.binding.caseId+':'+fixedBindingKey(reference.binding);
+}
+
+export const createSlot=(row,options)=>openSlot(row,slotKey(row),options);
+export const createPartialSlot=(reference,options)=>openSlot(reference,partialSlotKey(reference),options);
+
+function openSlot(row,key,{storage,consumer,locks}) {
   const read = () => storage.getItem(key);
   const locked = task => withV03SlotLock(key,task,{locks});
   const equivalent = binding => fixedBindingKey(binding) === fixedBindingKey(row.binding);

@@ -33,6 +33,7 @@ export async function serveUnified(directory,port = 42871) {
     throw new Error('Expected a generated isolated catalog directory');
   }
   routes.set('/unified/','unified/index.html');
+  if(routes.has('/unified/partial/manifest.json')) routes.set('/unified/partial/','unified/index.html');
   const server = createServer(async (request,response) => {
     const host = `127.0.0.1:${server.address().port}`;
     if (request.headers.host !== host || !['GET','HEAD'].includes(request.method)) {

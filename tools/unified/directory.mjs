@@ -1,6 +1,7 @@
 import {createFixedCaseConsumer,fixedBindingKey,supportsReaderVersion} from './consumer-core.mjs';
-import {manifestSha256,catalogSha256,fingerprintsSha256} from './pins.mjs';
+import {manifestSha256,catalogSha256,fingerprintsSha256,partialManifestSha256} from './pins.mjs';
 import {rowToCase} from './rows.mjs';
+import {partialReferences} from './partial-references.mjs';
 
 export const failure=(code,message)=>Object.assign(new Error(message),{code});
 function require(ok,code,message) { if(!ok) throw failure(code,message); }
@@ -9,12 +10,14 @@ export async function sha256(bytes) {
     .map(byte=>byte.toString(16).padStart(2,'0')).join('');
 }
 
+const pinReader=read=>async(path,expected)=>{
+  const bytes=await read(path);
+  require(await sha256(bytes)===expected,'index-digest-mismatch',path+' 摘要不符。');
+  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+};
+
 export async function openDirectory(read) {
-  async function pinned(path,expected) {
-    const bytes=await read(path);
-    require(await sha256(bytes)===expected,'index-digest-mismatch',path+' 摘要不符。');
-    return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-  }
+  const pinned=pinReader(read);
   const [manifest,catalog,fingerprints]=await Promise.all([
     pinned('manifest.json',manifestSha256),pinned('catalog.json',catalogSha256),pinned('fingerprints.json',fingerprintsSha256),
   ]);
@@ -32,12 +35,40 @@ export async function openDirectory(read) {
     sourceMap:row=>pinned(row.sourceMap,row.sourceMapSha256)};
 }
 
-export function readCatalog(base=new URL('./',location.href)) {
-  require(base.protocol==='http:'&&base.hostname==='127.0.0.1'&&base.origin===location.origin&&base.pathname==='/unified/',
+export async function openPartialDirectory(read) {
+  const pinned=pinReader(read);
+  const [manifest,catalog,fingerprints]=await Promise.all([
+    pinned('partial/manifest.json',partialManifestSha256),pinned('catalog.json',catalogSha256),
+    pinned('fingerprints.json',fingerprintsSha256),
+  ]);
+  const cases=new Map(Object.entries(manifest.cases));
+  require(manifest.version===1&&manifest.runtimeSha256===catalog.runtimeSha256&&cases.size===Object.keys(partialReferences).length,
+    'invalid-catalog','局部参照清单的范围或运行时不符。');
+  for(const [caseId,ref] of Object.entries(partialReferences)) {
+    const record=cases.get(caseId), binding=record?.binding, last=record?.lastEvent;
+    require(record&&record.rowId===ref.rowId&&record.cells===ref.cells&&record.compiledScope===ref.compiledScope&&
+      record.seed===ref.seed&&!rowToCase.has(record.rowId)&&record.sourceMapSha256===ref.sourceMapSha256&&
+      record.runtimeSha256===manifest.runtimeSha256&&record.sourceMap==='partial/source-maps/'+caseId+'.json'&&
+      binding?.contract==='system-exploration'&&binding.caseId===caseId&&supportsReaderVersion(binding.readerVersion)&&
+      binding.path==='partial/cases/'+caseId+'.json'&&binding.packSha256===ref.packSha256&&binding.bundleSha256===ref.bundleSha256&&
+      last?.type===ref.lastEvent.type&&last.target===ref.lastEvent.target&&last.fact===ref.lastEvent.fact&&
+      JSON.stringify(last.actionIds)===JSON.stringify(ref.lastEvent.actionIds),'row-binding-mismatch',caseId+' 的局部参照绑定不符。');
+  }
+  return {cases,manifest,fingerprints,
+    consumer:()=>createFixedCaseConsumer({manifest:[...cases.values()].map(record=>record.binding),readPack:read,sha256}),
+    sourceMap:record=>pinned(record.sourceMap,record.sourceMapSha256)};
+}
+
+function readLocal(base,pathname,open) {
+  require(base.protocol==='http:'&&base.hostname==='127.0.0.1'&&base.origin===location.origin&&base.pathname===pathname,
     'invalid-origin','请从本机统一隔离入口打开目录。');
-  return openDirectory(async(path)=>{
-    const response=await fetch(new URL(path,base),{cache:'no-store',redirect:'error',mode:'same-origin'});
+  const root=new URL('/unified/',base);
+  return open(async(path)=>{
+    const response=await fetch(new URL(path,root),{cache:'no-store',redirect:'error',mode:'same-origin'});
     if(!response.ok) throw failure(response.status===404?'ENOENT':'request-failed',path+' · HTTP '+response.status);
     return new Uint8Array(await response.arrayBuffer());
   });
 }
+
+export const readCatalog=(base=new URL('./',location.href))=>readLocal(base,'/unified/',openDirectory);
+export const readPartialCatalog=(base=new URL('./',location.href))=>readLocal(base,'/unified/partial/',openPartialDirectory);

@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {digest,json,sha256} from '../story-migration/producer.mjs';
 import {readerVersionForPack} from './consumer-core.mjs';
+import {partialReferences} from './partial-references.mjs';
 import {inputPins,origins,rowToCase} from './rows.mjs';
 
 const repo=fileURLToPath(new URL('../../',import.meta.url)), exec=promisify(execFile);
@@ -24,6 +25,39 @@ async function pinned(path,hash) {
   const bytes=await readFile(path);
   require(sha256(bytes)===hash,path+'，固定摘要不符');
   return bytes;
+}
+
+async function buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256) {
+  await mkdir(join(page,'partial/cases'),{recursive:true});
+  await mkdir(join(page,'partial/source-maps'));
+  const cases={};
+  for(const [caseId,ref] of Object.entries(partialReferences)) {
+    const {rowId,cells,compiledScope,seed,producer,flags,packSha256,bundleSha256,sourceMapSha256,lastEvent}=ref;
+    require(!rowToCase.has(rowId)&&!accepted.has(caseId)&&ledger.rows[rowId]?.status==='running-reference',
+      rowId+' 缺独立局部参照来源');
+    const out=join(scratch,caseId), script=join(repo,producerDir,producer+'-comparison.mjs');
+    try {await exec(process.execPath,[script,legacy,out,...flags],{cwd:repo});}
+    catch(error){throw new Error(caseId+'\n'+(error.stderr||error.message),{cause:error});}
+    const manifest=JSON.parse(await readFile(join(out,'manifest.json')));
+    const [entry]=manifest;
+    require(manifest.length===1&&entry.caseId===caseId&&entry.path==='cases/'+caseId+'.json'&&
+      entry.packSha256===packSha256&&entry.bundleSha256===bundleSha256,caseId+' 局部包绑定不符');
+    const bytes=await pinned(join(out,entry.path),packSha256);
+    const mapBytes=await pinned(join(out,'source-maps',caseId+'.json'),sourceMapSha256);
+    const pack=JSON.parse(bytes), map=JSON.parse(mapBytes);
+    require(pack.id===caseId&&pack.configId===entry.configId&&pack.version===entry.packVersion&&
+      !pack.world.returnSites.length&&!pack.world.negotiation.offers.length&&!pack.story.endings?.length&&
+      map.rowId===rowId&&map.cells===cells&&map.compiledScope===compiledScope&&
+      lastEvent.actionIds.every(id=>Object.hasOwn(map.actions,id))&&
+      digest({packSha256,sourceMap:map})===bundleSha256,caseId+' 局部参照范围或来源不符');
+    const binding={...entry,readerVersion:readerVersionForPack(pack),path:'partial/'+entry.path};
+    const sourceMap='partial/source-maps/'+caseId+'.json';
+    await writeFile(join(page,binding.path),bytes);
+    await writeFile(join(page,sourceMap),mapBytes);
+    cases[caseId]={rowId,cells,compiledScope,seed,displayTitle:pack.publicTitle??pack.title,binding,sourceMap,
+      sourceMapSha256,producer,source:map.source,lastEvent,runtimeSha256};
+  }
+  return {version:1,runtimeSha256,cases};
 }
 
 async function build(output,source,legacy) {
@@ -93,7 +127,7 @@ async function build(output,source,legacy) {
       return file.startsWith('assets/') || (!file.includes('/') && /\.(mjs|json)$/.test(file));
     }});
     await cp(join(repo,'tools/unified/index.html'),join(page,'index.html'));
-    const browserFiles=['browser.mjs','directory.mjs','slots.mjs','field.mjs','consumer-core.mjs','rows.mjs'];
+    const browserFiles=['browser.mjs','directory.mjs','slots.mjs','field.mjs','consumer-core.mjs','rows.mjs','partial-references.mjs'];
     for(const name of browserFiles) await cp(join(repo,'tools/unified',name),join(output,'tools/unified',name));
     const runtimePaths=(await readdir(join(output,'dist'))).filter(name=>/\.(mjs|json)$/.test(name)).map(name=>'dist/'+name)
       .concat(browserFiles.map(name=>'tools/unified/'+name)).sort();
@@ -101,7 +135,7 @@ async function build(output,source,legacy) {
     const runtime=await fingerprint(output,runtimePaths);
     const producers=await fingerprint(repo,[...all.map(name=>producerDir+'/'+name+'-comparison.mjs'),
       ...['candidate-world-comparison.mjs','producer.mjs','desire-transfer-source.mjs'].map(name=>producerDir+'/'+name),
-      'tools/unified/build.mjs']);
+      'tools/unified/build.mjs','tools/unified/partial-references.mjs',producerDir+'/expedition-witness-comparison.mjs']);
     const runtimeSha256=digest(runtime), manifest=[], rows=[];
     for(const [row,caseId] of rowToCase) {
       const {pack,bytes,map,mapBytes,binding,name}=cases.get(row);
@@ -115,12 +149,15 @@ async function build(output,source,legacy) {
         sourceMapSha256:sha256(mapBytes),producer:name,source:map.source,runtimeSha256});
     }
     const catalog={version:1,runtimeSha256,rows};
+    const partial=await buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256);
     const fingerprints={runtime,producers,origins,inputs:inputPins};
     for(const [name,data] of Object.entries({manifest,catalog,fingerprints})) await writeFile(join(page,name+'.json'),json(data));
-    const pins={manifestSha256:digest(manifest),catalogSha256:digest(catalog),fingerprintsSha256:digest(fingerprints)};
+    await writeFile(join(page,'partial/manifest.json'),json(partial));
+    const pins={manifestSha256:digest(manifest),catalogSha256:digest(catalog),fingerprintsSha256:digest(fingerprints),
+      partialManifestSha256:digest(partial)};
     await writeFile(join(output,'tools/unified/pins.mjs'),Object.entries(pins)
       .map(([id,value])=>'export const '+id+'='+JSON.stringify(value)+';').join('\n')+'\n');
-    process.stdout.write(json({...pins,runtimeSha256,rows:rows.length}));
+    process.stdout.write(json({...pins,runtimeSha256,rows:rows.length,partial:Object.keys(partial.cases).length}));
   } finally {
     await rm(scratch,{force:true,recursive:true});
   }

@@ -1,0 +1,19 @@
+export const partialReferences={
+  'reform-r04-worker-review':{
+    rowId:'reform.r04',cells:'AQ4:AW4',compiledScope:'worker-recheck-only',seed:7,
+    producer:'reform-system',flags:['--worker-review'],
+    packSha256:'a2be65c7604d2aef4b333c17f4842ce17d5ecc3e4a3a549c4f98323e0321eed7',
+    bundleSha256:'0c6a69919c707fb98faf3423edb5641c66ca82270ed60d06e2f14894cf96b4a8',
+    sourceMapSha256:'e6934e6f302290e992bff6b78dcef33f8ce3523017e1fd5668123ca8df4d1c4e',
+    lastEvent:{type:'device-tested',target:'eve',fact:'public-recheck',actionIds:['testDevice:eve:public-recheck']},
+  },
+  'war-r08-witness':{
+    rowId:'war.r08',cells:'K8:Q8',compiledScope:'witness-readings-only',seed:0,
+    producer:'expedition-witness',flags:[],
+    packSha256:'062d1af880c0045fd66dc612d7307984dde73a4245b53e9818807a543f6444a4',
+    bundleSha256:'0a7fcfb0ac0d3fda5bcb3d0e4a9f169575a87f5a1343381d8759830c53a9baef',
+    sourceMapSha256:'40fd4747932809ec9ef2580ba94cf66beb76dae76a5809e65a67a90b67b25e4d',
+    lastEvent:{type:'witness-read',target:'warehouse-guest',fact:'chains',
+      actionIds:['witnessRead:warehouse-guest:compare-chains-courier','witnessRead:warehouse-guest:compare-chains-original']},
+  },
+};

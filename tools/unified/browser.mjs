@@ -1,12 +1,15 @@
-import {readCatalog} from './directory.mjs';
-import {createSlot} from './slots.mjs';
+import {readCatalog,readPartialCatalog} from './directory.mjs';
+import {createSlot,createPartialSlot} from './slots.mjs';
 import {fieldView} from './field.mjs';
 
 const byId = id => document.getElementById(id);
 const rowsMenu = byId('case-row'), start = byId('start'), resume = byId('resume');
 const status = byId('message'), summary = byId('archive-summary');
 const dialog = byId('confirm');
+const partial=location.pathname==='/unified/partial/';
+const selector=partial?'case':'row';
 let slot, session, busy = false;
+let seed=7;
 
 function confirm(title,text) {
   byId('confirm-title').textContent = title;
@@ -59,8 +62,8 @@ const field = fieldView({confirm,execute:command => attempt(async () => {
 })});
 start.addEventListener('click',() => attempt(async () => {
   const raw = slot.read();
-  if (raw !== null && !await confirm('开始新调查','确认后替换当前原表行的档案。')) return;
-  session = await slot.start(raw,7);
+  if (raw !== null && !await confirm('开始新调查',partial?'确认后替换当前局部参照档案。':'确认后替换当前原表行的档案。')) return;
+  session = await slot.start(raw,seed);
   field.set(session);
 }));
 resume.addEventListener('click',() => attempt(async () => {
@@ -69,30 +72,40 @@ resume.addEventListener('click',() => attempt(async () => {
 }));
 
 try {
-  const directory = await readCatalog();
+  const directory = partial?await readPartialCatalog():await readCatalog();
+  const entries=partial?directory.cases:directory.rows;
+  const openSlot=partial?createPartialSlot:createSlot;
+  if(partial) {
+    document.title='统一隔离局部参照';
+    document.querySelector('h1').textContent=document.title;
+    document.querySelector('label[for="case-row"]').textContent='局部参照';
+    rowsMenu.options[0].text='选择局部参照';
+  }
   const select = (id,bookmark) => {
-    const row = directory.rows.get(id);
-    slot = row && createSlot(row,{storage:localStorage,consumer:directory.consumer});
+    const row = entries.get(id);
+    slot = row && openSlot(row,{storage:localStorage,consumer:directory.consumer});
+    seed = row?.seed ?? 7;
     session = null;
     field.clear();
-    rowsMenu.value = row?.rowId ?? '';
+    rowsMenu.value = row ? id : '';
     if (bookmark) {
       const url = new URL(location.href);
-      url.search = row ? new URLSearchParams({row:row.rowId}).toString() : '';
+      url.search = row ? new URLSearchParams({[selector]:id}).toString() : '';
       history.replaceState(null,'',url);
     }
-    message(id && !row ? '原表行不在此固定目录中。' : '',id && !row ? 'unknown-row' : '');
+    message(id && !row ? (partial?'局部参照不在此固定清单中。':'原表行不在此固定目录中。') : '',
+      id && !row ? (partial?'unknown-reference':'unknown-row') : '');
     refreshMenu();
   };
-  for (const row of directory.rows.values()) {
-    rowsMenu.append(new Option(`${row.displayTitle} · ${row.rowId} · ${row.cells}`,row.rowId));
+  for (const [id,row] of entries) {
+    rowsMenu.append(new Option(`${row.displayTitle} · ${row.rowId} · ${row.cells}`,id));
   }
   rowsMenu.addEventListener('change',() => select(rowsMenu.value,true));
   const params = new URL(location.href).searchParams;
-  if (params.size && (params.size !== 1 || !params.has('row'))) {
+  if (params.size && (params.size !== 1 || !params.has(selector))) {
     rowsMenu.disabled = false;
-    message('书签参数无效。','unknown-row');
-  } else select(params.get('row') ?? '',false);
+    message('书签参数无效。',partial?'unknown-reference':'unknown-row');
+  } else select(params.get(selector) ?? '',false);
 } catch (error) {
   message(error.message,errorCode(error));
 }
