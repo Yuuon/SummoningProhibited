@@ -44,6 +44,9 @@ const routes = {
     act_talk_envoy act_retell_west_watergate act_repatriate_envoy`,
   'triumph.r09': `${triumphCorrectionFiles} act_identify_hero act_talk_hero act_reconcile_rosters act_publish_correction
     act_confirm_correction_hero act_repatriate_hero`,
+  'outsider.r12': 'do-id-a do-first do-second go-0-1 do-id-b go-1-2 identify open do-public do-choice agree send',
+  'triumph.r11': 'do-id-a do-witness go-0-1 do-id-b go-1-2 identify open do-order do-match do-hearing agree send',
+  'cult.r12': 'do-id-a do-id-b go-0-1 do-proof do-channel do-speak go-1-2 do-exit identify open agree send',
   'triumph.r10': 'do-id-a do-id-b go-0-2 identify open go-2-1 do-window go-1-2 do-side do-leave agree send',
   'despair.r04': `act_inspect_returned_seat_slip e-camp-ferry act_rollcall_ferry e-ferry-command act_inspect_command_stay_roster
     act_dispatch_adjutant e-command-shelter act_rollcall_shelter e-shelter-pass act_adjutant_takeover_pass act_identify_hero
@@ -85,6 +88,9 @@ const routes = {
 };
 export const primaryRoutes = Object.fromEntries(Object.entries(routes).map(([row,route]) => [row,words(route)]));
 export const alternateRoutes = {
+  'outsider.r12':words('do-first do-second go-0-2 do-public go-2-1 do-id-b go-1-0 do-id-a go-0-2 identify open do-choice agree send'),
+  'cult.r12':words('go-0-1 do-proof do-channel do-speak go-1-2 do-exit go-2-0 do-id-a do-id-b go-0-2 identify open agree send'),
+  'triumph.r11':words('do-witness go-0-2 do-order do-match do-hearing go-2-1 do-id-b go-1-0 do-id-a go-0-2 identify open agree send'),
   'war.r07':words('read-receipt station-barracks check-barracks ask-coach barracks-station station-freight wait-freight compare-waybill ask-escort shed-post ask-medic ask-registrar post-warehouse match-wrist match-notch identify ask-both-to-leave choose-return manual-return'),
   'triumph.r09':words(`${triumphCorrectionFiles} act_reconcile_rosters act_publish_correction act_identify_hero act_talk_hero
     act_confirm_correction_hero act_repatriate_hero`),

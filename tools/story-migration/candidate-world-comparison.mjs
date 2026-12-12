@@ -14,8 +14,13 @@ const eventFor={talk:'talked',observe:'observed',sign:'signed',signSubject:'sign
   readyCollaborator:'collaborator-ready',completeHandoff:'local-handoff-completed',
   authorizeCarry:'carry-authorized',haltPublication:'publication-stopped',resolvePublicationConflict:'publication-conflict-resolved',
   reconcilePublicRecord:'public-record-reconciled',publishPublicCorrection:'public-record-corrected',
+  preparePublicDisclosure:'public-disclosure-prepared',publishDisclosure:'material-disclosed',
+  followPublicDisclosure:'public-disclosure-followed-up',
   confirmSourceProtection:'source-protection-confirmed',cutSummoningSource:'summoning-source-cut',
   verifySummoningSource:'summoning-source-verified'};
+const disclosureOperations=new Map([
+  ['preparePublicDisclosure','prepare'],['publishDisclosure','publish'],['followPublicDisclosure','followup'],
+]);
 const sourceOperations=new Map([
   ['confirmSourceProtection','protection'],['cutSummoningSource','cut'],['verifySummoningSource','checks'],
 ]);
@@ -65,7 +70,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const witnessOmissions=[];
   let undertaking, relief, transfer, identity, obligation, omitted, passage, passageCooperation, carriedReturn, localPublication;
   let passageCheckPointers;
-  let localHandoff, localHandoffSource, publicCorrection;
+  let localHandoff, localHandoffSource, publicCorrection, publicDisclosure;
   const summoningSource=mapping.summoningSource?{checks:[]}:null;
   for(const [index,action] of source.actions.entries()) {
     const [verb,sourceId]=mapping.actions[index];
@@ -91,10 +96,12 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       authorizeCarry:['category','requires','grant','afterIdentity'],
       haltPublication:['category','requires','grant'],resolvePublicationConflict:['category','requires','grant','afterIdentity'],
       reconcilePublicRecord:['category','requires','grant'],publishPublicCorrection:['category','requires','grant'],
+      preparePublicDisclosure:['category','requires','grant'],publishDisclosure:['category','requires','grant'],
+      followPublicDisclosure:['category','requires','grant','afterIdentity'],
       ...Object.fromEntries([...sourceOperations.keys()].map(verb=>[verb,['category','requires','grant']])),
       use:['category','grant','requires','type','instanceId'],
       omit:['category','requires','grant']};
-    const withConditions=field&&(sourceOperations.has(verb)||['read','ask','relocate','raise','offer','verify','present','releaseObligation',
+    const withConditions=field&&(sourceOperations.has(verb)||disclosureOperations.has(verb)||['read','ask','relocate','raise','offer','verify','present','releaseObligation',
       'clearPassage','divertPassage','readyCollaborator','completeHandoff',
       'authorizeCarry','haltPublication','resolvePublicationConflict','signSubject','use','omit',
       'reconcilePublicRecord','publishPublicCorrection'].includes(verb));
@@ -111,7 +118,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       for(const name of Object.keys(visibleWhen)) check(name==='excludes'&&verb!=='verify'||
         name==='actorPresent'&&['read','ask','verify','offer'].includes(verb)||
         name==='completedAction'&&(['raise','present','ask','releaseObligation','clearPassage','completeHandoff','authorizeCarry',
-          'resolvePublicationConflict','signSubject'].includes(verb)||witnessOmit),
+          'resolvePublicationConflict','signSubject','followPublicDisclosure'].includes(verb)||witnessOmit),
       path+'/visibleWhen/'+name,'未映射条件');
       check(Array.isArray(visibleIf)&&visibleIf.every(fact=>facts.has(fact)),path+'/visibleIf','未知前置事实');
       check(Array.isArray(excludes)&&excludes.every(fact=>facts.has(fact)),path+'/visibleWhen/excludes','未知排除事实');
@@ -258,6 +265,51 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           result:path+'/grant',resultSource:'/evidence/'+source.evidence.indexOf(result)+'/source',
           ...(action.visibleWhen?.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),
           inputs:inputPointers,worldRule:'/world/summoningSource/'+slot+suffix};
+        break;
+      }
+      case 'preparePublicDisclosure':
+      case 'publishDisclosure':
+      case 'followPublicDisclosure': {
+        const stage=disclosureOperations.get(verb), result=facts.get(grant);
+        const recordId=fieldNegotiation.dispute?.id;
+        const method=mapping.publicDisclosure;
+        check(field&&typeof recordId==='string'&&!publicDisclosure?.[stage]&&
+          (stage==='prepare'?method==='hearing'&&!publicDisclosure:
+            stage==='publish'?(method==='hearing'?publicDisclosure?.prepare:method==='materials'&&!publicDisclosure):
+              method==='materials'&&publicDisclosure?.publish)&&
+          ['talk','inspect'].includes(action.category)&&result?.kind==='fact'&&result.source===target&&
+          (afterIdentity===undefined||stage==='followup'&&afterIdentity===true&&completedAction===opening.id)&&
+          requires.length>0,path,'公开材料缺少原办理动作、地点或前置材料');
+        const earlier=stage==='followup'?publicDisclosure.publish:stage==='publish'?publicDisclosure?.prepare:null;
+        if(earlier) check(requires.includes(earlier.resultFact),path+'/requires','须引用本次公开或核定结果');
+        if(stage==='publish'&&earlier) check(earlier.at===id(at)&&earlier.target===local,path,'听证须在核定卷宗的受理点提交');
+        const inputPointers=[], inputSources=new Set();
+        const inputs=requires.map((fact,i)=>{
+          const matches=Object.entries(mappedActions).filter(([,entry])=>sourceActions.get(entry.id).grant===fact);
+          const [[actionId,origin]=[]]=matches;
+          const evidence=facts.get(fact);
+          const [kind]=actionId?.split(':')??[];
+          check(matches.length===1&&source.actions.filter(action=>action.grant===fact).length===1&&
+            evidence.kind==='fact'&&typeof evidence.source==='string'&&!evidence.derivedFrom&&!inputSources.has(evidence.source)&&
+            (fact===earlier?.resultFact?kind===(stage==='publish'?'preparePublicDisclosure':'publishDisclosure'):
+              ['read','ask'].includes(kind)&&sourceActions.get(origin.id).target===evidence.source),
+          path+'/requires/'+i,'所用材料须回指唯一原动作和独立的来源，或本次办理记录');
+          inputSources.add(evidence.source);
+          inputPointers.push({actionId,requires:path+'/requires/'+i,grant:origin.path+'/grant',
+            source:'/evidence/'+source.evidence.indexOf(evidence)+'/source'});
+          return {fact:id(fact),source:evidence.source,actionId};
+        });
+        publicDisclosure??={recordId:id(recordId),method};
+        when.variant=publicDisclosure.recordId;
+        if(verb==='publishDisclosure'&&method==='hearing') when.event='hearing-dossier-submitted';
+        publicDisclosure[stage]={sourceAction:id(sourceId),at:id(at),target:local,category:action.category,cost:action.cost,
+          excludes:excludes.map(id),resultFact:id(grant),resultSource:result.source,inputs,
+          ...(afterIdentity?{requiresIdentity:true,requiresOpened:true}:{})};
+        correctionSource={recordId:'/fieldNegotiation/dispute/id',sourceAction:path+'/id',at:path+'/at',target:path+'/target',
+          cost:path+'/cost',category:path+'/category',result:path+'/grant',resultSource:'/evidence/'+source.evidence.indexOf(result)+'/source',
+          ...(action.visibleWhen?.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),
+          ...(openingPointer?{opening:openingPointer,identity:path+'/afterIdentity'}:{}),
+          inputs:inputPointers,worldRule:'/world/publicDisclosure/'+stage};
         break;
       }
       case 'reconcilePublicRecord':
@@ -494,6 +546,9 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           (!mapping.carriedReturn||carriedReturn&&requires.includes(carriedReturn.resultFact))&&
           (!mapping.localPublication||localPublication?.conflict&&requires.includes(localPublication.conflict.resultFact))&&
           (!mapping.publicCorrection||publicCorrection?.publish&&requires.map(id).includes(publicCorrection.publish.resultFact))&&
+          (!mapping.publicDisclosure||publicDisclosure?.publish&&
+            (publicDisclosure.method==='hearing'||publicDisclosure.followup)&&
+            requires.map(id).includes((publicDisclosure.followup??publicDisclosure.publish).resultFact))&&
           (!summoningSource||summoningSource.cut&&(summoningSource.checks.length?
             summoningSource.checks.every(check=>requires.map(id).includes(check.resultFact)):
             requires.map(id).includes(summoningSource.cut.resultFact)))&&
@@ -509,6 +564,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         if(carriedReturn) offers.at(-1).fieldEffect=carriedReturn.id;
         if(localPublication) offers.at(-1).fieldEffect=localPublication.id;
         if(publicCorrection) offers.at(-1).publicCorrection=publicCorrection.recordId;
+        if(publicDisclosure) offers.at(-1).publicDisclosure=publicDisclosure.recordId;
         if(summoningSource) offers.at(-1).summoningSource=true;
         receipts[when.offer]=agreement.receipt;
         endings.push({when:{event:'returned',target:id(subject),basis:'voluntary',offer:when.offer},
@@ -623,6 +679,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     Boolean(localHandoff?.complete)===Boolean(mapping.localHandoff)&&
     Boolean(carriedReturn)===Boolean(mapping.carriedReturn)&&Boolean(localPublication?.conflict)===Boolean(mapping.localPublication)&&
     Boolean(publicCorrection?.publish)===Boolean(mapping.publicCorrection)&&
+    Boolean(publicDisclosure?.publish)===Boolean(mapping.publicDisclosure)&&
     offers.length===1,
   '/fieldNegotiation','现场处置与映射不符');
   const proofCount=field?identityRule.sources.length:2;
@@ -723,6 +780,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(carriedReturn?{carriedReturn}:{}),
       ...(localPublication?{localPublication}:{}),
       ...(publicCorrection?{publicCorrection}:{}),
+      ...(publicDisclosure?{publicDisclosure}:{}),
       ...(summoningSource?{summoningSource}:{}),
       identitySources:identityRule.sources.length,identityProof:identityRule.proof.map(id),
       facts:source.evidence.map(fact=>({...fact,...(identityRule.proof.includes(fact.id)?{identifies:id(subject)}:{})})),
@@ -730,7 +788,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     story:{intro:source.intro,choices,nodes:scenes,speakers,receipts,endings,
       investigation:Object.fromEntries(investigationKeys.map(key=>[key,investigation[key]]))},
   };
-  const localOnly=partial||materialWitness;
+  const localOnly=partial||materialWitness||publicDisclosure;
   const sourceMap={kind:partial?'partial-obligation-witness':materialWitness?mapping.scope:'isolated-comparison',row,cells:mapping.cells,
     source:{file:candidate.file,sha256:candidate.sha256,version:source.version,id:source.id,configId:source.configId},
     target:localOnly?{caseId:packId}:{caseId:packId,selector:'case='+packId},
@@ -753,7 +811,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     ...(mapping.sourceReference?{sourceReference:mapping.sourceReference}:{}),
   };
   try {
-    if(summoningSource) {
+    if(summoningSource||publicDisclosure) {
       validateCatalogPack(pack);
       const packSha256=digest(pack);
       createSystemExploration(pack,{fixedBinding:{contract:'system-exploration',caseId:pack.id,configId:pack.configId,
@@ -785,7 +843,7 @@ export async function emitCandidateComparisons(out,comparisons,{readerVersion}={
     const path='cases/'+pack.id+'.json';
     const packSha256=digest(pack);
     manifest.push({contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
-      packSha256,readerVersion:readerVersion?.(pack)??(pack.world.summoningSource?readerVersionForPack(pack):'1'),
+      packSha256,readerVersion:readerVersion?.(pack)??(pack.world.summoningSource||pack.world.publicDisclosure?readerVersionForPack(pack):'1'),
       bundleSha256:digest({packSha256,sourceMap}),path});
     outputs[path]=pack;
     outputs['source-maps/'+pack.id+'.json']=sourceMap;
