@@ -9,6 +9,7 @@ const eventFor={talk:'talked',observe:'observed',sign:'signed',verify:'identifie
   raise:'refused',offer:'agreed',return:'returned',dispatch:'relief-dispatched',takeover:'relief-on-post',
   check:'compared',present:'compared',transfer:'transferred',read:'researched',ask:'researched',relocate:'relocated',use:'used',
   releaseObligation:'obligation-released',clearPassage:'passage-cleared',divertPassage:'passage-cooperated',
+  readyCollaborator:'collaborator-ready',completeHandoff:'local-handoff-completed',
   authorizeCarry:'carry-authorized',haltPublication:'publication-stopped',resolvePublicationConflict:'publication-conflict-resolved'};
 const investigationKeys=['investigationLanes','investigationCards','investigationLeads','investigationLinks'];
 
@@ -56,6 +57,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const witnessOmissions=[];
   let undertaking, relief, transfer, identity, obligation, omitted, passage, passageCooperation, carriedReturn, localPublication;
   let passageCheckPointers;
+  let localHandoff, localHandoffSource;
   for(const [index,action] of source.actions.entries()) {
     const [verb,sourceId]=mapping.actions[index];
     const path='/actions/'+index;
@@ -75,12 +77,14 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       read:['category','grant','requires'],ask:['category','grant','requires','afterIdentity'],
       relocate:['category','requires','grant','actorMoves'],releaseObligation:['category','requires','grant','afterIdentity'],
       clearPassage:['category','requires','grant','afterIdentity'],divertPassage:['category','requires','grant'],
+      readyCollaborator:['category','requires','grant'],completeHandoff:['category','requires','grant','afterIdentity'],
       authorizeCarry:['category','requires','grant','afterIdentity'],
       haltPublication:['category','requires','grant'],resolvePublicationConflict:['category','requires','grant','afterIdentity'],
       use:['category','grant','requires','type','instanceId'],
       omit:['category','requires','grant']};
     const withConditions=field&&['read','ask','relocate','raise','offer','verify','present','releaseObligation',
-      'clearPassage','divertPassage','authorizeCarry','haltPublication','resolvePublicationConflict','use','omit'].includes(verb);
+      'clearPassage','divertPassage','readyCollaborator','completeHandoff',
+      'authorizeCarry','haltPublication','resolvePublicationConflict','use','omit'].includes(verb);
     const witnessOmit=materialWitness&&verb==='omit';
     for(const name of Object.keys(action)) check(common.includes(name)||fields[verb].includes(name)||
       withConditions&&(name==='visibleWhen'||name==='visibleIf'&&['verify','read','ask'].includes(verb))||
@@ -93,14 +97,14 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     if(withConditions) {
       for(const name of Object.keys(visibleWhen)) check(name==='excludes'&&verb!=='verify'||
         name==='actorPresent'&&['read','ask','verify','offer'].includes(verb)||
-        name==='completedAction'&&(['raise','present','ask','releaseObligation','clearPassage','authorizeCarry',
+        name==='completedAction'&&(['raise','present','ask','releaseObligation','clearPassage','completeHandoff','authorizeCarry',
           'resolvePublicationConflict'].includes(verb)||witnessOmit),
       path+'/visibleWhen/'+name,'未映射条件');
       check(Array.isArray(visibleIf)&&visibleIf.every(fact=>facts.has(fact)),path+'/visibleIf','未知前置事实');
       check(Array.isArray(excludes)&&excludes.every(fact=>facts.has(fact)),path+'/visibleWhen/excludes','未知排除事实');
       check(actorPresent===undefined||actorOrigins.has(actorPresent),path+'/visibleWhen/actorPresent','未知在场人物');
     }
-    if(completedAction!==undefined||['present','clearPassage','authorizeCarry','resolvePublicationConflict'].includes(verb)) {
+    if(completedAction!==undefined||['present','clearPassage','completeHandoff','authorizeCarry','resolvePublicationConflict'].includes(verb)) {
       check(completedAction===opening.id&&
       target===subject&&at===returnRule.position&&afterIdentity===true,path+'/visibleWhen/completedAction','须完成原本人开谈');
     }
@@ -267,6 +271,39 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           ...(passageCooperation?{cooperation:passageCooperation}:{})};
         break;
       }
+      case 'readyCollaborator': {
+        const spec=mapping.localHandoff;
+        const hotspotIndex=source.hotspots[at].findIndex(point=>point.id===target);
+        const hotspot=source.hotspots[at][hotspotIndex], evidence=facts.get(grant);
+        const speaker=spec?.fromSpeaker?investigation.investigationSpeakers[spec.collaborator]:null;
+        const hotspotPointer='/hotspots/'+at+'/'+hotspotIndex;
+        check(field&&spec&&!localHandoff&&hotspot.kind==='ledger'&&target!==subject&&
+          action.category==='inspect'&&at===returnRule.position&&
+          evidence?.kind==='fact'&&evidence.source===target&&
+          (spec.fromSpeaker?speaker?.role==='field'&&speaker.label:evidence.sourceLabel===hotspot.label),
+        path,'协作者及就位须有同地原热点和来源');
+        localHandoff={id:id(spec.id),at:id(at),hotspot:local,subject:id(subject),collaborator:id(spec.collaborator),
+          ready:{requires:requires.map(id),excludes:excludes.map(id),fact:id(grant),cost:action.cost}};
+        localHandoffSource={hotspot:hotspotPointer,ready:path,
+          collaborator:spec.fromSpeaker?'/investigation/investigationSpeakers/'+spec.collaborator:
+            '/evidence/'+source.evidence.findIndex(fact=>fact.id===grant)+'/sourceLabel'};
+        when.variant=localHandoff.id;
+        break;
+      }
+      case 'completeHandoff': {
+        const spec=mapping.localHandoff, beats=investigation.investigationBeats[sourceId];
+        const spoken=spec?.fromSpeaker?beats?.findIndex(([speaker])=>speaker===spec.collaborator):-1;
+        const readyIndex=requires.indexOf(localHandoff?.ready.fact);
+        check(field&&localHandoff&&!localHandoff.complete&&action.category==='talk'&&
+          id(at)===localHandoff.at&&readyIndex>=0&&
+          facts.get(grant)?.kind==='fact'&&facts.get(grant).source===target&&(!spec.fromSpeaker||spoken>=0),
+        path,'实际交接须引用同地协作者、原材料和就位');
+        localHandoff.complete={requires:requires.map(id),excludes:excludes.map(id),fact:id(grant),cost:action.cost};
+        Object.assign(localHandoffSource,{complete:path,readyRequires:path+'/requires/'+readyIndex,
+          ...(spoken>=0?{collaboratorBeat:'/investigation/investigationBeats/'+sourceId+'/'+spoken}:{})});
+        when.variant=localHandoff.id;
+        break;
+      }
       case 'authorizeCarry': {
         const spec=mapping.carriedReturn;
         check(field&&spec&&!carriedReturn&&action.category==='talk'&&requires.length===1&&requires[0]===spec.compared&&
@@ -356,6 +393,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           (!mapping.relief||relief?.postAt&&requires.map(id).includes(relief.onPostFact))&&
           (!mapping.transfer||transfer&&requires.map(id).includes(transfer.receipt))&&
           (!mapping.passage||passage&&requires.includes(passage.resultFact))&&
+          (!mapping.localHandoff||localHandoff?.complete&&requires.includes(localHandoff.complete.fact))&&
           (!mapping.carriedReturn||carriedReturn&&requires.includes(carriedReturn.resultFact))&&
           (!mapping.localPublication||localPublication?.conflict&&requires.includes(localPublication.conflict.resultFact))&&
           (!mapping.obligation||obligation&&requires.includes(partial?.resultFact??obligation.resultFact)),
@@ -366,6 +404,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           ...(undertaking?{undertaking:undertaking.id}:{}),...(relief?{relief:relief.unit}:{}),
           ...(transfer?{transfer:transfer.id}:{}),...(obligation?{obligation:obligation.relationId}:{})});
         if(passage) offers.at(-1).passage=passage.id;
+        if(localHandoff) offers.at(-1).localHandoff=localHandoff.id;
         if(carriedReturn) offers.at(-1).fieldEffect=carriedReturn.id;
         if(localPublication) offers.at(-1).fieldEffect=localPublication.id;
         receipts[when.offer]=agreement.receipt;
@@ -400,6 +439,13 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         excludes:path+'/visibleWhen/excludes',...(openingPointer?{opening:openingPointer}:{}),result:path+'/grant',
         worldRule:'/world/localPassage'+(verb==='divertPassage'?'/cooperation':'')}:{}),
       ...(verb==='clearPassage'&&passageCheckPointers?{fieldChecks:passageCheckPointers}:{}),
+      ...(['readyCollaborator','completeHandoff'].includes(verb)?{
+        at:path+'/at',target:path+'/target',cost:path+'/cost',result:path+'/grant',
+        ...(action.requires?{requires:path+'/requires'}:{}),
+        ...(action.visibleWhen?.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),
+        ...(openingPointer?{opening:openingPointer}:{}),
+        worldRule:'/world/localHandoff/'+(verb==='readyCollaborator'?'ready':'complete'),
+      }:{}),
       ...(verb==='authorizeCarry'?{at:path+'/at',target:path+'/target',cost:path+'/cost',requires:path+'/requires',
         excludes:path+'/visibleWhen/excludes',opening:openingPointer,result:path+'/grant',worldRule:'/world/carriedReturn'}:{}),
       ...(['haltPublication','resolvePublicationConflict'].includes(verb)?{
@@ -457,6 +503,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     '/fieldNegotiation/agreements','同意须引用本人的现场核对结论');
   check(Boolean(undertaking)===Boolean(mapping.undertaking)&&Boolean(relief?.postAt)===Boolean(mapping.relief)&&
     Boolean(transfer)===Boolean(mapping.transfer)&&Boolean(passage)===Boolean(mapping.passage)&&
+    Boolean(localHandoff?.complete)===Boolean(mapping.localHandoff)&&
     Boolean(carriedReturn)===Boolean(mapping.carriedReturn)&&Boolean(localPublication?.conflict)===Boolean(mapping.localPublication)&&
     offers.length===1,
   '/fieldNegotiation','现场处置与映射不符');
@@ -554,6 +601,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(transfer?{transfer}:{}),refusals,negotiation:{offers,...(identity?{identity}:{}),...(materialInputs?{materialChecks}:{})},
       ...(fieldwork?{fieldwork}:{}),...(obligation?{obligations:[obligation]}:{}),
       ...(passage?{localPassage:passage}:{}),
+      ...(localHandoff?{localHandoff}:{}),
       ...(carriedReturn?{carriedReturn}:{}),
       ...(localPublication?{localPublication}:{}),
       identitySources:identityRule.sources.length,identityProof:identityRule.proof.map(id),
@@ -573,6 +621,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     investigation:Object.fromEntries(investigationKeys.map(key=>[key,'/investigation/'+key])),
     agreements:{[offers[0].id]:'/fieldNegotiation/agreements/'+candidate.agreements[0]},
     ...(comparisonChain?{comparisonChain}:{}),
+    ...(localHandoffSource?{localHandoff:localHandoffSource}:{}),
     ...(field?{projections,actors:Object.fromEntries(actors.map(({id},i)=>[id,'/actors/'+i])),
       evidence:Object.fromEntries(source.evidence.map(({id},i)=>[id,'/evidence/'+i]))}:{}),
     ...(materialInputs||obligation||mapping.sourceAudit?{

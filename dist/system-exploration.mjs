@@ -9,6 +9,7 @@ import {createWorldProcedures} from './world-procedures.mjs';
 import {createWorldDeviceTests} from './world-device-tests.mjs';
 import {createWorldReturnChannel} from './world-return-channel.mjs';
 import {createWorldLocalPassage} from './world-local-passage.mjs';
+import {createWorldLocalHandoff} from './world-local-handoff.mjs';
 import {createWorldCarriedReturn} from './world-carried-return.mjs';
 import {createWorldLocalPublication} from './world-local-publication.mjs';
 import {createWorldWitnessReadings} from './world-witness-readings.mjs';
@@ -58,6 +59,8 @@ const verbs = {
   witnessRead:{label:'在场核阅材料',category:'talk'},
   takeMaterial:{type:'pickup',label:'携带现场原件',category:'pickup'},
   discardMaterial:{type:'discard',label:'舍弃原件',category:'item',cost:0},
+  readyCollaborator:{label:'请现场协作者就位',category:'inspect'},
+  completeHandoff:{label:'与在场人员办理交接',category:'talk'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -85,7 +88,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const {world,evaluation,legacySave,story={}}=pack;
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','handoff','negotiation',
     'identityProof','undertaking','refusals','relief','transfer','fieldwork','obligations','procedures','deviceTests','returnChannel',
-    'localPassage','carriedReturn','localPublication','witnessReadings'])&&
+    'localPassage','localHandoff','carriedReturn','localPublication','witnessReadings'])&&
     Array.isArray(world.returnSites));
   const places=index(pack.nodes), entities=index(world.entities), facts=index(world.facts);
   const links=index(world.links), items=index(world.inventory);
@@ -216,6 +219,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const localPassage=createWorldLocalPassage(world.localPassage,{assert:requireWorld,only,key,positive,records,facts,
     subject,entities,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject,
     fieldOrigins:fieldwork?.origins});
+  const localHandoff=createWorldLocalHandoff(world.localHandoff,{assert:requireWorld,only,key,positive,records,facts,
+    subject,entities,sites,present,openedBySubject,hasComparisonRecords});
   const carriedReturn=createWorldCarriedReturn(world.carriedReturn,{assert:requireWorld,only,key,positive,records,facts,items,
     entities,subject,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject});
   const publication=createWorldLocalPublication(world.localPublication,{assert:requireWorld,only,key,positive,records,facts,
@@ -223,6 +228,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const fieldEffect=carriedReturn??publication;
   requireWorld(!localPassage||negotiation&&offers.size>0&&!transfer&&!returnChannel&&
     localPassage.at===(identitySite?.at??entities.get(subject)?.at));
+  requireWorld(!localHandoff||negotiation&&offers.size>0&&!transfer&&
+    localHandoff.at===(identitySite?.at??entities.get(subject)?.at));
   requireWorld(!fieldEffect||negotiation&&offers.size>0&&!(carriedReturn&&publication)&&!transfer&&!returnChannel&&!localPassage&&
     fieldEffect.at===(identitySite?.at??entities.get(subject)?.at));
   const direct=[...entities.values()].flatMap(entity=>
@@ -291,7 +298,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...[...refusals.values()].map(topic=>topic.claim),...(undertaking?[undertaking.receiptFact]:[]),
       ...reliefSteps.map(step=>step.fact),...(transfer?.derived??[]),...relocationResults,...materialRules.map(rule=>rule.resultFact),
       ...(obligations?.results??[]),...(procedures?.results??[]),...(deviceTests?.outputs??[]),...(localPassage?.outputs??[]),
-      ...(fieldEffect?.outputs??[]),...boundResults];
+      ...(fieldEffect?.outputs??[]),...(localHandoff?.outputs??[]),...boundResults];
     for(const id of witnessReadings?.outputs??[]) {
       if(direct.includes(id)||derived.includes(id)) {
         const i=world.witnessReadings.findIndex(rule=>rule.resultFact===id);
@@ -302,7 +309,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     requireWorld((negotiation.opening===undefined||facts.has(negotiation.opening))&&
       (negotiation.openingCost===undefined||positive(negotiation.openingCost))&&(offers.size>0||transfer?.rule.immediate||inspectionOnly)&&
       [...offers.values()].every(offer=>only(offer,['id','requires','consent','visibleWith','undertaking','relief','transfer',
-        'present','excludes','obligation','procedure','channel','passage','fieldEffect'])&&records(offer.requires)&&participants(offer.present)&&
+        'present','excludes','obligation','procedure','channel','passage','fieldEffect','localHandoff'])&&records(offer.requires)&&participants(offer.present)&&
         records(offer.excludes??[])&&
         (offer.visibleWith===undefined||records(offer.visibleWith))&&
         (offer.undertaking===undefined||undertaking?.id===offer.undertaking&&offer.requires.includes(undertaking.receiptFact))&&
@@ -317,6 +324,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         (procedures?procedures.validOffer(offer):offer.procedure===undefined)&&
         (returnChannel?returnChannel.validOffer(offer):offer.channel===undefined)&&
         (localPassage?localPassage.validOffer(offer):offer.passage===undefined)&&
+        (localHandoff?localHandoff.validOffer(offer):offer.localHandoff===undefined)&&
         (fieldEffect?fieldEffect.validOffer(offer):offer.fieldEffect===undefined)&&
         offer.requires.every(id=>facts.get(id).kind==='fact'&&!agreementFacts.includes(id))&&
         (offer.consent===undefined||facts.get(offer.consent)?.kind==='fact'&&!facts.get(offer.consent).identifies))&&
@@ -369,7 +377,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     'withdrawn','operated','waited','used','compared','requested','reserved','received','acknowledged','opened','agreed','returned',
     'signed','refused','relief-dispatched','relief-on-post','gathered','quoted','transferred','researched','equipped','photographed',
     'relocated','obligation-released','procedure-prepared','procedure-effective','device-tested','passage-cleared','passage-cooperated',
-    'carry-authorized','publication-stopped','publication-conflict-resolved','witness-read','material-taken','material-discarded'];
+    'carry-authorized','publication-stopped','publication-conflict-resolved','witness-read','material-taken','material-discarded',
+    'collaborator-ready','local-handoff-completed'];
   const validWhen=when=>only(when,['event','target','outcome','basis','facts','acquired','offer','variant','before','state','reading'])&&
     outcomes.includes(when.event)&&(when.target===undefined||entities.has(when.target)||when.event==='moved'&&links.has(when.target))&&
     records(when.facts??[])&&(when.variant===undefined||key(when.variant))&&
@@ -461,6 +470,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(deviceTests?deviceTests.initial():{}),
       ...(returnChannel?{channelOutputs:returnChannel.initial()}:{}),
       ...(localPassage?{localPassageState:localPassage.initial()}:{}),
+      ...(localHandoff?{localHandoffState:localHandoff.initial()}:{}),
       ...(carriedReturn?carriedReturn.initial():{}),
       ...(publication?{localPublicationState:publication.initial()}:{}),
       ...(transfer?.rule.gather||fieldwork?{actorPositions:Object.fromEntries([...entities.values()].filter(person).map(e=>[e.id,e.at]))}:{}),
@@ -536,14 +546,17 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       event.type==='compared'&&event.variant===id&&event.target===rule.target&&event.at===rule.at&&
       args.targetId===rule.target&&event.facts?.includes(id)&&sameJSON(args.materialIds,rule.materials)):0;
   }
-  const hasComparisonRecords=(s,ids)=>hasFacts(s,ids)&&ids.every(id=>!materialChecks.has(id)||comparisonRevision(s,id)>0);
+  function hasComparisonRecords(s,ids) {
+    return hasFacts(s,ids)&&ids.every(id=>!materialChecks.has(id)||comparisonRevision(s,id)>0);
+  }
   const negotiationPlace=identitySite?.at??entities.get(subject)?.at;
   const procedureReceipt=(s,offer)=>s.position===negotiationPlace&&present(s,subject)?
     procedures.recorded(s,offer.procedure):null;
   const offerReady=(s,offer)=>localConditions(s,offer)&&hasComparisonRecords(s,offer.requires)&&(!offer.undertaking||signed(s))&&
     (!offer.relief||reliefOnPost(s))&&(!offer.transfer||transfer.recorded(s))&&(!offer.obligation||obligations.released(s,offer.obligation))&&
     (!offer.procedure||procedureReceipt(s,offer))&&(!offer.channel||returnChannel.review(s))&&
-    (!offer.passage||localPassage.current(s))&&(!offer.fieldEffect||fieldEffect.current(s));
+    (!offer.passage||localPassage.current(s))&&(!offer.localHandoff||localHandoff.current(s))&&
+    (!offer.fieldEffect||fieldEffect.current(s));
   function returnBlock(s,entity) {
     if(s.verified!==entity.id||entity.id!==subject) return '尚未核实该对象身份。';
     const site=sites.get(s.position);
@@ -560,6 +573,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         return offer&&accepted&&(!offer.transfer||receipt.transferRevision===s.transaction?.revision)&&
           (!offer.channel||returnChannel.authorized(s,receipt,acceptance))&&
           (!offer.passage||localPassage.authorized(s,receipt,acceptance))&&
+          (!offer.localHandoff||localHandoff.authorized(s,receipt,acceptance))&&
           (!offer.fieldEffect||receipt.fieldEffectRevision===fieldEffect.current(s)?.revision&&
             receipt.fieldEffectRevision===acceptance?.fieldEffectRevision&&receipt.revision>receipt.fieldEffectRevision)&&
           (!offer.procedure||receipt.procedureRevision===procedureReceipt(s,offer)?.revision&&
@@ -661,6 +675,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       deviceTests?.candidates(s,id,add,witnessReadings?.ready);
       witnessReadings?.candidates(s,id,add);
       localPassage?.candidates(s,id,add);
+      localHandoff?.candidates(s,id,add);
       carriedReturn?.candidates(s,id,add);
       publication?.candidates(s,id,add);
       for(const comparison of entity.checks??[]) if(comparison.showMissing||s.evidence.includes(comparison.material)) {
@@ -943,6 +958,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'clearPassage':
         message=localPassage.apply(s,next,event,learn);
         break;
+      case 'readyCollaborator':
+      case 'completeHandoff':
+        message=localHandoff.apply(s,next,verb,event,learn);
+        break;
       case 'divertPassage':
         message=localPassage.cooperate(s,next,event,learn);
         break;
@@ -1021,6 +1040,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         if(choice.offer.passage) {
           event.passageRevision=localPassage.current(s).revision;
           next.consentReceipt.passageRevision=event.passageRevision;
+        }
+        if(choice.offer.localHandoff) {
+          event.handoffRevision=localHandoff.current(s).revision;
+          next.consentReceipt.handoffRevision=event.handoffRevision;
         }
         if(choice.offer.fieldEffect) {
           event.fieldEffectRevision=fieldEffect.current(s).revision;

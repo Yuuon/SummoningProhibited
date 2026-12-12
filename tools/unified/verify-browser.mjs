@@ -10,7 +10,7 @@ const [root,playwright,chrome,reportPath,output] = process.argv.slice(2);
 assert(root && playwright && chrome && reportPath && output,
   'Usage: node tools/unified/verify-browser.mjs BUILD_ROOT PLAYWRIGHT_MODULE CHROME NODE_REPORT BROWSER_REPORT');
 const {chromium} = await import(pathToFileURL(resolve(playwright)));
-const {first,complete} = JSON.parse(await readFile(reportPath,'utf8'));
+const {first,complete,alternatives=[]} = JSON.parse(await readFile(reportPath,'utf8'));
 const {directory} = await loadBuild(resolve(root));
 const {server,url} = await serveUnified(root,0);
 const profile = await mkdtemp(join(tmpdir(),'unified-chrome-'));
@@ -65,11 +65,11 @@ async function use(page,session,id,{cancel=false}={}) {
   } else assert(!cancel,id+' lacks a confirmation');
 }
 
-async function traceRefusal(page,address,row,steps) {
-  const opening = steps.indexOf('negotiate:subject');
-  assert(opening>=0);
+async function traceRefusal(page,address,row,steps,afterReady=false) {
+  const branch = afterReady?steps.findIndex(id=>id.startsWith('readyCollaborator:')):steps.indexOf('negotiate:subject');
+  assert(branch>=0);
   const refusal = 'raise:subject:refusal0';
-  const route = [...steps.slice(0,opening+1),refusal];
+  const route = [...steps.slice(0,branch+1),refusal];
   await page.locator('#start').click();
   await page.locator('#confirm button[value=confirm]').click();
   await progress(page,0);
@@ -91,9 +91,42 @@ async function traceRefusal(page,address,row,steps) {
     assert.equal(view.consentReceipt,null);
     assert.equal(view.report,null);
     assert(!view.actions.some(action=>action.enabled&&steps.slice(-3).includes(action.id)));
-    return {revision:route.length,site:state.position,coldSha256:sha(saved)};
+    const handoff=JSON.parse(saved).state.localHandoffState;
+    if (afterReady) {
+      assert.equal(handoff.ready.revision,branch+1);
+      assert.equal(handoff.complete,null);
+    }
+    return {revision:route.length,site:state.position,coldSha256:sha(saved),
+      ...(afterReady?{readyRevision:handoff.ready.revision}:{})};
   } finally {
     await resumed.close();
+  }
+}
+
+async function traceAlternate(address,row,expected) {
+  let page = await open(address);
+  try {
+    await page.locator('#start').click();
+    await page.locator('#confirm button[value=confirm]').click();
+    await progress(page,0);
+    for (const [index,id] of expected.steps.entries()) {
+      const session = await directory.consumer().loadSave(await raw(page,row));
+      await use(page,session,id);
+      await progress(page,index+1);
+    }
+    const archive = await raw(page,row);
+    assert.equal(sha(archive),expected.coldSha256);
+    await page.close();
+    page = await open(address);
+    await page.locator('#resume').click();
+    const after = await progress(page,expected.revision);
+    assert.equal(after.phase,'complete');
+    assert.equal(Number(after.elapsed),expected.elapsed);
+    assert.equal(await page.locator('#response').getByText(`${expected.score} 分`,{exact:true}).count(),1);
+    assert.equal(await raw(page,row),archive);
+    return {revision:expected.revision,elapsed:expected.elapsed,score:expected.score,coldSha256:sha(archive)};
+  } finally {
+    if(!page.isClosed()) await page.close();
   }
 }
 
@@ -171,7 +204,8 @@ try {
   context.setDefaultTimeout(0);
   context.setDefaultNavigationTimeout(0);
   // Detect a missing selector through its immediate invariant, independent of any wait limit.
-  const checks = [], completed = [], refusalRows = new Set(['lost.r08','desire.r08','lost.r10']);
+  const checks = [], completed = [], handoffRows = new Set(['lost.r07','cult.r10']);
+  const refusalRows = new Set(['lost.r08','desire.r08','lost.r10',...handoffRows]);
   const fullRows = new Set([
     'royal-mandate.r05','royal-mandate.r12','triumph.r10','desire.r04','pursuit.r10','trend.r10',
     ...refusalRows,
@@ -212,6 +246,7 @@ try {
       if (!fullRows.has(row)) continue;
       const expected = complete.find(record => record.row === row);
       let revision = 1;
+      const coldStages=[];
       for(const id of expected.steps.slice(1)) {
         session = await directory.consumer().loadSave(await raw(page,row));
         if (row==='triumph.r10' && id.startsWith('return:')) {
@@ -228,6 +263,18 @@ try {
         }
         await use(page,session,id);
         await progress(page,++revision);
+        if (handoffRows.has(row)&&/^(readyCollaborator|completeHandoff|offer):/.test(id)) {
+          const checkpoint=await raw(page,row);
+          const {localHandoffState,consentReceipt}=JSON.parse(checkpoint).state;
+          await page.close();
+          page=await open(address);
+          await page.locator('#resume').click();
+          assert.equal((await progress(page,revision)).phase,'explore');
+          assert.equal(await raw(page,row),checkpoint);
+          coldStages.push({action:id,revision,readyRevision:localHandoffState.ready.revision,
+            handoffRevision:localHandoffState.complete?.revision??null,consentRevision:consentReceipt?.revision??null,
+            coldSha256:sha(checkpoint)});
+        }
       }
       const archive = await raw(page,row);
       assert.equal(sha(archive),expected.coldSha256);
@@ -258,7 +305,8 @@ try {
       }
       completed.push({row,revision,elapsed:expected.elapsed,score:expected.score,coldSha256:sha(archive),
         ...(row==='triumph.r10'?{cancelWrites:0}:{}),
-        ...(refusalRows.has(row)?{refusal:await traceRefusal(page,address,row,expected.steps)}:{})});
+        ...(refusalRows.has(row)?{refusal:await traceRefusal(page,address,row,expected.steps,handoffRows.has(row))}:{}),
+        ...(handoffRows.has(row)?{coldStages,alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row))}:{})});
     } catch(error) {
       issues.push({row,error:error.message});
       console.error(row,error.message);
@@ -270,6 +318,7 @@ try {
   for (const [path,digest] of moduleResponses) assert.equal(digest,directory.fingerprints.runtime[path],path);
   const required = ['tools/unified/consumer-core.mjs','dist/system-exploration.mjs','dist/world-fieldwork.mjs',
     'dist/world-local-passage.mjs','dist/v04-route.mjs','dist/v04-ui.mjs',
+    ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-local-handoff.mjs')?['dist/world-local-handoff.mjs']:[]),
     ...Object.keys(directory.fingerprints.runtime).filter(path=>path.includes('procedure'))];
   for (const path of required) assert(moduleResponses.has(path),'Browser did not request '+path);
   await writeFile(output,JSON.stringify({browser:context.browser()?.version(),checks,completed,

@@ -52,6 +52,7 @@ const routes = {
   'uprising.r10': 'go-0-1 do-id-a go-1-0 do-id-b go-0-2 identify open go-2-0 do-main go-0-1 do-backup go-1-2 do-sign do-escape agree send',
   'lost.r04': `read-route-notice square-arch inspect-arrival-fold arch-square square-station hear-guide station-square match-sole
     match-cloth confirm-traveler hear-handoff square-station reserve-bunk receive-guide station-square show-handoff return-lost-traveler`,
+  'lost.r07': 'do-id-a do-slips go-0-1 do-id-b identify open do-escort do-record do-handoff agree send',
   'lost.r08': 'do-id-b go-0-1 do-id-a identify open go-1-0 do-sealed go-0-1 do-private agree send',
   'lost.r10': 'do-id-a go-0-1 do-id-b do-window go-1-2 do-safe identify open do-abort do-survey agree send',
   'desire.r04': `${desireJustice} market-lodging reserve-shelter check-in-lodgers lodging-market show-shelter-receipt return-writer`,
@@ -61,6 +62,7 @@ const routes = {
   'desire.r09': 'do-id-a go-0-1 do-id-b go-1-2 identify open go-2-0 do-delivery go-0-2 do-guest do-match do-break agree send',
   'desire.r12': 'do-id-a go-0-1 do-id-b identify open go-1-0 do-notice go-0-1 do-name do-proof do-cancel agree send',
   'cult.r05': 'do-id-a go-0-1 do-id-b do-list do-release identify open do-expose do-watch agree send',
+  'cult.r10': 'do-id-a go-0-1 do-id-b do-false go-1-2 do-back identify open do-ready do-main do-handoff agree send',
   'trend.r06': 'do-id-a go-0-1 do-id-b identify open go-1-0 do-order do-print go-0-1 do-private agree send',
   'trend.r09': 'do-first go-0-1 do-id-a do-id-b identify open go-1-0 do-typo go-0-1 do-cross do-warn agree send',
   'trend.r10': 'do-id-b do-alley go-0-1 do-id-a go-1-2 identify open do-standby do-anon do-leave agree send',
@@ -73,6 +75,8 @@ const routes = {
 export const primaryRoutes = Object.fromEntries(Object.entries(routes).map(([row,route]) => [row,words(route)]));
 export const alternateRoutes = {
   'triumph.r10':words('do-id-a do-id-b go-0-1 do-window go-1-2 identify open do-side do-leave agree send'),
+  'lost.r07':words('do-id-a do-slips go-0-1 do-escort do-record do-id-b identify open do-handoff agree send'),
   'lost.r08':words('do-id-b do-sealed go-0-1 do-id-a identify open do-private agree send'),
   'lost.r10':words('do-id-a go-0-1 do-id-b do-window go-1-2 do-safe do-abort do-survey identify open agree send'),
+  'cult.r10':words('do-id-a go-0-1 do-id-b do-false go-1-2 do-back do-ready do-main identify open do-handoff agree send'),
 };

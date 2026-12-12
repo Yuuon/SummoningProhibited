@@ -110,9 +110,10 @@ async function verify(root,output,selectedRows) {
   const alternatives = [];
   for(const [key,route] of Object.entries(alternateRoutes)) {
     if (!included(key)) continue;
-    const {session} = await execute(build,directory.rows.get(key),route);
+    const {session,steps} = await execute(build,directory.rows.get(key),route);
     const {revision,elapsed,report} = session.view();
-    alternatives.push({row:key,revision,elapsed,score:report.score,coldSha256:sha(session.raw)});
+    alternatives.push({row:key,revision,elapsed,score:report.score,coldSha256:sha(session.raw),
+      steps:steps.map(({command})=>command.actionId)});
   }
   const report = {manifestSha256:sha(await read('manifest.json')),runtimeSha256:directory.catalog.runtimeSha256,
     moduleLoads:Object.fromEntries(await Promise.all([...loaded].sort().map(async url=>{
