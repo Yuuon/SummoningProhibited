@@ -424,6 +424,8 @@ async function resumeIdentityCheck(page,address,row,id,revision,earlyWitness) {
 const departureStep=id=>/^(relocate:|offer:subject:|move:go-0-2$)/.test(id);
 const materialCheckStep=id=>/^(compare:subject:|offer:subject:agree$)/.test(id);
 const materialCheckPlans={
+  'lost.r11':{repair:['order']},
+  'fall.r06':{witness:['timeline']},
   'outsider.r08':{secret:['private','page'],origin:['id-b']},
   'fall.r10':{safe:['route','receive']},
 };
@@ -663,6 +665,21 @@ async function resumeMaterialCheck(page,address,row,id,revision) {
   const result=id.split(':').at(-1), plan=materialCheckPlans[row];
   assert.deepEqual(inventory,{});
   const comparisons=history.filter(({event})=>event.type==='compared');
+  const expectedRole={'lost.r11':'向导','fall.r06':'独立证人'}[row];
+  if(expectedRole) {
+    const {witness}=comparisons[0].event;
+    const seen=history.indexOf(comparisons[0])+1;
+    assert.deepEqual([witness.role,witness.revision,witness.at,witness.subject,witness.resultFact],
+      [expectedRole,seen,'site2','subject',Object.keys(plan)[0]]);
+    assert.deepEqual(witness.inputs.map(input=>input.fact),
+      row==='lost.r11'?['time','entry']:['order','clock','civil']);
+    for(const record of [...witness.inputs,witness.conclusion]) {
+      const step=history[record.revision-1];
+      assert.deepEqual([step.id,step.event.type,step.event.at,step.event.target,step.event.facts],
+        [record.actionId,'researched',record.at,record.source,[record.fact]]);
+    }
+    if(consentReceipt) assert.deepEqual([event.witnessRevision,consentReceipt.witnessRevision],[seen,seen]);
+  }
   assert.deepEqual(comparisons.map(({event,args})=>[event.at,event.target,event.variant,args.materialIds]),
     Object.entries(plan).slice(0,comparisons.length).map(([fact,materials])=>['site2','subject',fact,materials]));
   if(id.startsWith('compare:')) {
@@ -1107,6 +1124,7 @@ try {
           revisit:await traceDepartureReturn(address,row,expected.steps,build)}:{}),
         ...(materialCheckRows.has(row)?{coldStages,cancelWrites:0,settlement,
           refusal:await traceRefusal(page,address,row,expected.steps,{
+            initial:row==='fall.r06'?['read:optional-list:list']:[],
             afterAction:row==='outsider.r08'?'compare:subject:secret':undefined,
           }),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{materialCheck:true})}:{}),
@@ -1155,6 +1173,7 @@ try {
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-public-correction.mjs')?['dist/world-public-correction.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-summoning-source.mjs')?['dist/world-summoning-source.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-public-disclosure.mjs')?['dist/world-public-disclosure.mjs']:[]),
+    ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-witnessed-check.mjs')?['dist/world-witnessed-check.mjs']:[]),
     ...Object.keys(directory.fingerprints.runtime).filter(path=>path.includes('procedure'))];
   for (const path of required) assert(moduleResponses.has(path),'Browser did not request '+path);
   await writeFile(output,JSON.stringify({browser:context.browser()?.version(),checks,completed,

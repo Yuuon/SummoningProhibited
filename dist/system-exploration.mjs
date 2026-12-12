@@ -3,6 +3,7 @@ import {parseSnapshot} from './v1-save-json.mjs';
 import {collectFieldRecord,createFieldHistory,fieldChoiceKey} from './field-actions.mjs';
 import {associateEvidenceDialogue,collectEvidenceDialogue,projectInvestigation} from './v04-investigation.mjs';
 import {createWorldTransfer} from './world-transfer.mjs';
+import {createWitnessedCheck} from './world-witnessed-check.mjs';
 import {createWorldFieldwork} from './world-fieldwork.mjs';
 import {createWorldObligations} from './world-obligations.mjs';
 import {createWorldProcedures} from './world-procedures.mjs';
@@ -229,7 +230,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const checks=[...entities.values()].flatMap(entity=>entity.checks??[]);
   const materialRules=negotiation?.materialChecks===undefined?[]:negotiation.materialChecks;
   requireWorld(Array.isArray(materialRules)&&materialRules.every(rule=>only(rule,
-    ['at','target','materials','requires','excludes','requiresOpened','resultFact','cost'])&&
+    ['at','target','materials','requires','excludes','requiresOpened','resultFact','cost','witness'])&&
     rule.target===subject&&places.has(rule.at)&&canAttend(subject,rule.at)&&rule.requiresOpened===true&&positive(rule.cost)&&
     records(rule.materials)&&rule.materials.length>0&&independent(rule.materials)===rule.materials.length&&
     rule.materials.every(id=>facts.get(id).kind==='fact'&&!facts.get(id).derivedFrom)&&
@@ -294,6 +295,11 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       !facts.get(id).derivedFrom)&&
     independent(identityProof)>=world.identitySources);
   const negotiationPlace=identitySite?.at??entities.get(subject)?.at;
+  const witnessedCheck=createWitnessedCheck(materialRules,{assert:requireWorld,only,key,text:isText,
+    origins:fieldwork?.origins,facts,subject,at:negotiationPlace});
+  if(witnessedCheck) requireWorld(offers.size>0&&!negotiation.openingOnIdentity&&
+    materialChecks.size===materialRules.length&&!transfer?.rule.immediate&&fixedBinding?.contract==='system-exploration'&&
+    fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
   const requiredActionIds=new Set([...offers.values()].flatMap(offer=>
     Array.isArray(offer.requiredActions)?offer.requiredActions.map(rule=>rule?.actionId):[]));
   if(requiredActionIds.size) requireWorld(!transfer?.rule.immediate&&fixedBinding?.contract==='system-exploration'&&
@@ -368,7 +374,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       (negotiation.openingCost===undefined||positive(negotiation.openingCost))&&(offers.size>0||transfer?.rule.immediate||inspectionOnly)&&
       [...offers.values()].every(offer=>only(offer,['id','requires','consent','visibleWith','undertaking','relief','transfer',
         'present','excludes','obligation','obligationOutcome','procedure','channel','passage','fieldEffect','localHandoff','publicCorrection',
-        'publicDisclosure','disclosureResolution','summoningSource','cost','basisAction','requiredActions'])&&records(offer.requires)&&participants(offer.present)&&
+        'publicDisclosure','disclosureResolution','summoningSource','cost','basisAction','requiredActions','witnessedCheck'])&&
+        records(offer.requires)&&participants(offer.present)&&offer.witnessedCheck===witnessedCheck?.resultFact&&
+        (!witnessedCheck||offer.requires.includes(witnessedCheck.resultFact))&&
         validRequiredActions(offer)&&
         (offer.cost===undefined||positive(offer.cost))&&
         (offer.basisAction===undefined||only(offer.basisAction,['actionId','target','at','fact'])&&
@@ -615,9 +623,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     !(rule.excludes??[]).some(id=>s.evidence.includes(id));
   function comparisonRevision(s,id) {
     const rule=materialChecks.get(id);
-    return rule&&s.evidence.includes(id)?1+s.history.findIndex(({event,args})=>
+    const revision=rule&&s.evidence.includes(id)?1+s.history.findIndex(({event,args})=>
       event.type==='compared'&&event.variant===id&&event.target===rule.target&&event.at===rule.at&&
       args.targetId===rule.target&&event.facts?.includes(id)&&sameJSON(args.materialIds,rule.materials)):0;
+    return revision&&rule.witness&&!witnessedCheck.recorded(s,revision)?0:revision;
   }
   function hasComparisonRecords(s,ids) {
     return hasFacts(s,ids)&&ids.every(id=>!materialChecks.has(id)||comparisonRevision(s,id)>0);
@@ -678,6 +687,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           null:'尚未取得本人在交割后的同意。';
         return offer&&accepted&&(!offer.transfer||receipt.transferRevision===s.transaction?.revision)&&
           (!subjectAgreement||subjectAgreement.authorized(s,receipt,acceptance))&&
+          (!witnessedCheck||receipt.witnessRevision>0&&receipt.witnessRevision<receipt.revision&&
+            receipt.witnessRevision===acceptance?.witnessRevision&&
+            receipt.witnessRevision===comparisonRevision(s,offer.witnessedCheck))&&
           (!offer.channel||returnChannel.authorized(s,receipt,acceptance))&&
           (!offer.passage||localPassage.authorized(s,receipt,acceptance))&&
           (!offer.localHandoff||localHandoff.authorized(s,receipt,acceptance))&&
@@ -886,7 +898,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     subjectAgreement?.candidates(s,add);
     for(const rule of materialChecks.values()) if(rule.at===s.position&&rule.target===id&&localConditions(s,rule)&&openedBySubject(s)) {
       const acquired=hasFacts(s,rule.materials)&&rule.materials.every(id=>s.history.some(({event})=>event.facts?.includes(id)))&&
-        (!obligations||obligations.canCompare(s,rule.resultFact));
+        (!obligations||obligations.canCompare(s,rule.resultFact))&&
+        (!rule.witness||witnessedCheck.participation(s,s.revision+1));
       add('compare',id,{variant:rule.resultFact,materialCheck:rule,cost:rule.cost,parameters:{materialIds:[...rule.materials]},
         completed:s.evidence.includes(rule.resultFact),blocked:acquired&&hasComparisonRecords(s,rule.requires)?null:'尚缺现场核对所需的材料或依据。'});
     }
@@ -1118,7 +1131,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'photograph':
         event.type=verb==='photograph'?'photographed':'researched';
         if(choice.variant) event.variant=choice.variant;
-        if(requiredActionIds.has(choice.id)||publicDisclosure?.originActions?.has(choice.id)||
+        if(requiredActionIds.has(choice.id)||witnessedCheck?.originActions.has(choice.id)||publicDisclosure?.originActions?.has(choice.id)||
           obligations?.originActions.has(choice.id)||localHandoff?.originActions?.has(choice.id))
           event.at=s.position;
         if(verb==='photograph') next.inventory={...s.inventory,[args.instanceId]:s.inventory[args.instanceId]-1};
@@ -1142,6 +1155,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         if(choice.materialCheck) {
           event.variant=choice.materialCheck.resultFact;
           event.at=s.position;
+          if(choice.materialCheck.witness) event.witness=witnessedCheck.participation(s,next.revision);
           Object.assign(event,obligations?.comparisonBasis(s,event.variant));
         }
         message=learn([choice.materialCheck?.resultFact??choice.comparison.result]);
@@ -1172,6 +1186,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         event.offer=choice.offer.id;
         message=choice.offer.consent===undefined?'本人已接受方案并同意送还。':learn([choice.offer.consent]);
         recordConsent(event.offer,choice.offer.consent,choice.offer.transfer?s.transaction.revision:undefined);
+        if(witnessedCheck) {
+          event.witnessRevision=comparisonRevision(s,choice.offer.witnessedCheck);
+          next.consentReceipt.witnessRevision=event.witnessRevision;
+        }
         if(subjectAgreement) {
           event.undertakingRevision=subjectAgreement.current(s).revision;
           next.consentReceipt.undertakingRevision=event.undertakingRevision;

@@ -19,6 +19,8 @@ const departureRoutes = {
 const routes = {
   ...departureRoutes,
   'fall.r09': 'do-id-a do-id-b go-0-1 do-burn go-1-2 do-log do-cross identify open do-reason do-sign agree send',
+  'lost.r11': 'do-id-a do-time go-0-1 do-entry go-1-2 do-id-b do-order identify open do-repair agree send',
+  'fall.r06': 'do-clock do-civil go-0-1 do-id-a do-order go-1-2 do-id-b do-timeline identify open do-witness agree send',
   'fall.r10': 'do-id-a do-patrol do-route go-0-1 do-id-b go-1-2 do-receive identify open do-safe agree send',
   'fall.r12': filedDossier+' go-2-0 do-public go-0-2 agree send',
   'royal-mandate.r04': `act_check_buckle act_ask_caravan e-lower-court act_read_ledger act_inspect_survey e-court-lower
@@ -126,6 +128,8 @@ export const pursuitR04RescueFirst=words('do-id-a go-0-2 do-rescue go-2-1 do-loc
 export const uprisingR04OpenFirst=words('do-id-a do-hospital go-0-1 do-id-b do-road do-trap go-1-2 identify open do-receive go-2-1 do-rescue go-1-2 agree send');
 export const uprisingR12OpenFirst=words('do-id-b go-0-1 do-id-a go-1-2 identify open do-wire do-connect go-2-1 do-promise go-1-2 do-public agree send');
 export const alternateRoutes = {
+  'lost.r11':words('do-id-a go-0-2 do-id-b identify open go-2-1 do-entry go-1-0 do-time go-0-2 do-order do-repair agree send'),
+  'fall.r06':words('go-0-1 do-id-a go-1-2 do-id-b identify open go-2-0 do-clock do-civil go-0-1 do-order go-1-2 do-timeline do-witness agree send'),
   'uprising.r04':words('do-id-a do-hospital go-0-2 do-receive go-2-1 do-id-b do-road do-trap do-rescue go-1-2 identify open agree send'),
   'pursuit.r12':words('do-clean do-id-a go-0-1 do-id-b identify open do-neutral do-check agree send'),
   'pursuit.r04':words('do-id-a go-0-2 do-id-b identify open do-rescue go-2-1 do-local go-1-0 do-clear go-0-2 do-safe agree send'),

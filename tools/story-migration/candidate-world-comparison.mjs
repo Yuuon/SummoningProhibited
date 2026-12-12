@@ -952,6 +952,44 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   '/actions','缺断源、现场保护或两个独立核验步骤');
   check(!materialInputs||materialChecks.length>0&&materialChecks.length===Object.keys(materialInputs).length,
     '/actions','缺现场材料核对映射');
+  // A role is attributed by the reviewed mapping. The result still comes from
+  // the subject; the third party participates only in this one comparison.
+  const witnessSpec=mapping.witnessedCheck;
+  if(witnessSpec!==undefined) {
+    const {action,role,conclusion,inputs}=witnessSpec;
+    const original=source.actions.find(a=>a.id===action);
+    const result=original?.grant, rule=materialChecks.find(r=>r.resultFact===result);
+    const link=mappedActions['compare:'+id(subject)+':'+result];
+    check(rule&&link?.id===action&&actionVerbs.get(action)==='present'&&link.beats&&
+      typeof role==='string'&&role.trim()&&original.label.includes(role)&&
+      original.requires?.length===1&&rule.materials.length===1&&!rule.requires.length&&
+      Array.isArray(inputs)&&inputs.length>=2&&new Set(inputs).size===inputs.length,
+    link?.path??'/actions','现场见证须有原角色出处、短拍和唯一的本人核对材料');
+    function origin(fact,dependencies,pointer) {
+      const found=source.actions.filter(a=>a.grant===fact), a=found[0], evidence=facts.get(fact);
+      check(found.length===1&&actionVerbs.get(a.id)==='read'&&a.target!==subject&&
+        evidence?.kind==='fact'&&!evidence.derivedFrom&&evidence.source===a.target&&
+        (a.requires??[]).length===dependencies.length&&dependencies.every((v,i)=>a.requires[i]===v),
+      pointer,'见证依据须逐项来自原现场实查，不能以陈述、别处或缺项代替');
+      const actionId=['read',targetId(a.target),id(fact)].join(':'), prior=mappedActions[actionId];
+      check(prior?.id===a.id&&prior.beats,pointer,'缺原调查动作或短拍');
+      return {record:{actionId,fact,source:evidence.source,at:id(a.at)},pointer:{action:prior.path,requires:pointer,
+        grant:prior.path+'/grant',source:'/evidence/'+source.evidence.indexOf(evidence)+'/source',beats:prior.beats}};
+    }
+    const basis=origin(rule.materials[0],inputs,link.materials[0]);
+    const rows=inputs.map((fact,i)=>origin(fact,[],basis.pointer.action+'/requires/'+i));
+    check(mappedActions[basis.record.actionId].id===conclusion&&basis.record.at===rule.at&&
+      new Set(rows.map(r=>r.record.source)).size===inputs.length,
+    basis.pointer.action,'互校动作须匹配且实查来源须独立');
+    rule.witness={role,sourceAction:action,conclusion:basis.record,inputs:rows.map(r=>r.record)};
+    link.witness={role:link.path+'/label',action:link.path+'/id',at:link.path+'/at',target:link.path+'/target',
+      identity:link.path+'/afterIdentity',opening:link.opening,excludes:link.path+'/visibleWhen/excludes',
+      result:'/evidence/'+source.evidence.indexOf(facts.get(result)),beats:link.beats,
+      conclusion:basis.pointer,inputs:rows.map(r=>r.pointer),
+      worldRule:'/world/negotiation/materialChecks/'+materialChecks.indexOf(rule)+'/witness'};
+    check(offers.length>0&&offers.every(offer=>offer.requires.includes(result)),link.path,'本人同意须绑定见证结果');
+    for(const offer of offers) offer.witnessedCheck=result;
+  }
   check(inventory.length===Number(Boolean(itemUse)),'/actions','缺指定实例映射');
   check([...Object.keys(handlers),...fieldClaims,...Object.keys(mapping.identityMaterials??{})].every(id=>sourceActions.has(id)),
     '/actions','缺办理人、原陈述或身份材料来源动作');
@@ -1124,7 +1162,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     story:{intro:source.intro,choices,nodes:scenes,speakers,receipts,endings,
       investigation:Object.fromEntries(investigationKeys.map(key=>[key,investigation[key]]))},
   };
-  const localOnly=partial||materialWitness||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||departure||
+  const localOnly=partial||materialWitness||witnessSpec||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||departure||
     localHandoff?.dispatchAt!==undefined||localHandoff?.kind==='hotspot'||passage?.completionTarget!==undefined||optimalOffers.length>1;
   const sourceMap={kind:partial?'partial-obligation-witness':materialWitness?mapping.scope:'isolated-comparison',row,cells:mapping.cells,
     source:{file:candidate.file,sha256:candidate.sha256,version:source.version,id:source.id,configId:source.configId},
@@ -1153,7 +1191,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     ...(mapping.sourceReference?{sourceReference:mapping.sourceReference}:{}),
   };
   try {
-    if(summoningSource||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||localHandoff?.releaseInput) {
+    if(witnessSpec||summoningSource||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||localHandoff?.releaseInput) {
       validateCatalogPack(pack);
       const packSha256=digest(pack);
       createSystemExploration(pack,{fixedBinding:{contract:'system-exploration',caseId:pack.id,configId:pack.configId,
@@ -1186,7 +1224,8 @@ export async function emitCandidateComparisons(out,comparisons,{readerVersion}={
     const packSha256=digest(pack);
     manifest.push({contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
       packSha256,readerVersion:readerVersion?.(pack)??
-        (pack.world.summoningSource||pack.world.publicDisclosure||pack.world.localHandoff?.dispatchAt!==undefined||
+        (pack.world.negotiation?.materialChecks?.some(rule=>rule.witness)||pack.world.summoningSource||
+          pack.world.publicDisclosure||pack.world.localHandoff?.dispatchAt!==undefined||
           pack.world.localHandoff?.kind==='hotspot'||pack.world.localPassage?.completionTarget!==undefined||pack.evaluation?.best?.offers||
           pack.world.obligations?.some(rule=>rule.contractSettlement||rule.initialBinding)||
           pack.world.negotiation?.offers?.some(offer=>offer.requiredActions||offer.basisAction)?

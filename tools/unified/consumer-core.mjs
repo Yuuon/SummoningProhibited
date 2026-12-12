@@ -24,12 +24,15 @@ const initialAssociationReaderVersion = 'unified-12';
 const separateHandoffReaderVersion = 'unified-13';
 const releaseHandoffReaderVersion = 'unified-14';
 const subjectStatementReaderVersion = 'unified-15';
+const witnessedCheckReaderVersion = 'unified-16';
 export const supportsReaderVersion = version =>
   [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,offerBasisReaderVersion,publicDisclosureReaderVersion,
     requiredOfferActionReaderVersion,filedDisclosureReaderVersion,contractSettlementReaderVersion,crossSiteHandoffReaderVersion,
     scenePassageReaderVersion,hotspotHandoffReaderVersion,initialAssociationReaderVersion,separateHandoffReaderVersion,
-    releaseHandoffReaderVersion,subjectStatementReaderVersion].includes(version);
-export const readerVersionForPack = ({world,evaluation}) => world.publicDisclosure?.method==='subject-statement'?
+    releaseHandoffReaderVersion,subjectStatementReaderVersion,witnessedCheckReaderVersion].includes(version);
+export const readerVersionForPack = ({world,evaluation}) =>
+  world.negotiation?.materialChecks?.some(rule=>rule.witness!==undefined)?witnessedCheckReaderVersion:
+  world.publicDisclosure?.method==='subject-statement'?
   subjectStatementReaderVersion:world.localHandoff?.releaseInput!==undefined?
   releaseHandoffReaderVersion:world.localHandoff?.completionAt!==undefined?
   separateHandoffReaderVersion:world.obligations?.some(rule=>rule.initialBinding!==undefined)?
