@@ -21,6 +21,7 @@ import {createWorldPublicCorrection} from './world-public-correction.mjs';
 import {createWorldPublicDisclosure} from './world-public-disclosure.mjs';
 import {createWorldSummoningSource} from './world-summoning-source.mjs';
 import {createContinuityCheck} from './world-continuity.mjs';
+import {createReliefVerification} from './world-relief-verification.mjs';
 import {createWitnessedCustody} from './world-custody.mjs';
 
 const verbs = {
@@ -93,6 +94,7 @@ const verbs = {
   witnessCustody:{label:'办理现场见证',category:'inspect'},
   sealCustody:{label:'办理封存',category:'inspect'},
   shareCustody:{label:'办理共管',category:'inspect'},
+  reviewRecords:{label:'现场比对',category:'inspect'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -363,7 +365,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     entities.get(undertaking.signer).evidenceSource===facts.get(undertaking.receiptFact).source&&
     [...entities.values()].filter(e=>e.evidenceSource===facts.get(undertaking.receiptFact).source).length===1));
   requireWorld(relief===undefined||negotiation&&only(relief,['unit','dispatchAt','dispatcher','dispatchRequires',
-    'dispatchFact','dispatchCost','postAt','postTarget','takeoverRequires','onPostFact','takeoverCost'])&&
+    'dispatchFact','dispatchCost','postAt','postTarget','takeoverRequires','onPostFact','takeoverCost','verification'])&&
     key(relief.unit)&&relief.dispatchAt!==relief.postAt&&relief.dispatchFact!==relief.onPostFact&&
     records(relief.dispatchRequires)&&records(relief.takeoverRequires)&&
     !relief.dispatchRequires.some(id=>id===relief.dispatchFact||id===relief.onPostFact)&&
@@ -380,6 +382,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       fact?.kind==='fact'&&!fact.identifies&&actor.evidenceSource===fact.source&&
       [...entities.values()].filter(e=>e.evidenceSource===fact.source).length===1;
   }));
+  const verifiedRelief=createReliefVerification(relief,{...traceContext,entities,offers,binding:fixedBinding});
+  if(verifiedRelief) requireWorld(fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&
+    fixedBinding.packVersion===pack.version);
   requireWorld(!refusals.size||negotiation&&[...refusals.values()].every(topic=>
     only(topic,['id','target','requires','afterIdentity','claim','at','excludes','requiresOpened'])&&
     (person(entities.get(topic.target)??{})||fieldwork?.anchors.has(topic.target))&&
@@ -392,7 +397,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     const agreementFacts=[negotiation.opening,...[...offers.values()].map(offer=>offer.consent)].filter(id=>id!==undefined);
     const derived=[...agreementFacts,...[...comparisons,...checks].map(pair=>pair.result),
       ...[...refusals.values()].map(topic=>topic.claim),...(undertaking?[undertaking.receiptFact]:[]),
-      ...reliefSteps.map(step=>step.fact),...(transfer?.derived??[]),...relocationResults,...materialRules.map(rule=>rule.resultFact),
+      ...(verifiedRelief?.outputs??[]),...reliefSteps.map(step=>step.fact),...(transfer?.derived??[]),...relocationResults,...materialRules.map(rule=>rule.resultFact),
       ...(obligations?.results??[]),...(procedures?.results??[]),...(deviceTests?.outputs??[]),...(localPassage?.outputs??[]),
       ...(fieldEffect?.outputs??[]),...(localHandoff?.outputs??[]),...(publicCorrection?.outputs??[]),
       ...(publicDisclosure?.outputs??[]),...(summoningSource?.outputs??[]),...(fieldTrial?.outputs??[]),...(continuity?.outputs??[]),...(custody?.outputs??[]),...boundResults];
@@ -485,6 +490,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   }
   const outcomes=['moved','observed','talked','focused','identified','persuaded','confronted','secured',
     'withdrawn','operated','waited','used','compared','requested','reserved','received','acknowledged','opened','agreed','returned',
+    'records-compared',
     'signed','refused','relief-dispatched','relief-on-post','gathered','quoted','transferred','researched','equipped','photographed',
     'relocated','obligation-released','credential-issued','obligation-settled','procedure-prepared','procedure-effective','device-tested','passage-cleared','passage-cooperated','passage-departed',
     'carry-authorized','publication-stopped','publication-conflict-resolved','witness-read','material-taken','material-discarded',
@@ -581,7 +587,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(receiptRequired ? {consentReceipt:null} : {}),
       ...(prevention?{preventionState:prevention.initial()}:{}),
       ...(undertaking ? {undertakingReceipt:null} : {}),
-      ...(relief ? {reliefRecords:{dispatch:null,takeover:null}} : {}),
+      ...(relief ? {reliefRecords:{dispatch:null,takeover:null,...(verifiedRelief?{checks:{},performance:null}:{})}} : {}),
       ...(transfer?transfer.initial():{}),
       ...(obligations?{obligations:obligations.initial(),...obligations.initialReceipts()}:{}),
       ...(procedures?{procedureRecords:procedures.initial()}:{}),
@@ -597,7 +603,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(publicCorrection?{publicCorrectionState:publicCorrection.initial()}:{}),
       ...(publicDisclosure?{publicDisclosureState:publicDisclosure.initial()}:{}),
       ...(summoningSource?{summoningSourceState:summoningSource.initial()}:{}),
-      ...(transfer?.rule.gather||fieldwork?{actorPositions:Object.fromEntries([...entities.values()].filter(person).map(e=>[e.id,e.at]))}:{}),
+      ...(transfer?.rule.gather||fieldwork?{actorPositions:(verifiedRelief?.positions??(x=>x))(
+        Object.fromEntries([...entities.values()].filter(person).map(e=>[e.id,e.at])))}:{}),
       ...(fieldwork?{firstEntrance:null}:{}),
       inventory:Object.fromEntries([...items].filter(([id])=>!fieldItems.has(id)).map(([id,item])=>[id,item.uses])),history:[],report:null};
   }
@@ -652,7 +659,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     const event=s.history[(record?.revision??0)-1]?.event;
     return record?.unit===relief.unit&&record.at===step.at&&record.targetId===step.target&&
       record.source===facts.get(step.fact).source&&event?.type===step.event&&event.target===step.target&&
-      event.unit===relief.unit&&event.at===step.at&&event.facts?.includes(step.fact)&&s.evidence.includes(step.fact);
+      event.unit===relief.unit&&event.at===step.at&&event.facts?.includes(step.fact)&&s.evidence.includes(step.fact)&&
+      (!verifiedRelief||verifiedRelief.recorded(s,step.verb));
   }
 
   function reliefOnPost(s) {
@@ -735,6 +743,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           receipt.offerId===s.transaction.offer&&receipt.revision===s.transaction.revision&&receipt.transferRevision===receipt.revision?
           null:'尚未取得本人在交割后的同意。';
         return offer&&accepted&&(!offer.transfer||receipt.transferRevision===s.transaction?.revision)&&
+          (!verifiedRelief||verifiedRelief.authorized(s,receipt,acceptance))&&
           (!subjectAgreement||subjectAgreement.authorized(s,receipt,acceptance))&&
           (!witnessedCheck||receipt.witnessRevision>0&&receipt.witnessRevision<receipt.revision&&
             receipt.witnessRevision===acceptance?.witnessRevision&&
@@ -855,6 +864,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       }
       transfer?.candidates(s,id,add);
       fieldwork?.candidates(s,id,add);
+      verifiedRelief?.candidates(s,id,add);
       obligations?.candidates(s,id,add,hasComparisonRecords);
       procedures?.candidates(s,id,add);
       deviceTests?.candidates(s,id,add,witnessReadings?.ready);
@@ -943,7 +953,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     if(!subjectAgreement&&id===undertaking?.signer&&localConditions(s,undertaking)) add('sign',id,{completed:!!s.undertakingReceipt,
       blocked:hasFacts(s,undertaking.requires)?null:'尚缺办理签收所需的材料。'});
     for(const step of reliefSteps) if(id===step.target&&s.position===step.at) {
-      const ready=hasFacts(s,step.requires)&&(step.verb==='dispatch'||reliefRecorded(s,reliefSteps[0]));
+      const ready=hasFacts(s,step.requires)&&(step.verb==='dispatch'||reliefRecorded(s,reliefSteps[0]))&&
+        (!verifiedRelief||verifiedRelief.ready(s,step.verb));
       add(step.verb,id,{reliefStep:step,completed:!!s.reliefRecords[step.verb],
         blocked:ready?null:'尚缺本次调派或现场核验的依据。'});
     }
@@ -1202,6 +1213,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'verifyContinuity':
         message=continuity.apply(s,next,choice.variant,event,learn);
         break;
+      case 'reviewRecords':
+        message=verifiedRelief.apply(s,next,choice.variant,event,learn);
+        break;
       case 'read':
       case 'ask':
       case 'photograph':
@@ -1212,6 +1226,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           fieldTrial?.originActions.has(choice.id)||
           continuity?.originActions.has(choice.id)||
           custody?.originActions.has(choice.id)||
+          verifiedRelief?.originActions.has(choice.id)||
           obligations?.originActions.has(choice.id)||localHandoff?.originActions?.has(choice.id))
           event.at=s.position;
         if(verb==='photograph') next.inventory={...s.inventory,[args.instanceId]:s.inventory[args.instanceId]-1};
@@ -1273,7 +1288,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         event.type='agreed';
         event.offer=choice.offer.id;
         message=choice.offer.consent===undefined?'本人已接受方案并同意送还。':learn([choice.offer.consent]);
+        verifiedRelief?.perform(s,next,event);
         recordConsent(event.offer,choice.offer.consent,choice.offer.transfer?s.transaction.revision:undefined);
+        if(verifiedRelief) next.consentReceipt.performanceRevision=event.performanceRevision;
         if(choice.offer.witnessedCustody) {
           const revisions=custody.current(s);
           Object.assign(event,revisions);
@@ -1378,6 +1395,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         const record={unit:relief.unit,at:s.position,targetId:target,source:facts.get(step.fact).source,
           revision:next.revision,...(verb==='takeover'?{dispatchRevision:s.reliefRecords.dispatch.revision}:{})};
         next.reliefRecords={...s.reliefRecords,[verb]:record};
+        verifiedRelief?.applyStep(s,next,verb,record,event);
         break;
       }
       case 'gather':
@@ -1515,6 +1533,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       hotspots,actions:choices.map(({verb,reply,comparison,offer,topic,reliefStep,tradeQuote,discovery,variant,relocation,materialCheck,obligation,
         procedure,procedureOption,deviceTest,witnessReading,...choice})=>choice),
       ...(fieldwork?.relocations.size?{sceneActors:fieldwork.actorIds.filter(id=>present(s,id)).map(id=>({id,holds:[]}))}:{}),
+      ...(verifiedRelief?{sceneActors:s.actorPositions[relief.unit]===s.position?[{id:relief.unit,holds:[]}]:[]}:{}),
       box:{width:3,height:3,items:[...items.values()].filter(item=>Object.hasOwn(s.inventory,item.id))
         .map(item=>boxItem(item,s.inventory[item.id]))},
       evidence,identity:{confirmed:!!s.verified,suspectId:s.verified,

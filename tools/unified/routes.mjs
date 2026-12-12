@@ -17,6 +17,7 @@ const departureRoutes = {
   'desire.r07':'do-id-a do-record go-0-1 do-id-b do-letter do-escort go-1-2 identify open do-quiet do-meet agree send',
 };
 const routes = {
+  'outsider.r06':'act_inspect_dispatch_slip e-poststation-ceremony act_inspect_ceremony_register act_inspect_initial_oath e-ceremony-outpost act_inspect_capital_preorder e-outpost-witness act_verify_oath_order_mismatch act_arrange_witness_attendance e-witness-outpost act_complete_onsite_witness act_identify_hero act_talk_hero act_witness_resolve_oath_hero act_repatriate_hero',
   'trend.r07':'do-id-a do-letter do-leave go-0-1 do-id-b go-1-2 do-schedule identify open do-show agree send',
   'despair.r07':'do-id-a go-0-1 do-seal go-1-2 do-id-b identify open do-quiet do-joint agree send',
   'reform.r12':'do-id-a do-sketch go-0-1 do-id-b do-joint do-manual go-1-2 do-witness do-seal do-shared identify open agree send',
@@ -217,7 +218,25 @@ export const trialRevisits={
   'lost.r06':words('do-id-b go-0-1 do-id-a do-decay identify open do-show go-1-0 go-0-1 do-demo agree send'),
   'lost.r09':words('do-id-a do-piece go-0-1 do-id-b go-1-2 identify open do-cross do-trial go-2-1 go-1-2 do-recover agree send'),
 };
+// Original map cycles, including the triangle for odd padding.
+export function reliefPad(prefix,site,cycle,time) {
+  const path=[...prefix], [via,third]=cycle.filter(other=>other!==site);
+  if((time-path.length)%2) path.push('e-'+site+'-'+via,'e-'+via+'-'+third,'e-'+third+'-'+site);
+  while(path.length<time) path.push('e-'+site+'-'+via,'e-'+via+'-'+site);
+  if(path.length!==time) throw Error('Invalid relief boundary');
+  return path;
+}
+export const reliefCycles={
+  'outsider.r06':['outpost','witness','ceremony'],
+};
+export const reliefEarly={
+  'outsider.r06':words('act_inspect_dispatch_slip e-poststation-ceremony act_inspect_ceremony_register act_inspect_initial_oath e-ceremony-outpost act_inspect_capital_preorder e-outpost-witness act_verify_oath_order_mismatch act_inspect_witness_statement act_arrange_witness_attendance e-witness-outpost act_identify_hero act_accuse_duke_motive_hero act_present_order_without_witness_hero act_present_written_witness_only_hero act_complete_onsite_witness act_talk_hero act_witness_resolve_oath_hero act_repatriate_hero'),
+};
+export const reliefRevisits={
+  'outsider.r06':words('act_inspect_dispatch_slip e-poststation-ceremony act_inspect_ceremony_register act_inspect_initial_oath e-ceremony-outpost act_inspect_capital_preorder e-outpost-witness act_verify_oath_order_mismatch act_arrange_witness_attendance e-witness-outpost act_complete_onsite_witness act_identify_hero act_talk_hero e-outpost-witness e-witness-outpost act_witness_resolve_oath_hero act_repatriate_hero'),
+};
 export const alternateRoutes = {
+  'outsider.r06':words('act_inspect_dispatch_slip e-poststation-ceremony act_inspect_ceremony_register act_inspect_initial_oath e-ceremony-outpost act_inspect_capital_preorder act_identify_hero act_talk_hero act_accuse_duke_motive_hero e-outpost-witness act_verify_oath_order_mismatch act_inspect_witness_statement act_arrange_witness_attendance e-witness-outpost act_present_order_without_witness_hero act_present_written_witness_only_hero act_complete_onsite_witness act_witness_resolve_oath_hero act_repatriate_hero'),
   'trend.r07':words('do-id-a go-0-1 do-id-b go-1-2 do-schedule go-2-0 do-letter do-leave go-0-2 identify open do-show agree send'),
   'despair.r07':words('do-id-a go-0-2 do-id-b identify open do-quiet go-2-1 do-seal go-1-2 do-joint agree send'),
   'reform.r12':words('do-id-a do-sketch go-0-1 do-id-b go-1-2 identify open go-2-1 do-manual do-joint go-1-2 do-witness do-seal do-shared agree send'),
