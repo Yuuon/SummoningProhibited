@@ -15,6 +15,7 @@ import {createWorldLocalPublication} from './world-local-publication.mjs';
 import {createWorldWitnessReadings} from './world-witness-readings.mjs';
 import {createWorldSubjectAgreement} from './world-subject-agreement.mjs';
 import {createWorldPublicCorrection} from './world-public-correction.mjs';
+import {createWorldSummoningSource} from './world-summoning-source.mjs';
 
 const verbs = {
   move:{type:'travel',category:'navigate',cost:1},
@@ -65,6 +66,9 @@ const verbs = {
   completeHandoff:{label:'与在场人员办理交接',category:'talk'},
   reconcilePublicRecord:{label:'现场核定记录',category:'inspect'},
   publishPublicCorrection:{label:'发布公开更正',category:'inspect'},
+  confirmSourceProtection:{label:'确认现场保护',category:'inspect'},
+  cutSummoningSource:{label:'断开本局召唤源',category:'inspect'},
+  verifySummoningSource:{label:'核验召唤源状态',category:'inspect'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -87,12 +91,12 @@ function index(rows) {
   return byId;
 }
 
-export function createSystemExploration(definition,{allowHistoricalItemExpiry=true}={}) {
+export function createSystemExploration(definition,{allowHistoricalItemExpiry=true,fixedBinding}={}) {
   const pack=structuredClone(definition);
   const {world,evaluation,legacySave,story={}}=pack;
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','handoff','negotiation',
     'identityProof','undertaking','refusals','relief','transfer','fieldwork','obligations','procedures','deviceTests','returnChannel',
-    'localPassage','localHandoff','carriedReturn','localPublication','witnessReadings','publicCorrection'])&&
+    'localPassage','localHandoff','carriedReturn','localPublication','witnessReadings','publicCorrection','summoningSource'])&&
     Array.isArray(world.returnSites));
   const places=index(pack.nodes), entities=index(world.entities), facts=index(world.facts);
   const links=index(world.links), items=index(world.inventory);
@@ -232,6 +236,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const publicCorrection=createWorldPublicCorrection(world.publicCorrection,{assert:requireWorld,only,key,records,facts,entities,
     fieldOrigins:fieldwork?.origins});
   requireWorld(!publicCorrection||negotiation&&offers.size>0&&!transfer?.rule.immediate);
+  const summoningSource=createWorldSummoningSource(world.summoningSource,{assert:requireWorld,only,key,records,facts,
+    entities,fieldOrigins:fieldwork?.origins,binding:fixedBinding,subject});
+  requireWorld(!summoningSource||negotiation&&offers.size>0&&!transfer?.rule.immediate&&
+    fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
   const fieldEffect=carriedReturn??publication;
   requireWorld(!localPassage||negotiation&&offers.size>0&&!transfer&&!returnChannel&&
     localPassage.at===(identitySite?.at??entities.get(subject)?.at));
@@ -309,7 +317,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...[...refusals.values()].map(topic=>topic.claim),...(undertaking?[undertaking.receiptFact]:[]),
       ...reliefSteps.map(step=>step.fact),...(transfer?.derived??[]),...relocationResults,...materialRules.map(rule=>rule.resultFact),
       ...(obligations?.results??[]),...(procedures?.results??[]),...(deviceTests?.outputs??[]),...(localPassage?.outputs??[]),
-      ...(fieldEffect?.outputs??[]),...(localHandoff?.outputs??[]),...(publicCorrection?.outputs??[]),...boundResults];
+      ...(fieldEffect?.outputs??[]),...(localHandoff?.outputs??[]),...(publicCorrection?.outputs??[]),
+      ...(summoningSource?.outputs??[]),...boundResults];
     for(const id of witnessReadings?.outputs??[]) {
       if(direct.includes(id)||derived.includes(id)) {
         const i=world.witnessReadings.findIndex(rule=>rule.resultFact===id);
@@ -320,7 +329,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     requireWorld((negotiation.opening===undefined||facts.has(negotiation.opening))&&
       (negotiation.openingCost===undefined||positive(negotiation.openingCost))&&(offers.size>0||transfer?.rule.immediate||inspectionOnly)&&
       [...offers.values()].every(offer=>only(offer,['id','requires','consent','visibleWith','undertaking','relief','transfer',
-        'present','excludes','obligation','procedure','channel','passage','fieldEffect','localHandoff','publicCorrection'])&&records(offer.requires)&&participants(offer.present)&&
+        'present','excludes','obligation','procedure','channel','passage','fieldEffect','localHandoff','publicCorrection',
+        'summoningSource'])&&records(offer.requires)&&participants(offer.present)&&
         records(offer.excludes??[])&&
         (offer.visibleWith===undefined||records(offer.visibleWith))&&
         (offer.undertaking===undefined||undertaking?.id===offer.undertaking&&offer.requires.includes(undertaking.receiptFact))&&
@@ -339,6 +349,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         (localHandoff?localHandoff.validOffer(offer):offer.localHandoff===undefined)&&
         (fieldEffect?fieldEffect.validOffer(offer):offer.fieldEffect===undefined)&&
         (publicCorrection?publicCorrection.validOffer(offer):offer.publicCorrection===undefined)&&
+        (summoningSource?summoningSource.validOffer(offer):offer.summoningSource===undefined)&&
         offer.requires.every(id=>facts.get(id).kind==='fact'&&!agreementFacts.includes(id))&&
         (offer.consent===undefined||facts.get(offer.consent)?.kind==='fact'&&!facts.get(offer.consent).identifies))&&
       new Set(derived).size===derived.length&&!direct.some(id=>derived.includes(id))&&
@@ -391,7 +402,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     'signed','refused','relief-dispatched','relief-on-post','gathered','quoted','transferred','researched','equipped','photographed',
     'relocated','obligation-released','procedure-prepared','procedure-effective','device-tested','passage-cleared','passage-cooperated',
     'carry-authorized','publication-stopped','publication-conflict-resolved','witness-read','material-taken','material-discarded',
-    'collaborator-ready','local-handoff-completed','public-record-reconciled','public-record-corrected'];
+    'collaborator-ready','local-handoff-completed','public-record-reconciled','public-record-corrected',
+    'source-protection-confirmed','summoning-source-cut','summoning-source-verified'];
   const validWhen=when=>only(when,['event','target','outcome','basis','facts','acquired','offer','variant','before','state','reading'])&&
     outcomes.includes(when.event)&&(when.target===undefined||entities.has(when.target)||when.event==='moved'&&links.has(when.target))&&
     records(when.facts??[])&&(when.variant===undefined||key(when.variant))&&
@@ -487,6 +499,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(carriedReturn?carriedReturn.initial():{}),
       ...(publication?{localPublicationState:publication.initial()}:{}),
       ...(publicCorrection?{publicCorrectionState:publicCorrection.initial()}:{}),
+      ...(summoningSource?{summoningSourceState:summoningSource.initial()}:{}),
       ...(transfer?.rule.gather||fieldwork?{actorPositions:Object.fromEntries([...entities.values()].filter(person).map(e=>[e.id,e.at]))}:{}),
       ...(fieldwork?{firstEntrance:null}:{}),
       inventory:Object.fromEntries([...items].filter(([id])=>!fieldItems.has(id)).map(([id,item])=>[id,item.uses])),history:[],report:null};
@@ -571,6 +584,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     (!offer.procedure||procedureReceipt(s,offer))&&(!offer.channel||returnChannel.review(s))&&
     (!offer.passage||localPassage.current(s))&&(!offer.localHandoff||localHandoff.current(s))&&
     (!offer.publicCorrection||publicCorrection.current(s))&&
+    (!offer.summoningSource||summoningSource.current(s))&&
     (!offer.fieldEffect||fieldEffect.current(s));
   function returnBlock(s,entity) {
     if(s.verified!==entity.id||entity.id!==subject) return '尚未核实该对象身份。';
@@ -591,6 +605,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           (!offer.passage||localPassage.authorized(s,receipt,acceptance))&&
           (!offer.localHandoff||localHandoff.authorized(s,receipt,acceptance))&&
           (!offer.publicCorrection||publicCorrection.authorized(s,receipt,acceptance))&&
+          (!offer.summoningSource||summoningSource.authorized(s,receipt,acceptance))&&
           (!offer.fieldEffect||receipt.fieldEffectRevision===fieldEffect.current(s)?.revision&&
             receipt.fieldEffectRevision===acceptance?.fieldEffectRevision&&receipt.revision>receipt.fieldEffectRevision)&&
           (!offer.procedure||receipt.procedureRevision===procedureReceipt(s,offer)?.revision&&
@@ -696,6 +711,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       carriedReturn?.candidates(s,id,add);
       publication?.candidates(s,id,add);
       publicCorrection?.candidates(s,id,add);
+      summoningSource?.candidates(s,id,add);
       for(const comparison of entity.checks??[]) if(comparison.showMissing||s.evidence.includes(comparison.material)) {
         add('compare',id,{comparison,completed:s.evidence.includes(comparison.result),
           blocked:s.evidence.includes(comparison.material)?null:'尚缺用于查验的材料。'});
@@ -997,6 +1013,11 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'publishPublicCorrection':
         message=publicCorrection.apply(s,next,verb,event,learn);
         break;
+      case 'confirmSourceProtection':
+      case 'cutSummoningSource':
+      case 'verifySummoningSource':
+        message=summoningSource.apply(s,next,choice.variant,event,learn);
+        break;
       case 'read':
       case 'ask':
       case 'photograph':
@@ -1079,6 +1100,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         if(choice.offer.publicCorrection) {
           event.publicCorrectionRevision=publicCorrection.current(s).revision;
           next.consentReceipt.publicCorrectionRevision=event.publicCorrectionRevision;
+        }
+        if(choice.offer.summoningSource) {
+          event.sourceCutRevision=summoningSource.current(s).revision;
+          next.consentReceipt.sourceCutRevision=event.sourceCutRevision;
         }
         break;
       case 'prepareProcedure':

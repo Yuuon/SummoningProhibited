@@ -129,7 +129,36 @@ async function resumeCorrection(page,address,row,id,revision,{beforeIdentity=fal
 }
 
 const correctionStep=id=>/^(reconcilePublicRecord|publishPublicCorrection):/.test(id);
-async function traceAlternate(address,row,expected,{correction=false}={}) {
+const summoningSourceStep=id=>/^(confirmSourceProtection|cutSummoningSource|verifySummoningSource):/.test(id);
+
+async function resumeSummoningSource(page,address,row,id,revision,{before=false,unidentified=false}={}) {
+  const saved=await raw(page,row);
+  const {summoningSourceState:state,consentReceipt,history,verified}=JSON.parse(saved).state;
+  if(unidentified) assert.equal(verified,null);
+  const event=history.at(-1).event;
+  if(before) assert.deepEqual([state.mode,state.records.cut,consentReceipt],['active',undefined,null]);
+  else if(id.startsWith('offer:')) {
+    assert.equal(event.type,'agreed');
+    assert.deepEqual([consentReceipt.revision,consentReceipt.sourceCutRevision],[revision,state.records.cut.revision]);
+  } else {
+    const operation=event.sourceRecord;
+    assert.deepEqual(state.records[operation.resultFact],operation);
+    assert.equal(operation.revision,revision);
+    assert.equal(operation.instanceKey,state.instanceKey);
+    assert.equal(consentReceipt,null);
+    if(event.type==='source-protection-confirmed') assert.equal(state.mode,'active');
+    else assert.equal(state.mode,'disconnected');
+  }
+  await page.close();
+  const resumed=await open(address);
+  await resumed.locator('#resume').click();
+  assert.equal((await progress(resumed,revision)).phase,'explore');
+  assert.equal(await raw(resumed,row),saved);
+  return {page:resumed,stage:{action:id,before,revision,identified:!!verified,mode:state.mode,
+    records:Object.fromEntries(Object.entries(state.records).map(([fact,record])=>[fact,record.revision])),coldSha256:sha(saved)}};
+}
+
+async function traceAlternate(address,row,expected,{correction=false,summoningSource=false}={}) {
   let page = await open(address);
   try {
     const coldStages=[];
@@ -137,11 +166,21 @@ async function traceAlternate(address,row,expected,{correction=false}={}) {
     await page.locator('#confirm button[value=confirm]').click();
     await progress(page,0);
     for (const [index,id] of expected.steps.entries()) {
+      if(summoningSource&&id.startsWith('cutSummoningSource:')) {
+        const resumed=await resumeSummoningSource(page,address,row,id,index,{before:true,unidentified:row==='cult.r11'});
+        page=resumed.page;
+        coldStages.push(resumed.stage);
+      }
       const session = await directory.consumer().loadSave(await raw(page,row));
       await use(page,session,id);
       await progress(page,index+1);
       if(correction&&correctionStep(id)) {
         const resumed=await resumeCorrection(page,address,row,id,index+1,{beforeIdentity:true});
+        page=resumed.page;
+        coldStages.push(resumed.stage);
+      }
+      if(summoningSource&&summoningSourceStep(id)) {
+        const resumed=await resumeSummoningSource(page,address,row,id,index+1,{unidentified:row==='cult.r11'});
         page=resumed.page;
         coldStages.push(resumed.stage);
       }
@@ -157,7 +196,7 @@ async function traceAlternate(address,row,expected,{correction=false}={}) {
     assert.equal(await page.locator('#response').getByText(`${expected.score} 分`,{exact:true}).count(),1);
     assert.equal(await raw(page,row),archive);
     return {revision:expected.revision,elapsed:expected.elapsed,score:expected.score,coldSha256:sha(archive),
-      ...(correction?{coldStages}:{})};
+      ...(correction||summoningSource?{coldStages}:{})};
   } finally {
     if(!page.isClosed()) await page.close();
   }
@@ -241,10 +280,11 @@ try {
   const checks = [], completed = [], handoffRows = new Set(['lost.r07','cult.r10']);
   const agreementRows = new Set(['uprising.r05','pursuit.r05']);
   const correctionRows = new Set(['triumph.r09','reform.r11']);
+  const sourceRows = new Set(['cult.r06','cult.r11']);
   const refusalRows = new Set(['lost.r08','desire.r08','lost.r10',...handoffRows]);
   const fullRows = new Set([
     'royal-mandate.r05','royal-mandate.r12','triumph.r10','desire.r04','pursuit.r10','trend.r10',
-    ...refusalRows,...agreementRows,...correctionRows,
+    ...refusalRows,...agreementRows,...correctionRows,...sourceRows,
   ]);
   let d3;
   for(const check of first) {
@@ -284,6 +324,11 @@ try {
       let revision = 1;
       const coldStages=[];
       for(const id of expected.steps.slice(1)) {
+        if(sourceRows.has(row)&&id.startsWith('cutSummoningSource:')) {
+          const resumed=await resumeSummoningSource(page,address,row,id,revision,{before:true});
+          page=resumed.page;
+          coldStages.push(resumed.stage);
+        }
         session = await directory.consumer().loadSave(await raw(page,row));
         if (row==='triumph.r10' && id.startsWith('return:')) {
           const before = await raw(page,row);
@@ -303,6 +348,10 @@ try {
         const agreementStage=agreementRows.has(row)&&/^(sign|offer):/.test(id);
         if(correctionRows.has(row)&&(correctionStep(id)||id.startsWith('offer:'))) {
           const resumed=await resumeCorrection(page,address,row,id,revision);
+          page=resumed.page;
+          coldStages.push(resumed.stage);
+        } else if(sourceRows.has(row)&&(summoningSourceStep(id)||id.startsWith('offer:'))) {
+          const resumed=await resumeSummoningSource(page,address,row,id,revision);
           page=resumed.page;
           coldStages.push(resumed.stage);
         } else if (handoffStage||agreementStage) {
@@ -368,6 +417,8 @@ try {
         ...(agreementRows.has(row)?{coldStages}:{}),
         ...(correctionRows.has(row)?{coldStages,settlement,
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{correction:true})}:{}),
+        ...(sourceRows.has(row)?{coldStages,
+          alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{summoningSource:true})}:{}),
         ...(handoffRows.has(row)?{coldStages,alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row))}:{})});
     } catch(error) {
       issues.push({row,error:error.message});
@@ -383,6 +434,7 @@ try {
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-local-handoff.mjs')?['dist/world-local-handoff.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-subject-agreement.mjs')?['dist/world-subject-agreement.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-public-correction.mjs')?['dist/world-public-correction.mjs']:[]),
+    ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-summoning-source.mjs')?['dist/world-summoning-source.mjs']:[]),
     ...Object.keys(directory.fingerprints.runtime).filter(path=>path.includes('procedure'))];
   for (const path of required) assert(moduleResponses.has(path),'Browser did not request '+path);
   await writeFile(output,JSON.stringify({browser:context.browser()?.version(),checks,completed,

@@ -11,8 +11,10 @@ const hash = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 // Each version names a replay contract. An incompatible reader needs its own version.
 export const readerVersion = 'unified-1';
 const publicCorrectionReaderVersion = 'unified-2';
-export const supportsReaderVersion = version => [readerVersion,publicCorrectionReaderVersion].includes(version);
-export const readerVersionForPack = pack => Object.hasOwn(pack.world,'publicCorrection')?publicCorrectionReaderVersion:readerVersion;
+const summoningSourceReaderVersion = 'unified-3';
+export const supportsReaderVersion = version => [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion].includes(version);
+export const readerVersionForPack = pack => Object.hasOwn(pack.world,'summoningSource')?summoningSourceReaderVersion:
+  Object.hasOwn(pack.world,'publicCorrection')?publicCorrectionReaderVersion:readerVersion;
 
 function fail(code,message,cause) {
   throw Object.assign(new Error(message,{cause}),{code});
@@ -101,7 +103,7 @@ export function createFixedCaseConsumer({manifest,readPack,sha256}) {
     checkIdentity(binding,{caseId:pack.id,configId:pack.configId,version:pack.version},'pack');
     if (binding.readerVersion !== readerVersionForPack(pack)) fail('pack-reader-mismatch','The reader version does not match the fixed pack capability.');
     try {
-      return createSystemExploration(pack,{allowHistoricalItemExpiry:false});
+      return createSystemExploration(pack,{allowHistoricalItemExpiry:false,fixedBinding:binding});
     } catch (error) {
       fail('invalid-pack',`Reader rejected pack at ${path}: ${error.message}`,error);
     }

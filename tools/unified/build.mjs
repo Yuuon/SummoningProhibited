@@ -14,7 +14,8 @@ const direct=['lost-r04','expedition-r05','desire-r05'];
 const reference=['desire-r04','reform-system'];
 const candidate=['royal-r04','triumph','despair-relief','outsider-r05','field-relocation','material-check',
   'obligation','six-material-checks','post-check-passage','post-check-effects','instance-and-recovery','outsider-r10',
-  'four-regular','regular-two','field-passage','passage-r10','reuse-three','local-handoff','subject-agreement','public-correction'];
+  'four-regular','regular-two','field-passage','passage-r10','reuse-three','local-handoff','subject-agreement','public-correction',
+  'summoning-source'];
 const all=[...direct,...reference,...candidate];
 const accepted=new Map([...rowToCase].map(([row,id])=>[id,row]));
 
@@ -28,7 +29,7 @@ async function pinned(path,hash) {
 async function build(output,source,legacy) {
   const ledger=JSON.parse(await pinned(join(repo,'docs/story-migration/ledger.json'),inputPins.ledger));
   await pinned(join(repo,'docs/节点大纲.md'),inputPins.outline);
-  require(rowToCase.size===49&&accepted.size===49,'统一目录须锁定 49 个不同原表行');
+  require(rowToCase.size===51&&accepted.size===51,'统一目录须锁定 51 个不同原表行');
   const scratch=await mkdtemp(join(tmpdir(),'summoning-unified-build-'));
   const cases=new Map();
   try {

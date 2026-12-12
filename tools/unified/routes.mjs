@@ -69,7 +69,9 @@ const routes = {
   'desire.r09': 'do-id-a go-0-1 do-id-b go-1-2 identify open go-2-0 do-delivery go-0-2 do-guest do-match do-break agree send',
   'desire.r12': 'do-id-a go-0-1 do-id-b identify open go-1-0 do-notice go-0-1 do-name do-proof do-cancel agree send',
   'cult.r05': 'do-id-a go-0-1 do-id-b do-list do-release identify open do-expose do-watch agree send',
+  'cult.r06': 'do-id-a do-order go-0-1 do-id-b do-altar go-1-2 identify open do-cut do-verify go-2-1 do-halt go-1-2 agree send',
   'cult.r10': 'do-id-a go-0-1 do-id-b do-false go-1-2 do-back identify open do-ready do-main do-handoff agree send',
+  'cult.r11': 'do-id-a do-time go-0-1 do-id-b do-command go-1-2 identify open do-safe do-protect do-cut agree send',
   'trend.r06': 'do-id-a go-0-1 do-id-b identify open go-1-0 do-order do-print go-0-1 do-private agree send',
   'trend.r09': 'do-first go-0-1 do-id-a do-id-b identify open go-1-0 do-typo go-0-1 do-cross do-warn agree send',
   'trend.r10': 'do-id-b do-alley go-0-1 do-id-a go-1-2 identify open do-standby do-anon do-leave agree send',
@@ -89,5 +91,7 @@ export const alternateRoutes = {
   'lost.r07':words('do-id-a do-slips go-0-1 do-escort do-record do-id-b identify open do-handoff agree send'),
   'lost.r08':words('do-id-b do-sealed go-0-1 do-id-a identify open do-private agree send'),
   'lost.r10':words('do-id-a go-0-1 do-id-b do-window go-1-2 do-safe do-abort do-survey identify open agree send'),
+  'cult.r06':words('do-id-a do-order go-0-1 do-id-b do-altar go-1-2 identify open do-cut go-2-1 do-halt go-1-2 do-verify agree send'),
   'cult.r10':words('do-id-a go-0-1 do-id-b do-false go-1-2 do-back do-ready do-main identify open do-handoff agree send'),
+  'cult.r11':words('do-id-a do-time go-0-1 do-id-b do-command go-1-2 do-protect do-safe do-cut identify open agree send'),
 };

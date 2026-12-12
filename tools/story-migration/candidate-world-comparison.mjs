@@ -1,8 +1,10 @@
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {basename,join,resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {catalogSession} from '../../dist/v04-shared-runtime-sessions.mjs';
+import {catalogSession,validateCatalogPack} from '../../dist/v04-shared-runtime-sessions.mjs';
+import {createSystemExploration} from '../../dist/system-exploration.mjs';
 import {obligationScopes} from '../../dist/world-obligations.mjs';
+import {readerVersionForPack} from '../unified/consumer-core.mjs';
 import {digest,json,sha256} from './producer.mjs';
 
 const eventFor={talk:'talked',observe:'observed',sign:'signed',signSubject:'signed',verify:'identified',negotiate:'opened',
@@ -11,7 +13,12 @@ const eventFor={talk:'talked',observe:'observed',sign:'signed',signSubject:'sign
   releaseObligation:'obligation-released',clearPassage:'passage-cleared',divertPassage:'passage-cooperated',
   readyCollaborator:'collaborator-ready',completeHandoff:'local-handoff-completed',
   authorizeCarry:'carry-authorized',haltPublication:'publication-stopped',resolvePublicationConflict:'publication-conflict-resolved',
-  reconcilePublicRecord:'public-record-reconciled',publishPublicCorrection:'public-record-corrected'};
+  reconcilePublicRecord:'public-record-reconciled',publishPublicCorrection:'public-record-corrected',
+  confirmSourceProtection:'source-protection-confirmed',cutSummoningSource:'summoning-source-cut',
+  verifySummoningSource:'summoning-source-verified'};
+const sourceOperations=new Map([
+  ['confirmSourceProtection','protection'],['cutSummoningSource','cut'],['verifySummoningSource','checks'],
+]);
 const investigationKeys=['investigationLanes','investigationCards','investigationLeads','investigationLinks'];
 
 export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
@@ -59,6 +66,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   let undertaking, relief, transfer, identity, obligation, omitted, passage, passageCooperation, carriedReturn, localPublication;
   let passageCheckPointers;
   let localHandoff, localHandoffSource, publicCorrection;
+  const summoningSource=mapping.summoningSource?{checks:[]}:null;
   for(const [index,action] of source.actions.entries()) {
     const [verb,sourceId]=mapping.actions[index];
     const path='/actions/'+index;
@@ -83,12 +91,13 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       authorizeCarry:['category','requires','grant','afterIdentity'],
       haltPublication:['category','requires','grant'],resolvePublicationConflict:['category','requires','grant','afterIdentity'],
       reconcilePublicRecord:['category','requires','grant'],publishPublicCorrection:['category','requires','grant'],
+      ...Object.fromEntries([...sourceOperations.keys()].map(verb=>[verb,['category','requires','grant']])),
       use:['category','grant','requires','type','instanceId'],
       omit:['category','requires','grant']};
-    const withConditions=field&&['read','ask','relocate','raise','offer','verify','present','releaseObligation',
+    const withConditions=field&&(sourceOperations.has(verb)||['read','ask','relocate','raise','offer','verify','present','releaseObligation',
       'clearPassage','divertPassage','readyCollaborator','completeHandoff',
       'authorizeCarry','haltPublication','resolvePublicationConflict','signSubject','use','omit',
-      'reconcilePublicRecord','publishPublicCorrection'].includes(verb);
+      'reconcilePublicRecord','publishPublicCorrection'].includes(verb));
     const witnessOmit=materialWitness&&verb==='omit';
     for(const name of Object.keys(action)) check(common.includes(name)||fields[verb].includes(name)||
       withConditions&&(name==='visibleWhen'||name==='visibleIf'&&['verify','read','ask'].includes(verb))||
@@ -216,6 +225,39 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         });
         undertaking={kind:'subject-agreement',id:id(subjectAgreement.id),signer:local,at:id(at),requires:requires.map(id),
           excludes:excludes.map(id),receiptFact:id(grant),cost:action.cost,sources};
+        break;
+      }
+      case 'confirmSourceProtection':
+      case 'cutSummoningSource':
+      case 'verifySummoningSource': {
+        const slot=sourceOperations.get(verb), result=facts.get(grant);
+        check(field&&summoningSource&&action.category==='inspect'&&target!==subject&&result?.kind==='fact'&&
+          result.source===target&&requires.length>0&&
+          (slot==='checks'?summoningSource.cut:!summoningSource[slot]),path,'召唤源操作缺原场、产出或必要记录');
+        const inputPointers=[];
+        const inputs=requires.map((fact,i)=>{
+          const matches=Object.entries(mappedActions).filter(([,entry])=>sourceActions.get(entry.id).grant===fact);
+          const [[actionId,origin]=[]]=matches;
+          const evidence=facts.get(fact);
+          const [kind]=actionId?.split(':')??[];
+          check(matches.length===1&&source.actions.filter(action=>action.grant===fact).length===1&&
+            evidence.kind==='fact'&&typeof evidence.source==='string'&&!evidence.derivedFrom&&
+            (slot==='checks'?kind==='cutSummoningSource':kind==='read'||slot==='cut'&&kind==='confirmSourceProtection'),
+          path+'/requires/'+i,'召唤源操作缺匹配的来源动作');
+          inputPointers.push({actionId,requires:path+'/requires/'+i,grant:origin.path+'/grant',
+            source:'/evidence/'+source.evidence.indexOf(evidence)+'/source'});
+          return {fact:id(fact),source:evidence.source,actionId};
+        });
+        const data={sourceAction:id(sourceId),at:id(at),target:local,cost:action.cost,excludes:excludes.map(id),
+          inputs,resultFact:id(grant)};
+        const suffix=slot==='checks'?'/'+summoningSource.checks.length:'';
+        if(slot==='checks') summoningSource.checks.push(data);
+        else summoningSource[slot]=data;
+        when.variant=data.resultFact;
+        correctionSource={sourceAction:path+'/id',at:path+'/at',target:path+'/target',cost:path+'/cost',
+          result:path+'/grant',resultSource:'/evidence/'+source.evidence.indexOf(result)+'/source',
+          ...(action.visibleWhen?.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),
+          inputs:inputPointers,worldRule:'/world/summoningSource/'+slot+suffix};
         break;
       }
       case 'reconcilePublicRecord':
@@ -452,6 +494,9 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           (!mapping.carriedReturn||carriedReturn&&requires.includes(carriedReturn.resultFact))&&
           (!mapping.localPublication||localPublication?.conflict&&requires.includes(localPublication.conflict.resultFact))&&
           (!mapping.publicCorrection||publicCorrection?.publish&&requires.map(id).includes(publicCorrection.publish.resultFact))&&
+          (!summoningSource||summoningSource.cut&&(summoningSource.checks.length?
+            summoningSource.checks.every(check=>requires.map(id).includes(check.resultFact)):
+            requires.map(id).includes(summoningSource.cut.resultFact)))&&
           (!mapping.obligation||obligation&&requires.includes(partial?.resultFact??obligation.resultFact)),
         path,'同意缺少原包授权或前置步骤');
         when.offer=id(sourceId);
@@ -464,6 +509,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         if(carriedReturn) offers.at(-1).fieldEffect=carriedReturn.id;
         if(localPublication) offers.at(-1).fieldEffect=localPublication.id;
         if(publicCorrection) offers.at(-1).publicCorrection=publicCorrection.recordId;
+        if(summoningSource) offers.at(-1).summoningSource=true;
         receipts[when.offer]=agreement.receipt;
         endings.push({when:{event:'returned',target:id(subject),basis:'voluntary',offer:when.offer},
           label:agreement.offer.label,...agreement.outcome,handoverSteps:[...agreement.receipt.steps,copy.returnedStep]});
@@ -526,6 +572,10 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     sourceActions.set(sourceId,action);
   }
   check(!field||identity,'/actions','缺现场身份映射');
+  if(summoningSource) check(summoningSource.cut&&(mapping.summoningSource==='protection'?
+    summoningSource.protection&&summoningSource.checks.length===0:
+    mapping.summoningSource==='verification'&&!summoningSource.protection&&summoningSource.checks.length===2),
+  '/actions','缺断源、现场保护或两个独立核验步骤');
   check(!materialInputs||materialChecks.length>0&&materialChecks.length===Object.keys(materialInputs).length,
     '/actions','缺现场材料核对映射');
   check(inventory.length===Number(Boolean(itemUse)),'/actions','缺指定实例映射');
@@ -673,13 +723,13 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(carriedReturn?{carriedReturn}:{}),
       ...(localPublication?{localPublication}:{}),
       ...(publicCorrection?{publicCorrection}:{}),
+      ...(summoningSource?{summoningSource}:{}),
       identitySources:identityRule.sources.length,identityProof:identityRule.proof.map(id),
       facts:source.evidence.map(fact=>({...fact,...(identityRule.proof.includes(fact.id)?{identifies:id(subject)}:{})})),
       returnSites:[{at:id(returnRule.position),policy:'voluntary'}]},
     story:{intro:source.intro,choices,nodes:scenes,speakers,receipts,endings,
       investigation:Object.fromEntries(investigationKeys.map(key=>[key,investigation[key]]))},
   };
-  try { catalogSession(pack); } catch(error) { throw new Error(`${row}/world：${error.message}`,{cause:error}); }
   const localOnly=partial||materialWitness;
   const sourceMap={kind:partial?'partial-obligation-witness':materialWitness?mapping.scope:'isolated-comparison',row,cells:mapping.cells,
     source:{file:candidate.file,sha256:candidate.sha256,version:source.version,id:source.id,configId:source.configId},
@@ -702,6 +752,14 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     ...(mapping.draftDifferences?{draftDifferences:mapping.draftDifferences}:{}),
     ...(mapping.sourceReference?{sourceReference:mapping.sourceReference}:{}),
   };
+  try {
+    if(summoningSource) {
+      validateCatalogPack(pack);
+      const packSha256=digest(pack);
+      createSystemExploration(pack,{fixedBinding:{contract:'system-exploration',caseId:pack.id,configId:pack.configId,
+        packVersion:pack.version,packSha256,readerVersion:readerVersionForPack(pack),bundleSha256:digest({packSha256,sourceMap})}});
+    } else catalogSession(pack);
+  } catch(error) { throw new Error(`${row}/world：${error.message}`,{cause:error}); }
   return {pack,sourceMap,registration:localOnly?null:{id:packId,label:pack.publicTitle??pack.title,localPreview:true}};
 }
 
@@ -727,7 +785,8 @@ export async function emitCandidateComparisons(out,comparisons) {
     const path='cases/'+pack.id+'.json';
     const packSha256=digest(pack);
     manifest.push({contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
-      packSha256,readerVersion:'1',bundleSha256:digest({packSha256,sourceMap}),path});
+      packSha256,readerVersion:pack.world.summoningSource?readerVersionForPack(pack):'1',
+      bundleSha256:digest({packSha256,sourceMap}),path});
     outputs[path]=pack;
     outputs['source-maps/'+pack.id+'.json']=sourceMap;
     if(entry) registration.push(entry);
