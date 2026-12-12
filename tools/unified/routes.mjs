@@ -7,6 +7,9 @@ const campaign = `hear-war-rumor station-barracks read-royal-pledge barracks-pos
   match-wrist match-notch confirm-identity hear-compensation`;
 const desireTrade = `show-contract compare-archive read-wrist market-clinic check-clinic clinic-market confirm-identity
   invite-parties hear-offer`;
+const triumphCorrectionFiles = `act_inspect_errata_handwriting e-scribe-archive act_inspect_war_report act_inspect_field_roster
+  e-archive-clinic act_inspect_clinic_register act_inspect_bereaved_verify e-clinic-court act_inspect_eulogy_seal e-court-scribe`;
+const reformCorrectionFiles = 'do-id-a do-ticket go-0-1 do-id-b do-clock go-1-2';
 const routes = {
   'royal-mandate.r04': `act_check_buckle act_ask_caravan e-lower-court act_read_ledger act_inspect_survey e-court-lower
     e-lower-yard act_identify_hero act_talk_hero act_persuade_hero act_repatriate_hero`,
@@ -38,6 +41,8 @@ const routes = {
   'triumph.r08': `act_inquire_decoy_cortege act_inspect_dual_contracts act_inspect_secret_detour e-carriage-registry
     act_inspect_postwar_registry act_retrieve_neutral_token act_question_fake_insider e-registry-alley act_identify_envoy
     act_talk_envoy act_retell_west_watergate act_repatriate_envoy`,
+  'triumph.r09': `${triumphCorrectionFiles} act_identify_hero act_talk_hero act_reconcile_rosters act_publish_correction
+    act_confirm_correction_hero act_repatriate_hero`,
   'triumph.r10': 'do-id-a do-id-b go-0-2 identify open go-2-1 do-window go-1-2 do-side do-leave agree send',
   'despair.r04': `act_inspect_returned_seat_slip e-camp-ferry act_rollcall_ferry e-ferry-command act_inspect_command_stay_roster
     act_dispatch_adjutant e-command-shelter act_rollcall_shelter e-shelter-pass act_adjutant_takeover_pass act_identify_hero
@@ -46,6 +51,7 @@ const routes = {
     e-command-garrison act_lead_relief_squad e-garrison-gatehouse act_confirm_relief_takeover act_identify_hero
     act_talk_hero act_confirm_handover_hero act_repatriate_hero`,
   'reform.r08': 'reform-copy reform-witness identify-works-eve reform-wish go-control reform-condition go-works offer:eve:review-paper return:eve',
+  'reform.r11': `${reformCorrectionFiles} identify open do-hearing do-public agree send`,
   'uprising.r05': 'do-id-a do-account go-0-1 do-id-b do-list identify open do-deal do-sign agree send',
   'uprising.r07': 'do-id-a do-id-b go-0-1 do-proof go-1-0 do-trap do-partner go-0-1 do-neutral identify open agree send',
   'uprising.r08': 'go-0-1 do-id-a go-1-0 do-id-b go-0-2 identify open go-2-1 do-chip go-1-0 do-trap go-0-2 do-quiet do-verify agree send',
@@ -76,7 +82,10 @@ const routes = {
 };
 export const primaryRoutes = Object.fromEntries(Object.entries(routes).map(([row,route]) => [row,words(route)]));
 export const alternateRoutes = {
+  'triumph.r09':words(`${triumphCorrectionFiles} act_reconcile_rosters act_publish_correction act_identify_hero act_talk_hero
+    act_confirm_correction_hero act_repatriate_hero`),
   'triumph.r10':words('do-id-a do-id-b go-0-1 do-window go-1-2 identify open do-side do-leave agree send'),
+  'reform.r11':words(`${reformCorrectionFiles} do-hearing do-public identify open agree send`),
   'lost.r07':words('do-id-a do-slips go-0-1 do-escort do-record do-id-b identify open do-handoff agree send'),
   'lost.r08':words('do-id-b do-sealed go-0-1 do-id-a identify open do-private agree send'),
   'lost.r10':words('do-id-a go-0-1 do-id-b do-window go-1-2 do-safe do-abort do-survey identify open agree send'),

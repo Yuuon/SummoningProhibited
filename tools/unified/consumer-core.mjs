@@ -10,6 +10,9 @@ const hash = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 
 // Each version names a replay contract. An incompatible reader needs its own version.
 export const readerVersion = 'unified-1';
+const publicCorrectionReaderVersion = 'unified-2';
+export const supportsReaderVersion = version => [readerVersion,publicCorrectionReaderVersion].includes(version);
+export const readerVersionForPack = pack => Object.hasOwn(pack.world,'publicCorrection')?publicCorrectionReaderVersion:readerVersion;
 
 function fail(code,message,cause) {
   throw Object.assign(new Error(message,{cause}),{code});
@@ -70,7 +73,7 @@ export function createFixedCaseConsumer({manifest,readPack,sha256}) {
   }
 
   async function loadReader(binding) {
-    if (binding.contract !== 'system-exploration' || binding.readerVersion !== readerVersion) fail('unsupported-reader',`Unsupported reader ${binding.contract} ${binding.readerVersion}.`);
+    if (binding.contract !== 'system-exploration' || !supportsReaderVersion(binding.readerVersion)) fail('unsupported-reader',`Unsupported reader ${binding.contract} ${binding.readerVersion}.`);
     const key = fixedBindingKey(binding);
     const path = paths.get(key);
     if (path === undefined) fail('pack-not-registered',`Fixed case binding is missing from the manifest: ${key}.`);
@@ -96,6 +99,7 @@ export function createFixedCaseConsumer({manifest,readPack,sha256}) {
       fail('pack-contract-mismatch',`Pack at ${path} does not implement ${binding.contract}.`);
     }
     checkIdentity(binding,{caseId:pack.id,configId:pack.configId,version:pack.version},'pack');
+    if (binding.readerVersion !== readerVersionForPack(pack)) fail('pack-reader-mismatch','The reader version does not match the fixed pack capability.');
     try {
       return createSystemExploration(pack,{allowHistoricalItemExpiry:false});
     } catch (error) {

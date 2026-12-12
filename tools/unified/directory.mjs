@@ -1,4 +1,4 @@
-import {createFixedCaseConsumer,fixedBindingKey,readerVersion} from './consumer-core.mjs';
+import {createFixedCaseConsumer,fixedBindingKey,supportsReaderVersion} from './consumer-core.mjs';
 import {manifestSha256,catalogSha256,fingerprintsSha256} from './pins.mjs';
 import {rowToCase} from './rows.mjs';
 
@@ -24,7 +24,7 @@ export async function openDirectory(read) {
   for(const [[rowId,caseId],entry] of [...rowToCase].map((row,i)=>[row,manifest[i]])) {
     const record=rows.get(rowId);
     require(record&&fixedBindingKey(record.binding)===fixedBindingKey(entry)&&entry.caseId===caseId&&
-      entry.contract==='system-exploration'&&entry.readerVersion===readerVersion&&entry.path==='cases/'+caseId+'.json'&&
+      entry.contract==='system-exploration'&&supportsReaderVersion(entry.readerVersion)&&entry.path==='cases/'+caseId+'.json'&&
       record.sourceMap==='source-maps/'+caseId+'.json'&&record.runtimeSha256===catalog.runtimeSha256,
     'row-binding-mismatch',rowId+' 的固定绑定不符。');
   }

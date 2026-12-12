@@ -5,7 +5,7 @@ import {join,relative,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {digest,json,sha256} from '../story-migration/producer.mjs';
-import {readerVersion} from './consumer-core.mjs';
+import {readerVersionForPack} from './consumer-core.mjs';
 import {inputPins,origins,rowToCase} from './rows.mjs';
 
 const repo=fileURLToPath(new URL('../../',import.meta.url)), exec=promisify(execFile);
@@ -14,7 +14,7 @@ const direct=['lost-r04','expedition-r05','desire-r05'];
 const reference=['desire-r04','reform-system'];
 const candidate=['royal-r04','triumph','despair-relief','outsider-r05','field-relocation','material-check',
   'obligation','six-material-checks','post-check-passage','post-check-effects','instance-and-recovery','outsider-r10',
-  'four-regular','regular-two','field-passage','passage-r10','reuse-three','local-handoff','subject-agreement'];
+  'four-regular','regular-two','field-passage','passage-r10','reuse-three','local-handoff','subject-agreement','public-correction'];
 const all=[...direct,...reference,...candidate];
 const accepted=new Map([...rowToCase].map(([row,id])=>[id,row]));
 
@@ -28,7 +28,7 @@ async function pinned(path,hash) {
 async function build(output,source,legacy) {
   const ledger=JSON.parse(await pinned(join(repo,'docs/story-migration/ledger.json'),inputPins.ledger));
   await pinned(join(repo,'docs/节点大纲.md'),inputPins.outline);
-  require(rowToCase.size===47&&accepted.size===47,'统一目录须锁定 47 个不同原表行');
+  require(rowToCase.size===49&&accepted.size===49,'统一目录须锁定 49 个不同原表行');
   const scratch=await mkdtemp(join(tmpdir(),'summoning-unified-build-'));
   const cases=new Map();
   try {
@@ -106,7 +106,7 @@ async function build(output,source,legacy) {
       const {pack,bytes,map,mapBytes,binding,name}=cases.get(row);
       const path='cases/'+caseId+'.json', sourceMap='source-maps/'+caseId+'.json';
       const fixed={contract:'system-exploration',caseId,configId:pack.configId,packVersion:pack.version,
-        packSha256:binding.packSha256,readerVersion,bundleSha256:binding.bundleSha256,path};
+        packSha256:binding.packSha256,readerVersion:readerVersionForPack(pack),bundleSha256:binding.bundleSha256,path};
       await writeFile(join(page,path),bytes);
       await writeFile(join(page,sourceMap),mapBytes);
       manifest.push(fixed);
