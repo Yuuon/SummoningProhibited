@@ -247,6 +247,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const localHandoff=createWorldLocalHandoff(world.localHandoff,{assert:requireWorld,only,key,positive,records,facts,
     subject,entities,sites,present,openedBySubject,hasComparisonRecords,fieldOrigins:fieldwork?.origins,
     release:obligations?.handoffRelease,materialChecks,comparisonRevision});
+  if(localHandoff?.review) requireWorld(!negotiation?.openingOnIdentity&&fixedBinding?.contract==='system-exploration'&&
+    fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
   const carriedReturn=createWorldCarriedReturn(world.carriedReturn,{assert:requireWorld,only,key,positive,records,facts,items,
     entities,subject,sites,present,comparison:id=>materialChecks.get(id),comparisonRevision,openedBySubject});
   const publication=createWorldLocalPublication(world.localPublication,{assert:requireWorld,only,key,positive,records,facts,
@@ -752,6 +754,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       const alreadyRead=completed||reply&&!reply.acquired.length&&hasReadReply(s,entities.get(target),reply);
       if(!alreadyRead&&!blocked&&id===prevention?.conclusionId&&!prevention.canCheck(s))
         blocked='须先核查相关材料。';
+      if(!alreadyRead&&!blocked&&id===localHandoff?.review?.actionId&&!localHandoff.review.canReview(s))
+        blocked='须先核实两份独立材料。';
       const tooLate=mustFinishBeforeLimit&&s.elapsed+cost>=pack.timeLimit;
       const copy=Object.hasOwn(labels,id)?labels[id]:null;
       const presentation=copy?.variants?.find(row=>context(s,row.when))??copy;
@@ -1158,6 +1162,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         if(verb==='photograph') next.inventory={...s.inventory,[args.instanceId]:s.inventory[args.instanceId]-1};
         message=learn(choice.discovery)??'现场材料与已有记录相符。';
         if(choice.id===prevention?.conclusionId) prevention.checked(s,next,event);
+        if(choice.id===localHandoff?.review?.actionId) localHandoff.review.reviewed(s,next,event);
         break;
       case 'equip':
         event.type='equipped';
@@ -1234,8 +1239,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           next.consentReceipt.passageRevision=event.passageRevision;
         }
         if(choice.offer.localHandoff) {
-          event.handoffRevision=localHandoff.current(s).revision;
+          const handoffRecord=localHandoff.current(s);
+          event.handoffRevision=handoffRecord.revision;
           next.consentReceipt.handoffRevision=event.handoffRevision;
+          if(localHandoff.review) next.consentReceipt.reviewRevision=event.reviewRevision=handoffRecord.reviewRevision;
         }
         if(choice.offer.fieldEffect) {
           event.fieldEffectRevision=fieldEffect.current(s).revision;
