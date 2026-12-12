@@ -391,6 +391,17 @@ const materialCheckPlans={
   'fall.r10':{safe:['route','receive']},
 };
 const transactionStages={
+  'cult.r08':{
+    'compare:subject:verify':'compared',
+    'clearPassage:point-site2-3:concealed-passage':'passage-cleared',
+    'offer:subject:agree':'agreed',
+  },
+  'war.r04':{
+    'read:point-site2-4:guard':'researched',
+    'beginPassage:subject:tower-passage':'passage-departed',
+    'clearPassage:point-site2-5:tower-passage':'passage-cleared',
+    'offer:subject:agree':'agreed',
+  },
   'uprising.r06':{
     'readyCollaborator:point-site1-4:debt-handoff':'collaborator-ready',
     'completeHandoff:subject:debt-handoff':'local-handoff-completed',
@@ -409,14 +420,42 @@ const transactionStages={
   },
 };
 
+function traceTransactionRefusal(page,address,row,steps) {
+  const options={
+    'cult.r08':{afterAction:'compare:subject:verify'},
+    'despair.r09':{initial:['read:optional-brief:brief']},
+    'uprising.r06':{afterReady:true},
+    'fall.r09':{afterAction:'compare:subject:reason'},
+  };
+  const route=row==='war.r04'?[steps[0],'read:optional-archive:archive',...steps.slice(1)]:steps;
+  return traceRefusal(page,address,row,route,options[row]);
+}
+
 async function resumeTransaction(page,address,row,id,revision) {
   const saved=await raw(page,row);
-  const {history,inventory,position,consentReceipt,localHandoffState,undertakingReceipt}=JSON.parse(saved).state;
+  const {history,inventory,position,consentReceipt,localHandoffState,undertakingReceipt,localPassageState}=JSON.parse(saved).state;
   const {event,args}=history.at(-1), eventType=transactionStages[row][id];
   const findRevision=type=>history.findIndex(({event})=>event.type===type)+1;
   assert.equal(event.type,eventType);
   assert.deepEqual(inventory,{});
-  if(localHandoffState) {
+  if(localPassageState) {
+    const {departure,clearance,blockers}=localPassageState;
+    assert.equal(position,'site2');
+    assert.deepEqual(Object.values(blockers),[clearance?'passed':'blocking']);
+    if(eventType==='compared') assert.deepEqual(args.materialIds,['watch','sign']);
+    if(eventType==='passage-departed') {
+      assert.equal(clearance,null);
+      assert.deepEqual(departure.fieldCheckRevisions,[history.findIndex(({id})=>id==='read:point-site2-4:guard')+1]);
+      assert.equal(departure.revision,revision);
+    }
+    if(clearance) {
+      assert.deepEqual([clearance.at,clearance.target,clearance.party,clearance.revision],
+        ['site2',row==='war.r04'?'point-site2-5':'point-site2-3',['investigator','subject'],findRevision('passage-cleared')]);
+      if(row==='war.r04') assert.equal(clearance.departureRevision,departure.revision);
+      else assert.equal(clearance.comparedRevision,findRevision('compared'));
+    }
+    if(consentReceipt) assert.equal(consentReceipt.passageRevision,clearance.revision);
+  } else if(localHandoffState) {
     const {ready,complete}=localHandoffState;
     const crossSite=row==='despair.r09';
     const [site,hotspot,collaborator,readyFact,handoffFact]=crossSite?
@@ -459,6 +498,10 @@ async function resumeTransaction(page,address,row,id,revision) {
   assert.equal(await raw(resumed,row),saved);
   const view=(await directory.consumer().loadSave(saved)).view();
   assert.equal(view.actions.some(action=>action.enabled&&action.id==='return:subject'),Boolean(consentReceipt));
+  if(localPassageState&&['compared','passage-departed','passage-cleared'].includes(eventType)) {
+    assert.equal(view.actions.some(action=>action.id==='raise:subject:refusal0'),eventType==='compared');
+    assert.equal(view.localPassage.status,eventType==='passage-cleared'?'clear':'blocked');
+  }
   return {page:resumed,stage:{action:id,revision,event:eventType,coldSha256:sha(saved)}};
 }
 
@@ -917,8 +960,7 @@ try {
           }),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{materialCheck:true})}:{}),
         ...(transactionRows.has(row)?{coldStages,cancelWrites:0,settlement,
-          refusal:await traceRefusal(page,address,row,expected.steps,row==='uprising.r06'?{afterReady:true}:
-            row==='despair.r09'?{initial:['read:optional-brief:brief']}:{afterAction:'compare:subject:reason'}),
+          refusal:await traceTransactionRefusal(page,address,row,expected.steps),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{transaction:true})}:{}),
         ...(row==='despair.r09'?{dispatchAfterOpening:await traceDispatchAfterOpening(address,row)}:{}),
         ...(identityCheckRows.has(row)?{coldStages,cancelWrites:0,settlement,

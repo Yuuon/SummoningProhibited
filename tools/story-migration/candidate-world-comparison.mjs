@@ -12,6 +12,7 @@ const eventFor={talk:'talked',observe:'observed',sign:'signed',signSubject:'sign
   raise:'refused',offer:'agreed',return:'returned',dispatch:'relief-dispatched',takeover:'relief-on-post',
   check:'compared',present:'compared',transfer:'transferred',read:'researched',ask:'researched',relocate:'relocated',use:'used',
   releaseObligation:'obligation-released',settleObligation:'obligation-settled',clearPassage:'passage-cleared',divertPassage:'passage-cooperated',
+  beginPassage:'passage-departed',
   readyCollaborator:'collaborator-ready',completeHandoff:'local-handoff-completed',
   authorizeCarry:'carry-authorized',haltPublication:'publication-stopped',resolvePublicationConflict:'publication-conflict-resolved',
   reconcilePublicRecord:'public-record-reconciled',publishPublicCorrection:'public-record-corrected',
@@ -81,7 +82,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const mappedActions={}, mappedEdges={};
   const witnessOmissions=[];
   let undertaking, relief, transfer, identity, obligation, omitted, passage, passageCooperation, carriedReturn, localPublication;
-  let passageCheckPointers;
+  let passageDeparture, passageFieldChecks;
   let localHandoff, localHandoffSource, publicCorrection, publicDisclosure, settlementAction, contractSource;
   const summoningSource=mapping.summoningSource?{checks:[]}:null;
   for(const [index,action] of source.actions.entries()) {
@@ -104,6 +105,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       read:['category','grant','requires','afterIdentity'],ask:['category','grant','requires','afterIdentity'],
       relocate:['category','requires','grant','actorMoves'],releaseObligation:['category','requires','grant','afterIdentity'],
       settleObligation:['category','requires','grant','afterIdentity'],
+      beginPassage:['category','requires','grant','afterIdentity'],
       clearPassage:['category','requires','grant','afterIdentity'],divertPassage:['category','requires','grant'],
       readyCollaborator:['category','requires','grant'],completeHandoff:['category','requires','grant','afterIdentity'],
       authorizeCarry:['category','requires','grant','afterIdentity'],
@@ -115,7 +117,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       use:['category','grant','requires','type','instanceId'],
       omit:['category','requires','grant']};
     const withConditions=field&&(sourceOperations.has(verb)||disclosureOperations.has(verb)||['read','ask','relocate','raise','offer','verify','present','releaseObligation','settleObligation',
-      'clearPassage','divertPassage','readyCollaborator','completeHandoff',
+      'beginPassage','clearPassage','divertPassage','readyCollaborator','completeHandoff',
       'authorizeCarry','haltPublication','resolvePublicationConflict','signSubject','use','omit',
       'reconcilePublicRecord','publishPublicCorrection'].includes(verb));
     const witnessOmit=materialWitness&&verb==='omit';
@@ -130,14 +132,15 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     if(withConditions) {
       for(const name of Object.keys(visibleWhen)) check(name==='excludes'&&verb!=='verify'||
         name==='actorPresent'&&['read','ask','verify','offer'].includes(verb)||
-        name==='completedAction'&&(['raise','present','ask','releaseObligation','settleObligation','clearPassage','completeHandoff','authorizeCarry',
+        name==='completedAction'&&(['raise','present','ask','releaseObligation','settleObligation','beginPassage','clearPassage','completeHandoff','authorizeCarry',
           'resolvePublicationConflict','signSubject','followPublicDisclosure'].includes(verb)||witnessOmit),
       path+'/visibleWhen/'+name,'未映射条件');
       check(Array.isArray(visibleIf)&&visibleIf.every(fact=>facts.has(fact)),path+'/visibleIf','未知前置事实');
       check(Array.isArray(excludes)&&excludes.every(fact=>facts.has(fact)),path+'/visibleWhen/excludes','未知排除事实');
       check(actorPresent===undefined||actorOrigins.has(actorPresent),path+'/visibleWhen/actorPresent','未知在场人物');
     }
-    if(completedAction!==undefined||['present','clearPassage','completeHandoff','authorizeCarry',
+    const scenePassage=verb==='clearPassage'&&mapping.passage?.completionTarget!==undefined;
+    if(completedAction!==undefined||(verb==='clearPassage'&&!scenePassage)||['present','beginPassage','completeHandoff','authorizeCarry',
       'resolvePublicationConflict','signSubject','settleObligation'].includes(verb)) {
       check(completedAction===opening.id&&
       target===subject&&at===returnRule.position&&afterIdentity===true,path+'/visibleWhen/completedAction','须完成原本人开谈');
@@ -165,6 +168,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     if(['verify','negotiate','offer','return'].includes(verb)) check(target===subject&&at===returnRule.position&&
       (verb==='verify'?identify===true:afterIdentity===true),path,'现场本人身份或条件不符');
     const when={event:eventFor[verb],target:local};
+    let passageCheckPointers;
     let correctionSource;
     switch(verb) {
       case 'talk':
@@ -428,23 +432,34 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           resultFact:id(grant),cost:action.cost};
         break;
       }
+      case 'beginPassage':
       case 'clearPassage': {
         const spec=mapping.passage;
-        check(field&&spec&&!passage&&action.category==='talk'&&Boolean(spec.interference)===Boolean(passageCooperation)&&
+        const begin=verb==='beginPassage';
+        check(field&&spec&&!passage&&at===returnRule.position&&Boolean(spec.interference)===Boolean(passageCooperation)&&
+          (scenePassage?action.category==='inspect'&&target===spec.completionTarget&&target!==subject&&
+            afterIdentity===undefined&&!completedAction&&!passageCooperation:action.category==='talk')&&
           facts.get(grant)?.kind==='fact'&&facts.get(grant).source===target,
-        path,'现场通行须由当前本人执行并产生原事实');
-        let fieldChecks;
-        if(spec.fieldChecks!==undefined) {
+        path,'现场通行须绑定原本人或指定勘验热点及其结果来源');
+        when.variant=id(spec.id);
+        if(begin) check(!passageDeparture&&spec.completionTarget&&spec.fieldChecks&&
+          spec.departure?.action===sourceId&&spec.departure.resultFact===grant,path,'带离须回指本人的原行动与结果');
+        else check(Boolean(spec.departure)===Boolean(passageDeparture)&&
+          (!scenePassage||Boolean(spec.fieldChecks)===Boolean(passageDeparture)),path,'缺本次现场通行的带离步骤');
+        if(passageDeparture) {
+          check(requires.length===1&&id(requires[0])===passageDeparture.resultFact,
+            path+'/requires','须回指本次实际带离');
+        } else if(spec.fieldChecks!==undefined) {
           check(spec.compared===undefined&&!passageCooperation&&Array.isArray(spec.fieldChecks)&&
             requires.length>0&&spec.fieldChecks.length===requires.length&&new Set(spec.fieldChecks).size===requires.length&&
             new Set(requires).size===requires.length,path+'/requires','现场勘验须逐项对应原前置，不与本人核对混用');
           passageCheckPointers=[];
-          fieldChecks=spec.fieldChecks.map((sourceId,i)=>{
+          passageFieldChecks=spec.fieldChecks.map((sourceId,i)=>{
             const fact=requires[i];
             const sourceIndex=source.actions.findIndex(action=>action.id===sourceId);
             const origin=source.actions[sourceIndex], originalFact=facts.get(fact);
             const pointer=path+'/requires/'+i;
-            check(actionVerbs.get(origin.id)==='read'&&origin.grant===fact&&
+            check(origin&&actionVerbs.get(origin.id)==='read'&&origin.grant===fact&&
               source.actions.filter(action=>action.grant===fact).length===1,pointer,'须回指唯一取得该事实的原勘验动作');
             const actionPath='/actions/'+sourceIndex;
             const evidencePath='/evidence/'+source.evidence.indexOf(originalFact);
@@ -456,9 +471,14 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           });
         } else check(requires.length===1&&requires[0]===(passageCooperation?.resultFact??spec.compared),
           path,'缺须由本人核对支持的现场通行裁决');
-        when.variant=id(spec.id);
-        passage={id:when.variant,at:id(at),party:['investigator',local],blockers:spec.blockers,
-          ...(fieldChecks?{fieldChecks}:{compared:id(spec.compared)}),excludes:excludes.map(id),resultFact:id(grant),cost:action.cost,
+        const stage={excludes:excludes.map(id),resultFact:id(grant),cost:action.cost};
+        if(begin) {
+          passageDeparture=stage;
+          break;
+        }
+        passage={id:when.variant,at:id(at),party:['investigator',id(subject)],blockers:spec.blockers,
+          ...(passageFieldChecks?{fieldChecks:passageFieldChecks}:{compared:id(spec.compared)}),...stage,
+          ...(scenePassage?{completionTarget:local}:{}),...(passageDeparture?{departure:passageDeparture}:{}),
           ...(passageCooperation?{cooperation:passageCooperation}:{})};
         break;
       }
@@ -694,10 +714,12 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         '/identityRule/proof/'+identityRule.proof.indexOf(id):path+'/requires/'+requires.indexOf(id)),
         dependencies:requires.flatMap((id,i)=>materialInputs[sourceId].includes(id)?[]:[path+'/requires/'+i]),
         opening:path+'/visibleWhen/completedAction',result:path+'/grant'}:{}),
-      ...(['clearPassage','divertPassage'].includes(verb)?{at:path+'/at',target:path+'/target',cost:path+'/cost',requires:path+'/requires',
+      ...(['beginPassage','clearPassage','divertPassage'].includes(verb)?{at:path+'/at',target:path+'/target',cost:path+'/cost',requires:path+'/requires',
         excludes:path+'/visibleWhen/excludes',...(openingPointer?{opening:openingPointer}:{}),result:path+'/grant',
-        worldRule:'/world/localPassage'+(verb==='divertPassage'?'/cooperation':'')}:{}),
-      ...(verb==='clearPassage'&&passageCheckPointers?{fieldChecks:passageCheckPointers}:{}),
+        ...(verb==='beginPassage'?{identity:path+'/afterIdentity'}:{}),
+        ...(scenePassage||verb==='beginPassage'?{source:'/evidence/'+source.evidence.indexOf(facts.get(grant))+'/source'}:{}),
+        worldRule:'/world/localPassage'+(verb==='divertPassage'?'/cooperation':verb==='beginPassage'?'/departure':'')}:{}),
+      ...(passageCheckPointers?{fieldChecks:passageCheckPointers}:{}),
       ...(['readyCollaborator','completeHandoff'].includes(verb)?{
         at:path+'/at',target:path+'/target',cost:path+'/cost',result:path+'/grant',
         ...(action.requires?{requires:path+'/requires'}:{}),
@@ -1017,7 +1039,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       investigation:Object.fromEntries(investigationKeys.map(key=>[key,investigation[key]]))},
   };
   const localOnly=partial||materialWitness||publicDisclosure||fixedOfferActions||settlementAction||departure||
-    localHandoff?.dispatchAt!==undefined||optimalOffers.length>1;
+    localHandoff?.dispatchAt!==undefined||passage?.completionTarget!==undefined||optimalOffers.length>1;
   const sourceMap={kind:partial?'partial-obligation-witness':materialWitness?mapping.scope:'isolated-comparison',row,cells:mapping.cells,
     source:{file:candidate.file,sha256:candidate.sha256,version:source.version,id:source.id,configId:source.configId},
     target:localOnly?{caseId:packId}:{caseId:packId,selector:'case='+packId},
@@ -1077,7 +1099,8 @@ export async function emitCandidateComparisons(out,comparisons,{readerVersion}={
     const packSha256=digest(pack);
     manifest.push({contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
       packSha256,readerVersion:readerVersion?.(pack)??
-        (pack.world.summoningSource||pack.world.publicDisclosure||pack.world.localHandoff?.dispatchAt!==undefined||pack.evaluation?.best?.offers||
+        (pack.world.summoningSource||pack.world.publicDisclosure||pack.world.localHandoff?.dispatchAt!==undefined||
+          pack.world.localPassage?.completionTarget!==undefined||pack.evaluation?.best?.offers||
           pack.world.obligations?.some(rule=>rule.contractSettlement)||
           pack.world.negotiation?.offers?.some(offer=>offer.requiredActions||offer.basisAction)?
           readerVersionForPack(pack):'1'),

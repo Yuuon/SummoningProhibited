@@ -77,6 +77,7 @@ const verbs = {
   publishDossier:{label:'公开本次卷宗',category:'inspect'},
   verifyDossierHearing:{label:'参加卷宗听证',category:'inspect'},
   settleObligation:{label:'与本人办理合同结清',category:'talk'},
+  beginPassage:{label:'陪同本人离开',category:'talk'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -438,7 +439,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const outcomes=['moved','observed','talked','focused','identified','persuaded','confronted','secured',
     'withdrawn','operated','waited','used','compared','requested','reserved','received','acknowledged','opened','agreed','returned',
     'signed','refused','relief-dispatched','relief-on-post','gathered','quoted','transferred','researched','equipped','photographed',
-    'relocated','obligation-released','obligation-settled','procedure-prepared','procedure-effective','device-tested','passage-cleared','passage-cooperated',
+    'relocated','obligation-released','obligation-settled','procedure-prepared','procedure-effective','device-tested','passage-cleared','passage-cooperated','passage-departed',
     'carry-authorized','publication-stopped','publication-conflict-resolved','witness-read','material-taken','material-discarded',
     'collaborator-ready','local-handoff-completed','public-record-reconciled','public-record-corrected',
     'public-disclosure-prepared','material-disclosed','hearing-dossier-submitted','public-disclosure-followed-up',
@@ -1069,6 +1070,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         delete next.inventory[args.instanceId];
         next.evidence=s.evidence.filter(id=>!choice.discovery.includes(id));
         message='已舍弃该原件。';
+        break;
+      case 'beginPassage':
+        message=localPassage.depart(s,next,event,learn);
         break;
       case 'clearPassage':
         message=localPassage.apply(s,next,event,learn);

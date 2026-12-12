@@ -18,9 +18,13 @@ const requiredOfferActionReaderVersion = 'unified-6';
 const filedDisclosureReaderVersion = 'unified-7';
 const contractSettlementReaderVersion = 'unified-8';
 const crossSiteHandoffReaderVersion = 'unified-9';
+const scenePassageReaderVersion = 'unified-10';
 export const supportsReaderVersion = version =>
-  [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,offerBasisReaderVersion,publicDisclosureReaderVersion,requiredOfferActionReaderVersion,filedDisclosureReaderVersion,contractSettlementReaderVersion,crossSiteHandoffReaderVersion].includes(version);
-export const readerVersionForPack = ({world,evaluation}) => world.localHandoff?.dispatchAt!==undefined?
+  [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,offerBasisReaderVersion,publicDisclosureReaderVersion,
+    requiredOfferActionReaderVersion,filedDisclosureReaderVersion,contractSettlementReaderVersion,crossSiteHandoffReaderVersion,
+    scenePassageReaderVersion].includes(version);
+export const readerVersionForPack = ({world,evaluation}) => world.localPassage?.completionTarget!==undefined?
+  scenePassageReaderVersion:world.localHandoff?.dispatchAt!==undefined?
   crossSiteHandoffReaderVersion:world.obligations?.some(rule=>rule.contractSettlement!==undefined)?
   contractSettlementReaderVersion:world.publicDisclosure?.method==='filed'||evaluation?.best?.offers!==undefined?
   filedDisclosureReaderVersion:world.negotiation?.offers?.some(offer=>offer.requiredActions!==undefined)?

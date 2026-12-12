@@ -67,6 +67,8 @@ const routes = {
     e-command-garrison act_lead_relief_squad e-garrison-gatehouse act_confirm_relief_takeover act_identify_hero
     act_talk_hero act_confirm_handover_hero act_repatriate_hero`,
   'despair.r09': 'do-id-a do-check do-engineer go-0-1 do-id-b go-1-2 do-capacity identify open do-transfer agree send',
+  'cult.r08': 'do-id-b do-patrol go-0-1 do-id-a do-sign do-watch go-1-2 identify open do-verify do-avoid agree send',
+  'war.r04': 'go-0-1 do-id-a go-1-2 do-id-b do-guard identify open do-leave do-escape agree send',
   'reform.r08': 'reform-copy reform-witness identify-works-eve reform-wish go-control reform-condition go-works offer:eve:review-paper return:eve',
   'reform.r11': `${reformCorrectionFiles} identify open do-hearing do-public agree send`,
   'uprising.r05': 'do-id-a do-account go-0-1 do-id-b do-list identify open do-deal do-sign agree send',
@@ -114,6 +116,8 @@ export const crossSiteHandoffRoutes={
   refusal:words('do-brief do-id-a go-0-1 do-id-b go-1-2 identify open do-refusal0'),
 };
 export const alternateRoutes = {
+  'cult.r08':words('do-id-b go-0-1 do-id-a go-1-2 identify open go-2-0 do-patrol go-0-1 do-sign do-watch go-1-2 do-verify do-avoid agree send'),
+  'war.r04':words('go-0-1 do-id-a go-1-2 do-id-b identify open do-guard do-leave go-2-0 go-0-2 do-escape go-2-1 go-1-2 agree send'),
   'despair.r09':crossSiteHandoffRoutes.dispatchFirst,
   'fall.r09':words('do-id-b do-id-a go-0-2 do-log identify open go-2-1 do-burn go-1-2 do-cross do-reason do-sign agree send'),
   'uprising.r06':words('go-0-1 do-witness do-id-b do-cut go-1-0 do-paid do-terms do-id-a go-0-1 identify open do-handover agree send'),
