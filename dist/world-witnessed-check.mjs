@@ -2,7 +2,7 @@ import {sameJSON} from './v03-engine.mjs';
 
 // Reconstruct the source readings and the subject's opening independently:
 // either can come first. Only the inputs must precede their own conclusion.
-export function createMaterialTrace(check,{conclusion,inputs},{assert,only,origins,facts,subject,at},{direct=false}={}) {
+export function createMaterialTrace(check,{conclusion,inputs},{assert,only,origins,facts,subject,at},{direct=false,inputRequirements}={}) {
   const originActions=new Set();
   function validate(record,requires) {
     const fact=facts.get(record?.fact), origin=origins?.get(record?.actionId);
@@ -12,7 +12,7 @@ export function createMaterialTrace(check,{conclusion,inputs},{assert,only,origi
       sameJSON(origin.requires,requires));
     originActions.add(record.actionId);
   }
-  for(const input of inputs) validate(input,[]);
+  for(const input of inputs) validate(input,inputRequirements?.get(input.fact)??[]);
   const ids=inputs.map(row=>row.fact);
   assert(new Set(inputs.map(input=>input.source)).size===inputs.length);
   if(direct) assert(conclusion===undefined&&sameJSON(ids,check.materials));

@@ -5,7 +5,7 @@ import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {execute,loadBuild,sha} from './verify.mjs';
 import {crossSiteHandoffRoutes,pursuitR04RescueFirst,pursuitR12Revisit,trendR05OriginalRoutes,uprisingR04OpenFirst,
-  uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst,trialRevisits,arrangementFirst,arrangementRevisits,
+  uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst,privateReviewPaths,trialRevisits,arrangementFirst,arrangementRevisits,
   continuityFirst,continuityRevisits,continuityDeadlines,custodyFirst,custodyRevisits,custodyDeadlines,
   escortedReviewCases,escortedReviewVisit,escortedReviewEdges,
   signRecovery,signAll,signRevisit,signLimits,
@@ -111,6 +111,11 @@ async function traceRefusal(page,address,row,steps,{afterAction,afterReady=false
     assert.equal(view.consentReceipt,null);
     assert.equal(view.report,null);
     assert(!view.actions.some(action=>action.enabled&&steps.slice(-3).includes(action.id)));
+    if(row==='trend.r08') {
+      const s=JSON.parse(saved).state;
+      assert.deepEqual([s.elapsed,s.privateReviewReceipt,s.evidence.includes('check')],afterAction?[9,null,true]:[7,null,false]);
+      assert(!view.actions.some(a=>a.enabled&&/^(compare|destroyReviewRecord|raise|offer|return):/.test(a.id)));
+    }
     if(row==='desire.r11') {
       const {accountability,obligations}=JSON.parse(saved).state;
       assert.equal(accountability,null);
@@ -510,8 +515,10 @@ async function resumeIdentityCheck(page,address,row,id,revision,earlyWitness) {
 
 const departureStep=id=>/^(relocate:|offer:subject:|move:go-0-2$)/.test(id);
 const preventionSteps={'pursuit.r11':'read:point-site1-4:chain','fall.r11':'read:point-site2-3:check'};
-const materialCheckStep=(id,row)=>/^(compare:subject:|offer:subject:agree$)/.test(id)||id===preventionSteps[row];
+const materialCheckStep=(id,row)=>/^(compare:subject:|offer:subject:agree$)/.test(id)||id===preventionSteps[row]||
+  row==='trend.r08'&&['negotiate:subject','destroyReviewRecord:subject:destroy'].includes(id);
 const materialCheckPlans={
+  'trend.r08':{check:['id-a','id-b','copy']},
   'pursuit.r11':{stop:['chain','audit']},
   'fall.r11':{stop:['check','appeal']},
   'lost.r11':{repair:['order']},
@@ -1095,7 +1102,7 @@ async function preventionBoundaries(address,row,steps) {
 }
 
 const relocationRefusal=row=>row==='trend.r07'?'raise:point-site0-3:refusal0':'raise:subject:refusal0';
-async function stagedBoundaries(address,row,steps,{branches,deadlines,success}) {
+async function stagedBoundaries(address,row,steps,{branches,deadlines,success,expected=[32,31,60],options}) {
   const refused=[];
   const commands=async route=>(await execute(build,directory.rows.get(row),route)).steps.map(s=>s.command.actionId);
   for(const branch of branches) {
@@ -1107,12 +1114,17 @@ async function stagedBoundaries(address,row,steps,{branches,deadlines,success}) 
     const path=await commands(route),last=path.pop();
     let before;
     exhausted[last]=await exhaustAction(address,row,path,last,state=>{
-      const data=[state.accountability,state.publicDisclosureState,state.obligations,state.evidence,state.actorPositions,state.localHandoffState];
+      const data=[state.accountability,state.publicDisclosureState,state.obligations,state.evidence,state.privateReviewReceipt,state.actorPositions,state.localHandoffState];
+      if(row==='trend.r08') {
+        const disposed=last==='offer:subject:agree';
+        assert.deepEqual([state.privateReviewReceipt?.revision,state.evidence.includes('check'),
+          state.evidence.includes('refusal0')],[disposed?31:undefined,disposed,false]);
+      }
       if(state.elapsed===31) before=data;
       else assert.deepEqual(data,before);
     });
   }
-  return {refused,exhausted,success:await traceTransactionRoute(address,row,success,[32,31,60])};
+  return {refused,exhausted,success:await traceTransactionRoute(address,row,success,expected,options)};
 }
 
 async function signatureBoundaries(address,row) {
@@ -1308,8 +1320,29 @@ async function resumeMaterialCheck(page,address,row,id,revision) {
     if(consentReceipt) assert.deepEqual([event.witnessRevision,consentReceipt.witnessRevision],[seen,seen]);
   }
   assert.deepEqual(comparisons.map(({event,args})=>[event.at,event.target,event.variant,args.materialIds]),
-    Object.entries(plan).slice(0,comparisons.length).map(([fact,materials])=>['site2','subject',fact,materials]));
-  if(id===preventionSteps[row]) {
+    Object.entries(plan).slice(0,comparisons.length).map(([fact,materials])=>[row==='trend.r08'?'site1':'site2','subject',fact,materials]));
+  if(row==='trend.r08') {
+    const {privateReviewReceipt:receipt,evidence}=JSON.parse(saved).state;
+    if(comparisons.length) {
+      const proof=comparisons[0].event.privateReview;
+      assert.deepEqual(proof.inputs.map(r=>r.fact),plan.check);
+      assert.equal(proof.condition.fact,'private');
+      assert(evidence.includes('copy'));
+    }
+    if(receipt) {
+      const comparisonRevision=history.indexOf(comparisons[0])+1;
+      assert.deepEqual([receipt.subject,receipt.at,receipt.comparisonRevision,receipt.record,receipt.publicRegistration],
+        ['subject','site1',comparisonRevision,'review-slip',false]);
+      assert.deepEqual(history[receipt.revision-1].event.disposal,receipt);
+      if(consentReceipt) assert.deepEqual([consentReceipt.comparisonRevision,consentReceipt.disposalRevision,
+        event.comparisonRevision,event.disposalRevision],[comparisonRevision,receipt.revision,comparisonRevision,receipt.revision]);
+    } else assert(!consentReceipt&&!evidence.includes('destroy'));
+  }
+  if(id==='negotiate:subject') {
+    assert.equal(event.type,'opened');
+  } else if(id.startsWith('destroyReviewRecord:')) {
+    assert.deepEqual([event.type,event.disposal.revision,consentReceipt],['review-record-destroyed',revision,null]);
+  } else if(id===preventionSteps[row]) {
     assert.equal(event.type,'researched');
   } else if(id.startsWith('compare:')) {
     assert.deepEqual([event.type,event.variant,event.facts,args.targetId,consentReceipt],
@@ -1328,6 +1361,10 @@ async function resumeMaterialCheck(page,address,row,id,revision) {
   const view=(await directory.consumer().loadSave(saved)).view();
   assert.equal(view.actions.some(action=>action.enabled&&action.id==='return:subject'),Boolean(consentReceipt));
   if(preventionState?.result) assert(!view.actions.some(a=>a.id==='raise:subject:refusal0'));
+  if(row==='trend.r08') {
+    assert.equal(view.actions.some(a=>a.enabled&&a.id==='raise:subject:refusal0'),!view.privateReviewReceipt);
+    assert.equal(view.actions.some(a=>a.enabled&&a.id==='offer:subject:agree'),!!view.privateReviewReceipt&&!consentReceipt);
+  }
   return {page:resumed,stage:{action:id,revision,event:event.type,materials:args.materialIds,coldSha256:sha(saved)}};
 }
 
@@ -1766,9 +1803,13 @@ try {
         ...(materialCheckRows.has(row)?{coldStages,cancelWrites:0,settlement,
           refusal:await traceRefusal(page,address,row,expected.steps,{
             initial:row==='fall.r06'?['read:optional-list:list']:[],
-            afterAction:row==='outsider.r08'?'compare:subject:secret':undefined,
+            afterAction:row==='outsider.r08'?'compare:subject:secret':row==='trend.r08'?'compare:subject:check':undefined,
           }),
           ...(preventionSteps[row]?{boundaries:await preventionBoundaries(address,row,expected.steps)}:{}),
+          ...(row==='trend.r08'?{
+            boundaries:await stagedBoundaries(address,row,expected.steps,{...privateReviewPaths(),
+              branches:[privateReviewPaths().early],expected:[31,30,62],options:{materialCheck:true}}),
+            revisit:await traceTransactionRoute(address,row,privateReviewPaths().revisit,[13,12,98],{materialCheck:true})}:{}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{materialCheck:true})}:{}),
         ...(transactionRows.has(row)?{coldStages,cancelWrites:0,settlement,
           ...(row==='triumph.r04'||reliefEarly[row]||accountabilityRevisits[row]||reviewPlans[row]?.escort?{}:{refusal:await traceTransactionRefusal(page,address,row,expected.steps)}),
@@ -1845,6 +1886,7 @@ try {
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-obligations.mjs')?['dist/world-obligations.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-subject-agreement.mjs')?['dist/world-subject-agreement.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-linked-signatures.mjs')?['dist/world-linked-signatures.mjs']:[]),
+    ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-private-review.mjs')?['dist/world-private-review.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-public-correction.mjs')?['dist/world-public-correction.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-summoning-source.mjs')?['dist/world-summoning-source.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-public-disclosure.mjs')?['dist/world-public-disclosure.mjs']:[]),
