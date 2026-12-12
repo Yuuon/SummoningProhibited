@@ -1,7 +1,9 @@
 import {createFixedCaseConsumer,fixedBindingKey,supportsReaderVersion} from './consumer-core.mjs';
-import {manifestSha256,catalogSha256,fingerprintsSha256,partialManifestSha256} from './pins.mjs';
+import * as pins from './pins.mjs';
 import {rowToCase} from './rows.mjs';
 import {partialReferences} from './partial-references.mjs';
+
+const {manifestSha256,catalogSha256,fingerprintsSha256,partialManifestSha256}=pins;
 
 export const failure=(code,message)=>Object.assign(new Error(message),{code});
 function require(ok,code,message) { if(!ok) throw failure(code,message); }
@@ -42,9 +44,10 @@ export async function openPartialDirectory(read) {
     pinned('fingerprints.json',fingerprintsSha256),
   ]);
   const cases=new Map(Object.entries(manifest.cases));
-  require(manifest.version===1&&manifest.runtimeSha256===catalog.runtimeSha256&&cases.size===Object.keys(partialReferences).length,
+  const references={...pins.technicalReferences,...partialReferences};
+  require(manifest.version===1&&manifest.runtimeSha256===catalog.runtimeSha256&&cases.size===Object.keys(references).length,
     'invalid-catalog','局部参照清单的范围或运行时不符。');
-  for(const [caseId,ref] of Object.entries(partialReferences)) {
+  for(const [caseId,ref] of Object.entries(references)) {
     const record=cases.get(caseId), binding=record?.binding, last=record?.lastEvent;
     require(record&&record.rowId===ref.rowId&&record.cells===ref.cells&&record.compiledScope===ref.compiledScope&&
       record.seed===ref.seed&&!rowToCase.has(record.rowId)&&record.sourceMapSha256===ref.sourceMapSha256&&

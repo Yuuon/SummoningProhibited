@@ -4,6 +4,7 @@ import {collectFieldRecord,createFieldHistory,fieldChoiceKey} from './field-acti
 import {associateEvidenceDialogue,collectEvidenceDialogue,projectInvestigation} from './v04-investigation.mjs';
 import {createWorldTransfer} from './world-transfer.mjs';
 import {createWitnessedCheck} from './world-witnessed-check.mjs';
+import {createWitnessProtection} from './world-witness-protection.mjs';
 import {createFieldTrial} from './world-field-trial.mjs';
 import {createSubjectTestimony} from './world-subject-testimony.mjs';
 import {createPrivateReview} from './world-private-review.mjs';
@@ -110,6 +111,7 @@ const verbs = {
   // Append verbs here to keep the public order of existing actions stable.
   issueDisclosurePermit:{label:'取得公开准许',category:'inspect'},
   signWitnessContract:{label:'签订见证契',category:'inspect'},
+  protectWitness:{label:'安置',category:'inspect'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -137,7 +139,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const {world,evaluation,legacySave,story={}}=pack;
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','handoff','negotiation',
     'identityProof','undertaking','refusals','relief','transfer','fieldwork','obligations','procedures','deviceTests','returnChannel',
-    'localPassage','localHandoff','carriedReturn','localPublication','witnessReadings','publicCorrection','publicDisclosure','accountability','summoningSource','fieldTrial','privateReview','subjectTestimony','protectedReview','continuityCheck','witnessedCustody'])&&
+    'localPassage','localHandoff','carriedReturn','localPublication','witnessReadings','publicCorrection','publicDisclosure','accountability','summoningSource','fieldTrial','privateReview','subjectTestimony','protectedReview','continuityCheck','witnessedCustody','witnessProtection'])&&
     Array.isArray(world.returnSites));
   const places=index(pack.nodes), entities=index(world.entities), facts=index(world.facts);
   const links=index(world.links), items=index(world.inventory);
@@ -184,7 +186,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     }});
   const returnChannel=createWorldReturnChannel(world.returnChannel,{assert:requireWorld,only,key,devices:deviceTests,
     subject,present,sites,openedBySubject});
-  const inspectionOnly=Boolean((deviceTests||witnessReadings)&&negotiation&&!offers.size&&
+  const inspectionOnly=Boolean((deviceTests||witnessReadings||world.witnessProtection)&&negotiation&&!offers.size&&
     !transfer&&!procedures&&!obligations&&!handoff&&!relief&&!undertaking);
   const participants=ids=>ids===undefined||Array.isArray(ids)&&ids.length>0&&new Set(ids).size===ids.length&&
     ids.every(id=>person(entities.get(id)??{}));
@@ -347,6 +349,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   if(continuity) requireWorld(negotiation&&!negotiation.openingOnIdentity&&offers.size===1&&!transfer&&!summoningSource&&
     !localHandoff&&!world.fieldTrial&&sites.size===1&&sites.get(negotiationPlace)?.policy==='voluntary'&&
     fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
+  const protection=createWitnessProtection(world.witnessProtection,{...traceContext,entities,refusals,direct,pack,binding:fixedBinding});
+  if(protection) requireWorld(inspectionOnly&&!materialRules.length&&!items.size&&!deviceTests&&!witnessReadings&&
+    !negotiation.openingOnIdentity&&!world.fieldwork.actors?.length&&!world.fieldwork.relocations?.length&&
+    !story.endings?.length&&!Object.keys(story.receipts??{}).length);
   const witnessedCheck=createWitnessedCheck(materialRules,traceContext);
   const fieldTrial=createFieldTrial(world.fieldTrial,{...traceContext,sites,present,checks:materialChecks,comparisonRevision,refusals});
   if(fieldTrial) requireWorld(!transfer&&!returnChannel&&!localPassage&&offers.size===1&&materialRules.length===1);
@@ -435,6 +441,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...[...refusals.values()].map(topic=>topic.claim),...(undertaking?[undertaking.receiptFact]:[]),
       ...(linkedSignatures?[undertaking.priorSignature.receiptFact]:[]),
       ...(protectedReview?.outputs??[]),
+      ...(protection?[protection.resultFact]:[]),
       ...(verifiedRelief?.outputs??[]),...reliefSteps.map(step=>step.fact),...(transfer?.derived??[]),...relocationResults,...materialRules.map(rule=>rule.resultFact),
       ...(obligations?.results??[]),...(procedures?.results??[]),...(deviceTests?.outputs??[]),...(localPassage?.outputs??[]),
       ...(fieldEffect?.outputs??[]),...(localHandoff?.outputs??[]),...(publicCorrection?.outputs??[]),
@@ -537,6 +544,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     'carry-authorized','publication-stopped','publication-conflict-resolved','witness-read','material-taken','material-discarded',
     'collaborator-ready','local-handoff-completed','public-record-reconciled','public-record-corrected',
     'field-trial','trial-recovered','review-record-destroyed','subject-testified',
+    ...(protection?['witness-protected']:[]),
     ...protectedStages.map(stage=>stage.type),
     'continuity-tested','function-isolated','continuity-verified',
     'custody-witnessed','custody-sealed','custody-shared',
@@ -643,6 +651,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(testimony?{testimonyReceipt:null}:{}),
       ...(privateReview?{privateReviewReceipt:null}:{}),
       ...(protectedReview?{protectedReview:protectedReview.initial()}:{}),
+      ...(protection?{witnessProtection:{protection:null,account:null}}:{}),
       ...(continuity?{continuityState:continuity.initial()}:{}),
       ...(custody?{custodyState:custody.initial()}:{}),
       ...(carriedReturn?carriedReturn.initial():{}),
@@ -856,6 +865,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       if(reliefStep) args.unit=relief.unit;
       Object.assign(args,parameters);
       const alreadyRead=completed||reply&&!reply.acquired.length&&hasReadReply(s,entities.get(target),reply);
+      if(!alreadyRead&&!blocked&&id===protection?.accountId&&!protection.current(s))
+        blocked='尚缺本次安置记录。';
       if(!alreadyRead&&!blocked&&id===prevention?.conclusionId&&!prevention.canCheck(s))
         blocked='须先核查相关材料。';
       if(!alreadyRead&&!blocked&&id===localHandoff?.review?.actionId&&!localHandoff.review.canReview(s))
@@ -872,7 +883,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           witnessReading?'该项核阅已记录，可回顾。':
           procedure?'该项办理已记录。':'这段问话已记录，可回顾。'}:
           tooLate?{code:'insufficientTime',text:'剩余时间不足以完成这项操作。'}:
-            blocked?{code:'worldConditionRequired',text:offer||reviewEscort||linkedSignatures||afterReview||protectedReview||
+            blocked?{code:'worldConditionRequired',text:offer||reviewEscort||linkedSignatures||afterReview||protectedReview||protection||
               world.publicDisclosure?.method==='witnessed-statement'?presentation?.evidenceRequired??blocked:blocked}:null,
         entry:link?'map':verb==='discardMaterial'?'box':'hotspot',fieldChoice:{category:category??(materialCheck||obligation&&person(entities.get(target))?'talk':spec.category),
           order:Object.keys(verbs).indexOf(verb),
@@ -936,6 +947,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       summoningSource?.candidates(s,id,add);
       continuity?.candidates(s,id,add);
       protectedReview?.candidates(s,id,add);
+      protection?.candidates(s,id,add);
       custody?.candidates(s,id,add);
       for(const comparison of entity.checks??[]) if(comparison.showMissing||s.evidence.includes(comparison.material)) {
         add('compare',id,{comparison,completed:s.evidence.includes(comparison.result),
@@ -1295,6 +1307,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           fieldTrial?.originActions.has(choice.id)||
           afterReview?.originActions.has(choice.id)||
           protectedReview?.originActions.has(choice.id)||
+          protection?.originActions.has(choice.id)||
           continuity?.originActions.has(choice.id)||
           custody?.originActions.has(choice.id)||
           linkedSignatures?.originActions.has(choice.id)||
@@ -1304,6 +1317,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         if(verb==='photograph') next.inventory={...s.inventory,[args.instanceId]:s.inventory[args.instanceId]-1};
         message=learn(choice.discovery)??'现场材料与已有记录相符。';
         if(choice.id===prevention?.conclusionId) prevention.checked(s,next,event);
+        if(choice.id===protection?.accountId) protection.recordAccount(s,next,event);
         if(choice.id===localHandoff?.review?.actionId) localHandoff.review.reviewed(s,next,event);
         break;
       case 'equip':
@@ -1322,6 +1336,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'releaseObligation':
       case 'settleObligation':
         message=learn([obligations.apply(s,next,choice.obligation,event,verb)]);
+        break;
+      case 'protectWitness':
+        message=protection.protect(next,event,learn);
         break;
       case 'liftDetention':
       case 'confirmEvacuation':
@@ -1656,6 +1673,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(testimony?{testimonyReceipt:structuredClone(s.testimonyReceipt)}:{}),
       ...(privateReview?{privateReviewReceipt:structuredClone(s.privateReviewReceipt)}:{}),
       ...(protectedReview?{protectedReview:structuredClone(s.protectedReview)}:{}),
+      ...(protection?{witnessProtection:structuredClone(s.witnessProtection)}:{}),
       ...(relief?{reliefRecords:structuredClone(s.reliefRecords)}:{}),
       ...(transfer?{transaction:s.transaction?structuredClone(s.transaction):null,currentQuote:s.currentQuote}:{}),
       ...(returnChannel?{deviceReceipts:structuredClone(s.channelOutputs.deviceReceipts)}:{}),
