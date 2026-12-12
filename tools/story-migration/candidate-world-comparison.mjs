@@ -779,13 +779,13 @@ export async function writeCandidateComparisons(root,out,mappings,{ledgerSha256}
   return emitCandidateComparisons(out,comparisons);
 }
 
-export async function emitCandidateComparisons(out,comparisons) {
+export async function emitCandidateComparisons(out,comparisons,{readerVersion}={}) {
   const manifest=[], registration=[], outputs={};
   for(const {pack,sourceMap,registration:entry} of comparisons) {
     const path='cases/'+pack.id+'.json';
     const packSha256=digest(pack);
     manifest.push({contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
-      packSha256,readerVersion:pack.world.summoningSource?readerVersionForPack(pack):'1',
+      packSha256,readerVersion:readerVersion?.(pack)??(pack.world.summoningSource?readerVersionForPack(pack):'1'),
       bundleSha256:digest({packSha256,sourceMap}),path});
     outputs[path]=pack;
     outputs['source-maps/'+pack.id+'.json']=sourceMap;

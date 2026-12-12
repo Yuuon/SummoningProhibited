@@ -10,7 +10,7 @@ export const origins = {
   passage:'3fad497d7a6445faa4d835661a6e734b5835e9d3',
 };
 const familyRows={
-  'royal-mandate':[4,5,7,8,9,11,12],war:[5,9,10],outsider:[5,9,10],triumph:[5,6,7,8,9,10],
+  'royal-mandate':[4,5,7,8,9,11,12],war:[5,7,9,10],outsider:[5,9,10],triumph:[5,6,7,8,9,10],
   despair:[4,6],reform:[8,11],uprising:[5,7,8,9,10],lost:[4,7,8,10],desire:[4,5,6,8,9,12],
   cult:[5,6,10,11],trend:[6,9,10,11],pursuit:[5,7,8,9,10],
 };
@@ -18,6 +18,7 @@ const aliases={
   'royal-mandate.r04':'royal-mandate-justice-comparison',
   'royal-mandate.r05':'royal-mandate-r05-exploration',
   'war.r05':'expedition-r05-comparison',
+  'war.r07':'war-r07-granary-choice',
   'reform.r08':'reform-r08-offline-comparison',
   'trend.r11':'trend-r11-publication-comparison',
   'triumph.r10':'triumph-r10-field-passage-comparison',

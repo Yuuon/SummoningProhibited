@@ -22,8 +22,9 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
   assert([...anchors.values()].every(row=>only(row,['id','actors'])&&entities.get(row.id)?.kind==='object'&&actorList(row.actors)));
   const results=[...relocations.values()].map(row=>row.resultFact);
   assert(new Set(results).size===results.length&&[...relocations.values()].every(row=>
-    only(row,['id','at','target','actors','to','requires','excludes','resultFact','cost'])&&
+    only(row,['id','at','target','actors','to','requires','excludes','resultFact','cost','requiresIdentity'])&&
     entities.get(row.target)?.at===row.at&&places.has(row.to)&&!places.get(row.to).terminal&&row.to!==row.at&&
+    (row.requiresIdentity===undefined||row.requiresIdentity===true)&&
     actorList(row.actors)&&row.actors.every(id=>actors.has(id))&&records(row.requires)&&records(row.excludes)&&
     ![...row.requires,...row.excludes].includes(row.resultFact)&&facts.get(row.resultFact)?.kind==='fact'&&
     !facts.get(row.resultFact).identifies&&Number.isSafeInteger(row.cost)&&row.cost>0));
@@ -40,7 +41,7 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
     factList(row.requires)&&factList(row.visibleWith)&&factList(row.hideWith)&&holding(row.holding)&&
     (row.present===undefined||actorList(row.present))&&
     (row.requiresOpened===undefined||row.requiresOpened===true&&row.requiresIdentity===true)&&
-    (row.requiresIdentity===undefined||row.requiresIdentity===true&&row.target===subject)&&
+    (row.requiresIdentity===undefined||row.requiresIdentity===true)&&
     (row.repeat===undefined||typeof row.repeat==='boolean')&&
     (row.cost===undefined||Number.isSafeInteger(row.cost)&&row.cost>0)&&
     (row.additional===undefined||only(row.additional,['requires','records'])&&records(row.additional.requires)&&records(row.additional.records))));
@@ -64,7 +65,7 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
   function candidates(s,target,add) {
     for(const rule of relocations.values()) if(rule.target===target&&rule.at===s.position&&
       !rule.excludes.some(id=>s.evidence.includes(id))) {
-      const ready=has(s,rule.requires)&&rule.actors.every(id=>present(s,id));
+      const ready=(!rule.requiresIdentity||s.verified===subject)&&has(s,rule.requires)&&rule.actors.every(id=>present(s,id));
       add('relocate',target,{variant:rule.id,relocation:rule,cost:rule.cost,parameters:{relocationId:rule.id},
         completed:s.evidence.includes(rule.resultFact),blocked:ready?null:'尚缺现场人员或迁移依据。'});
     }
@@ -121,11 +122,22 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
     ...[...pickups.values()].map(pickup=>[['takeMaterial',pickup.target,pickup.id].join(':'),
       {facts:[pickup.result],item:pickup.item}]),
   ]);
+  const relocationOrigins=new Map([...relocations.values()].map(row=>[
+    ['relocate',row.target,row.id].join(':'),row,
+  ]));
+  function offerOrigin({actionId,target,at,fact}) {
+    const relocation=relocationOrigins.get(actionId);
+    if(relocation) return relocation.target===target&&relocation.at===at&&relocation.resultFact===fact?
+      {type:'relocated',variant:relocation.id,relocation}:null;
+    const topic=origins.get(actionId);
+    return ['ask','read'].includes(topic?.kind)&&topic.target===target&&topic.at===at&&topic.facts.includes(fact)?
+      {type:'researched',variant:topic.variant}:null;
+  }
   function applyRelocation(next,rule,event) {
     next.actorPositions={...next.actorPositions,...Object.fromEntries(rule.actors.map(id=>[id,rule.to]))};
     Object.assign(event,{type:'relocated',variant:rule.id,from:rule.at,to:rule.to,actors:[...rule.actors]});
   }
 
-  return {present,candidates,travelBlock,travel,derived,gear,anchors,relocations,results,applyRelocation,pickups,origins,
+  return {present,candidates,travelBlock,travel,derived,gear,anchors,relocations,results,applyRelocation,pickups,origins,offerOrigin,
     actorIds:[...actors.keys()],layout:(id,at)=>actors.get(id)?.layouts.find(x=>x.at===at)};
 }

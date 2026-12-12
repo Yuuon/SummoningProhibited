@@ -2,15 +2,15 @@ import {fixedBindingKey} from './consumer-core.mjs';
 import {parseSnapshot} from '../../dist/v1-save-json.mjs';
 import {withV03SlotLock} from '../../dist/v03-storage.mjs';
 import {failure} from './directory.mjs';
-import {manifestSha256,partialManifestSha256} from './pins.mjs';
+import {fullSlotManifestSha256,partialSlotManifestSha256} from './pins.mjs';
 
 export function slotKey(row) {
-  return 'summoning-unified-isolated:'+manifestSha256+':'+
+  return 'summoning-unified-isolated:'+fullSlotManifestSha256+':'+
     row.rowId+':'+fixedBindingKey(row.binding);
 }
 
 export function partialSlotKey(reference) {
-  return 'summoning-unified-partial:'+partialManifestSha256+':'+
+  return 'summoning-unified-partial:'+partialSlotManifestSha256+':'+
     reference.binding.caseId+':'+fixedBindingKey(reference.binding);
 }
 

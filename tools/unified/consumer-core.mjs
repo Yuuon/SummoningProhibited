@@ -12,9 +12,13 @@ const hash = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 export const readerVersion = 'unified-1';
 const publicCorrectionReaderVersion = 'unified-2';
 const summoningSourceReaderVersion = 'unified-3';
-export const supportsReaderVersion = version => [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion].includes(version);
-export const readerVersionForPack = pack => Object.hasOwn(pack.world,'summoningSource')?summoningSourceReaderVersion:
-  Object.hasOwn(pack.world,'publicCorrection')?publicCorrectionReaderVersion:readerVersion;
+const offerBasisReaderVersion = 'unified-4';
+export const supportsReaderVersion = version =>
+  [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,offerBasisReaderVersion].includes(version);
+export const readerVersionForPack = ({world}) => world.negotiation?.offers?.some(offer=>offer.cost!==undefined||offer.basisAction!==undefined)||
+  world.fieldwork?.relocations?.some(relocation=>relocation.requiresIdentity!==undefined)?offerBasisReaderVersion:
+  Object.hasOwn(world,'summoningSource')?summoningSourceReaderVersion:
+  Object.hasOwn(world,'publicCorrection')?publicCorrectionReaderVersion:readerVersion;
 
 function fail(code,message,cause) {
   throw Object.assign(new Error(message,{cause}),{code});

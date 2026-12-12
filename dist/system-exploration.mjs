@@ -330,7 +330,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       (negotiation.openingCost===undefined||positive(negotiation.openingCost))&&(offers.size>0||transfer?.rule.immediate||inspectionOnly)&&
       [...offers.values()].every(offer=>only(offer,['id','requires','consent','visibleWith','undertaking','relief','transfer',
         'present','excludes','obligation','procedure','channel','passage','fieldEffect','localHandoff','publicCorrection',
-        'summoningSource'])&&records(offer.requires)&&participants(offer.present)&&
+        'summoningSource','cost','basisAction'])&&records(offer.requires)&&participants(offer.present)&&
+        (offer.cost===undefined||positive(offer.cost))&&
+        (offer.basisAction===undefined||only(offer.basisAction,['actionId','target','at','fact'])&&
+          offer.requires.includes(offer.basisAction.fact)&&fieldwork?.offerOrigin(offer.basisAction))&&
         records(offer.excludes??[])&&
         (offer.visibleWith===undefined||records(offer.visibleWith))&&
         (offer.undertaking===undefined||undertaking?.id===offer.undertaking&&offer.requires.includes(undertaking.receiptFact))&&
@@ -579,12 +582,21 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   }
   const procedureReceipt=(s,offer)=>s.position===negotiationPlace&&present(s,subject)?
     procedures.recorded(s,offer.procedure):null;
+  function offerBasisRevision(s,offer) {
+    const basis=offer.basisAction;
+    const {type,variant,relocation}=fieldwork.offerOrigin(basis);
+    if(relocation&&!relocation.actors.every(actor=>positionOf(s,actor)===relocation.to)) return 0;
+    return s.history.findIndex(({id,args,event})=>id===basis.actionId&&args.targetId===basis.target&&
+      event.type===type&&event.target===basis.target&&event.variant===variant&&event.facts?.includes(basis.fact)&&
+      (relocation?event.from===basis.at&&event.to===relocation.to&&sameJSON(event.actors,relocation.actors):true))+1;
+  }
   const offerReady=(s,offer)=>localConditions(s,offer)&&hasComparisonRecords(s,offer.requires)&&(!offer.undertaking||signed(s))&&
     (!offer.relief||reliefOnPost(s))&&(!offer.transfer||transfer.recorded(s))&&(!offer.obligation||obligations.released(s,offer.obligation))&&
     (!offer.procedure||procedureReceipt(s,offer))&&(!offer.channel||returnChannel.review(s))&&
     (!offer.passage||localPassage.current(s))&&(!offer.localHandoff||localHandoff.current(s))&&
     (!offer.publicCorrection||publicCorrection.current(s))&&
     (!offer.summoningSource||summoningSource.current(s))&&
+    (!offer.basisAction||offerBasisRevision(s,offer)>0)&&
     (!offer.fieldEffect||fieldEffect.current(s));
   function returnBlock(s,entity) {
     if(s.verified!==entity.id||entity.id!==subject) return '尚未核实该对象身份。';
@@ -606,6 +618,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           (!offer.localHandoff||localHandoff.authorized(s,receipt,acceptance))&&
           (!offer.publicCorrection||publicCorrection.authorized(s,receipt,acceptance))&&
           (!offer.summoningSource||summoningSource.authorized(s,receipt,acceptance))&&
+          (!offer.basisAction||receipt.basisRevision>0&&receipt.basisRevision===offerBasisRevision(s,offer)&&
+            receipt.basisRevision===acceptance?.basisRevision&&receipt.revision>receipt.basisRevision)&&
           (!offer.fieldEffect||receipt.fieldEffectRevision===fieldEffect.current(s)?.revision&&
             receipt.fieldEffectRevision===acceptance?.fieldEffectRevision&&receipt.revision>receipt.fieldEffectRevision)&&
           (!offer.procedure||receipt.procedureRevision===procedureReceipt(s,offer)?.revision&&
@@ -807,7 +821,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         completed:s.evidence.includes(rule.resultFact),blocked:acquired&&hasComparisonRecords(s,rule.requires)?null:'尚缺现场核对所需的材料或依据。'});
     }
     for(const offer of offers.values()) if(localConditions(s,offer)&&hasFacts(s,offer.visibleWith??offer.requires)) {
-      add('offer',id,{offer,blocked:offerReady(s,offer)?null:'尚缺本人核阅所需的事实或有效签收。'});
+      add('offer',id,{offer,cost:offer.cost,blocked:offerReady(s,offer)?null:'尚缺本人核阅所需的事实或有效签收。'});
     }
   }
 
@@ -1104,6 +1118,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         if(choice.offer.summoningSource) {
           event.sourceCutRevision=summoningSource.current(s).revision;
           next.consentReceipt.sourceCutRevision=event.sourceCutRevision;
+        }
+        if(choice.offer.basisAction) {
+          event.basisRevision=offerBasisRevision(s,choice.offer);
+          next.consentReceipt.basisRevision=event.basisRevision;
         }
         break;
       case 'prepareProcedure':

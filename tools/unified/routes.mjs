@@ -22,6 +22,7 @@ const routes = {
   'royal-mandate.r11': 'do-id-a go-0-2 do-id-b identify open do-refusal0 do-servant go-2-1 do-home go-1-2 do-reason do-release agree send',
   'royal-mandate.r12': 'go-0-1 do-id-a go-1-2 do-id-b identify open go-2-1 do-front do-truth go-1-2 do-fake do-abandon agree send',
   'war.r05': `${campaign} warehouse-archive read-field-order verify-order-dispatch archive-warehouse present-dismissal return-guest`,
+  'war.r07': 'read-receipt station-gate sign-gate register-gate ask-medic ask-registrar post-warehouse match-wrist match-notch identify explain-return personal-confirm manual-return',
   'war.r09': 'do-id-a go-0-1 do-id-b do-war go-1-2 do-mage identify open do-match do-divert do-escape agree send',
   'war.r10': 'do-id-a go-0-1 do-id-b go-1-2 identify open do-cloak go-2-1 do-plot go-1-2 do-proof do-escape agree send',
   'outsider.r05': `act_inspect_ducal_workorder act_inspect_twin_seals e-forger-registry act_ask_registrar_denial
@@ -84,6 +85,7 @@ const routes = {
 };
 export const primaryRoutes = Object.fromEntries(Object.entries(routes).map(([row,route]) => [row,words(route)]));
 export const alternateRoutes = {
+  'war.r07':words('read-receipt station-barracks check-barracks ask-coach barracks-station station-freight wait-freight compare-waybill ask-escort shed-post ask-medic ask-registrar post-warehouse match-wrist match-notch identify ask-both-to-leave choose-return manual-return'),
   'triumph.r09':words(`${triumphCorrectionFiles} act_reconcile_rosters act_publish_correction act_identify_hero act_talk_hero
     act_confirm_correction_hero act_repatriate_hero`),
   'triumph.r10':words('do-id-a do-id-b go-0-1 do-window go-1-2 identify open do-side do-leave agree send'),

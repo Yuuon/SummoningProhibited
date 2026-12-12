@@ -12,13 +12,16 @@ import {inputPins,origins,rowToCase} from './rows.mjs';
 const repo=fileURLToPath(new URL('../../',import.meta.url)), exec=promisify(execFile);
 const producerDir='tools/story-migration';
 const direct=['lost-r04','expedition-r05','desire-r05'];
-const reference=['desire-r04','reform-system'];
+const reference=['desire-r04','reform-system','expedition-choice'];
 const candidate=['royal-r04','triumph','despair-relief','outsider-r05','field-relocation','material-check',
   'obligation','six-material-checks','post-check-passage','post-check-effects','instance-and-recovery','outsider-r10',
   'four-regular','regular-two','field-passage','passage-r10','reuse-three','local-handoff','subject-agreement','public-correction',
   'summoning-source'];
 const all=[...direct,...reference,...candidate];
 const accepted=new Map([...rowToCase].map(([row,id])=>[id,row]));
+const fullSlotManifestSha256='90e1b3f12d91bd6700203740bb573f544ec42ae6149427ddb9e6c228d40a2a44';
+const partialSlotManifestSha256='a15b7d015e181ddf54a76a233100f0df50b329fa7a5b2091243e1805dfa3bce1';
+const previousRuntimeSha256='1350c41203435cf8f6e894d73f5edebaabbbc5a68d8078b951d717ac885693d7';
 
 function require(ok,message) { if(!ok) throw new Error(message); }
 async function pinned(path,hash) {
@@ -63,7 +66,7 @@ async function buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256) 
 async function build(output,source,legacy) {
   const ledger=JSON.parse(await pinned(join(repo,'docs/story-migration/ledger.json'),inputPins.ledger));
   await pinned(join(repo,'docs/节点大纲.md'),inputPins.outline);
-  require(rowToCase.size===51&&accepted.size===51,'统一目录须锁定 51 个不同原表行');
+  require(rowToCase.size===52&&accepted.size===52,'统一目录须锁定 52 个不同原表行');
   const scratch=await mkdtemp(join(tmpdir(),'summoning-unified-build-'));
   const cases=new Map();
   try {
@@ -94,7 +97,10 @@ async function build(output,source,legacy) {
           require(digest(baseManifest.files)===e.bundleSha256,row+' 专用生产器绑定不匹配');
         }
         const record=ledger.rows[row];
-        if(record?.candidate) {
+        if(map.source.kind==='fixed-legacy-reference') {
+          require(reference.includes(name)&&record?.references?.includes('?'+map.source.selector)&&
+            map.source.ledgerSha256===inputPins.ledger&&e.readerVersion===readerVersionForPack(pack),row+' 固定改稿来源不符');
+        } else if(record?.candidate) {
           require(map.source.sha256===record.candidate.sha256&&map.source.file===record.candidate.file,
             row+' 原台账候选绑定不匹配');
           await pinned(join(source,record.candidate.file),record.candidate.sha256);
@@ -146,15 +152,21 @@ async function build(output,source,legacy) {
       await writeFile(join(page,sourceMap),mapBytes);
       manifest.push(fixed);
       rows.push({rowId:row,cells:map.cells??map.original?.cells,displayTitle:pack.publicTitle??pack.title,binding:fixed,sourceMap,
-        sourceMapSha256:sha256(mapBytes),producer:name,source:map.source,runtimeSha256});
+        sourceMapSha256:sha256(mapBytes),producer:name,source:map.source,
+        ...(map.seed!==undefined?{seed:map.seed}:{}),runtimeSha256});
     }
     const catalog={version:1,runtimeSha256,rows};
     const partial=await buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256);
+    const previousManifest=manifest.filter((_,i)=>rows[i].source.kind!=='fixed-legacy-reference');
+    require(digest(previousManifest)===fullSlotManifestSha256,'既有完整案的固定槽绑定发生变化');
+    const previousPartial={...partial,runtimeSha256:previousRuntimeSha256,cases:Object.fromEntries(
+      Object.entries(partial.cases).map(([id,record])=>[id,{...record,runtimeSha256:previousRuntimeSha256}]))};
+    require(digest(previousPartial)===partialSlotManifestSha256,'既有局部参照的固定槽绑定发生变化');
     const fingerprints={runtime,producers,origins,inputs:inputPins};
     for(const [name,data] of Object.entries({manifest,catalog,fingerprints})) await writeFile(join(page,name+'.json'),json(data));
     await writeFile(join(page,'partial/manifest.json'),json(partial));
     const pins={manifestSha256:digest(manifest),catalogSha256:digest(catalog),fingerprintsSha256:digest(fingerprints),
-      partialManifestSha256:digest(partial)};
+      partialManifestSha256:digest(partial),fullSlotManifestSha256,partialSlotManifestSha256};
     await writeFile(join(output,'tools/unified/pins.mjs'),Object.entries(pins)
       .map(([id,value])=>'export const '+id+'='+JSON.stringify(value)+';').join('\n')+'\n');
     process.stdout.write(json({...pins,runtimeSha256,rows:rows.length,partial:Object.keys(partial.cases).length}));

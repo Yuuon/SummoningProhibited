@@ -130,6 +130,32 @@ async function resumeCorrection(page,address,row,id,revision,{beforeIdentity=fal
 
 const correctionStep=id=>/^(reconcilePublicRecord|publishPublicCorrection):/.test(id);
 const summoningSourceStep=id=>/^(confirmSourceProtection|cutSummoningSource|verifySummoningSource):/.test(id);
+const warChoiceStep=id=>id.endsWith(':explain-return')||id.endsWith(':ask-both-to-leave')||id.startsWith('offer:');
+
+async function resumeWarChoice(page,address,row,id,revision) {
+  const saved=await raw(page,row);
+  const {actorPositions,consentReceipt,history}=JSON.parse(saved).state;
+  const event=history.at(-1).event;
+  if(id.startsWith('offer:')) {
+    assert.equal(event.type,'agreed');
+    assert.equal(consentReceipt.offerId,id.split(':').at(-1));
+    assert.equal(consentReceipt.basisRevision,event.basisRevision);
+    const basis=history[consentReceipt.basisRevision-1].event;
+    assert.equal(basis.type,consentReceipt.offerId==='choose-return'?'relocated':'researched');
+  } else {
+    assert.equal(consentReceipt,null);
+    if(id.startsWith('relocate:')) {
+      assert.deepEqual(event.actors,['royal-coach','escort']);
+      assert.deepEqual([actorPositions['royal-coach'],actorPositions.escort],['warehouse-outside','warehouse-outside']);
+    }
+  }
+  await page.close();
+  const resumed=await open(address);
+  await resumed.locator('#resume').click();
+  assert.equal((await progress(resumed,revision)).phase,'explore');
+  assert.equal(await raw(resumed,row),saved);
+  return {page:resumed,stage:{action:id,revision,basisRevision:consentReceipt?.basisRevision??null,coldSha256:sha(saved)}};
+}
 
 async function resumeSummoningSource(page,address,row,id,revision,{before=false,unidentified=false}={}) {
   const saved=await raw(page,row);
@@ -158,7 +184,7 @@ async function resumeSummoningSource(page,address,row,id,revision,{before=false,
     records:Object.fromEntries(Object.entries(state.records).map(([fact,record])=>[fact,record.revision])),coldSha256:sha(saved)}};
 }
 
-async function traceAlternate(address,row,expected,{correction=false,summoningSource=false}={}) {
+async function traceAlternate(address,row,expected,{correction=false,summoningSource=false,warChoice=false}={}) {
   let page = await open(address);
   try {
     const coldStages=[];
@@ -172,6 +198,11 @@ async function traceAlternate(address,row,expected,{correction=false,summoningSo
         coldStages.push(resumed.stage);
       }
       const session = await directory.consumer().loadSave(await raw(page,row));
+      if(warChoice&&id.startsWith('return:')) {
+        const saved=await raw(page,row);
+        await use(page,session,id,{cancel:true});
+        assert.equal(await raw(page,row),saved);
+      }
       await use(page,session,id);
       await progress(page,index+1);
       if(correction&&correctionStep(id)) {
@@ -181,6 +212,11 @@ async function traceAlternate(address,row,expected,{correction=false,summoningSo
       }
       if(summoningSource&&summoningSourceStep(id)) {
         const resumed=await resumeSummoningSource(page,address,row,id,index+1,{unidentified:row==='cult.r11'});
+        page=resumed.page;
+        coldStages.push(resumed.stage);
+      }
+      if(warChoice&&warChoiceStep(id)) {
+        const resumed=await resumeWarChoice(page,address,row,id,index+1);
         page=resumed.page;
         coldStages.push(resumed.stage);
       }
@@ -195,8 +231,11 @@ async function traceAlternate(address,row,expected,{correction=false,summoningSo
     assert.equal(Number(after.elapsed),expected.elapsed);
     assert.equal(await page.locator('#response').getByText(`${expected.score} 分`,{exact:true}).count(),1);
     assert.equal(await raw(page,row),archive);
+    const settlement=warChoice?await traceSettlement(page,archive):null;
+    if(settlement) assert(settlement.resultOnly&&settlement.baselineInvariant&&!settlement.canvasLeaks&&!settlement.actualPageLeaks);
     return {revision:expected.revision,elapsed:expected.elapsed,score:expected.score,coldSha256:sha(archive),
-      ...(correction||summoningSource?{coldStages}:{})};
+      ...(settlement?{settlement}:{}),
+      ...(correction||summoningSource||warChoice?{coldStages}:{})};
   } finally {
     if(!page.isClosed()) await page.close();
   }
@@ -283,7 +322,7 @@ try {
   const sourceRows = new Set(['cult.r06','cult.r11']);
   const refusalRows = new Set(['lost.r08','desire.r08','lost.r10',...handoffRows]);
   const fullRows = new Set([
-    'royal-mandate.r05','royal-mandate.r12','triumph.r10','desire.r04','pursuit.r10','trend.r10',
+    'royal-mandate.r05','royal-mandate.r12','triumph.r10','desire.r04','pursuit.r10','trend.r10','war.r07',
     ...refusalRows,...agreementRows,...correctionRows,...sourceRows,
   ]);
   let d3;
@@ -330,7 +369,7 @@ try {
           coldStages.push(resumed.stage);
         }
         session = await directory.consumer().loadSave(await raw(page,row));
-        if (row==='triumph.r10' && id.startsWith('return:')) {
+        if (['triumph.r10','war.r07'].includes(row) && id.startsWith('return:')) {
           const before = await raw(page,row);
           const writes = await page.evaluate(() => {
             const original = Storage.prototype.setItem;
@@ -346,7 +385,11 @@ try {
         await progress(page,++revision);
         const handoffStage=handoffRows.has(row)&&/^(readyCollaborator|completeHandoff|offer):/.test(id);
         const agreementStage=agreementRows.has(row)&&/^(sign|offer):/.test(id);
-        if(correctionRows.has(row)&&(correctionStep(id)||id.startsWith('offer:'))) {
+        if(row==='war.r07'&&warChoiceStep(id)) {
+          const resumed=await resumeWarChoice(page,address,row,id,revision);
+          page=resumed.page;
+          coldStages.push(resumed.stage);
+        } else if(correctionRows.has(row)&&(correctionStep(id)||id.startsWith('offer:'))) {
           const resumed=await resumeCorrection(page,address,row,id,revision);
           page=resumed.page;
           coldStages.push(resumed.stage);
@@ -402,12 +445,13 @@ try {
         assert(barWidths.every(Boolean) && barWidths[0]!==barWidths[1]);
       }
       let settlement;
-      if(correctionRows.has(row)) {
+      if(correctionRows.has(row)||row==='war.r07') {
         settlement=await traceSettlement(page,archive);
         assert(settlement.resultOnly&&settlement.baselineInvariant&&!settlement.canvasLeaks&&!settlement.actualPageLeaks,
           JSON.stringify(settlement));
-        assert.deepEqual(settlement.canvasText,['最终评价',String(expected.score),`实际耗时：${expected.elapsed} / 预算 32 时`,
-          `剩余预算 ${32-expected.elapsed} 时`]);
+        const budget=row==='war.r07'?36:32;
+        assert.deepEqual(settlement.canvasText,['最终评价',String(expected.score),`实际耗时：${expected.elapsed} / 预算 ${budget} 时`,
+          `剩余预算 ${budget-expected.elapsed} 时`]);
         assert.deepEqual(settlement.clockShapes,[0,0]);
         assert.equal(await raw(page,row),archive);
       }
@@ -419,6 +463,8 @@ try {
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{correction:true})}:{}),
         ...(sourceRows.has(row)?{coldStages,
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{summoningSource:true})}:{}),
+        ...(row==='war.r07'?{coldStages,cancelWrites:0,settlement,
+          alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{warChoice:true})}:{}),
         ...(handoffRows.has(row)?{coldStages,alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row))}:{})});
     } catch(error) {
       issues.push({row,error:error.message});

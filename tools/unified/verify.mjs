@@ -39,7 +39,7 @@ export async function loadBuild(root) {
 export async function execute(build,row,route) {
   const {directory,buildV03Command,cold} = build;
   const source = pointers(await directory.sourceMap(row));
-  let session = await directory.consumer().createRun(row.binding,7);
+  let session = await directory.consumer().createRun(row.binding,row.seed??7);
   const steps = [];
   for (const id of route) {
     const before = session.view(), action = choose(before,source,id);
@@ -82,7 +82,7 @@ async function verify(root,output,selectedRows) {
     try {
       const {session,steps} = await execute(build,row,route.slice(0,1));
       const [step] = steps;
-      const before = (await directory.consumer().createRun(row.binding,7)).view();
+      const before = (await directory.consumer().createRun(row.binding,row.seed??7)).view();
       const evidence = session.view().evidence.map(({id})=>id);
       assert(step.source,'missing first-step source');
       assert(step.position !== before.position || evidence.some(id=>!before.evidence.some(previous=>previous.id===id)));
