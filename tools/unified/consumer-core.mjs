@@ -14,9 +14,11 @@ const publicCorrectionReaderVersion = 'unified-2';
 const summoningSourceReaderVersion = 'unified-3';
 const offerBasisReaderVersion = 'unified-4';
 const publicDisclosureReaderVersion = 'unified-5';
+const requiredOfferActionReaderVersion = 'unified-6';
 export const supportsReaderVersion = version =>
-  [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,offerBasisReaderVersion,publicDisclosureReaderVersion].includes(version);
-export const readerVersionForPack = ({world}) => Object.hasOwn(world,'publicDisclosure')?publicDisclosureReaderVersion:
+  [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,offerBasisReaderVersion,publicDisclosureReaderVersion,requiredOfferActionReaderVersion].includes(version);
+export const readerVersionForPack = ({world}) => world.negotiation?.offers?.some(offer=>offer.requiredActions!==undefined)?
+  requiredOfferActionReaderVersion:Object.hasOwn(world,'publicDisclosure')?publicDisclosureReaderVersion:
   world.negotiation?.offers?.some(offer=>offer.cost!==undefined||offer.basisAction!==undefined)||
   world.fieldwork?.relocations?.some(relocation=>relocation.requiresIdentity!==undefined)?offerBasisReaderVersion:
   Object.hasOwn(world,'summoningSource')?summoningSourceReaderVersion:

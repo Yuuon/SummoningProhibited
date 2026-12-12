@@ -19,6 +19,7 @@ const routes = {
   'royal-mandate.r07': 'go-0-1 do-id-b do-guard do-patrol do-exit do-safe go-1-2 identify open agree send',
   'royal-mandate.r08': 'go-0-1 do-id-a go-1-0 do-id-b go-0-2 identify open go-2-1 do-truth go-1-2 do-private do-origin do-trust agree send',
   'royal-mandate.r09': 'do-id-b do-supply go-0-1 do-id-a do-truth go-1-2 do-movement identify open do-verify do-escape agree send',
+  'royal-mandate.r10': 'do-id-b go-0-1 do-id-a do-truth go-1-2 identify open do-safe agree send',
   'royal-mandate.r11': 'do-id-a go-0-2 do-id-b identify open do-refusal0 do-servant go-2-1 do-home go-1-2 do-reason do-release agree send',
   'royal-mandate.r12': 'go-0-1 do-id-a go-1-2 do-id-b identify open go-2-1 do-front do-truth go-1-2 do-fake do-abandon agree send',
   'war.r05': `${campaign} warehouse-archive read-field-order verify-order-dispatch archive-warehouse present-dismissal return-guest`,
@@ -88,6 +89,7 @@ const routes = {
 };
 export const primaryRoutes = Object.fromEntries(Object.entries(routes).map(([row,route]) => [row,words(route)]));
 export const alternateRoutes = {
+  'royal-mandate.r10':words('do-id-b go-0-1 do-id-a go-1-2 identify open do-fake do-safe accept send'),
   'outsider.r12':words('do-first do-second go-0-2 do-public go-2-1 do-id-b go-1-0 do-id-a go-0-2 identify open do-choice agree send'),
   'cult.r12':words('go-0-1 do-proof do-channel do-speak go-1-2 do-exit go-2-0 do-id-a do-id-b go-0-2 identify open agree send'),
   'triumph.r11':words('do-witness go-0-2 do-order do-match do-hearing go-2-1 do-id-b go-1-0 do-id-a go-0-2 identify open agree send'),

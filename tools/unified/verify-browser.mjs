@@ -236,7 +236,32 @@ function lateDisclosureRefusal(row,steps) {
   return [...prefix,'raise:subject:'+(row==='outsider.r12'?'refusal1':'refusal0')];
 }
 
-async function traceAlternate(address,row,expected,{correction=false,summoningSource=false,warChoice=false,disclosure=false}={}) {
+async function resumeActionOffer(page,address,row,id,revision) {
+  const saved=await raw(page,row);
+  const {history,consentReceipt}=JSON.parse(saved).state;
+  if(id.startsWith('offer:')) {
+    const {event}=history.at(-1);
+    assert.deepEqual([event.type,event.offer,event.target,event.at],['agreed',id.split(':').at(-1),'subject','site2']);
+    assert.deepEqual([consentReceipt.revision,consentReceipt.recipientId,consentReceipt.at],[revision,'subject','site2']);
+    assert.deepEqual(consentReceipt.actionBasis,event.actionBasis);
+    for(const basis of consentReceipt.actionBasis) {
+      assert(basis.revision<revision);
+      const used=history[basis.revision-1];
+      assert.deepEqual([used.id,used.event.target,used.event.at],[basis.actionId,basis.target,basis.at]);
+      assert(used.event.facts.includes(basis.record));
+      if(basis.openedRevision) assert.equal(history[basis.openedRevision-1].event.type,'opened');
+    }
+  } else assert.equal(consentReceipt,null);
+  await page.close();
+  const resumed=await open(address);
+  await resumed.locator('#resume').click();
+  assert.equal((await progress(resumed,revision)).phase,'explore');
+  assert.equal(await raw(resumed,row),saved);
+  return {page:resumed,stage:{revision,offer:consentReceipt?.offerId??null,
+    actionBasis:consentReceipt?.actionBasis??null,coldSha256:sha(saved)}};
+}
+
+async function traceAlternate(address,row,expected,{correction=false,summoningSource=false,warChoice=false,disclosure=false,actionOffer=false}={}) {
   let page = await open(address);
   try {
     const coldStages=[];
@@ -250,13 +275,18 @@ async function traceAlternate(address,row,expected,{correction=false,summoningSo
         coldStages.push(resumed.stage);
       }
       const session = await directory.consumer().loadSave(await raw(page,row));
-      if(warChoice&&id.startsWith('return:')) {
+      if((warChoice||actionOffer)&&id.startsWith('return:')) {
         const saved=await raw(page,row);
         await use(page,session,id,{cancel:true});
         assert.equal(await raw(page,row),saved);
       }
       await use(page,session,id);
       await progress(page,index+1);
+      if(actionOffer&&(id.startsWith('offer:')||expected.steps[index+1]?.startsWith('offer:'))) {
+        const resumed=await resumeActionOffer(page,address,row,id,index+1);
+        page=resumed.page;
+        coldStages.push(resumed.stage);
+      }
       if(disclosure&&disclosureStep(id)) {
         const resumed=await resumeDisclosure(page,address,row,id,index+1,
           {beforeIdentity:!id.startsWith('followPublicDisclosure:subject:')});
@@ -289,11 +319,11 @@ async function traceAlternate(address,row,expected,{correction=false,summoningSo
     assert.equal(Number(after.elapsed),expected.elapsed);
     assert.equal(await page.locator('#response').getByText(`${expected.score} 分`,{exact:true}).count(),1);
     assert.equal(await raw(page,row),archive);
-    const settlement=warChoice?await traceSettlement(page,archive):null;
+    const settlement=warChoice||actionOffer?await traceSettlement(page,archive):null;
     if(settlement) assert(settlement.resultOnly&&settlement.baselineInvariant&&!settlement.canvasLeaks&&!settlement.actualPageLeaks);
     return {revision:expected.revision,elapsed:expected.elapsed,score:expected.score,coldSha256:sha(archive),
       ...(settlement?{settlement}:{}),
-      ...(correction||summoningSource||warChoice||disclosure?{coldStages}:{})};
+      ...(correction||summoningSource||warChoice||disclosure||actionOffer?{coldStages}:{})};
   } finally {
     if(!page.isClosed()) await page.close();
   }
@@ -378,11 +408,12 @@ try {
   const agreementRows = new Set(['uprising.r05','pursuit.r05']);
   const correctionRows = new Set(['triumph.r09','reform.r11']);
   const sourceRows = new Set(['cult.r06','cult.r11']);
+  const actionOfferRows = new Set(['royal-mandate.r10']);
   const disclosureRows = new Set(['outsider.r12','cult.r12','triumph.r11']);
   const refusalRows = new Set(['lost.r08','desire.r08','lost.r10',...handoffRows]);
   const fullRows = new Set([
     'royal-mandate.r05','royal-mandate.r12','triumph.r10','desire.r04','pursuit.r10','trend.r10','war.r07',
-    ...refusalRows,...agreementRows,...correctionRows,...sourceRows,...disclosureRows,
+    ...refusalRows,...agreementRows,...correctionRows,...sourceRows,...disclosureRows,...actionOfferRows,
   ]);
   let d3;
   for(const check of first) {
@@ -428,7 +459,7 @@ try {
           coldStages.push(resumed.stage);
         }
         session = await directory.consumer().loadSave(await raw(page,row));
-        if (['triumph.r10','war.r07'].includes(row) && id.startsWith('return:')) {
+        if ((['triumph.r10','war.r07'].includes(row)||actionOfferRows.has(row)) && id.startsWith('return:')) {
           const before = await raw(page,row);
           const writes = await page.evaluate(() => {
             const original = Storage.prototype.setItem;
@@ -450,6 +481,10 @@ try {
           coldStages.push(resumed.stage);
         } else if(correctionRows.has(row)&&(correctionStep(id)||id.startsWith('offer:'))) {
           const resumed=await resumeCorrection(page,address,row,id,revision);
+          page=resumed.page;
+          coldStages.push(resumed.stage);
+        } else if(actionOfferRows.has(row)&&(id.startsWith('offer:')||expected.steps[revision]?.startsWith('offer:'))) {
+          const resumed=await resumeActionOffer(page,address,row,id,revision);
           page=resumed.page;
           coldStages.push(resumed.stage);
         } else if(disclosureRows.has(row)&&(disclosureStep(id)||id.startsWith('offer:'))) {
@@ -508,7 +543,7 @@ try {
         assert(barWidths.every(Boolean) && barWidths[0]!==barWidths[1]);
       }
       let settlement;
-      if(correctionRows.has(row)||disclosureRows.has(row)||row==='war.r07') {
+      if(correctionRows.has(row)||disclosureRows.has(row)||actionOfferRows.has(row)||row==='war.r07') {
         settlement=await traceSettlement(page,archive);
         assert(settlement.resultOnly&&settlement.baselineInvariant&&!settlement.canvasLeaks&&!settlement.actualPageLeaks,
           JSON.stringify(settlement));
@@ -524,6 +559,8 @@ try {
         ...(agreementRows.has(row)?{coldStages}:{}),
         ...(correctionRows.has(row)?{coldStages,settlement,
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{correction:true})}:{}),
+        ...(actionOfferRows.has(row)?{coldStages,cancelWrites:0,settlement,
+          alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{actionOffer:true})}:{}),
         ...(disclosureRows.has(row)?{coldStages,settlement,refusal:await traceRefusal(page,address,row,expected.steps,false,true),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{disclosure:true})}:{}),
         ...(sourceRows.has(row)?{coldStages,

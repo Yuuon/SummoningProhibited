@@ -38,6 +38,13 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const {identityRule,fieldNegotiation,investigation}=source;
   const subject=identityRule.suspectId;
   const {opening,returnRule,agreements,copy}=fieldNegotiation;
+  check(Array.isArray(candidate.agreements)&&agreements&&typeof agreements==='object'&&!Array.isArray(agreements),
+    '/fieldNegotiation/agreements','缺原包或台账的本人协议记录');
+  const approvedAgreements=new Set(candidate.agreements), compiledAgreements=new Map();
+  check(approvedAgreements.size>0&&approvedAgreements.size===candidate.agreements.length&&
+    Object.keys(agreements).length===approvedAgreements.size&&Object.keys(agreements).every(id=>approvedAgreements.has(id)),
+    '/fieldNegotiation/agreements','原包协议 ID 须与台账完全一致');
+  const {agreementActions={}}=mapping;
   const {field,materialInputs,partial,itemUse,followup,subjectAgreement,fieldClaims=[],handlers={}}=mapping;
   const materialWitness=mapping.scope==='material-check-witness';
   check(mapping.scope===undefined||materialWitness,'/actions','未知局部对照范围');
@@ -58,7 +65,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     return normalized;
   }
   const targetId=ref=>id(field?.aliases?.[ref]??ref);
-  check(source.actions.length===mapping.actions.length&&
+  const actionVerbs=new Map(mapping.actions.map(([verb,id])=>[id,verb]));
+  check(actionVerbs.size===mapping.actions.length&&source.actions.length===actionVerbs.size&&
     Object.keys(investigation.investigationBeats).length===(field?.beats??source.actions.length),'/actions','动作或短拍分母与映射不符');
   const sourceActions=new Map();
   const observations=new Map(), questions=new Map(), checks=new Map(), refusals=[], offers=[], readings=new Map();
@@ -73,13 +81,13 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   let localHandoff, localHandoffSource, publicCorrection, publicDisclosure;
   const summoningSource=mapping.summoningSource?{checks:[]}:null;
   for(const [index,action] of source.actions.entries()) {
-    const [verb,sourceId]=mapping.actions[index];
+    const sourceId=action.id, verb=actionVerbs.get(sourceId);
     const path='/actions/'+index;
     const {target,at,grant,requires=[],negotiation,identify,afterIdentity,label,detail}=action;
     const local=targetId(target);
     const validCost=['dispatch','takeover'].includes(verb)?Number.isSafeInteger(action.cost)&&action.cost>0:
       action.cost===(verb==='return'?0:1);
-    check(action.id===sourceId&&validCost&&action.entry==='hotspot'&&
+    check(Object.hasOwn(eventFor,verb)&&!sourceActions.has(sourceId)&&validCost&&action.entry==='hotspot'&&
       source.hotspots[at].some(p=>p.id===target&&p.actions.includes(sourceId))&&
       Array.isArray(requires)&&requires.every(fact=>facts.has(fact))&&(!grant||facts.has(grant)),path,'动作、现场、时数或材料不符');
     const common=['id','at','target','cost','entry','label','detail','publicHints'];
@@ -107,7 +115,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       'reconcilePublicRecord','publishPublicCorrection'].includes(verb));
     const witnessOmit=materialWitness&&verb==='omit';
     for(const name of Object.keys(action)) check(common.includes(name)||fields[verb].includes(name)||
-      withConditions&&(name==='visibleWhen'||name==='visibleIf'&&['verify','read','ask'].includes(verb))||
+      withConditions&&(name==='visibleWhen'||name==='visibleIf'&&['verify','read','ask','offer'].includes(verb))||
       witnessOmit&&name==='afterIdentity',
     path+'/'+name,'动作含未映射字段');
     const {visibleIf=[],visibleWhen={}}=action;
@@ -224,7 +232,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         const sources=requires.map((fact,i)=>{
           const producers=source.actions.map((other,j)=>other.grant===fact?j:-1).filter(j=>j>=0);
           const [j]=producers, pointer=path+'/requires/'+i;
-          check(producers.length===1&&j<index&&['present','ask','read'].includes(mapping.actions[j][0])&&
+          check(producers.length===1&&j<index&&['present','ask','read'].includes(actionVerbs.get(source.actions[j].id))&&
             facts.get(fact).kind==='fact'&&facts.get(fact).source===source.actions[j].target,
           pointer,'签约依据须回指唯一的原核对、说明或勘验动作');
           const [actionId]=Object.entries(mappedActions).find(([,record])=>record.path==='/actions/'+j);
@@ -402,7 +410,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
             const sourceIndex=source.actions.findIndex(action=>action.id===sourceId);
             const origin=source.actions[sourceIndex], originalFact=facts.get(fact);
             const pointer=path+'/requires/'+i;
-            check(mapping.actions[sourceIndex]?.[0]==='read'&&origin.grant===fact&&
+            check(actionVerbs.get(origin.id)==='read'&&origin.grant===fact&&
               source.actions.filter(action=>action.grant===fact).length===1,pointer,'须回指唯一取得该事实的原勘验动作');
             const actionPath='/actions/'+sourceIndex;
             const evidencePath='/evidence/'+source.evidence.indexOf(originalFact);
@@ -537,7 +545,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         break;
       case 'offer': {
         const agreement=agreements[sourceId];
-        check(negotiation==='agree'&&agreement?.tier==='optimal'&&candidate.agreements.includes(sourceId)&&
+        check(negotiation==='agree'&&['optimal','other'].includes(agreement?.tier)&&approvedAgreements.has(sourceId)&&
           (!(mapping.undertaking||subjectAgreement)||undertaking&&requires.map(id).includes(undertaking.receiptFact))&&
           (!mapping.relief||relief?.postAt&&requires.map(id).includes(relief.onPostFact))&&
           (!mapping.transfer||transfer&&requires.map(id).includes(transfer.receipt))&&
@@ -555,10 +563,13 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           (!mapping.obligation||obligation&&requires.includes(partial?.resultFact??obligation.resultFact)),
         path,'同意缺少原包授权或前置步骤');
         when.offer=id(sourceId);
-        offers.push({id:when.offer,requires:requires.map(id),visibleWith:[],
+        const offer={id:when.offer,requires:requires.filter(fact=>facts.get(fact).kind==='fact').map(id),
+          visibleWith:visibleIf.map(id),
           ...(field?{excludes:excludes.map(id),...presence}:{}),
           ...(undertaking?{undertaking:undertaking.id}:{}),...(relief?{relief:relief.unit}:{}),
-          ...(transfer?{transfer:transfer.id}:{}),...(obligation?{obligation:obligation.relationId}:{})});
+          ...(transfer?{transfer:transfer.id}:{}),...(obligation?{obligation:obligation.relationId}:{})};
+        offers.push(offer);
+        compiledAgreements.set(sourceId,{offer,tier:agreement.tier,runtimeId:['offer',local,offer.id].join(':')});
         if(passage) offers.at(-1).passage=passage.id;
         if(localHandoff) offers.at(-1).localHandoff=localHandoff.id;
         if(carriedReturn) offers.at(-1).fieldEffect=carriedReturn.id;
@@ -622,11 +633,53 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         .filter(name=>Object.hasOwn(action,name)).map(name=>[name,path+'/'+name])),
         ...(action.visibleWhen?.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),...(openingPointer?{opening:openingPointer}:{}),
         ...(verb==='releaseObligation'?{relationId:obligation.relationId,scope:obligation.scope,result:path+'/grant'}:{})}:{})};
-    choices[runtimeId]={label,...(detail?{detail}:{})};
+    const mappedOffer=verb==='offer'&&approvedAgreements.size>1;
+    if(mappedOffer) Object.assign(mappedActions[runtimeId],{
+      agreement:'/fieldNegotiation/agreements/'+sourceId,identity:path+'/afterIdentity',
+      ...(action.requires?{requires:path+'/requires'}:{}),
+      ...(action.visibleIf?{visibleIf:path+'/visibleIf'}:{}),
+      ...(action.visibleWhen?.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),
+    });
+    const hint=mappedOffer?action.publicHints?.evidenceRequired:undefined;
+    const evidenceRequired=typeof hint==='string'?hint:hint?.text;
+    if(evidenceRequired) mappedActions[runtimeId].evidenceRequired=path+'/publicHints/evidenceRequired';
+    choices[runtimeId]={label,...(detail?{detail}:{}),...(evidenceRequired?{evidenceRequired}:{})};
     if(beats) scenes.push({when,lines:beats.map(([speaker,text,mode])=>({speaker:id(speaker),text,...(mode?{mode}:{})})),
       ...(backdrop?{backdrop:{...backdrop,hotspots:backdrop.hotspots.map(point=>({...point,id:targetId(point.id)}))}}:{})});
     sourceActions.set(sourceId,action);
   }
+  const optimalOffers=[...compiledAgreements.values()].filter(({tier})=>tier==='optimal').map(({offer})=>offer.id);
+  check(compiledAgreements.size===approvedAgreements.size,'/fieldNegotiation/agreements','缺台账指定的本人协议动作');
+  check(optimalOffers.length<=1,'/fieldNegotiation/agreements','同一案的多份最优协议尚未接入固定评分契约');
+  check(Object.keys(agreementActions).every(id=>compiledAgreements.has(id)),
+    '/fieldNegotiation/agreements','行动来源配置引用了未知协议');
+  for(const [sourceId,{offer,runtimeId}] of compiledAgreements) {
+    const action=sourceActions.get(sourceId), pointer=mappedActions[runtimeId].path;
+    const references=agreementActions[sourceId]??[];
+    check(Array.isArray(references)&&new Set(references).size===references.length,pointer+'/requires','协议依据动作须为不同的原动作 ID');
+    const proofs=references.map(ref=>{
+      const original=sourceActions.get(ref), verb=actionVerbs.get(ref);
+      const [actionId,entry]=Object.entries(mappedActions).find(([,entry])=>entry.id===ref)??[];
+      const evidence=facts.get(original?.grant);
+      const index=action.requires?.indexOf(original?.grant)??-1;
+      check(field&&entry&&index>=0&&['read','ask'].includes(verb)&&evidence&&evidence.source===original.target&&
+        source.actions.filter(action=>action.grant===original.grant).length===1&&!evidence.derivedFrom&&
+        (evidence.kind==='fact'||evidence.kind==='claim'&&fieldClaims.includes(ref)&&verb==='ask'&&original.target===subject&&
+          original.at===returnRule.position&&original.afterIdentity===true&&original.visibleWhen?.completedAction===opening.id),
+        pointer+'/requires/'+Math.max(0,index),'协议依据须回指原材料或已认人开谈后的本人现场陈述');
+      return {rule:{actionId,target:targetId(original.target),at:id(original.at),record:id(original.grant)},
+        pointer:{actionId,requires:pointer+'/requires/'+index,action:entry.path+'/id',target:entry.path+'/target',
+          at:entry.path+'/at',record:entry.path+'/grant',source:'/evidence/'+source.evidence.indexOf(evidence),
+          ...(evidence.kind==='claim'?{identity:entry.path+'/afterIdentity',opening:entry.path+'/visibleWhen/completedAction'}:{})}};
+    });
+    check((action.requires??[]).every(fact=>facts.get(fact).kind==='fact'||proofs.some(({rule})=>rule.record===id(fact))),
+      pointer+'/requires','陈述须由指定现场行动取得');
+    if(proofs.length) {
+      offer.requiredActions=proofs.map(({rule})=>rule);
+      mappedActions[runtimeId].requiredActions=proofs.map(({pointer})=>pointer);
+    }
+  }
+  const fixedOfferActions=offers.some(offer=>offer.requiredActions);
   check(!field||identity,'/actions','缺现场身份映射');
   if(summoningSource) check(summoningSource.cut&&(mapping.summoningSource==='protection'?
     summoningSource.protection&&summoningSource.checks.length===0:
@@ -679,8 +732,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     Boolean(localHandoff?.complete)===Boolean(mapping.localHandoff)&&
     Boolean(carriedReturn)===Boolean(mapping.carriedReturn)&&Boolean(localPublication?.conflict)===Boolean(mapping.localPublication)&&
     Boolean(publicCorrection?.publish)===Boolean(mapping.publicCorrection)&&
-    Boolean(publicDisclosure?.publish)===Boolean(mapping.publicDisclosure)&&
-    offers.length===1,
+    Boolean(publicDisclosure?.publish)===Boolean(mapping.publicDisclosure),
   '/fieldNegotiation','现场处置与映射不符');
   const proofCount=field?identityRule.sources.length:2;
   check(proofCount>0&&identityRule.proof.length===proofCount&&identityRule.sources.length===proofCount&&
@@ -771,7 +823,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     start:id(source.start),settlement:id(source.settlement),timeLimit:source.timeLimit,
     nodes:source.nodes.map(node=>({...node,id:id(node.id)})),
     evaluation:{ordinary:source.scoringPolicy.base.other,optimal:source.scoringPolicy.base.optimal,
-      parTime:source.parTime,timeWeight:weight,best:{basis:'voluntary',offer:offers[0].id,timeWeight:weight}},
+      parTime:source.parTime,timeWeight:weight,
+      ...(optimalOffers.length?{best:{basis:'voluntary',offer:optimalOffers[0],timeWeight:weight}}:{})},
     world:{entities,links,inventory,...(undertaking?{undertaking}:{}),...(relief?{relief}:{}),
       ...(transfer?{transfer}:{}),refusals,negotiation:{offers,...(identity?{identity}:{}),...(materialInputs?{materialChecks}:{})},
       ...(fieldwork?{fieldwork}:{}),...(obligation?{obligations:[obligation]}:{}),
@@ -788,7 +841,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     story:{intro:source.intro,choices,nodes:scenes,speakers,receipts,endings,
       investigation:Object.fromEntries(investigationKeys.map(key=>[key,investigation[key]]))},
   };
-  const localOnly=partial||materialWitness||publicDisclosure;
+  const localOnly=partial||materialWitness||publicDisclosure||fixedOfferActions;
   const sourceMap={kind:partial?'partial-obligation-witness':materialWitness?mapping.scope:'isolated-comparison',row,cells:mapping.cells,
     source:{file:candidate.file,sha256:candidate.sha256,version:source.version,id:source.id,configId:source.configId},
     target:localOnly?{caseId:packId}:{caseId:packId,selector:'case='+packId},
@@ -796,7 +849,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     locations:Object.fromEntries(source.nodes.map((node,index)=>[id(node.id),'/nodes/'+index])),
     identity:'/identityRule',speakers:'/investigation/investigationSpeakers',
     investigation:Object.fromEntries(investigationKeys.map(key=>[key,'/investigation/'+key])),
-    agreements:{[offers[0].id]:'/fieldNegotiation/agreements/'+candidate.agreements[0]},
+    agreements:Object.fromEntries([...compiledAgreements].map(([sourceId,{offer}])=>
+      [offer.id,'/fieldNegotiation/agreements/'+sourceId])),
     ...(comparisonChain?{comparisonChain}:{}),
     ...(localHandoffSource?{localHandoff:localHandoffSource}:{}),
     ...(field?{projections,actors:Object.fromEntries(actors.map(({id},i)=>[id,'/actors/'+i])),
@@ -811,7 +865,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     ...(mapping.sourceReference?{sourceReference:mapping.sourceReference}:{}),
   };
   try {
-    if(summoningSource||publicDisclosure) {
+    if(summoningSource||publicDisclosure||fixedOfferActions) {
       validateCatalogPack(pack);
       const packSha256=digest(pack);
       createSystemExploration(pack,{fixedBinding:{contract:'system-exploration',caseId:pack.id,configId:pack.configId,
@@ -843,7 +897,9 @@ export async function emitCandidateComparisons(out,comparisons,{readerVersion}={
     const path='cases/'+pack.id+'.json';
     const packSha256=digest(pack);
     manifest.push({contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
-      packSha256,readerVersion:readerVersion?.(pack)??(pack.world.summoningSource||pack.world.publicDisclosure?readerVersionForPack(pack):'1'),
+      packSha256,readerVersion:readerVersion?.(pack)??
+        (pack.world.summoningSource||pack.world.publicDisclosure||pack.world.negotiation?.offers?.some(offer=>offer.requiredActions)?
+          readerVersionForPack(pack):'1'),
       bundleSha256:digest({packSha256,sourceMap}),path});
     outputs[path]=pack;
     outputs['source-maps/'+pack.id+'.json']=sourceMap;
