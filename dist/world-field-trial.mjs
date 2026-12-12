@@ -1,10 +1,10 @@
 import {sameJSON} from './v03-engine.mjs';
 import {createMaterialTrace} from './world-witnessed-check.mjs';
+import {createSiteTrial} from './world-site-trial.mjs';
 
 // Only a reversible trial has an object. Its identity lasts for this run of
 // the trial and is never an inventory item or an independently granted fact.
-export function createFieldTrial(rule,context) {
-  if(rule===undefined) return null;
+function comparisonBasis(rule,context) {
   const {assert,only,key,facts,origins,subject,at,sites,present,checks,comparisonRevision,refusals}=context;
   assert(only(rule,['id','at','subject','operation','comparison','inputs','action','sample','recovery','refusal']));
   const {id,operation,comparison,inputs,action,sample,recovery}=rule;
@@ -32,8 +32,6 @@ export function createFieldTrial(rule,context) {
   const outputs=[action?.resultFact,...(reversible?[recovery.resultFact]:[])];
   assert(validStage(action,reversible?[comparison,sample.fact]:[comparison])&&
     sameJSON(refusal.excludes,[outputs.at(-1),refusal.claim]));
-  const initial=()=>({status:'untried',trial:null,recovery:null});
-  const parameters=trial=>({trialId:id,...(trial?{trialRevision:trial.revision}:{})});
   const available=s=>s.position===at&&present(s,subject)&&!s.evidence.includes(refusal.claim);
   function trialRecord(s,revision) {
     if(!available(s)) return null;
@@ -58,6 +56,20 @@ export function createFieldTrial(rule,context) {
     }
     return record;
   }
+  return {originActions:trace.originActions,trialRecord,outputs,refusal:refusal.claim,
+    validOffer:offer=>offer.fieldTrial===id&&sameJSON(offer.requires,[outputs.at(-1)])&&sameJSON(offer.excludes,check.excludes)};
+}
+
+export function createFieldTrial(rule,context) {
+  if(rule===undefined) return null;
+  const {assert,subject,at,present}=context;
+  const {id,action,operation,recovery}=rule;
+  const reversible=operation==='reversible-comparison', site=operation==='site-return-preview';
+  const basis=site?createSiteTrial(rule,context):comparisonBasis(rule,context);
+  const {trialRecord}=basis;
+  const initial=()=>({status:'untried',trial:null,recovery:null,...(site?{environment:basis.initial()}:{})});
+  const parameters=trial=>({trialId:id,...(trial?{trialRevision:trial.revision}:{})});
+  const available=s=>s.position===at&&present(s,subject)&&!s.evidence.includes(site?rule.refusal:basis.refusal);
   const recoveryRecord=(trial,revision)=>({trialId:id,sourceAction:recovery.sourceAction,at,subject,
     trialRevision:trial.revision,object:trial.object,resultFact:recovery.resultFact,revision});
   function outcome(record,returning) {
@@ -102,7 +114,7 @@ export function createFieldTrial(rule,context) {
     const trial=returning?priorTrial(s):trialRecord(s,next.revision);
     assert(trial);
     const restored=returning?recoveryRecord(trial,next.revision):null;
-    next.fieldTrialState={status:reversible&&!returning?'pending-recovery':'completed',trial,recovery:restored};
+    next.fieldTrialState={...s.fieldTrialState,status:reversible&&!returning?'pending-recovery':'completed',trial,recovery:restored};
     Object.assign(event,outcome(restored??trial,returning));
     return learn(event.facts);
   }
@@ -111,6 +123,7 @@ export function createFieldTrial(rule,context) {
     return !!result&&receipt.revision>(result.recoveryRevision??result.trialRevision)&&
       [receipt,event].every(r=>r?.trialRevision===result.trialRevision&&r.recoveryRevision===result.recoveryRevision);
   }
-  return {originActions:trace.originActions,initial,outputs,candidates,apply,completed,authorized,
-    validOffer:offer=>offer.fieldTrial===id&&sameJSON(offer.requires,[outputs.at(-1)])&&sameJSON(offer.excludes,check.excludes)};
+  return {originActions:basis.originActions,outputs:basis.outputs,initial,candidates,apply,completed,authorized,
+    environmentCandidates:basis.environmentCandidates,applyEnvironment:basis.applyEnvironment,
+    validOffer:basis.validOffer??(()=>false)};
 }

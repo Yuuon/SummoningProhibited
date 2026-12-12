@@ -12,6 +12,9 @@ import {compileWitnessedStatement} from './witnessed-statement.mjs';
 import {digest,json,sha256} from './producer.mjs';
 import {planFieldDeparture} from './field-departure.mjs';
 import {compilePledgedProperty} from './pledged-property.mjs';
+import {siteTrialStages} from '../../dist/world-site-trial.mjs';
+
+const siteVerbs=siteTrialStages.map(step=>step.verb);
 
 const protectedFields=Object.fromEntries(protectedStages.map(({verb})=>[verb,['category','requires','grant']]));
 const eventFor={talk:'talked',observe:'observed',sign:'signed',signSubject:'signed',verify:'identified',negotiate:'opened',
@@ -22,6 +25,7 @@ const eventFor={talk:'talked',observe:'observed',sign:'signed',signSubject:'sign
   testScenario:'scenario-tested',
   holdIssuer:'issuer-held-accountable',
   ...Object.fromEntries(protectedStages.map(({verb,type})=>[verb,type])),
+  ...Object.fromEntries(siteTrialStages.map(({verb,type})=>[verb,type])),
   runTrial:'field-trial',recoverTrial:'trial-recovered',destroyReviewRecord:'review-record-destroyed',giveTestimony:'subject-testified',
   testContinuity:'continuity-tested',isolateFunction:'function-isolated',verifyContinuity:'continuity-verified',
   witnessCustody:'custody-witnessed',sealCustody:'custody-sealed',shareCustody:'custody-shared',
@@ -67,9 +71,9 @@ function reviewSources({source,subject,returnRule,actionVerbs,sourceActions,mapp
       path+'/grant','须回指原短拍、唯一结果与现场来源');
       Object.assign(entry,{result:path+'/grant',source:evidence+'/source',beat:entry.beats+'/0'});
     }
-    if(verb!=='read'&&verb!=='protectWitness') {
+    if(verb!=='read'&&verb!=='protectWitness'&&!siteVerbs.includes(verb)) {
       check(a.target===subject&&a.at===at&&(verb==='verify'||a.afterIdentity===true),path,'须对应同地本人');
-      if(['present','destroyReviewRecord','giveTestimony','raise'].includes(verb)) {
+      if(['present','destroyReviewRecord','giveTestimony','raise','runTrial'].includes(verb)) {
         check(a.category==='talk'&&a.visibleWhen?.completedAction===source.fieldNegotiation.opening.id,
           path+'/visibleWhen/completedAction','须已向本人开谈');
         entry.opening=path+'/visibleWhen/completedAction';
@@ -207,6 +211,47 @@ function compilePrivateReview(spec,context) {
   return {pointers,rule:{subject,at,comparison:rule.resultFact,sourceAction:comparison,condition:prior,inputs,
     disposal:{sourceAction:disposal,requires:dispose.a.requires,excludes:rule.excludes,cost:dispose.a.cost,resultFact},
     refusal:rejected.id,agreement}};
+}
+
+// The offer and return are audited but absent from the technical projection.
+function compileSiteTrial(spec,context) {
+  const {source,subject,returnRule,actionVerbs,check}=context;
+  const {locate,same}=reviewSources(context);
+  const {id,operation}=spec, at=returnRule.position;
+  const stages=[...siteTrialStages,{key:'action',verb:'runTrial'}];
+  check(same(Object.keys(spec).sort(),['id','operation','refusal',...stages.map(s=>s.key)].sort())&&
+    typeof id==='string'&&id.length>0&&same([...actionVerbs.values()].sort(),
+      ['verify','negotiate','read','read',...stages.map(s=>s.verb),'raise','offer','return'].sort()),
+  '/actions','环境试转须保留原身份、现场核验、本人试转及拒绝');
+  const denied=locate(spec.refusal,'raise'), refusal=denied.a.grant;
+  const inputs=source.identityRule.proof.map((fact,i)=>{
+    const {a,path,actionId}=locate(source.actions.find(a=>a.grant===fact)?.id,'read');
+    check(a.category==='inspect'&&a.target===source.identityRule.sources[i]&&!a.requires?.length&&
+      !a.afterIdentity&&!a.visibleWhen&&!a.visibleIf,path,'身份实查须保持原独立来源');
+    return {actionId,source:a.target,at:a.at,fact};
+  });
+  const rule={id,operation,subject,at,previewSite:{recipientId:subject,at,policy:'voluntary'},inputs,refusal};
+  const pointers={previewSite:'/fieldNegotiation/returnRule',identity:'/identityRule/proof',refusal:denied.path};
+  let previous;
+  for(const {key,verb} of stages) {
+    const {a,path,entry}=locate(spec[key]?.[0],verb);
+    const point=source.hotspots[a.at].find(p=>p.id===a.target);
+    check(same(spec[key],[a.id,a.at,a.target,a.grant])&&a.grant&&
+      same(a.requires??[],previous?[previous]:[])&&same(a.visibleWhen?.excludes,[refusal])&&
+      (key==='action'||point.kind==='ledger'&&point.mode==='visible'&&a.category==='inspect'),
+    path,'试转须按原动作、目标、地点、前序事实与拒绝窗口办理');
+    rule[key]={sourceAction:a.id,target:a.target,at:a.at,cost:a.cost,requires:a.requires??[],
+      excludes:a.visibleWhen.excludes,resultFact:a.grant};
+    entry.worldRule='/world/fieldTrial/'+key;
+    pointers[key]={action:path,hotspot:'/hotspots/'+a.at+'/'+source.hotspots[a.at].indexOf(point),
+      source:entry.source,beat:entry.beat};
+    previous=a.grant;
+  }
+  check(rule.release.target===rule.rangeCheck.target&&rule.release.at===rule.rangeCheck.at&&
+    rule.release.at!==at&&rule.siteCheck.at===at&&rule.siteCheck.target!==rule.release.target&&
+    !denied.a.requires?.length&&same(denied.a.visibleWhen.excludes,[previous,refusal]),
+  '/actions','须在原边界分别办理，再于送还现场核实地点，试转前保留拒绝');
+  return {rule,pointers};
 }
 
 // Trial stages follow a real comparison. Keep the original source of each
@@ -570,7 +615,12 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const materialWitness=mapping.scope==='material-check-witness';
   const protectionOnly=mapping.scope==='witness-protection-only';
   const pledgeOnly=mapping.scope==='pledged-property-only';
-  const noSettlement=protectionOnly||pledgeOnly;
+  const siteOnly=mapping.scope==='site-trial-only';
+  const noSettlement=protectionOnly||pledgeOnly||siteOnly;
+  check(siteOnly===(mapping.fieldTrial?.operation==='site-return-preview')&&(!siteOnly||
+    field&&mapping.sourceAudit===true&&Object.keys(field).every(k=>k==='beats')&&approvedAgreements.size===1&&
+    Object.keys(mapping).every(k=>['scope','cells','sha256','field','sourceAudit','actions','fieldTrial'].includes(k))),
+  '/actions','环境试转仅供不含同意与送还的技术见证');
   const pledgeFull=mapping.pledgedReturn!==undefined;
   check((pledgeOnly||pledgeFull)===Boolean(mapping.pledgedProperty)&&(!mapping.pledgedProperty||
     field&&mapping.sourceAudit===true&&Object.keys(field).every(k=>k==='beats')&&approvedAgreements.size===1&&
@@ -655,6 +705,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       protectWitness:['category','grant'],
       redeemPledge:['category','grant','requires'],restoreProperty:['category','grant','requires','afterIdentity'],
       runTrial:['category','requires','grant','afterIdentity'],recoverTrial:['category','requires','grant','afterIdentity'],
+      ...Object.fromEntries(siteVerbs.map(verb=>[verb,['category','requires','grant']])),
       ...protectedFields,
       destroyReviewRecord:['category','requires','grant','afterIdentity'],
       giveTestimony:['category','requires','grant','afterIdentity'],
@@ -684,7 +735,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...Object.fromEntries([...sourceOperations.keys()].map(verb=>[verb,['category','requires','grant']])),
       use:['category','grant','requires','type','instanceId'],
       omit:['category','requires','grant']};
-    const withConditions=field&&(verb==='sign'&&(pledge||departure?.sign===sourceId)||sourceOperations.has(verb)||disclosureOperations.has(verb)||
+    const withConditions=field&&(siteVerbs.includes(verb)||verb==='sign'&&(pledge||departure?.sign===sourceId)||sourceOperations.has(verb)||disclosureOperations.has(verb)||
       ['read','ask','relocate','raise','offer','verify','present','releaseObligation','settleObligation',
       'beginPassage','clearPassage','divertPassage','readyCollaborator','completeHandoff','preventAtSite',
       'protectWitness','redeemPledge','restoreProperty','holdIssuer','issueCredential','runTrial','recoverTrial','destroyReviewRecord','giveTestimony',
@@ -1083,6 +1134,12 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         break;
       case 'destroyReviewRecord':
         check(field&&mapping.privateReview?.disposal===sourceId&&grant,path,'缺私验手续或原结果');
+        when.variant=id(grant);
+        break;
+      case 'releaseTracking':
+      case 'checkContractRange':
+      case 'checkReturnSite':
+        check(siteOnly&&grant,path,'缺环境试转声明或原结果');
         when.variant=id(grant);
         break;
       case 'runTrial':
@@ -1531,6 +1588,14 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
             excludes.length===1&&excludes[0]===carriedReturn.refusal&&!visibleIf.length&&!actorPresent&&action.category==='talk',
             path,'后续协议须保留本人收回及雇主签单前置');
         }
+        if(siteOnly) {
+          check(requires.length===1&&requires[0]===sourceActions.get(mapping.fieldTrial.action?.[0])?.grant&&
+            excludes.length===1&&excludes[0]===sourceActions.get(mapping.fieldTrial.refusal)?.grant&&
+            !visibleIf.length&&!actorPresent&&action.category==='talk',path,'原协议须仅凭试转结果且未拒绝');
+          witnessOmissions.push({id:sourceId,path,requires:path+'/requires',agreement:'/fieldNegotiation/agreements/'+sourceId,
+            reason:'现场试转见证不执行本人同意。'});
+          continue;
+        }
         if(pledgeOnly) {
           witnessOmissions.push({id:sourceId,path,requires:path+'/requires',agreement:'/fieldNegotiation/agreements/'+sourceId,
             reason:'本切片不执行结清及本人同意。'});
@@ -1637,7 +1702,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(action.visibleIf?{visibleIf:path+'/visibleIf'}:{}),
       ...(action.visibleWhen?.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),
     });
-    const hint=mappedOffer||pledge||mapping.witnessProtection||witnessed||mapping.subjectTestimony||mapping.protectedReview||mapping.privateReview||linked||mapping.localHandoff?.reviewBasis?.escort?action.publicHints?.evidenceRequired:undefined;
+    const hint=mappedOffer||siteOnly||pledge||mapping.witnessProtection||witnessed||mapping.subjectTestimony||mapping.protectedReview||mapping.privateReview||linked||mapping.localHandoff?.reviewBasis?.escort?action.publicHints?.evidenceRequired:undefined;
     const evidenceRequired=typeof hint==='string'?hint:hint?.text;
     if(evidenceRequired) mappedActions[runtimeId].evidenceRequired=path+'/publicHints/evidenceRequired';
     choices[runtimeId]={label,...(detail?{detail}:{}),...(evidenceRequired?{evidenceRequired}:{})};
@@ -1775,7 +1840,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const {rule:privateReview,pointers:privateReviewSource}=mapping.privateReview?compilePrivateReview(mapping.privateReview,reviewContext):{};
   const {rule:subjectTestimony,pointers:testimonySource}=mapping.subjectTestimony?
     compileSubjectTestimony(mapping.subjectTestimony,reviewContext):{};
-  const {rule:fieldTrial,pointers:trialSource}=mapping.fieldTrial?compileTrial(mapping.fieldTrial,
+  const {rule:fieldTrial,pointers:trialSource}=siteOnly?compileSiteTrial(mapping.fieldTrial,reviewContext):
+    mapping.fieldTrial?compileTrial(mapping.fieldTrial,
     {source,subject,returnRule,actionVerbs,sourceActions,mappedActions,materialChecks,facts,offers,refusals,check}):{};
   const {rule:accountability,pointers:accountabilitySource}=compileAccountability(mapping.accountability,
     {source,sourceActions,actionVerbs,mappedActions,facts,offers,subject,publicDisclosure,obligation,materialChecks,check});
@@ -2021,7 +2087,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     [id(ref),{...speaker,...(speaker.anchorId?{anchorId:targetId(speaker.anchorId)}:{})}]));
   // These fixed inputs already use valid evidence IDs, including inside board links.
   check(source.evidence.every(fact=>id(fact.id)===fact.id),'/evidence','证据标识须与案卷引用一致');
-  const suffix=pledgeOnly?'-pledge-witness':protectionOnly?'-protection-witness':partial?'-obligation-partial':materialWitness?'-material-check-witness':
+  const suffix=siteOnly?'-site-trial':pledgeOnly?'-pledge-witness':protectionOnly?'-protection-witness':partial?'-obligation-partial':materialWitness?'-material-check-witness':
     arrival?'-publication-comparison':passage?.fieldChecks?'-field-passage-comparison':'-comparison';
   const packId=source.id+suffix;
   const weight=source.scoringPolicy.pointsPerUnit;
