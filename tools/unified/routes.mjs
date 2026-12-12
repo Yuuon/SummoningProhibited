@@ -52,9 +52,12 @@ const routes = {
   'uprising.r10': 'go-0-1 do-id-a go-1-0 do-id-b go-0-2 identify open go-2-0 do-main go-0-1 do-backup go-1-2 do-sign do-escape agree send',
   'lost.r04': `read-route-notice square-arch inspect-arrival-fold arch-square square-station hear-guide station-square match-sole
     match-cloth confirm-traveler hear-handoff square-station reserve-bunk receive-guide station-square show-handoff return-lost-traveler`,
+  'lost.r08': 'do-id-b go-0-1 do-id-a identify open go-1-0 do-sealed go-0-1 do-private agree send',
+  'lost.r10': 'do-id-a go-0-1 do-id-b do-window go-1-2 do-safe identify open do-abort do-survey agree send',
   'desire.r04': `${desireJustice} market-lodging reserve-shelter check-in-lodgers lodging-market show-shelter-receipt return-writer`,
   'desire.r05': `market-broker ask-clerk broker-market ${desireTrade} settle-one return-hero`,
   'desire.r06': 'do-id-a go-0-2 do-id-b identify open go-2-1 do-terms go-1-2 do-empty go-2-1 do-witness go-1-2 do-breach do-cancel agree send',
+  'desire.r08': 'do-id-a do-detail go-0-1 do-id-b do-resonance go-1-2 identify open do-private do-verify agree send',
   'desire.r09': 'do-id-a go-0-1 do-id-b go-1-2 identify open go-2-0 do-delivery go-0-2 do-guest do-match do-break agree send',
   'desire.r12': 'do-id-a go-0-1 do-id-b identify open go-1-0 do-notice go-0-1 do-name do-proof do-cancel agree send',
   'cult.r05': 'do-id-a go-0-1 do-id-b do-list do-release identify open do-expose do-watch agree send',
@@ -70,4 +73,6 @@ const routes = {
 export const primaryRoutes = Object.fromEntries(Object.entries(routes).map(([row,route]) => [row,words(route)]));
 export const alternateRoutes = {
   'triumph.r10':words('do-id-a do-id-b go-0-1 do-window go-1-2 identify open do-side do-leave agree send'),
+  'lost.r08':words('do-id-b do-sealed go-0-1 do-id-a identify open do-private agree send'),
+  'lost.r10':words('do-id-a go-0-1 do-id-b do-window go-1-2 do-safe do-abort do-survey identify open agree send'),
 };

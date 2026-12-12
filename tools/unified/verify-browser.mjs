@@ -65,6 +65,38 @@ async function use(page,session,id,{cancel=false}={}) {
   } else assert(!cancel,id+' lacks a confirmation');
 }
 
+async function traceRefusal(page,address,row,steps) {
+  const opening = steps.indexOf('negotiate:subject');
+  assert(opening>=0);
+  const refusal = 'raise:subject:refusal0';
+  const route = [...steps.slice(0,opening+1),refusal];
+  await page.locator('#start').click();
+  await page.locator('#confirm button[value=confirm]').click();
+  await progress(page,0);
+  for (const [index,id] of route.entries()) {
+    const session = await directory.consumer().loadSave(await raw(page,row));
+    await use(page,session,id);
+    await progress(page,index+1);
+  }
+  const saved = await raw(page,row);
+  await page.close();
+  const resumed = await open(address);
+  try {
+    await resumed.locator('#resume').click();
+    const state = await progress(resumed,route.length);
+    assert.equal(state.phase,'explore');
+    assert.equal(await raw(resumed,row),saved);
+    const view = (await directory.consumer().loadSave(saved)).view();
+    assert.equal(view.evidence.find(fact=>fact.id==='refusal0')?.kind,'claim');
+    assert.equal(view.consentReceipt,null);
+    assert.equal(view.report,null);
+    assert(!view.actions.some(action=>action.enabled&&steps.slice(-3).includes(action.id)));
+    return {revision:route.length,site:state.position,coldSha256:sha(saved)};
+  } finally {
+    await resumed.close();
+  }
+}
+
 async function traceD3(page,save) {
   return page.evaluate(async save => {
     const {readCatalog} = await import('/tools/unified/directory.mjs');
@@ -139,8 +171,10 @@ try {
   context.setDefaultTimeout(0);
   context.setDefaultNavigationTimeout(0);
   // Detect a missing selector through its immediate invariant, independent of any wait limit.
-  const checks = [], completed = [], fullRows = new Set([
+  const checks = [], completed = [], refusalRows = new Set(['lost.r08','desire.r08','lost.r10']);
+  const fullRows = new Set([
     'royal-mandate.r05','royal-mandate.r12','triumph.r10','desire.r04','pursuit.r10','trend.r10',
+    ...refusalRows,
   ]);
   let d3;
   for(const check of first) {
@@ -202,6 +236,8 @@ try {
       await page.locator('#resume').click();
       const after = await progress(page,expected.revision);
       assert.equal(after.phase,'complete');
+      assert.equal(Number(after.elapsed),expected.elapsed);
+      assert.equal(await page.locator('#response').getByText(`${expected.score} 分`,{exact:true}).count(),1);
       assert.equal(await raw(page,row),archive);
       if(row==='desire.r04') {
         d3 = await traceD3(page,archive);
@@ -221,7 +257,8 @@ try {
         assert(barWidths.every(Boolean) && barWidths[0]!==barWidths[1]);
       }
       completed.push({row,revision,elapsed:expected.elapsed,score:expected.score,coldSha256:sha(archive),
-        ...(row==='triumph.r10'?{cancelWrites:0}:{})});
+        ...(row==='triumph.r10'?{cancelWrites:0}:{}),
+        ...(refusalRows.has(row)?{refusal:await traceRefusal(page,address,row,expected.steps)}:{})});
     } catch(error) {
       issues.push({row,error:error.message});
       console.error(row,error.message);
