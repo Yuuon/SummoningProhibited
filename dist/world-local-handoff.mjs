@@ -90,7 +90,7 @@ function createReviewEscort(rule,trace,{assert,only,links,fieldRules,readerVersi
 }
 
 // Only a staffed handoff has a readiness stage. A hotspot can instead
-// consume two field records or the result of a prior on-site prevention.
+// consume two field records, optionally with a separate receiver confirmation.
 export function createWorldLocalHandoff(rule,context) {
   if(rule===undefined) return null;
   const {assert,only,key,positive,records,facts,subject,entities,sites,
@@ -98,7 +98,7 @@ export function createWorldLocalHandoff(rule,context) {
   const onsite=rule?.kind==='hotspot', reviewed=rule?.reviewBasis!==undefined;
   const staffed=!onsite&&!reviewed;
   assert(only(rule,reviewed?['kind','id','at','hotspot','subject','complete','reviewBasis']:
-    onsite?['kind','id','at','completionAt','hotspot','subject','complete','evidenceInputs','releaseInput','preventionInput']:
+    onsite?['kind','id','at','completionAt','hotspot','subject','complete','evidenceInputs','releaseInput','preventionInput','receiverInput']:
     ['id','at','dispatchAt','hotspot','subject','collaborator','ready','complete','evidenceInputs']));
   const {id,at,hotspot,collaborator,ready,complete,dispatchAt,evidenceInputs,releaseInput}=rule;
   const crossSite=dispatchAt!==undefined;
@@ -121,7 +121,11 @@ export function createWorldLocalHandoff(rule,context) {
     validStage(ready,hotspot)&&validStage(complete,subject)&&ready.fact!==complete.fact&&
     !ready.requires.includes(complete.fact)&&complete.requires.includes(ready.fact));
   if(crossSite) assert(key(dispatchAt)&&dispatchAt!==at);
-  const {preventionInput}=rule;
+  const {preventionInput,receiverInput}=rule;
+  const contact=receiverInput!==undefined;
+  if(contact) assert(context.readerVersion==='unified-32'&&onsite&&!reviewed&&!release&&
+    releaseInput===undefined&&preventionInput===undefined&&rule.completionAt===undefined&&
+    key(receiverInput)&&complete.requires[2]===receiverInput&&complete.excludes.length===1);
   const review=reviewed?createReview(rule,context):null;
   if(review) assert(!release);
   else if(preventionInput!==undefined) {
@@ -131,7 +135,8 @@ export function createWorldLocalHandoff(rule,context) {
       check.prevention.inputs?.[1]?.source===hotspot&&check.prevention.inputs[1].at===at&&
       sameJSON(complete.requires,[preventionInput])&&sameJSON(complete.excludes,check.excludes));
   } else if(crossSite||onsite) {
-    assert(Array.isArray(evidenceInputs)&&evidenceInputs.length===2&&complete.requires.length===(onsite?2:3));
+    const count=contact?3:2;
+    assert(Array.isArray(evidenceInputs)&&evidenceInputs.length===count&&complete.requires.length===(onsite?count:3));
     if(releaseInput!==undefined) assert(onsite&&release&&complete.requires.includes(releaseInput));
     const sources=new Set();
     for(const [i,input] of evidenceInputs.entries()) {
@@ -147,6 +152,10 @@ export function createWorldLocalHandoff(rule,context) {
         fact?.kind==='fact'&&fact.source===origin.target&&!fact.derivedFrom);
       if(release) assert(origin.target!==release.prerequisite.target&&!fact.identifies);
       if(onsite) assert(entities.get(origin.target)?.at===origin.at);
+      if(contact) assert(origin.target!==hotspot&&origin.target!==subject&&entities.get(origin.target).kind==='object'&&
+        !fact.identifies&&!origin.requires.length&&!origin.requiresIdentity&&!origin.requiresOpened&&
+        sameJSON(origin.facts,[input.fact])&&sameJSON(origin.hideWith,complete.excludes)&&
+        (input.fact!==receiverInput||origin.at===at));
       sources.add(origin.target);
     }
     assert(sources.size===evidenceInputs.length);
@@ -206,7 +215,8 @@ export function createWorldLocalHandoff(rule,context) {
       const {target,variant,at}=fieldOrigins.get(actionId);
       const revision=s.history.findIndex(({id,args,event})=>id===actionId&&args.targetId===target&&
         (!onsite||event.at===at)&&
-        event.type==='researched'&&event.target===target&&event.variant===variant&&event.facts?.includes(fact))+1;
+        event.type==='researched'&&event.target===target&&event.variant===variant&&
+        (contact?sameJSON(event.facts,[fact]):event.facts?.includes(fact)))+1;
       if(!revision||!s.evidence.includes(fact)) return null;
       revisions[fact]=revision;
     }
@@ -271,6 +281,6 @@ export function createWorldLocalHandoff(rule,context) {
     ...(review?.escort?{groupEvacuation}:{}),
     originActions:review?.originActions??(onsite&&evidenceInputs?new Set(evidenceInputs.map(input=>input.actionId)):undefined),
     validOffer:offer=>offer.localHandoff===id&&offer.requires.includes(complete.fact)&&
-      (!review||offer.requires.length===1&&sameJSON(offer.excludes,complete.excludes))&&
+      (!(review||contact)||offer.requires.length===1&&sameJSON(offer.excludes,complete.excludes))&&
       (!release||offer.obligation===release.relationId&&offer.requires.length===1)};
 }

@@ -22,7 +22,7 @@ const candidate=['royal-r04','triumph','despair-relief','outsider-r05','field-re
 const all=[...direct,...reference,...candidate];
 const accepted=new Map([...rowToCase].map(([row,id])=>[id,row]));
 const fullSlotManifestSha256='90e1b3f12d91bd6700203740bb573f544ec42ae6149427ddb9e6c228d40a2a44';
-const baselineManifestSha256='1901758d5a8a2b162154b517f2b82ab66cff37b09c45d85c1fb0fef406a9915e';
+const baselineManifestSha256='f524b65acd92acb03701e513e7a49df70267567c207148520fa4b0bc1619da0d';
 const partialSlotManifestSha256='a15b7d015e181ddf54a76a233100f0df50b329fa7a5b2091243e1805dfa3bce1';
 const previousRuntimeSha256='1350c41203435cf8f6e894d73f5edebaabbbc5a68d8078b951d717ac885693d7';
 
@@ -69,7 +69,7 @@ async function buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256) 
 async function build(output,source,legacy) {
   const ledger=JSON.parse(await pinned(join(repo,'docs/story-migration/ledger.json'),inputPins.ledger));
   await pinned(join(repo,'docs/节点大纲.md'),inputPins.outline);
-  require(rowToCase.size===102&&accepted.size===102,'统一目录须锁定 102 个不同原表行');
+  require(rowToCase.size===103&&accepted.size===103,'统一目录须锁定 103 个不同原表行');
   const scratch=await mkdtemp(join(tmpdir(),'summoning-unified-build-'));
   const cases=new Map();
   try {
@@ -160,8 +160,8 @@ async function build(output,source,legacy) {
     }
     const catalog={version:1,runtimeSha256,rows};
     const partial=await buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256);
-    const baselineManifest=manifest.filter((_,i)=>rows[i].producer!=='subject-testimony');
-    require(digest(baselineManifest)===baselineManifestSha256,'既有 101 案的固定绑定发生变化');
+    const baselineManifest=manifest.filter((_,i)=>rows[i].rowId!=='cult.r04');
+    require(digest(baselineManifest)===baselineManifestSha256,'既有 102 案的固定绑定发生变化');
     const previousPartial={...partial,runtimeSha256:previousRuntimeSha256,cases:Object.fromEntries(
       Object.entries(partial.cases).map(([id,record])=>[id,{...record,runtimeSha256:previousRuntimeSha256}]))};
     require(digest(previousPartial)===partialSlotManifestSha256,'既有局部参照的固定槽绑定发生变化');

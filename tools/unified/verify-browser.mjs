@@ -7,7 +7,7 @@ import {execute,loadBuild,sha} from './verify.mjs';
 import {crossSiteHandoffRoutes,pursuitR04RescueFirst,pursuitR12Revisit,trendR05OriginalRoutes,uprisingR04OpenFirst,
   uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst,privateReviewPaths,testimonyPaths,trialRevisits,arrangementFirst,arrangementRevisits,
   continuityFirst,continuityRevisits,continuityDeadlines,custodyFirst,custodyRevisits,custodyDeadlines,
-  escortedReviewCases,escortedReviewVisit,escortedReviewEdges,
+  contactHandoffCases,escortedReviewCases,escortedReviewVisit,escortedReviewEdges,
   signRecovery,signAll,signRevisit,signLimits,protectedReviewPaths,
   accountabilityCases,accountabilityRevisits,primaryRoutes,reliefRecovery,reliefEarly,reliefRevisits,reliefCycles,reliefPad,relocationFirst,relocationRevisits,relocationLimits} from './routes.mjs';
 import {serveUnified} from './serve.mjs';
@@ -192,6 +192,11 @@ async function traceRefusal(page,address,row,steps,{afterAction,afterReady=false
       assert.equal(record.status,trial?'pending-recovery':'untried');
       assert.deepEqual(record.trial,trial?.event.trial??null);
       if(afterAction) assert.equal(route.length,row==='lost.r06'?8:10);
+    }
+    if(row==='cult.r04') {
+      assert.equal(view.elapsed,refusalRoute?7:10);
+      assert.equal(view.evidence.some(f=>f.id==='meet'),!refusalRoute);
+      assert(!view.actions.some(a=>a.enabled&&/^(completeHandoff|offer|return):/.test(a.id)));
     }
     const handoff=JSON.parse(saved).state.localHandoffState;
     if(reviewPlans[row]) {
@@ -625,6 +630,13 @@ const transactionStages={
     'compare:subject:check':'compared',
     'offer:subject:agree':'agreed',
   },
+  'cult.r04':{
+    'read:point-site0-2:ration':'researched',
+    'read:point-site1-4:rotation':'researched',
+    'read:point-site2-3:meet':'researched',
+    'completeHandoff:point-site2-4:contact-handoff':'local-handoff-completed',
+    'offer:subject:agree':'agreed',
+  },
   'pursuit.r06':{
     'read:point-site1-2:proof':'researched',
     'read:point-site1-3:person':'researched',
@@ -999,13 +1011,19 @@ async function resumeTransaction(page,address,row,id,revision) {
     const {complete}=localHandoffState;
     if(eventType==='researched'||eventType==='opened'&&!findRevision('local-handoff-completed')) assert.equal(complete,null);
     else {
-      const [site,hotspot,result,inputs,beforeIdentity]={
+      const [site,hotspot,result,inputs,beforeIdentity,completionAt='site1']={
+        'cult.r04':['site2','point-site2-4','rescue',['ration','rotation','meet'],[6,8],'site2'],
         'pursuit.r06':['site1','point-site1-3','transfer',['person','proof'],[6]],
         'despair.r12':['site1','point-site1-3','receive',['survey','capacity'],[6]],
         'uprising.r04':['site2','point-site1-4','rescue',['trap','receive'],[9,10]],
       }[row];
       assert.deepEqual([complete.at,position,complete.hotspotId,complete.sourceFact,complete.revision],
-        ['site1',eventType==='local-handoff-completed'?'site1':site,hotspot,result,findRevision('local-handoff-completed')]);
+        [completionAt,eventType==='local-handoff-completed'?completionAt:site,hotspot,result,findRevision('local-handoff-completed')]);
+      if(row==='cult.r04') {
+        assert.deepEqual(complete.inputs.map(r=>[r.at,r.target]),[
+          ['site0','point-site0-2'],['site1','point-site1-4'],['site2','point-site2-3']]);
+        if(consentReceipt) assert.equal(event.handoffRevision,complete.revision);
+      }
       assert.deepEqual(complete.inputs.map(input=>input.fact),inputs);
       for(const input of complete.inputs) {
         const entry=history[input.revision-1];
@@ -1892,6 +1910,10 @@ try {
           ...(['triumph.r04','outsider.r04'].includes(row)||reliefEarly[row]||accountabilityRevisits[row]||reviewPlans[row]?.escort?{}:{refusal:await traceTransactionRefusal(page,address,row,expected.steps)}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{transaction:true})}:{}),
         ...(stagedSteps[row]?{boundaries:await preventionBoundaries(address,row,expected.steps)}:{}),
+        ...(row==='cult.r04'?{
+          boundaries:await stagedBoundaries(address,row,expected.steps,{...contactHandoffCases(),branches:[contactHandoffCases().early]}),
+          fieldFirst:await traceTransactionRoute(address,row,contactHandoffCases().first,[14,13,96]),
+          revisit:await traceTransactionRoute(address,row,contactHandoffCases().revisit,[14,13,96])}:{}),
         ...(row==='outsider.r04'?await protectedReviewRoutes(address,row):{}),
         ...(row==='triumph.r04'?{boundaries:await receiptBoundaries(address,row,signLimits(),28,62),
           recovery:await traceTransactionRoute(address,row,signRecovery,[18,17,82]),
