@@ -205,10 +205,11 @@ try {
   context.setDefaultNavigationTimeout(0);
   // Detect a missing selector through its immediate invariant, independent of any wait limit.
   const checks = [], completed = [], handoffRows = new Set(['lost.r07','cult.r10']);
+  const agreementRows = new Set(['uprising.r05','pursuit.r05']);
   const refusalRows = new Set(['lost.r08','desire.r08','lost.r10',...handoffRows]);
   const fullRows = new Set([
     'royal-mandate.r05','royal-mandate.r12','triumph.r10','desire.r04','pursuit.r10','trend.r10',
-    ...refusalRows,
+    ...refusalRows,...agreementRows,
   ]);
   let d3;
   for(const check of first) {
@@ -263,15 +264,24 @@ try {
         }
         await use(page,session,id);
         await progress(page,++revision);
-        if (handoffRows.has(row)&&/^(readyCollaborator|completeHandoff|offer):/.test(id)) {
+        const handoffStage=handoffRows.has(row)&&/^(readyCollaborator|completeHandoff|offer):/.test(id);
+        const agreementStage=agreementRows.has(row)&&/^(sign|offer):/.test(id);
+        if (handoffStage||agreementStage) {
           const checkpoint=await raw(page,row);
-          const {localHandoffState,consentReceipt}=JSON.parse(checkpoint).state;
+          const {localHandoffState,undertakingReceipt,consentReceipt,history}=JSON.parse(checkpoint).state;
           await page.close();
           page=await open(address);
           await page.locator('#resume').click();
           assert.equal((await progress(page,revision)).phase,'explore');
           assert.equal(await raw(page,row),checkpoint);
-          coldStages.push({action:id,revision,readyRevision:localHandoffState.ready.revision,
+          if(agreementStage) {
+            assert.equal(undertakingReceipt.kind,'subject-agreement');
+            assert.deepEqual([undertakingReceipt.signerId,undertakingReceipt.at,undertakingReceipt.revision],['subject','site1',9]);
+            assert.equal(history.at(-1).event.type,id.startsWith('sign:')?'signed':'agreed');
+            if(id.startsWith('sign:')) assert.equal(consentReceipt,null);
+            else assert.deepEqual([consentReceipt.consent,consentReceipt.revision,consentReceipt.undertakingRevision],[true,10,9]);
+            coldStages.push({action:id,revision,undertakingReceipt,consentReceipt,coldSha256:sha(checkpoint)});
+          } else coldStages.push({action:id,revision,readyRevision:localHandoffState.ready.revision,
             handoffRevision:localHandoffState.complete?.revision??null,consentRevision:consentReceipt?.revision??null,
             coldSha256:sha(checkpoint)});
         }
@@ -306,6 +316,7 @@ try {
       completed.push({row,revision,elapsed:expected.elapsed,score:expected.score,coldSha256:sha(archive),
         ...(row==='triumph.r10'?{cancelWrites:0}:{}),
         ...(refusalRows.has(row)?{refusal:await traceRefusal(page,address,row,expected.steps,handoffRows.has(row))}:{}),
+        ...(agreementRows.has(row)?{coldStages}:{}),
         ...(handoffRows.has(row)?{coldStages,alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row))}:{})});
     } catch(error) {
       issues.push({row,error:error.message});
@@ -319,6 +330,7 @@ try {
   const required = ['tools/unified/consumer-core.mjs','dist/system-exploration.mjs','dist/world-fieldwork.mjs',
     'dist/world-local-passage.mjs','dist/v04-route.mjs','dist/v04-ui.mjs',
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-local-handoff.mjs')?['dist/world-local-handoff.mjs']:[]),
+    ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-subject-agreement.mjs')?['dist/world-subject-agreement.mjs']:[]),
     ...Object.keys(directory.fingerprints.runtime).filter(path=>path.includes('procedure'))];
   for (const path of required) assert(moduleResponses.has(path),'Browser did not request '+path);
   await writeFile(output,JSON.stringify({browser:context.browser()?.version(),checks,completed,

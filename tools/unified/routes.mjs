@@ -46,6 +46,7 @@ const routes = {
     e-command-garrison act_lead_relief_squad e-garrison-gatehouse act_confirm_relief_takeover act_identify_hero
     act_talk_hero act_confirm_handover_hero act_repatriate_hero`,
   'reform.r08': 'reform-copy reform-witness identify-works-eve reform-wish go-control reform-condition go-works offer:eve:review-paper return:eve',
+  'uprising.r05': 'do-id-a do-account go-0-1 do-id-b do-list identify open do-deal do-sign agree send',
   'uprising.r07': 'do-id-a do-id-b go-0-1 do-proof go-1-0 do-trap do-partner go-0-1 do-neutral identify open agree send',
   'uprising.r08': 'go-0-1 do-id-a go-1-0 do-id-b go-0-2 identify open go-2-1 do-chip go-1-0 do-trap go-0-2 do-quiet do-verify agree send',
   'uprising.r09': 'do-id-a go-0-1 do-id-b identify open go-1-0 do-stub do-clean go-0-1 do-cross agree send',
@@ -67,6 +68,7 @@ const routes = {
   'trend.r09': 'do-first go-0-1 do-id-a do-id-b identify open go-1-0 do-typo go-0-1 do-cross do-warn agree send',
   'trend.r10': 'do-id-b do-alley go-0-1 do-id-a go-1-2 identify open do-standby do-anon do-leave agree send',
   'trend.r11': 'do-bill do-original go-0-1 do-id-a go-1-2 do-id-b identify open do-source go-2-0 do-stop go-0-2 do-release agree send',
+  'pursuit.r05': 'do-id-b do-authority go-0-1 do-id-a identify open do-empty do-guarantee do-sign agree send',
   'pursuit.r07': 'do-id-a go-0-1 do-id-b identify open do-guarantor go-1-0 do-record do-filter go-0-1 do-avoid agree send',
   'pursuit.r08': 'do-id-a do-invite go-0-1 do-id-b do-silent identify open do-verify agree send',
   'pursuit.r09': 'do-id-a go-0-1 do-id-b identify open go-1-0 do-missing do-tags go-0-1 do-past do-now agree send',

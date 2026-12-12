@@ -13,6 +13,7 @@ import {createWorldLocalHandoff} from './world-local-handoff.mjs';
 import {createWorldCarriedReturn} from './world-carried-return.mjs';
 import {createWorldLocalPublication} from './world-local-publication.mjs';
 import {createWorldWitnessReadings} from './world-witness-readings.mjs';
+import {createWorldSubjectAgreement} from './world-subject-agreement.mjs';
 
 const verbs = {
   move:{type:'travel',category:'navigate',cost:1},
@@ -256,7 +257,11 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     new Set(identityProof).size===identityProof.length&&identityProof.every(id=>facts.get(id).identifies===subject&&
       !facts.get(id).derivedFrom)&&
     independent(identityProof)>=world.identitySources);
-  requireWorld(undertaking===undefined||negotiation&&only(undertaking,
+  const negotiationPlace=identitySite?.at??entities.get(subject)?.at;
+  const subjectAgreement=createWorldSubjectAgreement(undertaking,{assert:requireWorld,only,key,records,facts,subject,
+    at:negotiationPlace,present,openedBySubject,comparison:id=>materialChecks.get(id),comparisonRevision,fieldOrigins:fieldwork?.origins});
+  requireWorld(undertaking===undefined||negotiation&&(subjectAgreement&&offers.size>0&&!transfer?.rule.immediate||
+    only(undertaking,
     ['id','subjectOfTransfer','signer','at','requires','receiptFact','cost'])&&
     key(undertaking.id)&&key(undertaking.subjectOfTransfer)&&undertaking.signer!==subject&&
     person(entities.get(undertaking.signer)??{})&&entities.get(undertaking.signer).at===undertaking.at&&
@@ -265,7 +270,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     !undertaking.requires.includes(undertaking.receiptFact)&&facts.get(undertaking.receiptFact)?.kind==='fact'&&
     !facts.get(undertaking.receiptFact).identifies&&
     entities.get(undertaking.signer).evidenceSource===facts.get(undertaking.receiptFact).source&&
-    [...entities.values()].filter(e=>e.evidenceSource===facts.get(undertaking.receiptFact).source).length===1);
+    [...entities.values()].filter(e=>e.evidenceSource===facts.get(undertaking.receiptFact).source).length===1));
   requireWorld(relief===undefined||negotiation&&only(relief,['unit','dispatchAt','dispatcher','dispatchRequires',
     'dispatchFact','dispatchCost','postAt','postTarget','takeoverRequires','onPostFact','takeoverCost'])&&
     key(relief.unit)&&relief.dispatchAt!==relief.postAt&&relief.dispatchFact!==relief.onPostFact&&
@@ -314,6 +319,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         (offer.visibleWith===undefined||records(offer.visibleWith))&&
         (offer.undertaking===undefined||undertaking?.id===offer.undertaking&&offer.requires.includes(undertaking.receiptFact))&&
         (!undertaking||!offer.requires.includes(undertaking.receiptFact)||offer.undertaking===undertaking.id)&&
+        (!subjectAgreement||offer.undertaking===undertaking.id)&&
         (offer.relief===undefined||relief?.unit===offer.relief&&offer.requires.includes(relief.onPostFact))&&
         (!relief||!offer.requires.includes(relief.onPostFact)||offer.relief===relief.unit)&&
         (offer.transfer===undefined||transfer?.rule.id===offer.transfer&&offer.requires.includes(transfer.rule.receipt))&&
@@ -515,6 +521,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   }
 
   function signed(s) {
+    if(subjectAgreement) return !!subjectAgreement.current(s);
     const receipt=s.undertakingReceipt;
     const event=s.history[(receipt?.revision??0)-1]?.event;
     return receipt?.undertakingId===undertaking.id&&receipt.signerId===undertaking.signer&&receipt.at===undertaking.at&&
@@ -549,7 +556,6 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   function hasComparisonRecords(s,ids) {
     return hasFacts(s,ids)&&ids.every(id=>!materialChecks.has(id)||comparisonRevision(s,id)>0);
   }
-  const negotiationPlace=identitySite?.at??entities.get(subject)?.at;
   const procedureReceipt=(s,offer)=>s.position===negotiationPlace&&present(s,subject)?
     procedures.recorded(s,offer.procedure):null;
   const offerReady=(s,offer)=>localConditions(s,offer)&&hasComparisonRecords(s,offer.requires)&&(!offer.undertaking||signed(s))&&
@@ -571,6 +577,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           receipt.offerId===s.transaction.offer&&receipt.revision===s.transaction.revision&&receipt.transferRevision===receipt.revision?
           null:'尚未取得本人在交割后的同意。';
         return offer&&accepted&&(!offer.transfer||receipt.transferRevision===s.transaction?.revision)&&
+          (!subjectAgreement||subjectAgreement.authorized(s,receipt,acceptance))&&
           (!offer.channel||returnChannel.authorized(s,receipt,acceptance))&&
           (!offer.passage||localPassage.authorized(s,receipt,acceptance))&&
           (!offer.localHandoff||localHandoff.authorized(s,receipt,acceptance))&&
@@ -749,7 +756,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
 
   function negotiationChoices(s,entity,add) {
     const {id}=entity;
-    if(id===undertaking?.signer) add('sign',id,{completed:!!s.undertakingReceipt,
+    if(!subjectAgreement&&id===undertaking?.signer) add('sign',id,{completed:!!s.undertakingReceipt,
       blocked:hasFacts(s,undertaking.requires)?null:'尚缺办理签收所需的材料。'});
     for(const step of reliefSteps) if(id===step.target&&s.position===step.at) {
       const ready=hasFacts(s,step.requires)&&(step.verb==='dispatch'||reliefRecorded(s,reliefSteps[0]));
@@ -766,6 +773,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       add('negotiate',id,{cost:negotiation.openingCost});
       return;
     }
+    subjectAgreement?.candidates(s,add);
     for(const rule of materialChecks.values()) if(rule.at===s.position&&rule.target===id&&localConditions(s,rule)&&openedBySubject(s)) {
       const acquired=hasFacts(s,rule.materials)&&rule.materials.every(id=>s.history.some(({event})=>event.facts?.includes(id)));
       add('compare',id,{variant:rule.resultFact,materialCheck:rule,cost:rule.cost,parameters:{materialIds:[...rule.materials]},
@@ -1029,6 +1037,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         event.offer=choice.offer.id;
         message=choice.offer.consent===undefined?'本人已接受方案并同意送还。':learn([choice.offer.consent]);
         recordConsent(event.offer,choice.offer.consent,choice.offer.transfer?s.transaction.revision:undefined);
+        if(subjectAgreement) {
+          event.undertakingRevision=subjectAgreement.current(s).revision;
+          next.consentReceipt.undertakingRevision=event.undertakingRevision;
+        }
         if(choice.offer.procedure) {
           event.procedureRevision=procedureReceipt(s,choice.offer).revision;
           next.consentReceipt.procedureRevision=event.procedureRevision;
@@ -1058,7 +1070,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         event.type='signed';
         event.undertaking=undertaking.id;
         message=learn([undertaking.receiptFact]);
-        next.undertakingReceipt={undertakingId:undertaking.id,signerId:target,at:s.position,revision:next.revision};
+        next.undertakingReceipt=subjectAgreement?subjectAgreement.apply(s,next,event):
+          {undertakingId:undertaking.id,signerId:target,at:s.position,revision:next.revision};
         break;
       case 'raise':
         event.type='refused';
@@ -1221,7 +1234,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       }:investigation),
       ...(receiptRequired?{consentReceipt:s.consentReceipt?{
         ...structuredClone(negotiation?story.receipts?.[s.consentReceipt.offerId]:story.receipt),...s.consentReceipt}:null}:{}),
-      ...(undertaking?{undertakingReceipt:s.undertakingReceipt?{...s.undertakingReceipt}:null}:{}),
+      ...(undertaking?{undertakingReceipt:structuredClone(s.undertakingReceipt)}:{}),
       ...(relief?{reliefRecords:structuredClone(s.reliefRecords)}:{}),
       ...(transfer?{transaction:s.transaction?structuredClone(s.transaction):null,currentQuote:s.currentQuote}:{}),
       ...(returnChannel?{deviceReceipts:structuredClone(s.channelOutputs.deviceReceipts)}:{}),
