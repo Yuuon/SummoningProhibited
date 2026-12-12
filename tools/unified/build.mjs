@@ -69,7 +69,7 @@ async function buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256) 
 async function build(output,source,legacy) {
   const ledger=JSON.parse(await pinned(join(repo,'docs/story-migration/ledger.json'),inputPins.ledger));
   await pinned(join(repo,'docs/节点大纲.md'),inputPins.outline);
-  require(rowToCase.size===80&&accepted.size===80,'统一目录须锁定 80 个不同原表行');
+  require(rowToCase.size===81&&accepted.size===81,'统一目录须锁定 81 个不同原表行');
   const scratch=await mkdtemp(join(tmpdir(),'summoning-unified-build-'));
   const cases=new Map();
   try {

@@ -19,6 +19,7 @@ const departureRoutes = {
 const routes = {
   ...departureRoutes,
   'fall.r09': 'do-id-a do-id-b go-0-1 do-burn go-1-2 do-log do-cross identify open do-reason do-sign agree send',
+  'uprising.r11': 'do-id-b do-raw go-0-1 do-id-a do-stop go-1-2 do-protect do-reveal identify open agree send',
   'trend.r04': 'do-id-a do-risk go-0-1 do-id-b go-1-2 do-receipt identify open do-stop do-takeover agree send',
   'pursuit.r11': 'do-id-a do-stamp go-0-1 do-id-b do-order do-chain do-audit go-1-2 identify open do-stop agree send',
   'fall.r11': 'do-id-a do-origin do-ink go-0-1 do-id-b go-1-2 do-check do-appeal identify open do-stop agree send',
@@ -131,7 +132,9 @@ export const pursuitR04RescueFirst=words('do-id-a go-0-2 do-rescue go-2-1 do-loc
 export const uprisingR04OpenFirst=words('do-id-a do-hospital go-0-1 do-id-b do-road do-trap go-1-2 identify open do-receive go-2-1 do-rescue go-1-2 agree send');
 export const uprisingR12OpenFirst=words('do-id-b go-0-1 do-id-a go-1-2 identify open do-wire do-connect go-2-1 do-promise go-1-2 do-public agree send');
 export const trendR04Revisit=words('do-id-a go-0-1 do-id-b go-1-2 do-receipt go-2-0 do-risk go-0-2 identify open do-stop go-2-1 go-1-2 do-takeover agree send');
+export const uprisingR11PublishFirst=words('do-raw go-0-1 do-stop go-1-2 do-protect do-reveal go-2-1 do-id-a go-1-2 go-2-0 do-id-b go-0-1 go-1-2 identify open agree send');
 export const alternateRoutes = {
+  'uprising.r11':words('go-0-1 do-stop do-id-a go-1-0 do-id-b do-raw go-0-2 identify open do-protect do-reveal agree send'),
   'trend.r04':words('do-id-a go-0-1 do-id-b go-1-2 identify open do-receipt go-2-0 do-risk go-0-2 do-stop do-takeover agree send'),
   'pursuit.r11':words('do-id-a go-0-1 do-id-b go-1-2 identify open go-2-1 do-audit do-order go-1-0 do-stamp go-0-1 do-chain go-1-2 do-stop agree send'),
   'fall.r11':words('do-id-a go-0-1 do-id-b go-1-2 identify open do-appeal go-2-0 do-ink do-origin go-0-2 do-check do-stop agree send'),

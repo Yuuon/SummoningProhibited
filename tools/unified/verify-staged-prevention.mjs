@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 import {compileCandidateComparison} from '../story-migration/candidate-world-comparison.mjs';
 import {stagedPreventions} from '../story-migration/staged-prevention-comparison.mjs';
 import {digest,json} from '../story-migration/producer.mjs';
-import {primaryRoutes,alternateRoutes,trendR04Revisit} from './routes.mjs';
+import {primaryRoutes,alternateRoutes,trendR04Revisit,uprisingR11PublishFirst} from './routes.mjs';
 import {choose,execute,loadBuild,pointers,sha,snapshot} from './verify.mjs';
 
 const [root,baseline,legacy,candidates]=process.argv.slice(2);
@@ -28,6 +28,8 @@ const score=s=>[s.view().revision,s.view().elapsed,s.view().report?.score??s.vie
 const comparable=({revision,position,phase,elapsed,evidence})=>[revision,position,phase,elapsed,evidence.map(e=>[e.id,e.kind])];
 
 const expected={
+  'uprising.r11':{finish:'do-reveal',event:'material-disclosed',third:uprisingR11PublishFirst,
+    paths:[[5,8,100],[2,11,98],[3,6,90]]},
   'trend.r04':{finish:'do-takeover',event:'local-handoff-completed',third:trendR04Revisit,
     paths:[[9,10,100],[11,12,96],[11,14,92]]},
 };
@@ -55,10 +57,17 @@ async function verify(id,{finish,event,third,paths}) {
   const stopMap=bySource.get(stop).prevention;
   assert.equal(stopMap.completion,'/actions/7');
   assert.equal(pointer(stopMap.result).id,'stop');
-  const spec=pack.world.negotiation.materialChecks[0].prevention;
-  assert.deepEqual(stopMap.inputs.map(p=>[pointer(p.requires),pointer(p.source),pointer(p.action).id]),
-    [['risk','point-site0-3','do-risk'],['receipt','point-site2-3','do-receipt']]);
-  assert.deepEqual(map.localHandoff.preventionInput,{requires:'/actions/7/requires/0',action:'/actions/6',result:'/evidence/4'});
+  const disclosure=pack.world.publicDisclosure;
+  const publish=s=>s.publicDisclosureState[disclosure.recordId].publish;
+  if(disclosure) {
+    assert.equal(pointer(stopMap.target),'point-site1-3');
+    assert.deepEqual(bySource.get(finish).inputs.map(p=>[pointer(p.requires),pointer(p.source)]),
+      [['raw','point-site0-3'],['protect','point-site2-3'],['stop','point-site1-3']]);
+  } else {
+    assert.deepEqual(stopMap.inputs.map(p=>[pointer(p.requires),pointer(p.source),pointer(p.action).id]),
+      [['risk','point-site0-3','do-risk'],['receipt','point-site2-3','do-receipt']]);
+    assert.deepEqual(map.localHandoff.preventionInput,{requires:'/actions/7/requires/0',action:'/actions/6',result:'/evidence/4'});
+  }
 
   const commands=new Map();
   async function walk(steps,pair=start) {
@@ -93,19 +102,37 @@ async function verify(id,{finish,event,third,paths}) {
     assert.deepEqual(record,stopped.history.at(-1).event.prevention);
     assert.deepEqual([record.sourceAction,record.revision,record.resultFact,stopped.preventionState.status],
       [stop,seen,'stop','prevented']);
-    const revision=step=>1+stopped.history.findIndex(({id})=>id===bySource.get(step).actionId);
-    assert.deepEqual(record,{sourceAction:stop,at:'site2',subject:'subject',revision:seen,resultFact:'stop',
-      identityRevision:revision('identify'),openedRevision:revision('open'),
-      inputs:spec.inputs.map(input=>({...input,revision:revision('do-'+input.fact)}))});
-    assert.equal(stopped.localHandoffState.complete,null);
+    const revision=step=>1+state(stages[done]).history.findIndex(({id})=>id===bySource.get(step).actionId);
+    if(disclosure) {
+      assert.deepEqual(record,{sourceAction:stop,target:'point-site1-3',at:'site1',revision:seen,resultFact:'stop'});
+      assert.equal(publish(stopped),null);
+      assert.equal(stopped.verified,null);
+    } else {
+      const spec=pack.world.negotiation.materialChecks[0].prevention;
+      assert.deepEqual(record,{sourceAction:stop,at:'site2',subject:'subject',revision:seen,resultFact:'stop',
+        identityRevision:revision('identify'),openedRevision:revision('open'),
+        inputs:spec.inputs.map(input=>({...input,revision:revision('do-'+input.fact)}))});
+      assert.equal(stopped.localHandoffState.complete,null);
+    }
     const completed=state(stages[done]), agreed=state(stages.at(-2));
     assert.deepEqual(completed.preventionState,{status:'completed',result:record,completionRevision:done});
     assert.equal(completed.history.at(-1).event.type,event);
-    const handoff=completed.localHandoffState.complete;
-    assert.deepEqual([handoff.at,handoff.hotspotId,handoff.preventionRevision,handoff.revision,handoff.sourceFact],
-      ['site2','point-site2-3',seen,done,final]);
-    assert.deepEqual(handoff,completed.history.at(-1).event.handoff);
-    assert.equal(agreed.consentReceipt.handoffRevision,done);
+    if(disclosure) {
+      const published=publish(completed);
+      assert.deepEqual(published,completed.history.at(-1).event.disclosure);
+      assert.deepEqual([published.target,published.at,published.preventionRevision,published.revision,published.resultFact],
+        ['point-site2-3','site2',seen,done,final]);
+      assert.deepEqual(published.inputs.map(input=>input.revision),[revision('do-raw'),revision('do-protect'),seen]);
+      assert.equal(published.credentialRevision,revision('do-protect'));
+      assert.equal(agreed.consentReceipt.disclosureRevision,done);
+      assert.equal(completed.verified,i===1?'subject':null);
+    } else {
+      const handoff=completed.localHandoffState.complete;
+      assert.deepEqual([handoff.at,handoff.hotspotId,handoff.preventionRevision,handoff.revision,handoff.sourceFact],
+        ['site2','point-site2-3',seen,done,final]);
+      assert.deepEqual(handoff,completed.history.at(-1).event.handoff);
+      assert.equal(agreed.consentReceipt.handoffRevision,done);
+    }
     assert.equal(completed.consentReceipt,null);
     assert.deepEqual([agreed.consentReceipt.recipientId,agreed.consentReceipt.consent,agreed.consentReceipt.revision,
       agreed.consentReceipt.preventionRevision,agreed.history.at(-1).event.preventionRevision,agreed.report],
@@ -119,22 +146,36 @@ async function verify(id,{finish,event,third,paths}) {
     deny(stages.at(-1),'send');
   }
   const [seen,done]=paths[0];
-  for(const missing of ['do-risk','do-receipt','open','identify']) {
-    const prefix=route.slice(0,seen-1).filter(step=>step!==missing&&(missing!=='identify'||step!=='open'));
-    deny((await walk(prefix)).at(-1),stop);
+  if(disclosure) {
+    for(const missing of ['do-raw','do-protect',stop]) {
+      const prefix=route.slice(0,done-1).filter(step=>step!==missing);
+      deny((await walk(prefix)).at(-1),finish);
+    }
+    deny(alternate[10],'agree');
+  } else {
+    for(const missing of ['do-risk','do-receipt','open','identify']) {
+      const prefix=route.slice(0,seen-1).filter(step=>step!==missing&&(missing!=='identify'||step!=='open'));
+      deny((await walk(prefix)).at(-1),stop);
+    }
   }
-  for(const ready of [alternate[6],main[seen-1],main[seen]]) {
+  const windows=disclosure?[(await walk('do-id-b go-0-1 do-id-a go-1-2 identify open'.split(' '))).at(-1),
+    alternate[9],alternate[10]]:[alternate[6],main[seen-1],main[seen]];
+  for(const ready of windows) {
     const refused=(await walk(['do-refusal0'],ready)).at(-1);
     assert.deepEqual(state(refused).preventionState,{...state(ready).preventionState,status:'refused'});
     assert.equal(state(refused).history.at(-1).event.type,'refused');
     for(const step of [stop,finish,'agree','send']) deny(refused,step);
+    if(disclosure&&!state(ready).preventionState.result) {
+      const back=(await walk(['go-2-1'],refused)).at(-1);
+      deny(back,stop);
+    }
   }
   deny(main[seen-1],finish);
-  deny(main[done],'do-refusal0');
+  deny(main[10],'do-refusal0');
   deny((await walk(['go-2-1'],main[done-1])).at(-1),finish);
 
   // Exercise real map cycles and both fixed readers on the deadline.
-  for(const [step,index,type] of [[stop,seen-1,'compared'],[finish,done-1,event],['agree',10,'agreed']]) {
+  for(const [step,index,type] of [[stop,seen-1,disclosure?'site-prevented':'compared'],[finish,done-1,event],['agree',10,'agreed']]) {
     const site=state(main[index]).position.slice(-1);
     for(const elapsed of [30,31]) {
       const other=site==='2'?'1':'2';
@@ -153,6 +194,7 @@ async function verify(id,{finish,event,third,paths}) {
         assert.deepEqual(b.preventionState,a.preventionState);
         assert.deepEqual(b.evidence,a.evidence);
         assert.deepEqual(b.localHandoffState,a.localHandoffState);
+        assert.deepEqual(b.publicDisclosureState,a.publicDisclosureState);
         deny(after,'send');
       }
     }
@@ -164,18 +206,28 @@ async function verify(id,{finish,event,third,paths}) {
     const result=runtime.v03Dispatch(state,{...req,revision:state.revision,args:{...req.args,...args}});
     assert(!result.ok&&result.state===state,step);
   }
-  reject(main[seen-1],stop,()=>{},{materialIds:['receipt','risk']});
+  reject(main[seen-1],stop,()=>{},disclosure?{targetId:'subject'}:{materialIds:['receipt','risk']});
   reject(main[done-1],finish,()=>{},{targetId:'subject'});
+  reject(main[done-1],finish,s=>{delete s.history[seen-1].event.prevention;});
+  reject(main[done-1],finish,s=>{s.history[seen-1].event.type='researched';});
+  reject(main[done-1],finish,s=>{s.preventionState.result.revision--;});
   reject(main[11],'send',()=>{},{targetId:'point-site2-3'});
   const edits=[
     s=>{delete s.history[seen-1].event.prevention;},
     s=>{s.history[seen-1].event.type='researched';},
     s=>{s.history[seen-1].event.prevention.revision--;},
     s=>{s.preventionState.result=null;},
-    s=>{s.preventionState.result.inputs[1].revision--;},
-    s=>{s.history[5].event.target='subject';},
+    s=>{s.history[disclosure?6:5].event.target='subject';},
     s=>{s.history[done-1].event.type='researched';},
-    s=>{s.localHandoffState.complete.preventionRevision--;},
+    ...(disclosure?[
+      s=>{publish(s).preventionRevision--;},
+      s=>{publish(s).credentialRevision--;},
+      s=>{publish(s).inputs.reverse();},
+      s=>{publish(s).inputs[0].source='subject';},
+    ]:[
+      s=>{s.preventionState.result.inputs[1].revision--;},
+      s=>{s.localHandoffState.complete.preventionRevision--;},
+    ]),
     s=>{s.preventionState.completionRevision--;},
   ];
   for(const change of edits) {
@@ -186,7 +238,14 @@ async function verify(id,{finish,event,third,paths}) {
     await assert.rejects(fresh().loadSave(JSON.stringify(bad)),{code:'invalid-save-state'});
   }
   reject(main[11],'send',s=>{s.consentReceipt.preventionRevision--;});
-  reject(main[11],'send',s=>{s.consentReceipt.handoffRevision--;});
+  reject(main[11],'send',s=>{s.consentReceipt[disclosure?'disclosureRevision':'handoffRevision']--;});
+  for(const index of [seen,done,11,12]) {
+    const forged=JSON.parse(main[index][0].raw);
+    if(index===seen) forged.state.history[seen-1].event.at='site0';
+    else if(index===done) delete forged.state.history[done-1].event[disclosure?'disclosure':'handoff'];
+    else forged.state.consentReceipt.preventionRevision--;
+    await assert.rejects(fresh().loadSave(JSON.stringify(forged)),{code:'invalid-save-state'});
+  }
 
   function fixture(pack,map,readerVersion=world.readerVersionForPack(pack)) {
     const bytes=Buffer.from(json(pack)), packSha256=sha(bytes);
@@ -198,7 +257,12 @@ async function verify(id,{finish,event,third,paths}) {
     await assert.rejects(wrong.make().createRun(wrong.binding,7),{code:'pack-reader-mismatch'});
   }
   await assert.rejects(fresh().loadSave(main.at(-1)[1].raw),{code:'unsupported-reader'});
-  for(const change of [
+  for(const change of disclosure?[
+    w=>{delete w.publicDisclosure.prevention;},
+    w=>{w.publicDisclosure.publish.inputs.reverse();},
+    w=>{w.publicDisclosure.prevention.target='subject';},
+    w=>{w.publicDisclosure.prevention.at='site2';},
+  ]:[
     w=>{delete w.localHandoff.preventionInput;},
     w=>{w.localHandoff.hotspot='subject';},
     w=>{w.negotiation.materialChecks[0].prevention.inputs.reverse();},
@@ -220,7 +284,7 @@ async function verify(id,{finish,event,third,paths}) {
   // The archived score alone cannot distinguish two plain readings from
   // a real stop followed by the separate transaction.
   const control=compileCandidateComparison(original,id,ledger,{cells:mapping.cells,field:mapping.field,sha256:mapping.sha256,
-    actions:mapping.actions.map(([verb,key])=>[key===stop?'ask':key===finish?'read':verb,key])});
+    actions:mapping.actions.map(([verb,key])=>[key===stop&&!disclosure?'ask':[stop,finish].includes(key)?'read':verb,key])});
   const weak=fixture(control.pack,control.sourceMap);
   const falseBinding=fixture(control.pack,control.sourceMap,'unified-18');
   await assert.rejects(falseBinding.make().createRun(falseBinding.binding,7),{code:'pack-reader-mismatch'});
@@ -259,7 +323,7 @@ for(const [index,[rows,key]] of before.entries()) for(const [id,old] of rows) {
   assert.equal(keyFor(current),key(old));
   for(const path of [old.binding.path,old.sourceMap]) assert.deepEqual(await read(path),await prior.read(path));
 }
-const older=['pursuit.r11','fall.r11','pursuit.r06','lost.r11'];
+const older=['pursuit.r11','fall.r11','pursuit.r06','lost.r11','cult.r12','uprising.r12'];
 for(const key of older) {
   const record=prior.directory.rows.get(key), route=primaryRoutes[key];
   const {session:archive,source:oldMap}=await execute(prior,record,route);

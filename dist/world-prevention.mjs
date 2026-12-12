@@ -27,6 +27,42 @@ function stagedPrevention({assert,refusal,resultFact,completion,result}) {
   return {resultFact,completion,refusal,initial,ready,apply,recorded,completed,canRefuse};
 }
 
+// A stop at a designated hotspot can precede even identification. The
+// independent publisher must cite this event, not a reading at the same site.
+export function createHotspotPrevention(rule,publish,{assert,only,key,facts,entities,subject,refusals}) {
+  assert(only(rule,['sourceAction','target','at','cost','excludes','resultFact']));
+  const {sourceAction,target,at,cost,excludes,resultFact}=rule, completion=publish.resultFact;
+  const fact=facts.get(resultFact);
+  assert(key(sourceAction)&&key(target)&&key(at)&&target!==subject&&target!==publish.target&&
+    entities.get(target)?.at===at&&entities.get(target).kind==='object'&&cost===1&&
+    fact?.source===target&&fact.kind==='fact'&&!fact.derivedFrom&&!fact.identifies&&
+    Array.isArray(excludes)&&excludes.length===1&&sameJSON(excludes,publish.excludes));
+  const refusal=refusals.get(excludes[0]);
+  assert(refusal?.target===subject&&refusal.requiresOpened&&refusal.claim===excludes[0]&&
+    refusal.excludes.length===2&&refusal.excludes.includes(completion)&&refusal.excludes.includes(refusal.claim));
+  const result=(_s,revision)=>({sourceAction,target,at,resultFact,revision});
+  const stage=stagedPrevention({assert,refusal,resultFact,completion,result});
+  const verb='preventAtSite', actionId=[verb,target,resultFact].join(':');
+  function revision(s) {
+    const n=s.preventionState.result?.revision, step=s.history[n-1];
+    return step?.id===actionId&&sameJSON(step.args,{targetId:target})&&
+      step.event.type==='site-prevented'&&step.event.target===target&&step.event.at===at&&
+      step.event.variant===resultFact&&stage.recorded(s,n)?n:0;
+  }
+  function candidates(s,focus,add) {
+    if(focus!==target||s.position!==at||s.evidence.includes(refusal.claim)) return;
+    add(verb,target,{cost,variant:resultFact,completed:!!revision(s),
+      blocked:stage.ready(s)&&!s.evidence.includes(resultFact)?null:'该现场操作已不可用。'});
+  }
+  function apply(s,next,event,learn) {
+    assert(s.position===at&&event.target===target);
+    Object.assign(event,{type:'site-prevented',at,variant:resultFact});
+    stage.apply(s,next,event);
+    return learn([resultFact]);
+  }
+  return {...stage,actionId,target,revision,candidates,apply};
+}
+
 // A comparison can stop a pending outcome. Its independent channel need not
 // precede the cross-check, and the cross-check need not be at the subject.
 export function createPreventionCheck(rules,context,refusals) {

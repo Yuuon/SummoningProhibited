@@ -14,9 +14,21 @@
 
 叫停后仍可选原拒绝。正轨改在修订 10 拒绝时，保留第 9 次叫停，接管、同意与送还均不可用。接管耗尽最后 1 时也保留叫停，不写接管。手续完成才关闭原拒绝。本人同意回执引用叫停和接管两次修订，手动送还重验。
 
+## 以下犯上 R11
+
+[原表 AY11:BE11](../节点大纲.md#L141)。源动作 6 直接在 `site1/point-site1-3` 叫停，不要求先核身、开谈或取材料。源动作 7 在 `site2/point-site2-3` 由原独立见证人公开。公开记录按原顺序引用原档实查、该见证人的保护凭证实查及叫停事件，保留三项修订。身份保护只采用原结果，无额外核查步骤。原本人仍须认明、开谈、另行同意，最后由玩家送还。
+
+| 路线 | 叫停 | 公开 | 本人同意 | 手动归档 | 耗时 | 分数 |
+|---|---:|---:|---:|---:|---:|---:|
+| 原顺序 | 5 | 8 | 11 | 12 | 11 | 100 |
+| 先叫停，开谈后公开 | 2 | 11 | 12 | 13 | 12 | 98 |
+| 先公开再收集身份证据 | 3 | 6 | 16 | 17 | 16 | 90 |
+
+第二条路线在修订 10 已有全部依据，此时选原拒绝仍可中断。冷读保留此前叫停，公开、同意与送还均被拒。末时耗尽也不写公开结果。
+
 ## 验收范围
 
-普通调查对照可达同分，缺实际事件不能在新绑定中授权。专项逐步核对旧轨和新轨的公开提交、原档字节冷读、案卷与现场视图。基线全量比对包、来源映射、绑定与槽键，选原互校制止、热点交接及现场见证档冷读续走。Chrome 通过本地 `/unified/` 选择新行，关闭页面后继续，核对拒绝、取消、末时和 D3 画布。构建、浏览器配置和报告仅在临时目录。
+本地目录为 81 条完整候选、2 条独立局部参照。普通调查对照可达同分，缺实际事件不能在新绑定中授权。专项逐步核对旧轨和新轨的公开提交、原档字节冷读、案卷与现场视图。基线全量比对包、来源映射、绑定与槽键，选原互校制止、热点交接、现场见证、材料公开及本人声明档冷读续走。Chrome 通过本地 `/unified/` 选择新行，关闭页面后继续，核对拒绝、取消、末时和 D3 画布。构建、浏览器配置和报告仅在临时目录。
 
 ## 复跑
 
@@ -36,8 +48,8 @@ node "$qa/baseline/tools/unified/build.mjs" "$qa/old" "$CANDIDATE_DATA" "$qa/ref
 node tools/unified/build.mjs "$qa/new" "$CANDIDATE_DATA" "$qa/reference"
 node tools/unified/build.mjs "$qa/repeat" "$CANDIDATE_DATA" "$qa/reference"
 diff -qr "$qa/new" "$qa/repeat"
-node tools/unified/verify.mjs "$qa/new" "$qa/selected.json" trend.r04
+node tools/unified/verify.mjs "$qa/new" "$qa/selected.json" trend.r04 uprising.r11
 node tools/unified/verify-staged-prevention.mjs "$qa/new" "$qa/old" "$qa/legacy" "$CANDIDATE_DATA"
-node tools/unified/verify.mjs "$qa/new" "$qa/node.json" trend.r04 desire.r04
+node tools/unified/verify.mjs "$qa/new" "$qa/node.json" trend.r04 uprising.r11 desire.r04
 node tools/unified/verify-browser.mjs "$qa/new" "$PLAYWRIGHT_MODULE" "$CHROME" "$qa/node.json" "$qa/chrome.json"
 ```

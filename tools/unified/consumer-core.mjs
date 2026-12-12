@@ -34,7 +34,8 @@ export const supportsReaderVersion = version =>
     releaseHandoffReaderVersion,subjectStatementReaderVersion,witnessedCheckReaderVersion,preventionReaderVersion,
     stagedPreventionReaderVersion].includes(version);
 export const readerVersionForPack = ({world,evaluation}) =>
-  world.localHandoff?.preventionInput!==undefined?stagedPreventionReaderVersion:
+  world.localHandoff?.preventionInput!==undefined||world.publicDisclosure?.method==='independent-witness'?
+  stagedPreventionReaderVersion:
   world.negotiation?.materialChecks?.some(rule=>rule.prevention!==undefined)?preventionReaderVersion:
   world.negotiation?.materialChecks?.some(rule=>rule.witness!==undefined)?witnessedCheckReaderVersion:
   world.publicDisclosure?.method==='subject-statement'?

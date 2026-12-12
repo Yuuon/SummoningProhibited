@@ -5,7 +5,7 @@ import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {execute,loadBuild,sha} from './verify.mjs';
 import {crossSiteHandoffRoutes,pursuitR04RescueFirst,pursuitR12Revisit,trendR05OriginalRoutes,uprisingR04OpenFirst,
-  uprisingR12OpenFirst,trendR04Revisit} from './routes.mjs';
+  uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst} from './routes.mjs';
 import {serveUnified} from './serve.mjs';
 
 const [root,playwright,chrome,reportPath,output] = process.argv.slice(2);
@@ -446,8 +446,11 @@ const materialCheckPlans={
 };
 const stagedSteps={
   'trend.r04':{stop:'compare:subject:stop',finish:'completeHandoff:point-site2-3:patrol-handoff',result:'takeover'},
+  'uprising.r11':{stop:'preventAtSite:point-site1-3:stop',finish:'publishDisclosure:point-site2-3:uprising-r11-dispute',result:'reveal'},
 };
 const transactionStages={
+  'uprising.r11':{[stagedSteps['uprising.r11'].stop]:'site-prevented',[stagedSteps['uprising.r11'].finish]:'material-disclosed',
+    'offer:subject:agree':'agreed'},
   'trend.r04':{[stagedSteps['trend.r04'].stop]:'compared',[stagedSteps['trend.r04'].finish]:'local-handoff-completed',
     'offer:subject:agree':'agreed'},
   'pursuit.r04':{
@@ -514,6 +517,8 @@ const transactionStages={
 };
 
 function traceTransactionRefusal(page,address,row,steps) {
+  if(row==='uprising.r11') return traceRefusal(page,address,row,alternatives.find(item=>item.row===row).steps,
+    {afterAction:'read:point-site2-3:protect'});
   if(row==='pursuit.r04') return traceRefusal(page,address,row,alternatives.find(entry=>entry.row===row).steps);
   if(row==='uprising.r04') {
     const receive=steps.indexOf('read:point-site2-3:receive');
@@ -540,7 +545,7 @@ async function resumeTransaction(page,address,row,id,revision) {
   assert.equal(event.type,eventType);
   assert.deepEqual(inventory,{});
   if(stagedSteps[row]) {
-    const {preventionState}=JSON.parse(saved).state;
+    const {preventionState,publicDisclosureState}=JSON.parse(saved).state;
     const stop=history.findIndex(step=>step.id===stagedSteps[row].stop)+1;
     const finish=history.findIndex(step=>step.id===stagedSteps[row].finish)+1;
     assert(stop&&preventionState.result.revision===stop);
@@ -551,6 +556,16 @@ async function resumeTransaction(page,address,row,id,revision) {
       assert.deepEqual(preventionState.result.inputs.map(input=>input.fact),['risk','receipt']);
       assert.equal(localHandoffState.complete?.preventionRevision,finish?stop:undefined);
       if(consentReceipt) assert.equal(consentReceipt.handoffRevision,finish);
+    } else {
+      const {publish}=Object.values(publicDisclosureState)[0];
+      assert.equal(publish?.preventionRevision,finish?stop:undefined);
+      if(finish) {
+        assert.equal(publish.target,'point-site2-3');
+        assert.deepEqual(publish.inputs.map(i=>i.fact),['raw','protect','stop']);
+        assert.equal(publish.credentialRevision,publish.inputs[1].revision);
+        if(!findRevision('identified')) assert.equal(verified,null);
+      }
+      if(consentReceipt) assert.equal(consentReceipt.disclosureRevision,finish);
     }
     if(consentReceipt) assert.equal(consentReceipt.preventionRevision,stop);
   } else if(row==='pursuit.r04') {
@@ -700,7 +715,10 @@ async function resumeTransaction(page,address,row,id,revision) {
 
 async function preventionBoundaries(address,row,steps) {
   const staged=stagedSteps[row];
-  const early=await traceRefusal(await open(address),address,row,alternatives.find(entry=>entry.row===row).steps);
+  const earlyRoute=row==='uprising.r11'?steps.filter(id=>id.startsWith('move:')||id.includes(':id-')||
+    ['verify:subject','negotiate:subject','offer:subject:agree','return:subject'].includes(id)):
+    alternatives.find(entry=>entry.row===row).steps;
+  const early=await traceRefusal(await open(address),address,row,earlyRoute);
   assert.equal(early.revision,7);
   let page=await open(address);
   try {
@@ -1231,6 +1249,7 @@ try {
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{transaction:true})}:{}),
         ...(stagedSteps[row]?{boundaries:await preventionBoundaries(address,row,expected.steps)}:{}),
         ...(row==='trend.r04'?{revisit:await traceTransactionRoute(address,row,trendR04Revisit,[16,15,92])}:{}),
+        ...(row==='uprising.r11'?{publishFirst:await traceTransactionRoute(address,row,uprisingR11PublishFirst,[17,16,90])}:{}),
         ...(row==='despair.r09'?{dispatchAfterOpening:await traceTransactionRoute(address,row,
           crossSiteHandoffRoutes.dispatchAfterOpening,[16,15,92])}:{}),
         ...(row==='pursuit.r04'?{rescueFirst:await traceTransactionRoute(address,row,pursuitR04RescueFirst,[14,13,96])}:{}),

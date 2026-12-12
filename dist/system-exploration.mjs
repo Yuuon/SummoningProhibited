@@ -80,6 +80,7 @@ const verbs = {
   verifyDossierHearing:{label:'参加卷宗听证',category:'inspect'},
   settleObligation:{label:'与本人办理合同结清',category:'talk'},
   beginPassage:{label:'陪同本人离开',category:'talk'},
+  preventAtSite:{label:'现场叫停',category:'inspect'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -253,8 +254,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const publicCorrection=createWorldPublicCorrection(world.publicCorrection,{assert:requireWorld,only,key,records,facts,entities,
     fieldOrigins:fieldwork?.origins});
   requireWorld(!publicCorrection||negotiation&&offers.size>0&&!transfer?.rule.immediate);
+  const refusals=index(world.refusals??[]);
   const publicDisclosure=createWorldPublicDisclosure(world.publicDisclosure,{assert:requireWorld,only,key,records,facts,
-    entities,fieldOrigins:fieldwork?.origins,subject,openedBySubject});
+    entities,fieldOrigins:fieldwork?.origins,subject,openedBySubject,refusals});
   requireWorld(!publicDisclosure||negotiation&&offers.size>0&&!transfer?.rule.immediate&&
     fixedBinding?.contract==='system-exploration'&&fixedBinding.caseId===pack.id&&
     fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
@@ -279,7 +281,6 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   requireWorld(!relocationResults.some(id=>direct.includes(id))&&
     !boundResults.some(id=>direct.includes(id)||relocationResults.includes(id)||
       [...comparisons,...checks].some(pair=>pair.result===id)));
-  const refusals=index(world.refusals??[]);
   requireWorld([...entities.values()].every(entity=>entity.comparisons===undefined||
     receiptRequired&&entity.id===subject&&Array.isArray(entity.comparisons)&&entity.comparisons.every(pair=>
       only(pair,['material','result'])&&facts.has(pair.material)&&!facts.get(pair.material).identifies&&
@@ -298,8 +299,11 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const negotiationPlace=identitySite?.at??entities.get(subject)?.at;
   const traceContext={assert:requireWorld,only,key,text:isText,origins:fieldwork?.origins,facts,subject,at:negotiationPlace};
   const witnessedCheck=createWitnessedCheck(materialRules,traceContext);
-  const prevention=createPreventionCheck(materialRules,traceContext,refusals);
-  if(prevention?.completion) requireWorld(world.localHandoff?.preventionInput===prevention.resultFact);
+  const materialPrevention=createPreventionCheck(materialRules,traceContext,refusals);
+  if(materialPrevention?.completion) requireWorld(world.localHandoff?.preventionInput===materialPrevention.resultFact);
+  requireWorld(!(materialPrevention&&publicDisclosure?.prevention));
+  const prevention=materialPrevention??publicDisclosure?.prevention;
+  const preventionRevision=s=>prevention.revision?prevention.revision(s):comparisonRevision(s,prevention.resultFact);
   if(witnessedCheck||prevention) requireWorld(!(witnessedCheck&&prevention)&&offers.size>0&&!negotiation.openingOnIdentity&&
     materialChecks.size===materialRules.length&&!transfer?.rule.immediate&&fixedBinding?.contract==='system-exploration'&&
     fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
@@ -458,7 +462,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     'collaborator-ready','local-handoff-completed','public-record-reconciled','public-record-corrected',
     'public-disclosure-prepared','material-disclosed','hearing-dossier-submitted','public-disclosure-followed-up',
     'dossier-filed','dossier-published','dossier-hearing-verified',
-    'source-protection-confirmed','summoning-source-cut','summoning-source-verified'];
+    'source-protection-confirmed','summoning-source-cut','summoning-source-verified','site-prevented'];
   const validWhen=when=>only(when,['event','target','outcome','basis','facts','acquired','offer','variant','before','state','reading'])&&
     outcomes.includes(when.event)&&(when.target===undefined||entities.has(when.target)||when.event==='moved'&&links.has(when.target))&&
     records(when.facts??[])&&(when.variant===undefined||key(when.variant))&&
@@ -699,7 +703,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
             receipt.witnessRevision===comparisonRevision(s,offer.witnessedCheck))&&
           (!prevention||receipt.preventionRevision>0&&receipt.preventionRevision<receipt.revision&&
             receipt.preventionRevision===acceptance?.preventionRevision&&
-            receipt.preventionRevision===comparisonRevision(s,offer.prevention))&&
+            receipt.preventionRevision===preventionRevision(s))&&
           (!offer.channel||returnChannel.authorized(s,receipt,acceptance))&&
           (!offer.passage||localPassage.authorized(s,receipt,acceptance))&&
           (!offer.localHandoff||localHandoff.authorized(s,receipt,acceptance))&&
@@ -1128,6 +1132,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'publishPublicCorrection':
         message=publicCorrection.apply(s,next,verb,event,learn);
         break;
+      case 'preventAtSite':
       case 'preparePublicDisclosure':
       case 'publishDisclosure':
       case 'followPublicDisclosure':
@@ -1146,7 +1151,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'photograph':
         event.type=verb==='photograph'?'photographed':'researched';
         if(choice.variant) event.variant=choice.variant;
-        if(requiredActionIds.has(choice.id)||witnessedCheck?.originActions.has(choice.id)||prevention?.originActions.has(choice.id)||
+        if(requiredActionIds.has(choice.id)||witnessedCheck?.originActions.has(choice.id)||materialPrevention?.originActions.has(choice.id)||
           publicDisclosure?.originActions?.has(choice.id)||
           obligations?.originActions.has(choice.id)||localHandoff?.originActions?.has(choice.id))
           event.at=s.position;
@@ -1209,7 +1214,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           next.consentReceipt.witnessRevision=event.witnessRevision;
         }
         if(prevention) {
-          event.preventionRevision=comparisonRevision(s,choice.offer.prevention);
+          event.preventionRevision=preventionRevision(s);
           next.consentReceipt.preventionRevision=event.preventionRevision;
         }
         if(subjectAgreement) {

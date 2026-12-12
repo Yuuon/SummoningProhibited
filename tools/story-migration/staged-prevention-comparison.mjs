@@ -11,6 +11,11 @@ export const stagedPreventions={
     localHandoff:{kind:'hotspot',id:'patrol-handoff',hotspot:'point-site2-3',preventionInput:'stop'},
     actions:[...start,['read','do-risk'],['read','do-receipt'],['present','do-stop'],['completeHandoff','do-takeover'],...finish],
   },
+  'uprising.r11':{
+    cells:'AY11:BE11',sha256:'4e251f9b53965b4eeef72bdb5c62a062659fb771693f524d3587c167ca03f14c',
+    field:{beats:9},publicDisclosure:'independent-witness',
+    actions:[...start,['read','do-raw'],['read','do-protect'],['preventAtSite','do-stop'],['publishDisclosure','do-reveal'],...finish],
+  },
 };
 
 runCandidateComparison(import.meta.url,stagedPreventions,{ledgerSha256:'499ecb6f052621d314c815f33862d41a131226449f92e90fd39bf05ad1ff9469'});
