@@ -717,6 +717,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   }
 
   function signed(s) {
+    if(property) return property.ready(s);
     if(subjectAgreement) return !!subjectAgreement.current(s);
     if(linkedSignatures) return !!linkedSignatures.current(s);
     const receipt=s.undertakingReceipt;
@@ -820,6 +821,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           null:'尚未取得本人在交割后的同意。';
         return offer&&accepted&&(!offer.transfer||receipt.transferRevision===s.transaction?.revision)&&
           (!verifiedRelief||verifiedRelief.authorized(s,receipt,acceptance))&&
+          (!property||property.authorized(s,receipt,acceptance))&&
           (!subjectAgreement||subjectAgreement.authorized(s,receipt,acceptance))&&
           (!linkedSignatures||linkedSignatures.authorized(s,receipt,acceptance))&&
           (!witnessedCheck||receipt.witnessRevision>0&&receipt.witnessRevision<receipt.revision&&
@@ -1422,6 +1424,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         message=choice.offer.consent===undefined?'本人已接受方案并同意送还。':learn([choice.offer.consent]);
         verifiedRelief?.perform(s,next,event);
         recordConsent(event.offer,choice.offer.consent,choice.offer.transfer?s.transaction.revision:undefined);
+        property?.settle(s,next,event);
         if(verifiedRelief) next.consentReceipt.performanceRevision=event.performanceRevision;
         if(independentReview) {
           event.reviewRevision=s.independentReviewReceipt.reviewRevision;
@@ -1570,6 +1573,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         if(negotiation) event.offer=s.consentReceipt.offerId;
         returnChannel?.returned(next,event);
         carriedReturn?.depart(s,next,event);
+        property?.depart(s,next,event);
         const ending=endings.find(r=>storyMatches(s,event,r.when));
         const ordinary=evaluation.ordinary+(evaluation.parTime-next.elapsed)*evaluation.timeWeight;
         const best=evaluation.best;
@@ -1712,7 +1716,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(returnChannel?{deviceReceipts:structuredClone(s.channelOutputs.deviceReceipts)}:{}),
       ...(localPassage?{localPassage:localPassage.view(s)}:{}),
       ...(reviewEscort?{groupEvacuation:localHandoff.groupEvacuation(s)}:{}),
-      ...(carriedReturn&&s.carriedReturnState.departure?{carriedDeparture:structuredClone(s.carriedReturnState.departure)}:{}),
+      ...((carriedReturn||property)&&s.carriedReturnState.departure?{carriedDeparture:structuredClone(s.carriedReturnState.departure)}:{}),
       ...(trade?{confrontation:tradeView(s,choices)}:{}),
       ...(negotiationCopy?{confrontation:negotiationView(s,choices)}:{}),
       resultOnly:true,report:s.report?structuredClone(s.report):null};

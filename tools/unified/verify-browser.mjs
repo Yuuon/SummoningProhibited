@@ -8,7 +8,7 @@ import {crossSiteHandoffRoutes,pursuitR04RescueFirst,pursuitR12Revisit,trendR05O
   uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst,privateReviewPaths,testimonyPaths,independentReviewPaths,trialRevisits,arrangementFirst,arrangementRevisits,
   continuityFirst,continuityRevisits,continuityDeadlines,custodyFirst,custodyRevisits,custodyDeadlines,
   contactHandoffCases,witnessedStatementCases,escortedReviewCases,escortedReviewVisit,escortedReviewEdges,
-  signRecovery,signAll,signRevisit,signLimits,protectedReviewPaths,
+  signRecovery,signAll,signRevisit,signLimits,pledgedReturnPaths,protectedReviewPaths,
   accountabilityCases,accountabilityRevisits,primaryRoutes,reliefRecovery,reliefEarly,reliefRevisits,reliefCycles,reliefPad,relocationFirst,relocationRevisits,relocationLimits} from './routes.mjs';
 import {serveUnified} from './serve.mjs';
 
@@ -111,6 +111,12 @@ async function traceRefusal(page,address,row,steps,{afterAction,afterReady=false
     assert.equal(view.consentReceipt,null);
     assert.equal(view.report,null);
     assert(!view.actions.some(action=>action.enabled&&steps.slice(-3).includes(action.id)));
+    if(row==='lost.r05') {
+      const {carriedReturnState:property,undertakingReceipt}=JSON.parse(saved).state;
+      assert.deepEqual([property.phase,property.redemption?.revision,undertakingReceipt],
+        route.length===9?['redeemed',3,null]:['pledged',undefined,null]);
+      assert(!view.actions.some(a=>a.enabled&&/^(restoreProperty|sign|offer|return|raise):/.test(a.id)));
+    }
     if(row==='fall.r04') {
       const s=JSON.parse(saved).state;
       assert.deepEqual([s.elapsed,s.evidence.includes('scene')],route.length===8?[8,true]:[7,false]);
@@ -590,6 +596,8 @@ const reviewPlans={
     initial:['read:optional-report:report'],early:8},
 };
 const transactionStages={
+  'lost.r05':{'redeemPledge:point-site0-2':'pledge-redeemed','sign:point-site1-3':'signed',
+    'restoreProperty:subject':'property-restored','offer:subject:agree':'agreed'},
   'outsider.r04':{
     'liftDetention:hs_detention_guards':'detention-lifted','confirmEvacuation:hs_safe_exit_post':'evacuation-confirmed',
     'confrontOrder:hs_minister':'order-confronted','offer:hs_target_hero:act_agree_hero':'agreed',
@@ -754,7 +762,21 @@ async function resumeTransaction(page,address,row,id,revision) {
   const findRevision=type=>history.findIndex(({event})=>event.type===type)+1;
   assert.equal(event.type,eventType);
   assert.deepEqual(inventory,{});
-  if(row==='outsider.r04') {
+  if(row==='lost.r05') {
+    const {carriedReturnState:property,objectHolders}=JSON.parse(saved).state;
+    assert.equal(property.redemption?.revision??0,findRevision('pledge-redeemed'));
+    assert.equal(property.restoration?.revision??0,findRevision('property-restored'));
+    assert.deepEqual(objectHolders,property.restoration?{[property.instanceId]:'subject'}:{});
+    if(undertakingReceipt) assert.deepEqual([undertakingReceipt.signerId,undertakingReceipt.target,
+      undertakingReceipt.revision],['point-site1-2','point-site1-3',findRevision('signed')]);
+    assert.equal(property.settlement?.revision??0,findRevision('agreed'));
+    if(consentReceipt) {
+      assert.deepEqual(property.settlement,event.settlement);
+      for(const proof of [event,consentReceipt]) assert.deepEqual(
+        [proof.settlementRevision,proof.undertakingRevision,proof.redemptionRevision,proof.restorationRevision],
+        [revision,undertakingReceipt.revision,property.redemption.revision,property.restoration.revision]);
+    }
+  } else if(row==='outsider.r04') {
     const {release,confirmation,confrontation}=JSON.parse(saved).state.protectedReview;
     for(const [record,type,target,source] of [
       [release,'detention-lifted','hs_detention_guards','muster-detention-guards'],
@@ -1211,7 +1233,7 @@ async function stagedBoundaries(address,row,steps,{branches,deadlines,success,ex
     const path=await commands(route),last=path.pop();
     let before;
     exhausted[last]=await exhaustAction(address,row,path,last,state=>{
-      const data=[state.witnessProtection,state.independentReviewReceipt,state.accountability,state.publicDisclosureState,state.obligations,state.evidence,state.privateReviewReceipt,state.testimonyReceipt,state.actorPositions,state.localHandoffState];
+      const data=[state.carriedReturnState,state.objectHolders,state.undertakingReceipt,state.witnessProtection,state.independentReviewReceipt,state.accountability,state.publicDisclosureState,state.obligations,state.evidence,state.privateReviewReceipt,state.testimonyReceipt,state.actorPositions,state.localHandoffState];
       if(row==='trend.r08') {
         const disposed=last==='offer:subject:agree';
         assert.deepEqual([state.privateReviewReceipt?.revision,state.evidence.includes('check'),
@@ -1737,6 +1759,11 @@ async function traceSettlement(page,save) {
     const clockStart = actual.findIndex(call=>call[0]==='text'&&call[1]==='行动时钟');
     const clockEnd = actual.findIndex(call=>call[0]==='text'&&call[1].startsWith('剩余预算'));
     const privateLabel = /基准|起评分|评分明细|耗时调整|巧解加分/;
+    if(view.carriedDeparture) {
+      const internal=/instanceId|redemptionRevision|settlementRevision|restorationRevision|undertakingRevision|carriedReturnState/;
+      if(labels(actual).some(label=>internal.test(label))||internal.test(document.body.innerText))
+        throw new Error('Carried return internals visible in settlement');
+    }
     const {history,consentReceipt} = JSON.parse(session.raw).state;
     const proof = history.find(entry=>entry.event?.type==='procedure-effective')?.event.procedure;
     const last = history.at(-1);
@@ -1978,8 +2005,14 @@ try {
             revisit:await traceTransactionRoute(address,row,privateReviewPaths().revisit,[13,12,98],{materialCheck:true})}:{}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{materialCheck:true})}:{}),
         ...(transactionRows.has(row)?{coldStages,cancelWrites:0,settlement,
-          ...(['triumph.r04','outsider.r04'].includes(row)||reliefEarly[row]||accountabilityRevisits[row]||reviewPlans[row]?.escort?{}:{refusal:await traceTransactionRefusal(page,address,row,expected.steps)}),
+          ...(['lost.r05','triumph.r04','outsider.r04'].includes(row)||reliefEarly[row]||accountabilityRevisits[row]||reviewPlans[row]?.escort?{}:{refusal:await traceTransactionRefusal(page,address,row,expected.steps)}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{transaction:true})}:{}),
+          ...(row==='lost.r05'?{
+            boundaries:await stagedBoundaries(address,row,expected.steps,{...pledgedReturnPaths(),
+              deadlines:pledgedReturnPaths().deadlines.slice(4)}),
+            early:await traceTransactionRoute(address,row,pledgedReturnPaths().early,[14,13,96]),
+            revisit:await traceTransactionRoute(address,row,pledgedReturnPaths().revisit,[14,13,96]),
+            delayed:await traceTransactionRoute(address,row,pledgedReturnPaths().delayed,[14,13,96])}:{}),
         ...(stagedSteps[row]?{boundaries:await preventionBoundaries(address,row,expected.steps)}:{}),
         ...(row==='cult.r04'?{
           boundaries:await stagedBoundaries(address,row,expected.steps,{...contactHandoffCases(),branches:[contactHandoffCases().early]}),
@@ -2067,6 +2100,7 @@ try {
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-subject-testimony.mjs')?['dist/world-subject-testimony.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-protected-review.mjs')?['dist/world-protected-review.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-witness-protection.mjs')?['dist/world-witness-protection.mjs']:[]),
+    ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-pledged-property.mjs')?['dist/world-pledged-property.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-public-correction.mjs')?['dist/world-public-correction.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-summoning-source.mjs')?['dist/world-summoning-source.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-public-disclosure.mjs')?['dist/world-public-disclosure.mjs']:[]),

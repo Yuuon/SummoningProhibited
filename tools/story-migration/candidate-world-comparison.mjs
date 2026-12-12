@@ -571,10 +571,11 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const protectionOnly=mapping.scope==='witness-protection-only';
   const pledgeOnly=mapping.scope==='pledged-property-only';
   const noSettlement=protectionOnly||pledgeOnly;
-  check(pledgeOnly===Boolean(mapping.pledgedProperty)&&(!pledgeOnly||field&&mapping.sourceAudit===true&&
-    Object.keys(field).every(k=>k==='beats')&&approvedAgreements.size===1&&
-    Object.keys(mapping).every(k=>['scope','cells','sha256','field','sourceAudit','actions','pledgedProperty'].includes(k))),
-    '/actions','原物与签认仅限独立技术切片');
+  const pledgeFull=mapping.pledgedReturn!==undefined;
+  check((pledgeOnly||pledgeFull)===Boolean(mapping.pledgedProperty)&&(!mapping.pledgedProperty||
+    field&&mapping.sourceAudit===true&&Object.keys(field).every(k=>k==='beats')&&approvedAgreements.size===1&&
+    Object.keys(mapping).every(k=>['cells','sha256','field','sourceAudit','actions','pledgedProperty',
+      pledgeOnly?'scope':'pledgedReturn'].includes(k))),'/actions','原物手续须明确区分技术切片与签单结清');
   const withReview=mapping.witnessProtection?.review!==undefined;
   check((mapping.scope===undefined||materialWitness||noSettlement)&&
     Boolean(mapping.witnessProtection)===(protectionOnly||withReview)&&
@@ -618,7 +619,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const linked=mapping.undertaking?.priorSignature===undefined?null:
     compileLinkedSignatures(mapping.undertaking,{source,actionVerbs,facts,subject,check,id});
   if(linked) undertaking=linked.rule;
-  const pledge=pledgeOnly?compilePledgedProperty(source,mapping.pledgedProperty,{actionVerbs,facts,subject,id,check}):null;
+  const pledge=mapping.pledgedProperty?compilePledgedProperty(source,mapping.pledgedProperty,
+    {actionVerbs,facts,subject,id,check,completion:mapping.pledgedReturn}):null;
   if(pledge) ({undertaking,carriedReturn}=pledge);
   let passageDeparture, passageFieldChecks;
   let localHandoff, localHandoffSource, publicCorrection, publicDisclosure, settlementAction, contractSource;
@@ -1528,6 +1530,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           check(requires.length===2&&requires[0]===carriedReturn.restoration.fact&&requires[1]===undertaking.receiptFact&&
             excludes.length===1&&excludes[0]===carriedReturn.refusal&&!visibleIf.length&&!actorPresent&&action.category==='talk',
             path,'后续协议须保留本人收回及雇主签单前置');
+        }
+        if(pledgeOnly) {
           witnessOmissions.push({id:sourceId,path,requires:path+'/requires',agreement:'/fieldNegotiation/agreements/'+sourceId,
             reason:'本切片不执行结清及本人同意。'});
           continue;
@@ -1548,7 +1552,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         compiledAgreements.set(sourceId,{offer,tier:agreement.tier,runtimeId:['offer',local,offer.id].join(':')});
         if(passage) offers.at(-1).passage=passage.id;
         if(localHandoff) offers.at(-1).localHandoff=localHandoff.id;
-        if(carriedReturn) offers.at(-1).fieldEffect=carriedReturn.id;
+        if(carriedReturn&&!pledge) offers.at(-1).fieldEffect=carriedReturn.id;
         if(localPublication) offers.at(-1).fieldEffect=localPublication.id;
         if(publicCorrection) offers.at(-1).publicCorrection=publicCorrection.recordId;
         if(publicDisclosure) offer.publicDisclosure=publicDisclosure.recordId;

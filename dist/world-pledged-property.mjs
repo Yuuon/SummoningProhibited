@@ -7,19 +7,28 @@ import {createMaterialTrace} from './world-witnessed-check.mjs';
 export function createPledgedProperty(rule,context) {
   const {assert,only,key,entities,facts,subject,at,pack,binding,undertaking:sign,refusals,present,direct}=context;
   const {world,story}=pack;
-  assert(only(rule,['mode','relation','origin','redemption','restoration','refusal'])&&rule.mode==='pledged'&&
-    key(rule.relation)&&binding?.contract==='system-exploration'&&binding.readerVersion==='unified-36'&&
+  const {completion}=rule;
+  assert(only(rule,['mode','relation','origin','redemption','restoration','refusal',...(completion?['completion']:[])])&&
+    rule.mode==='pledged'&&key(rule.relation)&&binding?.contract==='system-exploration'&&
+    binding.readerVersion===(completion?'unified-37':'unified-36')&&
     binding.caseId===pack.id&&binding.configId===pack.configId&&binding.packVersion===pack.version&&
     [binding.packSha256,binding.bundleSha256].every(hash=>/^[0-9a-f]{64}$/.test(hash)));
-  // The technical prefix grants no offer, settlement or return channel.
+  // The technical prefix and the complete case share exactly the same field actions.
   assert(only(world,['entities','links','inventory','facts','negotiation','identitySources','identityProof',
     'fieldwork','undertaking','refusals','carriedReturn','returnSites'])&&!world.inventory.length&&
-    only(world.negotiation,['identity','offers'])&&!world.negotiation.offers.length&&!world.returnSites.length&&
-    !story.endings?.length&&!Object.keys(story.receipts??{}).length&&
+    only(world.negotiation,['identity','offers'])&&
     only(world.fieldwork,['topics','routes','anchors','actors','relocations'])&&
     ['routes','anchors','actors','relocations'].every(name=>!world.fieldwork[name]?.length));
   const {origin,redemption,restoration,refusal}=rule;
   const denied=refusals.get(refusal);
+  if(completion) {
+    assert(only(completion,['offer','departure'])&&key(completion.offer)&&key(completion.departure)&&
+      completion.offer!==completion.departure&&sameJSON(world.returnSites,[{at,policy:'voluntary'}])&&
+      sameJSON(world.negotiation.offers,[{id:completion.offer,undertaking:rule.relation,
+        requires:[restoration.fact,sign.receiptFact],visibleWith:[],excludes:[refusal]}])&&
+      story.endings?.length===1&&story.receipts?.[completion.offer]);
+  } else assert(!world.negotiation.offers.length&&!world.returnSites.length&&
+    !story.endings?.length&&!Object.keys(story.receipts??{}).length);
   assert(only(sign,['id','signer','actionTarget','sourceAction','at','promise','requires','excludes','receiptFact','cost'])&&
     sign.id===rule.relation&&sign.at===at&&sign.signer!==subject&&sign.cost===1&&sign.promise?.target===sign.signer&&
     sign.promise.at===at&&sameJSON(sign.requires,[sign.promise.fact])&&sameJSON(sign.excludes,[refusal])&&
@@ -82,7 +91,8 @@ export function createPledgedProperty(rule,context) {
   }
   function valid(s) {
     const property=s.carriedReturnState;
-    if(!property||property.instanceId!==instanceId||!only(property,['phase','instanceId','redemption','restoration'])) return false;
+    if(!property||property.instanceId!==instanceId||
+      !only(property,['phase','instanceId','redemption','restoration',...(completion?['settlement']:[])])) return false;
     const {redemption:redeemed,restoration:restored}=property;
     return property.phase===(restored?'restored':redeemed?'redeemed':'pledged')&&
       (restored?objectHeldBy(s,instanceId,subject)&&sameJSON(s.objectHolders,{[instanceId]:subject}):sameJSON(s.objectHolders,{}))&&
@@ -118,5 +128,46 @@ export function createPledgedProperty(rule,context) {
     event.receipt=receipt(s,signature,next.revision);
     return event.receipt;
   }
-  return {initial,candidates,apply,signAt,originActions:new Set([stallId,promiseId]),outputs:[redemption.fact,restoration.fact]};
+  // The two histories may interleave. Both must precede the one acceptance
+  // command that settles the signed terms, with the original still held.
+  function ready(s) {
+    return !!completion&&s.history.length===s.revision&&s.position===at&&present(s,subject)&&!s.evidence.includes(refusal)&&
+      !!s.undertakingReceipt&&s.carriedReturnState?.phase==='restored'&&valid(s)&&
+      (!!s.consentReceipt===!!s.carriedReturnState.settlement);
+  }
+  function settlement(s,revision) {
+    const {redemption,restoration}=s.carriedReturnState;
+    const signed=s.undertakingReceipt;
+    if(!restoration||revision<=Math.max(signed.revision,restoration.revision)) return null;
+    return {relation:rule.relation,sourceAction:completion.offer,subject,at,instanceId,packSha256,bundleSha256,
+      signerId:signer,promiseRevision:signed.promiseRevision,undertakingRevision:signed.revision,
+      redemptionRevision:redemption.revision,restorationRevision:restoration.revision,revision};
+  }
+  const references=record=>({redemptionRevision:record.redemptionRevision,undertakingRevision:record.undertakingRevision,
+    restorationRevision:record.restorationRevision,settlementRevision:record.revision});
+  function settle(s,next,event) {
+    const record=settlement(s,next.revision);
+    next.carriedReturnState={...s.carriedReturnState,settlement:record};
+    Object.assign(event,{at,settlement:record},references(record));
+    Object.assign(next.consentReceipt,references(record));
+  }
+  function authorized(s,consent,event) {
+    if(!ready(s)||event?.at!==at||consent.offerId!==completion.offer||
+      consent.revision!==s.revision||consent.elapsed!==s.elapsed) return false;
+    const entry=s.history[consent.revision-1], record=settlement(s,consent.revision);
+    return record&&entry?.id==='offer:'+subject+':'+completion.offer&&
+      sameJSON(entry.args,{targetId:subject,offerId:completion.offer})&&
+      sameJSON(record,s.carriedReturnState.settlement)&&sameJSON(record,event.settlement)&&
+      Object.entries(references(record)).every(([key,value])=>consent[key]===value&&event[key]===value);
+  }
+  function depart(s,next,event) {
+    const {revision}=s.consentReceipt;
+    const departure={sourceAction:completion.departure,recipientId:subject,at,revision:next.revision,
+      consentRevision:revision,settlementRevision:s.carriedReturnState.settlement.revision,
+      carried:[{instanceId,holderId:subject,restorationRevision:s.carriedReturnState.restoration.revision}]};
+    next.carriedReturnState={...s.carriedReturnState,phase:'departed',departure};
+    event.departure=departure;
+  }
+  return {initial,candidates,apply,signAt,ready,settle,authorized,depart,
+    originActions:new Set([stallId,promiseId]),outputs:[redemption.fact,restoration.fact]};
 }

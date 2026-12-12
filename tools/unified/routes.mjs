@@ -23,6 +23,7 @@ const routes = {
   'outsider.r06':'act_inspect_dispatch_slip e-poststation-ceremony act_inspect_ceremony_register act_inspect_initial_oath e-ceremony-outpost act_inspect_capital_preorder e-outpost-witness act_verify_oath_order_mismatch act_arrange_witness_attendance e-witness-outpost act_complete_onsite_witness act_identify_hero act_talk_hero act_witness_resolve_oath_hero act_repatriate_hero',
   'trend.r07':'do-id-a do-letter do-leave go-0-1 do-id-b go-1-2 do-schedule identify open do-show agree send',
   'fall.r04':'do-id-a do-safe do-voice go-0-1 do-id-b go-1-2 do-scene identify open do-judge agree send',
+  'lost.r05':'do-id-a do-stall do-redeem go-0-1 do-id-b identify open do-restored do-promise do-signed agree send',
   'fall.r08':'do-id-a go-0-1 do-id-b do-secret go-1-2 do-power do-chain identify open do-private do-court agree send',
   'trend.r08':'do-copy go-0-1 do-private do-id-a do-id-b identify open do-check do-destroy agree send',
   'despair.r07':'do-id-a go-0-1 do-seal go-1-2 do-id-b identify open do-quiet do-joint agree send',
@@ -436,6 +437,7 @@ export const accountabilityRevisits={
   'outsider.r11':words('do-id-a go-0-1 do-id-b go-1-2 identify open go-2-1 do-fake go-1-2 do-audit do-strip go-2-1 go-1-2 do-receipt agree send'),
 };
 export const alternateRoutes = {
+  'lost.r05':words('do-id-a do-stall do-redeem go-0-1 do-id-b identify open do-promise do-signed do-restored agree send'),
   'outsider.r04':words(`act_inspect_tailor_order e-tailor-gatewatch act_inspect_gate_register e-gatewatch-verification
     act_inspect_detention_roster e-verification-muster act_lift_family_detention act_confirm_families_evacuated
     act_identify_hero act_talk_hero act_urge_hero_only_roster e-muster-gatewatch act_inspect_gate_dispatch
@@ -505,3 +507,25 @@ export const alternateRoutes = {
   'cult.r10':words('do-id-a go-0-1 do-id-b do-false go-1-2 do-back do-ready do-main identify open do-handoff agree send'),
   'cult.r11':words('do-id-a do-time go-0-1 do-id-b do-command go-1-2 do-protect do-safe do-cut identify open agree send'),
 };
+
+export function pledgedReturnPaths() {
+  const path=primaryRoutes['lost.r05'], alternate=alternateRoutes['lost.r05'];
+  const ready=path.slice(0,-2), dialogue=words('do-id-a do-stall go-0-1 do-id-b identify open');
+  const pad=(prefix,hour=31)=>{
+    const away=prefix.filter(id=>id.startsWith('go-')).length%2;
+    const cycle=away?['go-1-0','go-0-1']:['go-0-1','go-1-0'];
+    return [...prefix,...Array((hour-prefix.length)/2).fill(cycle).flat()];
+  };
+  return {
+    revisit:words('do-id-a do-stall go-0-1 do-promise do-signed do-id-b identify open go-1-0 do-redeem go-0-1 do-restored agree send'),
+    early:words('go-0-1 do-promise do-signed go-1-0 do-id-a do-stall do-redeem go-0-1 do-id-b identify open do-restored agree send'),
+    delayed:[...path.slice(0,8),'go-1-0','go-0-1',...path.slice(8)],
+    branches:[[...dialogue,'do-refusal0'],[...path.slice(0,7),'do-promise','do-refusal0']],
+    deadlines:[
+      [['do-stall'],'do-redeem'],[['do-id-a','go-0-1','do-promise'],'do-signed'],
+      [path.slice(0,7),'do-restored'],[path.slice(0,7),'do-refusal0'],
+      [alternate.slice(0,9),'do-restored'],[path.slice(0,9),'do-signed'],
+    ].map(([prefix,action])=>[...pad(prefix),action]).concat([[...pad(ready,30),'go-1-0','go-0-1']]),
+    success:[...pad(ready,30),'agree','send'],
+  };
+}

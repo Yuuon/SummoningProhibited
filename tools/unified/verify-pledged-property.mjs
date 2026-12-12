@@ -8,6 +8,7 @@ import {digest,json} from '../story-migration/producer.mjs';
 import {primaryRoutes} from './routes.mjs';
 import {choose,execute,loadBuild,pointers,sha,snapshot} from './verify.mjs';
 import {serveUnified} from './serve.mjs';
+import {verifyPledgedReturn} from './verify-pledged-return.mjs';
 
 const [root,normal,baseline,legacy,candidates,playwright,chrome]=process.argv.slice(2);
 assert(root&&normal&&baseline&&legacy&&candidates&&!!playwright===!!chrome,
@@ -265,7 +266,9 @@ for(const key of ['packSha256','bundleSha256','readerVersion']) {
 }
 await assert.rejects(fresh().loadSave(main[3][1].raw),{code:'unsupported-reader'});
 await assert.rejects(readers[1]().loadSave(main[3][0].raw),{code:'unsupported-reader'});
-await assert.rejects(prior.partial.consumer().loadSave(main[3][0].raw),{code:'unsupported-reader'});
+if(prior.partial.cases.has(caseId)) {
+  for(const pair of [main[3],main[8],main[10],lateRefusal.at(-1)]) await cold(prior.partial.consumer,pair[0]);
+} else await assert.rejects(prior.partial.consumer().loadSave(main[3][0].raw),{code:'unsupported-reader'});
 for(const make of [directory.consumer,standard.partial.consumer])
   await assert.rejects(make().loadSave(main[3][0].raw),{code:'pack-not-registered'});
 
@@ -320,16 +323,22 @@ blocked(main[7],restore,s=>{s.history[2]=ordinary.history[2];});
 await assert.rejects(fresh().loadSave(session.raw),{code:'pack-not-registered'});
 console.log('Ordinary readings, wrong signer, changed object, forged receipts and binding controls passed');
 
+await verifyPledgedReturn({build:standard,prior,cold,source,ledger,
+  legacy:{make:readers[1],binding:oldBinding,adapter:adapters[1]},
+  control:{session,make:control,refs:pointers(weak.sourceMap)},
+  createSystemExploration:(await from(normal,'dist/system-exploration.mjs')).createSystemExploration});
+
 const olderFixture='fall-r04-protection-witness';
 for(const dir of [standard,prior,build]) {
-  assert.equal(dir.directory.rows.size,105);
-  assert(!dir.directory.rows.has(id));
-  assert.equal(dir.partial.cases.size,dir===standard?2:dir===prior?3:4);
+  assert.equal(dir.directory.rows.size,dir===prior?105:106);
+  assert.equal(dir.directory.rows.has(id),dir!==prior);
+  const withBoth=dir===build||dir===prior&&prior.partial.cases.has(caseId);
+  assert.equal(dir.partial.cases.size,dir===standard?2:withBoth?4:3);
 }
 for(const next of [standard,build]) {
   for(const [category,list,key] of [['directory','rows','slotKey'],['partial','cases','partialSlotKey']]) {
     for(const [name,oldRow] of prior[category][list]) {
-      if(name===olderFixture&&next===standard) {
+      if([olderFixture,caseId].includes(name)&&next===standard) {
         assert(!next.partial.cases.has(name));
         continue;
       }
@@ -402,8 +411,9 @@ if(playwright) {
         assert.equal(await page.locator('button[data-action^="offer:"],button[data-action^="return:"]').count(),0);
       }
       await enter(url);
-      assert.equal(await page.locator('#case-row option').count(),106);
-      assert.equal(await page.locator('#case-row option[value="lost.r05"],#case-row option[value="'+caseId+'"]').count(),0);
+      assert.equal(await page.locator('#case-row option').count(),107);
+      assert.equal(await page.locator('#case-row option[value="lost.r05"]').count(),1);
+      assert.equal(await page.locator('#case-row option[value="'+caseId+'"]').count(),0);
       await page.close();
       await enter(partialUrl);
       assert.equal(await page.locator('#case-row option[value="'+caseId+'"]').count(),1);

@@ -1,6 +1,6 @@
 // A signature has an acting speaker and a distinct document hotspot.
 // The pledge and its redemption, in contrast, must refer to the same original site.
-export function compilePledgedProperty(source,spec,{actionVerbs,facts,subject,id,check}) {
+export function compilePledgedProperty(source,spec,{actionVerbs,facts,subject,id,check,completion}) {
   const {returnRule,opening,dispute}=source.fieldNegotiation;
   const {investigationBeats,investigationSpeakers}=source.investigation;
   const same=(a,b)=>Array.isArray(a)&&a.length===b.length&&a.every((v,i)=>v===b[i]);
@@ -57,7 +57,29 @@ export function compilePledgedProperty(source,spec,{actionVerbs,facts,subject,id
   Object.assign(pointers[spec.redemption],{origin:pointers[spec.origin].evidence,
     relation:'/fieldNegotiation/dispute/id',worldRule:'/world/carriedReturn/redemption'});
   Object.assign(pointers[spec.restoration],{redemption:pointers[spec.redemption].result,worldRule:'/world/carriedReturn/restoration'});
-  return {pointers,carriedReturn:{mode:'pledged',relation,origin,redemption:redeem,restoration:restore,refusal:refusal.fact},
+  const carriedReturn={mode:'pledged',relation,origin,redemption:redeem,restoration:restore,refusal:refusal.fact};
+  if(completion!==undefined) {
+    const agreement=completion?.agreement, departure=completion?.departure;
+    const offer=source.actions.find(a=>a.id===agreement), send=source.actions.find(a=>a.id===departure);
+    const base='/fieldNegotiation/agreements/'+agreement;
+    const terms=source.fieldNegotiation.agreements[agreement], beat=investigationBeats[agreement];
+    check(completion&&same(Object.keys(completion).sort(),['agreement','departure'])&&
+      actionVerbs.get(agreement)==='offer'&&actionVerbs.get(departure)==='return'&&
+      departure===returnRule.actionId&&[offer,send].every(a=>a.at===returnRule.position&&
+        a.target===subject&&a.afterIdentity===true)&&terms?.tier==='optimal'&&
+      beat?.length===1&&beat[0][0]==='me'&&beat[0][1]===terms.receipt.summary&&
+      terms.receipt.steps.at(-1)===terms.receipt.summary&&terms.outcome.quote===terms.receipt.summary,
+      base,'须由原本人协议同次结清及同意，另行当场送还');
+    for(const a of [offer,send]) {
+      const path='/actions/'+source.actions.indexOf(a);
+      pointers[a.id]={at:path+'/at',target:path+'/target',identity:path+'/afterIdentity',cost:path+'/cost',
+        agreement:base,signature:pointers[spec.signature].result,restoration:pointers[spec.restoration].result,
+        worldRule:'/world/carriedReturn/completion',...(a===offer?{settlement:base+'/receipt/summary',
+          requires:path+'/requires',excludes:path+'/visibleWhen/excludes'}:{returnRule:'/fieldNegotiation/returnRule'})};
+    }
+    carriedReturn.completion={offer:id(agreement),departure:id(departure)};
+  }
+  return {pointers,carriedReturn,
     undertaking:{id:relation,signer:promise.target,actionTarget:sign.target,sourceAction:sign.sourceAction,
       at:sign.at,promise,requires:[promise.fact],excludes:[claim],receiptFact:sign.fact,cost:1}};
 }

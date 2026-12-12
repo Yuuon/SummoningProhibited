@@ -45,15 +45,17 @@ const witnessedStatementReaderVersion = 'unified-33';
 const witnessProtectionReaderVersion = 'unified-34';
 const independentReviewReaderVersion = 'unified-35';
 const pledgedPropertyReaderVersion = 'unified-36';
+const pledgedReturnReaderVersion = 'unified-37';
 export const supportsReaderVersion = version =>
   [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,offerBasisReaderVersion,publicDisclosureReaderVersion,
     requiredOfferActionReaderVersion,filedDisclosureReaderVersion,contractSettlementReaderVersion,crossSiteHandoffReaderVersion,
     scenePassageReaderVersion,hotspotHandoffReaderVersion,initialAssociationReaderVersion,separateHandoffReaderVersion,
     releaseHandoffReaderVersion,subjectStatementReaderVersion,witnessedCheckReaderVersion,preventionReaderVersion,
     stagedPreventionReaderVersion,reviewedHandoffReaderVersion,fieldTrialReaderVersion,arrangementReaderVersion,continuityReaderVersion,custodyReaderVersion,
-    conditionalSignatureReaderVersion,verifiedReliefReaderVersion,accountabilityReaderVersion,escortedReviewReaderVersion,linkedSignatureReaderVersion,privateReviewReaderVersion,protectedReviewReaderVersion,subjectTestimonyReaderVersion,contactHandoffReaderVersion,witnessedStatementReaderVersion,witnessProtectionReaderVersion,independentReviewReaderVersion,pledgedPropertyReaderVersion].includes(version);
+    conditionalSignatureReaderVersion,verifiedReliefReaderVersion,accountabilityReaderVersion,escortedReviewReaderVersion,linkedSignatureReaderVersion,privateReviewReaderVersion,protectedReviewReaderVersion,subjectTestimonyReaderVersion,contactHandoffReaderVersion,witnessedStatementReaderVersion,witnessProtectionReaderVersion,independentReviewReaderVersion,pledgedPropertyReaderVersion,pledgedReturnReaderVersion].includes(version);
 export const readerVersionForPack = ({world,evaluation}) =>
-  world.carriedReturn?.mode==='pledged'?pledgedPropertyReaderVersion:
+  world.carriedReturn?.mode==='pledged'?
+    (world.carriedReturn.completion?pledgedReturnReaderVersion:pledgedPropertyReaderVersion):
   world.witnessProtection?.review?independentReviewReaderVersion:
   world.witnessProtection?witnessProtectionReaderVersion:
   world.publicDisclosure?.method==='witnessed-statement'?witnessedStatementReaderVersion:
