@@ -76,6 +76,7 @@ const verbs = {
   fileDisclosureDossier:{label:'将现场材料入卷',category:'inspect'},
   publishDossier:{label:'公开本次卷宗',category:'inspect'},
   verifyDossierHearing:{label:'参加卷宗听证',category:'inspect'},
+  settleObligation:{label:'与本人办理合同结清',category:'talk'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -130,7 +131,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     items,atPlace,positionOf,subject,openedBySubject,timeLimit:pack.timeLimit});
   const fieldItems=new Set([fieldwork?.gear?.item,...[...(fieldwork?.pickups.values()??[])].map(row=>row.item)]);
   const obligations=createWorldObligations(world.obligations,{assert:requireWorld,only,key,records,positive,places,entities,facts,
-    subject,openedBySubject});
+    subject,openedBySubject,fieldOrigins:fieldwork?.origins});
+  if(obligations?.originActions.size) requireWorld(!transfer?.rule.immediate&&fixedBinding?.contract==='system-exploration'&&
+    fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
   const present=(s,id)=>fieldwork?fieldwork.present(s,id):atPlace(s,id);
   const canAttend=(id,at)=>entities.get(id)?.at===at||[...(fieldwork?.relocations.values()??[])].some(rule=>
     rule.to===at&&rule.actors.includes(id));
@@ -361,7 +364,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     requireWorld((negotiation.opening===undefined||facts.has(negotiation.opening))&&
       (negotiation.openingCost===undefined||positive(negotiation.openingCost))&&(offers.size>0||transfer?.rule.immediate||inspectionOnly)&&
       [...offers.values()].every(offer=>only(offer,['id','requires','consent','visibleWith','undertaking','relief','transfer',
-        'present','excludes','obligation','procedure','channel','passage','fieldEffect','localHandoff','publicCorrection',
+        'present','excludes','obligation','obligationOutcome','procedure','channel','passage','fieldEffect','localHandoff','publicCorrection',
         'publicDisclosure','disclosureResolution','summoningSource','cost','basisAction','requiredActions'])&&records(offer.requires)&&participants(offer.present)&&
         validRequiredActions(offer)&&
         (offer.cost===undefined||positive(offer.cost))&&
@@ -376,9 +379,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         (!relief||!offer.requires.includes(relief.onPostFact)||offer.relief===relief.unit)&&
         (offer.transfer===undefined||transfer?.rule.id===offer.transfer&&offer.requires.includes(transfer.rule.receipt))&&
         (!transfer||!offer.requires.includes(transfer.rule.receipt)||offer.transfer===transfer.rule.id)&&
-        (offer.obligation===undefined||obligations?.byRelation.has(offer.obligation))&&
-        (!obligations||[...obligations.byRelation.values()].every(rule=>
-          !offer.requires.includes(rule.resultFact)||offer.obligation===rule.relationId))&&
+        (obligations?obligations.validOffer(offer):offer.obligation===undefined&&offer.obligationOutcome===undefined)&&
         (procedures?procedures.validOffer(offer):offer.procedure===undefined)&&
         (returnChannel?returnChannel.validOffer(offer):offer.channel===undefined)&&
         (localPassage?localPassage.validOffer(offer):offer.passage===undefined)&&
@@ -437,7 +438,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const outcomes=['moved','observed','talked','focused','identified','persuaded','confronted','secured',
     'withdrawn','operated','waited','used','compared','requested','reserved','received','acknowledged','opened','agreed','returned',
     'signed','refused','relief-dispatched','relief-on-post','gathered','quoted','transferred','researched','equipped','photographed',
-    'relocated','obligation-released','procedure-prepared','procedure-effective','device-tested','passage-cleared','passage-cooperated',
+    'relocated','obligation-released','obligation-settled','procedure-prepared','procedure-effective','device-tested','passage-cleared','passage-cooperated',
     'carry-authorized','publication-stopped','publication-conflict-resolved','witness-read','material-taken','material-discarded',
     'collaborator-ready','local-handoff-completed','public-record-reconciled','public-record-corrected',
     'public-disclosure-prepared','material-disclosed','hearing-dossier-submitted','public-disclosure-followed-up',
@@ -530,7 +531,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(undertaking ? {undertakingReceipt:null} : {}),
       ...(relief ? {reliefRecords:{dispatch:null,takeover:null}} : {}),
       ...(transfer?transfer.initial():{}),
-      ...(obligations?{obligations:obligations.initial()}:{}),
+      ...(obligations?{obligations:obligations.initial(),...obligations.initialReceipts()}:{}),
       ...(procedures?{procedureRecords:procedures.initial()}:{}),
       ...(deviceTests?deviceTests.initial():{}),
       ...(returnChannel?{channelOutputs:returnChannel.initial()}:{}),
@@ -650,7 +651,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       sameJSON(receipt.actionBasis,basis)&&sameJSON(event.actionBasis,basis);
   }
   const offerReady=(s,offer)=>localConditions(s,offer)&&hasComparisonRecords(s,offer.requires)&&(!offer.undertaking||signed(s))&&
-    (!offer.relief||reliefOnPost(s))&&(!offer.transfer||transfer.recorded(s))&&(!offer.obligation||obligations.released(s,offer.obligation))&&
+    (!offer.relief||reliefOnPost(s))&&(!offer.transfer||transfer.recorded(s))&&(!offer.obligation||obligations.ready(s,offer))&&
     (!offer.procedure||procedureReceipt(s,offer))&&(!offer.channel||returnChannel.review(s))&&
     (!offer.passage||localPassage.current(s))&&(!offer.localHandoff||localHandoff.current(s))&&
     (!offer.publicCorrection||publicCorrection.current(s))&&
@@ -683,6 +684,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           (!offer.basisAction||receipt.basisRevision>0&&receipt.basisRevision===offerBasisRevision(s,offer)&&
             receipt.basisRevision===acceptance?.basisRevision&&receipt.revision>receipt.basisRevision)&&
           (!offer.requiredActions||actionBasedConsent(s,offer,receipt,acceptance))&&
+          (!offer.obligationOutcome||obligations.authorized(s,offer,receipt,acceptance))&&
           (!offer.fieldEffect||receipt.fieldEffectRevision===fieldEffect.current(s)?.revision&&
             receipt.fieldEffectRevision===acceptance?.fieldEffectRevision&&receipt.revision>receipt.fieldEffectRevision)&&
           (!offer.procedure||receipt.procedureRevision===procedureReceipt(s,offer)?.revision&&
@@ -1109,7 +1111,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'photograph':
         event.type=verb==='photograph'?'photographed':'researched';
         if(choice.variant) event.variant=choice.variant;
-        if(requiredActionIds.has(choice.id)||publicDisclosure?.originActions?.has(choice.id)) event.at=s.position;
+        if(requiredActionIds.has(choice.id)||publicDisclosure?.originActions?.has(choice.id)||obligations?.originActions.has(choice.id))
+          event.at=s.position;
         if(verb==='photograph') next.inventory={...s.inventory,[args.instanceId]:s.inventory[args.instanceId]-1};
         message=learn(choice.discovery)??'现场材料与已有记录相符。';
         break;
@@ -1123,8 +1126,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         message=learn([choice.relocation.resultFact]);
         break;
       case 'releaseObligation':
-        obligations.apply(next,choice.obligation,event);
-        message=learn([choice.obligation.resultFact]);
+      case 'settleObligation':
+        message=learn([obligations.apply(s,next,choice.obligation,event,verb)]);
         break;
       case 'compare':
         event.type='compared';
@@ -1196,6 +1199,11 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         if(choice.offer.summoningSource) {
           event.sourceCutRevision=summoningSource.current(s).revision;
           next.consentReceipt.sourceCutRevision=event.sourceCutRevision;
+        }
+        if(choice.offer.obligationOutcome) {
+          const basis=obligations.consentBasis(s,choice.offer);
+          Object.assign(event,basis);
+          Object.assign(next.consentReceipt,basis);
         }
         if(choice.offer.requiredActions) {
           const basis={at:s.position,actionBasis:consentActionBasis(s,choice.offer)};

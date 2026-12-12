@@ -10,7 +10,7 @@ import {digest,json,sha256} from './producer.mjs';
 const eventFor={talk:'talked',observe:'observed',sign:'signed',signSubject:'signed',verify:'identified',negotiate:'opened',
   raise:'refused',offer:'agreed',return:'returned',dispatch:'relief-dispatched',takeover:'relief-on-post',
   check:'compared',present:'compared',transfer:'transferred',read:'researched',ask:'researched',relocate:'relocated',use:'used',
-  releaseObligation:'obligation-released',clearPassage:'passage-cleared',divertPassage:'passage-cooperated',
+  releaseObligation:'obligation-released',settleObligation:'obligation-settled',clearPassage:'passage-cleared',divertPassage:'passage-cooperated',
   readyCollaborator:'collaborator-ready',completeHandoff:'local-handoff-completed',
   authorizeCarry:'carry-authorized',haltPublication:'publication-stopped',resolvePublicationConflict:'publication-conflict-resolved',
   reconcilePublicRecord:'public-record-reconciled',publishPublicCorrection:'public-record-corrected',
@@ -80,7 +80,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const witnessOmissions=[];
   let undertaking, relief, transfer, identity, obligation, omitted, passage, passageCooperation, carriedReturn, localPublication;
   let passageCheckPointers;
-  let localHandoff, localHandoffSource, publicCorrection, publicDisclosure;
+  let localHandoff, localHandoffSource, publicCorrection, publicDisclosure, settlementAction, contractSource;
   const summoningSource=mapping.summoningSource?{checks:[]}:null;
   for(const [index,action] of source.actions.entries()) {
     const sourceId=action.id, verb=actionVerbs.get(sourceId);
@@ -101,6 +101,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       check:['category','requires','grant'],present:['category','requires','grant','afterIdentity'],transfer:['category','requires','grant'],
       read:['category','grant','requires'],ask:['category','grant','requires','afterIdentity'],
       relocate:['category','requires','grant','actorMoves'],releaseObligation:['category','requires','grant','afterIdentity'],
+      settleObligation:['category','requires','grant','afterIdentity'],
       clearPassage:['category','requires','grant','afterIdentity'],divertPassage:['category','requires','grant'],
       readyCollaborator:['category','requires','grant'],completeHandoff:['category','requires','grant','afterIdentity'],
       authorizeCarry:['category','requires','grant','afterIdentity'],
@@ -111,7 +112,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...Object.fromEntries([...sourceOperations.keys()].map(verb=>[verb,['category','requires','grant']])),
       use:['category','grant','requires','type','instanceId'],
       omit:['category','requires','grant']};
-    const withConditions=field&&(sourceOperations.has(verb)||disclosureOperations.has(verb)||['read','ask','relocate','raise','offer','verify','present','releaseObligation',
+    const withConditions=field&&(sourceOperations.has(verb)||disclosureOperations.has(verb)||['read','ask','relocate','raise','offer','verify','present','releaseObligation','settleObligation',
       'clearPassage','divertPassage','readyCollaborator','completeHandoff',
       'authorizeCarry','haltPublication','resolvePublicationConflict','signSubject','use','omit',
       'reconcilePublicRecord','publishPublicCorrection'].includes(verb));
@@ -127,7 +128,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     if(withConditions) {
       for(const name of Object.keys(visibleWhen)) check(name==='excludes'&&verb!=='verify'||
         name==='actorPresent'&&['read','ask','verify','offer'].includes(verb)||
-        name==='completedAction'&&(['raise','present','ask','releaseObligation','clearPassage','completeHandoff','authorizeCarry',
+        name==='completedAction'&&(['raise','present','ask','releaseObligation','settleObligation','clearPassage','completeHandoff','authorizeCarry',
           'resolvePublicationConflict','signSubject','followPublicDisclosure'].includes(verb)||witnessOmit),
       path+'/visibleWhen/'+name,'未映射条件');
       check(Array.isArray(visibleIf)&&visibleIf.every(fact=>facts.has(fact)),path+'/visibleIf','未知前置事实');
@@ -135,7 +136,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       check(actorPresent===undefined||actorOrigins.has(actorPresent),path+'/visibleWhen/actorPresent','未知在场人物');
     }
     if(completedAction!==undefined||['present','clearPassage','completeHandoff','authorizeCarry',
-      'resolvePublicationConflict','signSubject'].includes(verb)) {
+      'resolvePublicationConflict','signSubject','settleObligation'].includes(verb)) {
       check(completedAction===opening.id&&
       target===subject&&at===returnRule.position&&afterIdentity===true,path+'/visibleWhen/completedAction','须完成原本人开谈');
     }
@@ -515,6 +516,13 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           resultFact:id(grant),cost:action.cost};
         break;
       }
+      case 'settleObligation':
+        check(field&&mapping.contractSettlement?.action===sourceId&&!settlementAction&&typeof mapping.obligation?.relationId==='string'&&
+          action.category==='talk'&&facts.get(grant)?.kind==='fact'&&facts.get(grant).source===target,
+          path,'合同结清须由现场本人按原动作办理');
+        settlementAction=action;
+        when.acquired=id(grant);
+        break;
       case 'releaseObligation': {
         const relation=mapping.obligation;
         check(field&&relation?.action===sourceId&&!obligation&&obligationScopes.includes(relation.scope),path,'缺唯一、有效的源关系范围');
@@ -586,7 +594,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           (!summoningSource||summoningSource.cut&&(summoningSource.checks.length?
             summoningSource.checks.every(check=>requires.map(id).includes(check.resultFact)):
             requires.map(id).includes(summoningSource.cut.resultFact)))&&
-          (!mapping.obligation||obligation&&requires.includes(partial?.resultFact??obligation.resultFact)),
+          (!mapping.obligation||obligation&&(mapping.contractSettlement||requires.includes(partial?.resultFact??obligation.resultFact))),
         path,'同意缺少原包授权或前置步骤');
         when.offer=id(sourceId);
         const offer={id:when.offer,requires:requires.filter(fact=>facts.get(fact).kind==='fact').map(id),
@@ -615,7 +623,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         break;
     }
     const runtimeId=[['check','present'].includes(verb)?'compare':verb==='signSubject'?'sign':verb,local,
-      verb==='use'?id(action.instanceId):verb==='raise'?id(grant):verb==='check'?id(requires[0]):verb==='releaseObligation'?obligation.relationId:
+      verb==='use'?id(action.instanceId):verb==='raise'?id(grant):verb==='check'?id(requires[0]):verb==='releaseObligation'||verb==='settleObligation'?id(mapping.obligation.relationId):
         when.offer??when.variant].filter(Boolean).join(':');
     const beats=investigation.investigationBeats[sourceId];
     const backdrop=investigation.investigationBackdrops?.[sourceId];
@@ -706,6 +714,64 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       offer.requiredActions=proofs.map(({rule})=>rule);
       mappedActions[runtimeId].requiredActions=proofs.map(({pointer})=>pointer);
     }
+  }
+  check(Boolean(settlementAction)===Boolean(mapping.contractSettlement)&&Boolean(settlementAction)===Boolean(mapping.agreementEffects),
+    '/fieldNegotiation/agreements','缺原合同办理或按协议区分的事务绑定');
+  if(settlementAction) {
+    const spec=mapping.contractSettlement;
+    const release=sourceActions.get(mapping.obligation.action);
+    const sourceEntry=id=>Object.entries(mappedActions).find(([,entry])=>entry.id===id);
+    const [settleId,settlePointer]=sourceEntry(settlementAction.id);
+    const [releaseId,releasePointer]=sourceEntry(release.id);
+    const [books,benefit,shortfall]=['contract','benefit','shortfall'].map(key=>{
+      const original=sourceActions.get(spec[key]), entry=sourceEntry(spec[key]);
+      const path=entry?.[1].path??settlePointer.path;
+      const evidence=facts.get(original?.grant);
+      check(entry&&actionVerbs.get(original.id)==='read'&&original.afterIdentity===undefined&&
+        evidence?.kind==='fact'&&evidence.source===original.target&&!evidence.derivedFrom&&
+        source.actions.filter(action=>action.grant===original.grant).length===1,
+        path,'合同及分支核验须绑定原现场调查和独立的产出记录');
+      return {action:original,pointer:entry[1],rule:{actionId:entry[0],fact:id(original.grant),
+        target:targetId(original.target),at:id(original.at)}};
+    });
+    check(obligation&&obligation.scope==='agreement'&&mapping.obligation.relationId===fieldNegotiation.dispute?.id&&
+      release.target===settlementAction.target&&release.at===settlementAction.at&&release.afterIdentity===true&&
+      release.visibleWhen?.completedAction===opening.id,releasePointer.path,'结清与退出须办理同一现场本人的原关系');
+    check(!books.action.requires?.length&&[benefit,shortfall].every(({action})=>
+      action.requires?.length===1&&action.requires[0]===books.action.grant)&&
+      benefit.action.visibleWhen?.excludes?.includes(shortfall.action.grant)&&
+      shortfall.action.visibleWhen?.excludes?.includes(benefit.action.grant),
+      settlePointer.path+'/requires','合同、可兑现核验与空头核算须保留来源和互斥');
+    check(settlementAction.requires?.join()===benefit.action.grant&&release.requires?.join()===shortfall.action.grant,
+      settlePointer.path+'/requires','办理须分别使用原可兑现或空头核验');
+    obligation.contractSettlement={sourceAction:id(settlementAction.id),releaseAction:id(release.id),
+      contract:books.rule,benefit:benefit.rule,shortfall:shortfall.rule,
+      excludes:(settlementAction.visibleWhen.excludes??[]).map(id),resultFact:id(settlementAction.grant),cost:settlementAction.cost};
+    const effectSteps={
+      settlement:{action:settlementAction,mode:'settled',worldId:settleId},
+      releaseObligation:{action:release,mode:'released',worldId:releaseId},
+    };
+    const used=new Set();
+    for(const [sourceId,{offer,runtimeId}] of compiledAgreements) {
+      const effect=mapping.agreementEffects?.[sourceId];
+      const step=effect&&Object.hasOwn(effectSteps,effect.kind)?effectSteps[effect.kind]:null;
+      const pointer=mappedActions[runtimeId];
+      const original=sourceActions.get(sourceId);
+      check(step&&!used.has(step.mode)&&effect.sourceAction===step.action.id&&effect.resultFact===step.action.grant&&
+        original.requires?.length===1&&original.requires[0]===effect.resultFact,
+        pointer.path+'/requires','本人协议须按原 ID 引用各自唯一的实际办理');
+      used.add(step.mode);
+      offer.obligationOutcome=step.mode;
+      pointer.effect={actionId:step.worldId,sourceAction:mappedActions[step.worldId].path+'/id',resultFact:pointer.path+'/requires/0'};
+    }
+    check(used.size===2&&Object.keys(mapping.agreementEffects).length===2,
+      '/fieldNegotiation/agreements','定性结清与退出须各有一份原本人协议');
+    contractSource={relation:'/fieldNegotiation/dispute/id',settlement:settlePointer.path,release:releasePointer.path,
+      origins:Object.fromEntries(Object.entries({contract:books,benefit,shortfall}).map(([key,{rule,pointer}])=>[key,{
+        actionId:rule.actionId,action:pointer.path+'/id',target:pointer.path+'/target',at:pointer.path+'/at',
+        grant:pointer.path+'/grant',evidence:'/evidence/'+source.evidence.findIndex(fact=>fact.id===rule.fact),
+        ...(key==='contract'?{}:{requires:pointer.path+'/requires',excludes:pointer.path+'/visibleWhen/excludes'}),
+      }]))};
   }
   const fixedOfferActions=offers.some(offer=>offer.requiredActions);
   check(!field||identity,'/actions','缺现场身份映射');
@@ -871,7 +937,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     story:{intro:source.intro,choices,nodes:scenes,speakers,receipts,endings,
       investigation:Object.fromEntries(investigationKeys.map(key=>[key,investigation[key]]))},
   };
-  const localOnly=partial||materialWitness||publicDisclosure||fixedOfferActions||optimalOffers.length>1;
+  const localOnly=partial||materialWitness||publicDisclosure||fixedOfferActions||settlementAction||optimalOffers.length>1;
   const sourceMap={kind:partial?'partial-obligation-witness':materialWitness?mapping.scope:'isolated-comparison',row,cells:mapping.cells,
     source:{file:candidate.file,sha256:candidate.sha256,version:source.version,id:source.id,configId:source.configId},
     target:localOnly?{caseId:packId}:{caseId:packId,selector:'case='+packId},
@@ -883,6 +949,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       [offer.id,'/fieldNegotiation/agreements/'+sourceId])),
     ...(comparisonChain?{comparisonChain}:{}),
     ...(localHandoffSource?{localHandoff:localHandoffSource}:{}),
+    ...(contractSource?{contractSettlement:contractSource}:{}),
     ...(field?{projections,actors:Object.fromEntries(actors.map(({id},i)=>[id,'/actors/'+i])),
       evidence:Object.fromEntries(source.evidence.map(({id},i)=>[id,'/evidence/'+i]))}:{}),
     ...(materialInputs||obligation||mapping.sourceAudit?{
@@ -895,7 +962,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     ...(mapping.sourceReference?{sourceReference:mapping.sourceReference}:{}),
   };
   try {
-    if(summoningSource||publicDisclosure||fixedOfferActions) {
+    if(summoningSource||publicDisclosure||fixedOfferActions||settlementAction) {
       validateCatalogPack(pack);
       const packSha256=digest(pack);
       createSystemExploration(pack,{fixedBinding:{contract:'system-exploration',caseId:pack.id,configId:pack.configId,
@@ -929,6 +996,7 @@ export async function emitCandidateComparisons(out,comparisons,{readerVersion}={
     manifest.push({contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
       packSha256,readerVersion:readerVersion?.(pack)??
         (pack.world.summoningSource||pack.world.publicDisclosure||pack.evaluation?.best?.offers||
+          pack.world.obligations?.some(rule=>rule.contractSettlement)||
           pack.world.negotiation?.offers?.some(offer=>offer.requiredActions)?
           readerVersionForPack(pack):'1'),
       bundleSha256:digest({packSha256,sourceMap}),path});

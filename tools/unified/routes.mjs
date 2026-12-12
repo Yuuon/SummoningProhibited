@@ -79,6 +79,7 @@ const routes = {
   'cult.r06': 'do-id-a do-order go-0-1 do-id-b do-altar go-1-2 identify open do-cut do-verify go-2-1 do-halt go-1-2 agree send',
   'cult.r10': 'do-id-a go-0-1 do-id-b do-false go-1-2 do-back identify open do-ready do-main do-handoff agree send',
   'cult.r11': 'do-id-a do-time go-0-1 do-id-b do-command go-1-2 identify open do-safe do-protect do-cut agree send',
+  'trend.r05': 'do-id-b do-books go-0-1 do-id-a go-1-2 identify open do-money do-paid agree send',
   'trend.r06': 'do-id-a go-0-1 do-id-b identify open go-1-0 do-order do-print go-0-1 do-private agree send',
   'trend.r09': 'do-first go-0-1 do-id-a do-id-b identify open go-1-0 do-typo go-0-1 do-cross do-warn agree send',
   'trend.r10': 'do-id-b do-alley go-0-1 do-id-a go-1-2 identify open do-standby do-anon do-leave agree send',
@@ -90,7 +91,13 @@ const routes = {
   'pursuit.r10': 'do-id-a go-0-1 do-id-b do-main go-1-2 do-spare identify open do-time do-escape agree send',
 };
 export const primaryRoutes = Object.fromEntries(Object.entries(routes).map(([row,route]) => [row,words(route)]));
+const trendR05AtOpening='go-0-1 do-id-a go-1-0 do-id-b go-0-2 identify open go-2-0 do-books';
+export const trendR05OriginalRoutes=[
+  words(trendR05AtOpening+' go-0-2 do-money do-paid agree send'),
+  words(trendR05AtOpening+' do-empty go-0-2 do-exit accept send'),
+];
 export const alternateRoutes = {
+  'trend.r05':words('do-id-b do-books do-empty go-0-1 do-id-a go-1-2 identify open do-exit accept send'),
   'fall.r12':words(filedDossier+' do-hearing accept send'),
   'royal-mandate.r10':words('do-id-b go-0-1 do-id-a go-1-2 identify open do-fake do-safe accept send'),
   'outsider.r12':words('do-first do-second go-0-2 do-public go-2-1 do-id-b go-1-0 do-id-a go-0-2 identify open do-choice agree send'),
