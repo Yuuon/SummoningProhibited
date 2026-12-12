@@ -17,6 +17,8 @@ const departureRoutes = {
   'desire.r07':'do-id-a do-record go-0-1 do-id-b do-letter do-escort go-1-2 identify open do-quiet do-meet agree send',
 };
 const routes = {
+  'trend.r07':'do-id-a do-letter do-leave go-0-1 do-id-b go-1-2 do-schedule identify open do-show agree send',
+  'despair.r07':'do-id-a go-0-1 do-seal go-1-2 do-id-b identify open do-quiet do-joint agree send',
   'reform.r12':'do-id-a do-sketch go-0-1 do-id-b do-joint do-manual go-1-2 do-witness do-seal do-shared identify open agree send',
   'fall.r05':'do-id-a do-letter do-witness do-seal go-0-1 do-id-b identify open do-sign agree send',
   'despair.r11':'do-id-a do-plan go-0-1 do-id-b do-trial do-core do-beacon identify open agree send',
@@ -143,6 +145,28 @@ export const uprisingR04OpenFirst=words('do-id-a do-hospital go-0-1 do-id-b do-r
 export const uprisingR12OpenFirst=words('do-id-b go-0-1 do-id-a go-1-2 identify open do-wire do-connect go-2-1 do-promise go-1-2 do-public agree send');
 export const trendR04Revisit=words('do-id-a go-0-1 do-id-b go-1-2 do-receipt go-2-0 do-risk go-0-2 identify open do-stop go-2-1 go-1-2 do-takeover agree send');
 export const uprisingR11PublishFirst=words('do-raw go-0-1 do-stop go-1-2 do-protect do-reveal go-2-1 do-id-a go-1-2 go-2-0 do-id-b go-0-1 go-1-2 identify open agree send');
+// Reach both sides of the cutoff using only original edges.
+export function relocationLimits(row,steps=primaryRoutes[row],refusal='do-refusal0',move=id=>id) {
+  const escort=row==='trend.r07', relocation=escort?2:7, offer=steps.length-2;
+  const pad=(index,time=31)=>{
+    const route=steps.slice(0,index), origin=escort&&index===relocation;
+    if((time-route.length)%2) route.push(...(origin?['go-0-1','go-1-2','go-2-0']:['go-2-0','go-0-1','go-1-2']).map(move));
+    const cycle=origin?['go-0-1','go-1-0']:['go-2-1','go-1-2'];
+    while(route.length<time) route.push(...cycle.map(move));
+    return route;
+  };
+  const exhausted=[relocation,offer-1,offer].map(index=>({path:pad(index),last:steps[index]}));
+  exhausted.push({path:pad(relocation),last:refusal});
+  return {exhausted,success:[...pad(offer,30),...steps.slice(offer)]};
+}
+export const relocationFirst={
+  'trend.r07':words('do-letter do-leave do-id-a go-0-1 do-id-b go-1-2 identify open do-schedule do-show agree send'),
+  'despair.r07':words('go-0-2 do-quiet go-2-1 do-seal go-1-2 do-joint go-2-0 do-id-a go-0-2 do-id-b identify open agree send'),
+};
+export const relocationRevisits={
+  'trend.r07':words('do-id-a do-letter do-leave go-0-1 do-id-b go-1-2 do-schedule go-2-0 go-0-2 identify open do-show agree send'),
+  'despair.r07':words('do-id-a go-0-1 do-seal go-1-2 do-id-b identify open do-quiet go-2-1 go-1-2 do-joint agree send'),
+};
 export function custodyDeadlines(row,steps=primaryRoutes[row],move=id=>id) {
   const shared=row==='reform.r12';
   return (shared?[8,9,12]:[3,9]).map(index=>{
@@ -194,6 +218,8 @@ export const trialRevisits={
   'lost.r09':words('do-id-a do-piece go-0-1 do-id-b go-1-2 identify open do-cross do-trial go-2-1 go-1-2 do-recover agree send'),
 };
 export const alternateRoutes = {
+  'trend.r07':words('do-id-a go-0-1 do-id-b go-1-2 do-schedule go-2-0 do-letter do-leave go-0-2 identify open do-show agree send'),
+  'despair.r07':words('do-id-a go-0-2 do-id-b identify open do-quiet go-2-1 do-seal go-1-2 do-joint agree send'),
   'reform.r12':words('do-id-a do-sketch go-0-1 do-id-b go-1-2 identify open go-2-1 do-manual do-joint go-1-2 do-witness do-seal do-shared agree send'),
   'fall.r05':words('do-id-a go-0-1 do-id-b identify open go-1-0 do-witness do-seal do-letter go-0-1 do-sign agree send'),
   'despair.r11':words('do-id-a go-0-1 do-id-b identify open go-1-0 do-plan go-0-1 do-trial do-core do-beacon agree send'),

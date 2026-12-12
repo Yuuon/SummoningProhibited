@@ -3,7 +3,8 @@ function sourceValue(document,path) {
     path.slice(1).split('/').reduce((value,part)=>value&&Object.hasOwn(value,part)?value[part]:undefined,document):undefined;
 }
 
-export function planFieldDeparture(source,{field,departure:spec,materialInputs},{id,targetId,check,actionVerbs}) {
+export function planFieldDeparture(source,mapping,helpers) {
+  const {field,departure:spec,materialInputs}=mapping, {id,targetId,check,actionVerbs}=helpers;
   if(spec===undefined) return null;
   const actions=new Map(source.actions.map((action,index)=>[action.id,{action,path:'/actions/'+index}]));
   const facts=new Map(source.evidence.map((fact,index)=>[fact.id,{fact,path:'/evidence/'+index}]));
@@ -16,6 +17,7 @@ export function planFieldDeparture(source,{field,departure:spec,materialInputs},
     const points=source.hotspots[at]??[], index=points.findIndex(point=>point.id===id);
     return {point:points[index],path:'/hotspots/'+at+'/'+index};
   };
+  if(spec.to!==undefined) return planRelocatedOffer(source,mapping,helpers,{actions,facts,hotspot,subject,returnSite,opening});
   const anchor=hotspot(at,target), evidence=facts.get(grant);
   check(field&&site&&at===spec.at&&at===returnSite&&target===spec.target&&anchor.point&&
     grant===spec.resultFact&&actionVerbs.get(spec.action)==='relocate'&&actorMoves===undefined&&
@@ -90,4 +92,87 @@ export function planFieldDeparture(source,{field,departure:spec,materialInputs},
       ...(action.requires?{requires:path+'/requires'}:{}),...(visibleWhen?.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),
       participants:Object.fromEntries(actors.slice(0,relocation.actors.length).map(({actor,provenance})=>[actor.id,provenance.label])),
       followup:followupPath,followupRequires:followupPath+'/requires/'+followup.requires.indexOf(grant),offer:offerPath}};
+}
+
+// A source hotspot may move the subject to an existing scene, or be the
+// participant who leaves before another hotspot signs. Neither adds a route.
+function planRelocatedOffer(source,mapping,helpers,{actions,facts,hotspot,subject,returnSite,opening}) {
+  const {id,targetId,check,actionVerbs}=helpers;
+  const {departure:spec,field,undertaking,identityMaterials,materialInputs}=mapping;
+  const {action:move,path='/actions'}=actions.get(spec.action)??{};
+  const {action:follow,path:next='/actions'}=actions.get(spec.followup)??{};
+  const {action:offer,path:last='/actions'}=actions.get(spec.basisOffer)??{};
+  const {action:refusal,path:reject='/actions'}=actions.get(spec.refusal)??{};
+  const {action:verify,path:identity='/actions'}=[...actions.values()].find(({action})=>action.identify)??{};
+  const {at,target,grant,cost}=move??{}, site=source.nodes.find(node=>node.id===at&&!node.terminal);
+  const point=hotspot(at,target), signer=hotspot(follow?.at,follow?.target);
+  const movesSubject=spec.to!=='offscene';
+  const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  function original(action,path,verb) {
+    const item=facts.get(action?.grant);
+    check(item&&actionVerbs.get(action.id)===verb&&action.cost===1&&item.fact.source===action.target&&
+      item.fact.kind===(verb==='raise'?'claim':'fact')&&source.actions.filter(a=>a.grant===action.grant).length===1,
+    path,'须绑定唯一原行动、地点来源、时数和结果');
+    return item.path;
+  }
+  const evidence=original(move,path,'relocate'), followEvidence=original(follow,next,movesSubject?'present':'sign');
+  original(refusal,reject,'raise');
+  check(field&&site&&at===spec.at&&target===spec.target&&grant===spec.resultFact&&target!==subject&&
+    point.point?.kind==='ledger'&&move.category==='inspect'&&move.actorMoves===undefined&&
+    !source.actors?.length&&!field.aliases&&!field.groups&&!spec.escort&&
+    equal(move.visibleWhen?.excludes,[refusal.grant])&&equal(follow.visibleWhen?.excludes,[refusal.grant]),
+  path,'位移和后续办理须保留原现场、动作及排除条件');
+  const person=movesSubject?subject:target, actorSource=movesSubject?hotspot(returnSite,subject):point;
+  const handler=movesSubject?point:signer;
+  check(equal(spec.actors,[person])&&spec.actorSource===actorSource.path+'/label'&&
+    spec.handlerSource===handler.path+'/label'&&sourceValue(source,spec.actorSource)?.trim()&&
+    sourceValue(source,spec.handlerSource)?.trim()&&handler.point?.kind==='ledger',
+  path+'/target','参与者与办理人须逐一回指原热点');
+  check(follow.at===returnSite&&verify?.at===returnSite&&verify.target===subject&&
+    offer?.target===subject&&offer.at===returnSite&&offer.negotiation==='agree'&&offer.afterIdentity===true&&
+    actionVerbs.get(offer.id)==='offer'&&equal(offer.requires,[follow.grant])&&equal(offer.visibleWhen?.excludes,[refusal.grant]),
+  last,'本人同意须保留实际后续结果与原排除项');
+  const requirement=follow.requires?.indexOf(grant);
+  check(requirement>=0&&follow.requires.length===2&&!refusal.requires?.length,next+'/requires','后续办理缺少实际位移依据');
+  const support=follow.requires[1-requirement];
+  function reading(fact,where) {
+    const found=[...actions.values()].find(({action})=>action.grant===fact);
+    original(found?.action,found?.path??where,'read');
+    check(equal(found.action.visibleWhen?.excludes,[refusal.grant]),found.path+'/visibleWhen','缺原拒绝排除');
+    return found;
+  }
+  const basis=reading(support,next+'/requires');
+  let destination,sign,identityCondition;
+  if(movesSubject) {
+    const proof=source.identityRule.proof;
+    check(spec.to===returnSite&&at!==returnSite&&actorSource.point?.dialogue&&equal(verify.visibleIf,[grant])&&
+      move.requires?.length===1&&reading(move.requires[0],path+'/requires').action.target===target&&
+      basis.action.at===returnSite&&follow.target===subject&&follow.afterIdentity===true&&
+      follow.visibleWhen.completedAction===opening&&proof.length===2&&!undertaking&&
+      equal(identityMaterials?.[follow.id],proof)&&equal(materialInputs?.[follow.id],[...proof,support]),
+    path,'本人带离须绑定原到场条件、核身双证和另行实查的材料');
+    check(refusal.at===at&&refusal.target===target&&refusal.afterIdentity===false&&!refusal.visibleWhen.completedAction&&
+      equal(refusal.visibleWhen.excludes,[grant]),reject,'须保留带离前现场拒绝');
+    identityCondition=identity+'/visibleIf/0';
+  } else {
+    check(at===returnSite&&!move.requires?.length&&!verify.visibleIf&&follow.category==='inspect'&&
+      follow.target!==subject&&follow.target!==target&&basis.action.target!==target&&
+      undertaking?.subjectOfTransfer===support&&Object.keys(undertaking).every(key=>['id','subjectOfTransfer'].includes(key))&&
+      !source.nodes.some(node=>node.id===spec.to)&&source.edges.every(edge=>edge.from!==spec.to&&edge.to!==spec.to),
+    next,'签认须回指独立接应依据、原签认人及不接入地图的退场');
+    check(refusal.at===at&&refusal.target===subject&&refusal.afterIdentity===true&&
+      refusal.visibleWhen?.completedAction===opening&&equal(refusal.visibleWhen.excludes,[follow.grant,refusal.grant,grant]),
+    reject,'须保留本人开谈后、实际退场前的拒绝窗口');
+    destination={id:id(spec.to),label:'离开现场',x:site.x,y:site.y};
+    sign=follow.id;
+  }
+  const relocation={id:id(grant),at:id(at),target:targetId(target),actors:[id(person)],to:id(spec.to),
+    requires:(move.requires??[]).map(id),excludes:move.visibleWhen.excludes.map(id),resultFact:id(grant),cost};
+  return {action:move.id,basisOffer:offer.id,relocation,destination,sign,handler:id(handler.point.id),
+    actors:[{actor:{id:id(person),layouts:[]},entity:{id:id(person),at:id(at)},existing:true,origin:id(movesSubject?returnSite:at)}],
+    source:{action:path,at:path+'/at',target:path+'/target',hotspot:point.path,grant:path+'/grant',cost:path+'/cost',evidence,
+      ...(move.requires?{requires:path+'/requires'}:{}),excludes:path+'/visibleWhen/excludes',
+      participants:{[person]:spec.actorSource},handler:spec.handlerSource,refusal:reject,refusalExcludes:reject+'/visibleWhen/excludes',
+      followup:next,followupRequires:next+'/requires/'+requirement,followEvidence,followupExcludes:next+'/visibleWhen/excludes',
+      support:basis.path,offer:last,...(identityCondition?{identityCondition,destinationSource:identity+'/at'}:{})}};
 }

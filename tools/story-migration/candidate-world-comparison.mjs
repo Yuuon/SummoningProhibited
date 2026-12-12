@@ -362,7 +362,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...Object.fromEntries([...sourceOperations.keys()].map(verb=>[verb,['category','requires','grant']])),
       use:['category','grant','requires','type','instanceId'],
       omit:['category','requires','grant']};
-    const withConditions=field&&(sourceOperations.has(verb)||disclosureOperations.has(verb)||['read','ask','relocate','raise','offer','verify','present','releaseObligation','settleObligation',
+    const withConditions=field&&(verb==='sign'&&departure?.sign===sourceId||sourceOperations.has(verb)||disclosureOperations.has(verb)||
+      ['read','ask','relocate','raise','offer','verify','present','releaseObligation','settleObligation',
       'beginPassage','clearPassage','divertPassage','readyCollaborator','completeHandoff','preventAtSite',
       'issueCredential','runTrial','recoverTrial',
       'testContinuity','isolateFunction','verifyContinuity',
@@ -489,8 +490,9 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       }
       case 'sign':
         check(!undertaking&&requires.length===2&&facts.get(grant)?.kind==='fact',path,'缺签收材料或签收凭据');
+        check(mapping.undertaking?.excludes===undefined,path+'/visibleWhen','签认排除条件只能取自原行动');
         undertaking={...mapping.undertaking,signer:id(target),at:id(at),requires:requires.map(id),
-          receiptFact:id(grant),cost:action.cost};
+          receiptFact:id(grant),cost:action.cost,...(excludes.length?{excludes:excludes.map(id)}:{})};
         break;
       case 'signSubject': {
         check(field&&subjectAgreement&&!undertaking&&action.category==='talk'&&facts.get(grant)?.kind==='fact'&&
@@ -1148,6 +1150,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(handler?{handler:{id:participant,hotspot:'/hotspots/'+at+'/'+source.hotspots[at].findIndex(point=>point.id===target),
         result:path+'/grant'}}:{}),
       ...(verb==='sign'&&field&&mapping.sourceAudit?{signer:path+'/target',location:path+'/at',materials:path+'/requires',receipt:path+'/grant'}:{}),
+      ...(verb==='sign'&&excludes.length?{excludes:path+'/visibleWhen/excludes',cost:path+'/cost',worldRule:'/world/undertaking'}:{}),
       ...(verb==='signSubject'?{signer:path+'/target',location:path+'/at',cost:path+'/cost',identity:path+'/afterIdentity',
         opening:openingPointer,requires:path+'/requires',excludes:path+'/visibleWhen/excludes',receipt:path+'/grant',
         worldRule:'/world/undertaking',sources:undertaking.sources.map(({actionId},i)=>({
@@ -1490,10 +1493,15 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(provenance.has(id(ref))?{evidenceSource:provenance.get(id(ref))}:{})}];
   }));
   entities.push(...attendance.values());
-  for(const {entity,existing} of departure?.actors??[]) {
+  if(departure?.handler) {
+    const handler=entities.find(row=>row.id===departure.handler);
+    check(handler,departure.source.handler,'办理人缺原现场热点');
+    handler.kind='person';
+  }
+  for(const {entity,existing,origin} of departure?.actors??[]) {
     const previous=entities.find(row=>row.id===entity.id);
-    check(existing?previous?.at===entity.at:!previous,departure.source.hotspot,'退场或陪同参与者与原现场冲突');
-    if(existing) previous.kind='person';
+    check(existing?previous?.at===(origin??entity.at):!previous,departure.source.hotspot,'退场或陪同参与者与原现场冲突');
+    if(existing) Object.assign(previous,{kind:'person',at:entity.at});
     else entities.push(entity);
   }
   const anchors=Object.entries(field?.groups??{}).map(([ref,people])=>{
@@ -1556,7 +1564,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     id:packId,configId:packId,version:packId+'-'+(mapping.version??1),profile:source.profile,title:source.title,regionId:source.regionId,
     ...(typeof source.publicTitle==='string'&&source.publicTitle.trim()?{publicTitle:source.publicTitle}:{}),
     start:id(source.start),settlement:id(source.settlement),timeLimit:source.timeLimit,
-    nodes:[...source.nodes.map(node=>({...node,id:id(node.id)})),...(departure?[departure.destination]:[])],
+    nodes:[...source.nodes.map(node=>({...node,id:id(node.id)})),...(departure?.destination?[departure.destination]:[])],
     evaluation:{ordinary:source.scoringPolicy.base.other,optimal:source.scoringPolicy.base.optimal,
       parTime:source.parTime,timeWeight:weight,
       ...(optimalOffers.length?{best:{basis:'voluntary',
@@ -1600,7 +1608,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     ...(contractSource?{contractSettlement:contractSource}:{}),
     ...(initialBindingSource?{initialBinding:initialBindingSource}:{}),
     ...(arrangementSource?{arrangement:arrangementSource}:{}),
-    ...(departure?{departure:{...departure.source,destination:departure.destination.id,
+    ...(departure?{departure:{...departure.source,destination:departure.relocation.to,
       ...(departure.escort?{escort:departure.escort.source}:{})}}:{}),
     ...(field?{projections,actors:Object.fromEntries(actors.map(({id},i)=>[id,'/actors/'+i])),
       evidence:Object.fromEntries(source.evidence.map(({id},i)=>[id,'/evidence/'+i]))}:{}),

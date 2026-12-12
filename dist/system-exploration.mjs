@@ -351,7 +351,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     at:negotiationPlace,present,openedBySubject,comparison:id=>materialChecks.get(id),comparisonRevision,fieldOrigins:fieldwork?.origins,custody:custody?.signature});
   requireWorld(undertaking===undefined||negotiation&&(subjectAgreement&&offers.size>0&&!transfer?.rule.immediate||
     only(undertaking,
-    ['id','subjectOfTransfer','signer','at','requires','receiptFact','cost'])&&
+    ['id','subjectOfTransfer','signer','at','requires','receiptFact','cost','excludes'])&&
+    (undertaking.excludes===undefined||records(undertaking.excludes)&&undertaking.excludes.length>0&&
+      undertaking.excludes.every(fact=>facts.get(fact).kind==='claim'))&&
     key(undertaking.id)&&key(undertaking.subjectOfTransfer)&&undertaking.signer!==subject&&
     person(entities.get(undertaking.signer)??{})&&entities.get(undertaking.signer).at===undertaking.at&&
     positive(undertaking.cost)&&records(undertaking.requires)&&undertaking.requires.length>0&&
@@ -938,7 +940,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
 
   function negotiationChoices(s,entity,add) {
     const {id}=entity;
-    if(!subjectAgreement&&id===undertaking?.signer) add('sign',id,{completed:!!s.undertakingReceipt,
+    if(!subjectAgreement&&id===undertaking?.signer&&localConditions(s,undertaking)) add('sign',id,{completed:!!s.undertakingReceipt,
       blocked:hasFacts(s,undertaking.requires)?null:'尚缺办理签收所需的材料。'});
     for(const step of reliefSteps) if(id===step.target&&s.position===step.at) {
       const ready=hasFacts(s,step.requires)&&(step.verb==='dispatch'||reliefRecorded(s,reliefSteps[0]));
