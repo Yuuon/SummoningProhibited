@@ -20,11 +20,13 @@ const contractSettlementReaderVersion = 'unified-8';
 const crossSiteHandoffReaderVersion = 'unified-9';
 const scenePassageReaderVersion = 'unified-10';
 const hotspotHandoffReaderVersion = 'unified-11';
+const initialAssociationReaderVersion = 'unified-12';
 export const supportsReaderVersion = version =>
   [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,offerBasisReaderVersion,publicDisclosureReaderVersion,
     requiredOfferActionReaderVersion,filedDisclosureReaderVersion,contractSettlementReaderVersion,crossSiteHandoffReaderVersion,
-    scenePassageReaderVersion,hotspotHandoffReaderVersion].includes(version);
-export const readerVersionForPack = ({world,evaluation}) => world.localHandoff?.kind==='hotspot'?
+    scenePassageReaderVersion,hotspotHandoffReaderVersion,initialAssociationReaderVersion].includes(version);
+export const readerVersionForPack = ({world,evaluation}) => world.obligations?.some(rule=>rule.initialBinding!==undefined)?
+  initialAssociationReaderVersion:world.localHandoff?.kind==='hotspot'?
   hotspotHandoffReaderVersion:world.localPassage?.completionTarget!==undefined?
   scenePassageReaderVersion:world.localHandoff?.dispatchAt!==undefined?
   crossSiteHandoffReaderVersion:world.obligations?.some(rule=>rule.contractSettlement!==undefined)?

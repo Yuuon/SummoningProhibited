@@ -17,11 +17,11 @@ const candidate=['royal-r04','triumph','despair-relief','outsider-r05','field-re
   'obligation','six-material-checks','post-check-passage','post-check-effects','instance-and-recovery','outsider-r10',
   'four-regular','regular-two','field-passage','passage-r10','reuse-three','local-handoff','subject-agreement','public-correction',
   'summoning-source','public-disclosure','royal-r10','fall-r12','trend-r05','cult-r09','field-departure','return-material-checks',
-  'return-transactions','cross-site-handoff','scene-passage','hotspot-handoff'];
+  'return-transactions','cross-site-handoff','scene-passage','hotspot-handoff','initial-association'];
 const all=[...direct,...reference,...candidate];
 const accepted=new Map([...rowToCase].map(([row,id])=>[id,row]));
 const fullSlotManifestSha256='90e1b3f12d91bd6700203740bb573f544ec42ae6149427ddb9e6c228d40a2a44';
-const baselineManifestSha256='ac0e502cff6666d9865190292b932e6b2b350417e2becd49e516891acbc195fe';
+const baselineManifestSha256='edce1420ad816c04ae89d94578f1dd620c35aac3ef48ff89af868eb232085693';
 const partialSlotManifestSha256='a15b7d015e181ddf54a76a233100f0df50b329fa7a5b2091243e1805dfa3bce1';
 const previousRuntimeSha256='1350c41203435cf8f6e894d73f5edebaabbbc5a68d8078b951d717ac885693d7';
 
@@ -68,7 +68,7 @@ async function buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256) 
 async function build(output,source,legacy) {
   const ledger=JSON.parse(await pinned(join(repo,'docs/story-migration/ledger.json'),inputPins.ledger));
   await pinned(join(repo,'docs/节点大纲.md'),inputPins.outline);
-  require(rowToCase.size===71&&accepted.size===71,'统一目录须锁定 71 个不同原表行');
+  require(rowToCase.size===72&&accepted.size===72,'统一目录须锁定 72 个不同原表行');
   const scratch=await mkdtemp(join(tmpdir(),'summoning-unified-build-'));
   const cases=new Map();
   try {
@@ -159,8 +159,8 @@ async function build(output,source,legacy) {
     }
     const catalog={version:1,runtimeSha256,rows};
     const partial=await buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256);
-    const baselineManifest=manifest.filter((_,i)=>rows[i].producer!=='hotspot-handoff');
-    require(digest(baselineManifest)===baselineManifestSha256,'既有 69 案的固定绑定发生变化');
+    const baselineManifest=manifest.filter((_,i)=>rows[i].producer!=='initial-association');
+    require(digest(baselineManifest)===baselineManifestSha256,'既有 71 案的固定绑定发生变化');
     const previousPartial={...partial,runtimeSha256:previousRuntimeSha256,cases:Object.fromEntries(
       Object.entries(partial.cases).map(([id,record])=>[id,{...record,runtimeSha256:previousRuntimeSha256}]))};
     require(digest(previousPartial)===partialSlotManifestSha256,'既有局部参照的固定槽绑定发生变化');

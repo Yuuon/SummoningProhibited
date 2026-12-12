@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {execute,loadBuild,sha} from './verify.mjs';
-import {crossSiteHandoffRoutes,trendR05OriginalRoutes} from './routes.mjs';
+import {crossSiteHandoffRoutes,pursuitR12Revisit,trendR05OriginalRoutes} from './routes.mjs';
 import {serveUnified} from './serve.mjs';
 
 const [root,playwright,chrome,reportPath,output] = process.argv.slice(2);
@@ -95,6 +95,10 @@ async function traceRefusal(page,address,row,steps,{afterAction,afterReady=false
     assert.equal(view.consentReceipt,null);
     assert.equal(view.report,null);
     assert(!view.actions.some(action=>action.enabled&&steps.slice(-3).includes(action.id)));
+    if(row==='pursuit.r12') {
+      assert.equal(JSON.parse(saved).state.obligations['pursuit-r12-dispute'],'released');
+      assert(['clean','neutral'].every(id=>view.evidence.some(f=>f.id===id)));
+    }
     const handoff=JSON.parse(saved).state.localHandoffState;
     if(handoff&&!Object.hasOwn(handoff,'ready')) {
       assert.equal(handoff.complete,null);
@@ -395,6 +399,12 @@ const materialCheckPlans={
   'fall.r10':{safe:['route','receive']},
 };
 const transactionStages={
+  'pursuit.r12':{
+    'releaseObligation:point-site0-2:pursuit-r12-dispute':'obligation-released',
+    'read:point-site1-3:neutral':'researched',
+    'compare:subject:check':'compared',
+    'offer:subject:agree':'agreed',
+  },
   'pursuit.r06':{
     'read:point-site1-2:proof':'researched',
     'read:point-site1-3:person':'researched',
@@ -450,12 +460,29 @@ function traceTransactionRefusal(page,address,row,steps) {
 
 async function resumeTransaction(page,address,row,id,revision) {
   const saved=await raw(page,row);
-  const {history,inventory,position,verified,consentReceipt,localHandoffState,undertakingReceipt,localPassageState}=JSON.parse(saved).state;
+  const {history,inventory,position,verified,consentReceipt,localHandoffState,undertakingReceipt,localPassageState,obligations}=JSON.parse(saved).state;
   const {event,args}=history.at(-1), eventType=transactionStages[row][id];
   const findRevision=type=>history.findIndex(({event})=>event.type===type)+1;
   assert.equal(event.type,eventType);
   assert.deepEqual(inventory,{});
-  if(localPassageState) {
+  if(row==='pursuit.r12') {
+    const relation='pursuit-r12-dispute', release=findRevision('obligation-released'), check=findRevision('compared');
+    assert.deepEqual(obligations,{[relation]:release?'released':'active'});
+    if(release) {
+      const receipt=history[release-1].event;
+      assert.deepEqual([receipt.at,receipt.target,receipt.relationId,receipt.revision,receipt.facts],
+        ['site0','point-site0-2',relation,release,['clean']]);
+    }
+    if(check) {
+      const neutral=history.findIndex(({id})=>id==='read:point-site1-3:neutral')+1;
+      const entry=history[check-1];
+      assert(neutral>0&&release>0&&check>Math.max(release,neutral));
+      assert.deepEqual(entry.args,{targetId:'subject',materialIds:['clean','neutral']});
+      assert.deepEqual([entry.event.obligationRevision,entry.event.materialRevision],[release,neutral]);
+      if(consentReceipt) assert.deepEqual([consentReceipt.obligationRevision,consentReceipt.materialRevision,
+        consentReceipt.comparisonRevision],[release,neutral,check]);
+    }
+  } else if(localPassageState) {
     const {departure,clearance,blockers}=localPassageState;
     assert.equal(position,'site2');
     assert.deepEqual(Object.values(blockers),[clearance?'passed':'blocking']);
@@ -534,6 +561,7 @@ async function resumeTransaction(page,address,row,id,revision) {
   const view=(await directory.consumer().loadSave(saved)).view();
   assert.equal(view.actions.some(action=>action.enabled&&action.id==='return:subject'),Boolean(consentReceipt));
   if(localHandoffState?.complete?.inputs) assert(!view.actions.some(action=>action.id==='raise:subject:refusal0'));
+  if(row==='pursuit.r12'&&eventType==='compared') assert(!view.actions.some(action=>action.id==='raise:subject:refusal0'));
   if(localPassageState&&['compared','passage-departed','passage-cleared'].includes(eventType)) {
     assert.equal(view.actions.some(action=>action.id==='raise:subject:refusal0'),eventType==='compared');
     assert.equal(view.localPassage.status,eventType==='passage-cleared'?'clear':'blocked');
@@ -620,10 +648,10 @@ async function traceDepartureReturn(address,row,steps,build) {
   return traceAlternate(address,row,{revision,elapsed,score:report.score,coldSha256:sha(session.raw),steps:route},{departure:true});
 }
 
-async function traceDispatchAfterOpening(address,row) {
-  const {session,steps}=await execute(build,directory.rows.get(row),crossSiteHandoffRoutes.dispatchAfterOpening);
+async function traceTransactionRoute(address,row,route,expected) {
+  const {session,steps}=await execute(build,directory.rows.get(row),route);
   const {revision,elapsed,report}=session.view();
-  assert.deepEqual([revision,elapsed,report.score],[16,15,92]);
+  assert.deepEqual([revision,elapsed,report.score],expected);
   return traceAlternate(address,row,{revision,elapsed,score:report.score,coldSha256:sha(session.raw),
     steps:steps.map(({command})=>command.actionId)},{transaction:true});
 }
@@ -998,7 +1026,9 @@ try {
         ...(transactionRows.has(row)?{coldStages,cancelWrites:0,settlement,
           refusal:await traceTransactionRefusal(page,address,row,expected.steps),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{transaction:true})}:{}),
-        ...(row==='despair.r09'?{dispatchAfterOpening:await traceDispatchAfterOpening(address,row)}:{}),
+        ...(row==='despair.r09'?{dispatchAfterOpening:await traceTransactionRoute(address,row,
+          crossSiteHandoffRoutes.dispatchAfterOpening,[16,15,92])}:{}),
+        ...(row==='pursuit.r12'?{revisit:await traceTransactionRoute(address,row,pursuitR12Revisit,[12,11,100])}:{}),
         ...(identityCheckRows.has(row)?{coldStages,cancelWrites:0,settlement,
           refusal:await traceRefusal(page,address,row,expected.steps,{initial:['read:optional-hearsay:hearsay']}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{identityCheck:true})}:{}),

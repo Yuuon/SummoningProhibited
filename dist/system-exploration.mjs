@@ -132,7 +132,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     items,atPlace,positionOf,subject,openedBySubject,timeLimit:pack.timeLimit});
   const fieldItems=new Set([fieldwork?.gear?.item,...[...(fieldwork?.pickups.values()??[])].map(row=>row.item)]);
   const obligations=createWorldObligations(world.obligations,{assert:requireWorld,only,key,records,positive,places,entities,facts,
-    subject,openedBySubject,fieldOrigins:fieldwork?.origins});
+    subject,openedBySubject,fieldOrigins:fieldwork?.origins,materialChecks:negotiation?.materialChecks,comparisonRevision});
   if(obligations?.originActions.size) requireWorld(!transfer?.rule.immediate&&fixedBinding?.contract==='system-exploration'&&
     fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
   const present=(s,id)=>fieldwork?fieldwork.present(s,id):atPlace(s,id);
@@ -883,7 +883,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     }
     subjectAgreement?.candidates(s,add);
     for(const rule of materialChecks.values()) if(rule.at===s.position&&rule.target===id&&localConditions(s,rule)&&openedBySubject(s)) {
-      const acquired=hasFacts(s,rule.materials)&&rule.materials.every(id=>s.history.some(({event})=>event.facts?.includes(id)));
+      const acquired=hasFacts(s,rule.materials)&&rule.materials.every(id=>s.history.some(({event})=>event.facts?.includes(id)))&&
+        (!obligations||obligations.canCompare(s,rule.resultFact));
       add('compare',id,{variant:rule.resultFact,materialCheck:rule,cost:rule.cost,parameters:{materialIds:[...rule.materials]},
         completed:s.evidence.includes(rule.resultFact),blocked:acquired&&hasComparisonRecords(s,rule.requires)?null:'尚缺现场核对所需的材料或依据。'});
     }
@@ -1139,6 +1140,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         if(choice.materialCheck) {
           event.variant=choice.materialCheck.resultFact;
           event.at=s.position;
+          Object.assign(event,obligations?.comparisonBasis(s,event.variant));
         }
         message=learn([choice.materialCheck?.resultFact??choice.comparison.result]);
         break;

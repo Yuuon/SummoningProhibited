@@ -105,6 +105,7 @@ const routes = {
   'pursuit.r08': 'do-id-a do-invite go-0-1 do-id-b do-silent identify open do-verify agree send',
   'pursuit.r09': 'do-id-a go-0-1 do-id-b identify open go-1-0 do-missing do-tags go-0-1 do-past do-now agree send',
   'pursuit.r10': 'do-id-a go-0-1 do-id-b do-main go-1-2 do-spare identify open do-time do-escape agree send',
+  'pursuit.r12': 'do-id-a do-clean go-0-1 do-id-b do-neutral identify open do-check agree send',
 };
 export const primaryRoutes = Object.fromEntries(Object.entries(routes).map(([row,route]) => [row,words(route)]));
 const trendR05AtOpening='go-0-1 do-id-a go-1-0 do-id-b go-0-2 identify open go-2-0 do-books';
@@ -117,7 +118,9 @@ export const crossSiteHandoffRoutes={
   dispatchAfterOpening:words('go-0-2 do-capacity go-2-0 do-id-a do-check go-0-1 do-id-b go-1-2 identify open go-2-0 do-engineer go-0-2 do-transfer agree send'),
   refusal:words('do-brief do-id-a go-0-1 do-id-b go-1-2 identify open do-refusal0'),
 };
+export const pursuitR12Revisit=words('do-id-a go-0-1 do-id-b identify open do-neutral go-1-0 do-clean go-0-1 do-check agree send');
 export const alternateRoutes = {
+  'pursuit.r12':words('do-clean do-id-a go-0-1 do-id-b identify open do-neutral do-check agree send'),
   'pursuit.r06':words('do-id-a do-id-b go-0-1 identify open do-person do-proof do-transfer agree send'),
   'despair.r12':words('do-id-a go-0-1 do-id-b identify open do-survey go-1-0 do-capacity go-0-1 do-receive agree send'),
   'cult.r08':words('do-id-b go-0-1 do-id-a go-1-2 identify open go-2-0 do-patrol go-0-1 do-sign do-watch go-1-2 do-verify do-avoid agree send'),
