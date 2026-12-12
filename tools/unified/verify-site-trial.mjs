@@ -8,6 +8,7 @@ import {digest,json} from '../story-migration/producer.mjs';
 import {primaryRoutes} from './routes.mjs';
 import {choose,execute,loadBuild,pointers,sha,snapshot} from './verify.mjs';
 import {serveUnified} from './serve.mjs';
+import {ordinarySiteTrial,verifySiteReturn} from './verify-site-return.mjs';
 
 const [root,normal,baseline,legacy,candidates,playwright,chrome]=process.argv.slice(2);
 assert(root&&normal&&baseline&&legacy&&candidates&&!!playwright===!!chrome,
@@ -257,7 +258,7 @@ for(const key of ['packSha256','bundleSha256','readerVersion']) {
 }
 await assert.rejects(fresh().loadSave(main[3][1].raw),{code:'unsupported-reader'});
 await assert.rejects(readers[1]().loadSave(main[3][0].raw),{code:'unsupported-reader'});
-await assert.rejects(prior.partial.consumer().loadSave(main[12][0].raw),{code:'unsupported-reader'});
+for(const track of tracks) for(const [session] of track) await cold(prior.partial.consumer,session);
 for(const make of [directory.consumer,standard.partial.consumer])
   await assert.rejects(make().loadSave(main[3][0].raw),{code:'pack-not-registered'});
 for(const edit of [
@@ -286,18 +287,13 @@ for(const edit of [
   assert.throws(()=>createSystemExploration(changed,{fixedBinding:row.binding}),TypeError);
 }
 
-const weak=compileCandidateComparison(original,id,ledger,{
-  cells:mapping.cells,sha256:mapping.sha256,field:mapping.field,
-  actions:mapping.actions.map(([verb,name])=>[[release,limit,neutral].includes(name)?'read':name===trial?'ask':verb,name]),
-});
-const bytes=Buffer.from(json(weak.pack)), weakHash=sha(bytes);
-assert.equal(weakHash,'734655bfa9f9173b2a71534bb64716935bc8b325ebb2b016a2501dc577302590');
-const binding={...row.binding,caseId:weak.pack.id,configId:weak.pack.configId,packVersion:weak.pack.version,
-  readerVersion:'unified-1',packSha256:weakHash,bundleSha256:digest({packSha256:weakHash,sourceMap:weak.sourceMap})};
+const {binding,bytes,sourceMap:weakMap}=ordinarySiteTrial(original,ledger);
+const weakHash=binding.packSha256;
 const control=()=>world.createFixedCaseConsumer({manifest:[binding],readPack:()=>bytes,sha256:sha});
 
 // Only the legacy and intentionally weak control packs can settle here.
-const controls=[control,readers[1]], controlMaps=[pointers(weak.sourceMap),new Map()];
+let primaryControl;
+const controls=[control,readers[1]], controlMaps=[pointers(weakMap),new Map()];
 for(const [index,path] of [...routes.slice(0,4),...near].entries()) {
   const expected=[96,100,94,96,60,null][index];
   let sessions=[await control().createRun(binding,7),start[1]];
@@ -318,6 +314,7 @@ for(const [index,path] of [...routes.slice(0,4),...near].entries()) {
   const ordinary=snapshot(sessions[0]);
   assert(!ordinary.fieldTrialState);
   if(index===0) {
+    primaryControl=ordinary;
     assert.deepEqual(ordinary.evidence,state(main[12]).evidence);
     for(const i of [7,8,10,11]) {
       assert.equal(ordinary.history[i].event.type,'researched');
@@ -333,12 +330,12 @@ for(const [index,path] of [...routes.slice(0,4),...near].entries()) {
 }
 console.log('Matching old scores without the required environment or preview records rejected',weakHash);
 
-const olderFixtures=['fall-r04-protection-witness','lost-r05-pledge-witness'];
+const olderFixtures=['fall-r04-protection-witness','lost-r05-pledge-witness',caseId];
 for(const dir of [standard,prior,build]) {
-  assert.equal(dir.directory.rows.size,106);
-  assert(!dir.directory.rows.has(id));
-  assert.equal(dir.partial.cases.size,dir===standard?2:dir===prior?4:5);
-  assert.equal(dir.partial.cases.has(caseId),dir===build);
+  assert.equal(dir.directory.rows.size,dir===prior?106:107);
+  assert.equal(dir.directory.rows.has(id),dir!==prior);
+  assert.equal(dir.partial.cases.size,dir===standard?2:5);
+  assert.equal(dir.partial.cases.has(caseId),dir!==standard);
 }
 for(const next of [standard,build]) {
   for(const [category,list,key] of [['directory','rows','slotKey'],['partial','cases','partialSlotKey']]) {
@@ -355,6 +352,9 @@ for(const next of [standard,build]) {
   }
 }
 assert.equal(directory.catalog.runtimeSha256,standard.directory.catalog.runtimeSha256);
+const full=directory.rows.get(id);
+assert.deepEqual(full,standard.directory.rows.get(id));
+for(const path of [full.binding.path,full.sourceMap]) assert.deepEqual(await build.read(path),await standard.read(path));
 for(const name of ['lost.r06','lost.r09','lost.r05']) {
   const oldRow=prior.directory.rows.get(name), path=primaryRoutes[name];
   const origins=pointers(await directory.sourceMap(oldRow));
@@ -376,7 +376,9 @@ for(const ref of prior.partial.cases.values()) {
   assert(action);
   await cold(fresh,s.submit(prior.buildV03Command(view,action)).session);
 }
-console.log('106+2 bindings, bytes, slots, both prior technical slices and representative saves passed');
+console.log('106+2 bindings, bytes, slots, three prior technical slices and representative saves passed');
+await verifySiteReturn({build:standard,prior,source,ledger,createSystemExploration,cold,
+  legacy:{adapter:adapters[1],make:readers[1]},preview:{row,pack,tracks,expired,near:nearTracks},ordinary:primaryControl});
 
 if(playwright) {
   const {chromium}=await import(pathToFileURL(resolve(playwright)));
@@ -416,8 +418,8 @@ if(playwright) {
         assert.equal(await page.locator('button[data-action^="offer:"],button[data-action^="return:"]').count(),0);
       }
       await enter(url);
-      assert.equal(await page.locator('#case-row option').count(),107);
-      assert.equal(await page.locator('#case-row option[value="'+id+'"]').count(),0);
+      assert.equal(await page.locator('#case-row option').count(),108);
+      assert.equal(await page.locator('#case-row option[value="'+id+'"]').count(),1);
       assert.equal(await page.locator('#case-row option[value="'+caseId+'"]').count(),0);
       await page.close();
       await enter(partialUrl);

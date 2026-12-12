@@ -195,8 +195,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     subject,present,sites,openedBySubject});
   const pledged=world.carriedReturn?.mode==='pledged';
   const siteTrial=world.fieldTrial?.operation==='site-return-preview';
+  const previewOnly=siteTrial&&world.fieldTrial.settlement===undefined;
   const inspectionOnly=Boolean(negotiation&&!offers.size&&!transfer&&!procedures&&!obligations&&!handoff&&!relief&&
-    (pledged?undertaking:(siteTrial||deviceTests||witnessReadings||world.witnessProtection)&&!undertaking));
+    (pledged?undertaking:(previewOnly||deviceTests||witnessReadings||world.witnessProtection)&&!undertaking));
   const participants=ids=>ids===undefined||Array.isArray(ids)&&ids.length>0&&new Set(ids).size===ids.length&&
     ids.every(id=>person(entities.get(id)??{}));
   const identitySite=negotiation?.identity;
@@ -372,7 +373,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const fieldTrial=createFieldTrial(world.fieldTrial,{...traceContext,sites,present,checks:materialChecks,
     comparisonRevision,refusals,entities,pack,binding:fixedBinding});
   if(fieldTrial) requireWorld(!transfer&&!returnChannel&&!localPassage&&
-    (siteTrial?inspectionOnly&&!materialRules.length:offers.size===1&&materialRules.length===1));
+    (previewOnly?inspectionOnly:offers.size===1)&&materialRules.length===(siteTrial?0:1));
   const reviewContext={...traceContext,sites,present,checks:materialChecks,
     comparisonRevision,refusals,identityProof,offers,binding:fixedBinding};
   const privateReview=createPrivateReview(world.privateReview,reviewContext);
@@ -388,7 +389,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   requireWorld(!(materialPrevention&&publicDisclosure?.prevention));
   const prevention=materialPrevention??publicDisclosure?.prevention;
   const preventionRevision=s=>prevention.revision?prevention.revision(s):comparisonRevision(s,prevention.resultFact);
-  if(witnessedCheck||prevention||(fieldTrial&&!siteTrial)||afterReview) requireWorld(!(witnessedCheck&&prevention)&&offers.size>0&&!negotiation.openingOnIdentity&&
+  if(witnessedCheck||prevention||(fieldTrial&&!previewOnly)||afterReview) requireWorld(!(witnessedCheck&&prevention)&&offers.size>0&&!negotiation.openingOnIdentity&&
     materialChecks.size===materialRules.length&&!transfer?.rule.immediate&&fixedBinding?.contract==='system-exploration'&&
     fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
   const requiredActionIds=new Set([...offers.values()].flatMap(offer=>

@@ -14,18 +14,25 @@ export function createSiteTrial(rule,context) {
   const {world,story}=pack;
   const {id,operation,action,previewSite,inputs}=rule;
   const refusal=refusals.get(rule.refusal);
-  // Preview only. The original voluntary destination is a condition of the
-  // test, not an executable return site or a source of consent.
-  assert(only(rule,['id','operation','at','subject','previewSite','inputs','release','rangeCheck','siteCheck','action','refusal'])&&
+  const {settlement}=rule;
+  const full=settlement!==undefined;
+  // The preview-only binding cannot acquire an executable destination by
+  // adding an offer or changing the reader on a saved envelope.
+  assert(only(rule,['id','operation','at','subject','previewSite','inputs','release','rangeCheck','siteCheck','action','refusal','settlement'])&&
     key(id)&&rule.subject===subject&&rule.at===at&&operation==='site-return-preview'&&
     sameJSON(previewSite,{recipientId:subject,at,policy:'voluntary'})&&
     only(world,['entities','links','inventory','facts','negotiation','identitySources','identityProof',
-      'fieldwork','refusals','fieldTrial','returnSites'])&&world.inventory.length===0&&!world.returnSites.length&&
-    only(world.negotiation,['offers','identity'])&&!world.negotiation.offers.length&&
-    !story.endings?.length&&!Object.keys(story.receipts??{}).length&&
+      'fieldwork','refusals','fieldTrial','returnSites'])&&world.inventory.length===0&&
+    only(world.negotiation,['offers','identity'])&&
+    (full?only(settlement,['agreement','departure'])&&key(settlement.agreement)&&key(settlement.departure)&&
+      settlement.agreement!==settlement.departure&&world.negotiation.offers.length===1&&
+      sameJSON(world.returnSites,[{at,policy:'voluntary'}])&&
+      sameJSON(Object.keys(story.receipts),[settlement.agreement])&&story.endings?.length===1&&
+      sameJSON(story.endings[0].when,{event:'returned',target:subject,basis:'voluntary',offer:settlement.agreement}):
+      !world.returnSites.length&&!world.negotiation.offers.length&&!story.endings?.length&&!Object.keys(story.receipts??{}).length)&&
     only(world.fieldwork,['topics','actors','routes','anchors','relocations'])&&
     ['actors','routes','anchors','relocations'].every(k=>!world.fieldwork[k]?.length)&&
-    binding?.contract==='system-exploration'&&binding.readerVersion==='unified-38'&&
+    binding?.contract==='system-exploration'&&binding.readerVersion===(full?'unified-39':'unified-38')&&
     binding.caseId===pack.id&&binding.configId===pack.configId&&binding.packVersion===pack.version&&
     [binding.packSha256,binding.bundleSha256].every(hash=>/^[0-9a-f]{64}$/.test(hash)));
   assert(refusals.size===1&&refusal?.claim===rule.refusal&&refusal.at===at&&refusal.target===subject&&
@@ -106,6 +113,21 @@ export function createSiteTrial(rule,context) {
       siteRevision:prior.siteCheck.revision,preview:{...previewSite,stopped:true,returned:false},
       resultFact:action.resultFact,revision};
   }
+  function validOffer(offer) {
+    return full&&sameJSON(offer,{id:settlement.agreement,fieldTrial:id,requires:[action.resultFact],
+      visibleWith:[],excludes:[rule.refusal]});
+  }
+  function consentBasis(trial) {
+    const {releaseRevision,rangeRevision,siteRevision,identityRevision,openedRevision}=trial;
+    return {trialRevision:trial.revision,siteBasis:{...identity,subject,at,sourceAction:action.sourceAction,
+      releaseRevision,rangeRevision,siteRevision,identityRevision,openedRevision}};
+  }
+  function accepted(s,receipt,event,result) {
+    const entry=s.history[receipt.revision-1];
+    return full&&entry?.id==='offer:'+subject+':'+settlement.agreement&&
+      sameJSON(entry.args,{targetId:subject,offerId:settlement.agreement})&&
+      [receipt,event].every(r=>sameJSON(r?.siteBasis,result.siteBasis));
+  }
   return {originActions:trace.originActions,outputs:all.map(step=>step.resultFact),initial,
-    trialRecord,environmentCandidates,applyEnvironment};
+    trialRecord,environmentCandidates,applyEnvironment,validOffer,accepted,...(full?{consentBasis}:{})};
 }

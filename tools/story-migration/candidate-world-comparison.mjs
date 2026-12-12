@@ -213,13 +213,13 @@ function compilePrivateReview(spec,context) {
     refusal:rejected.id,agreement}};
 }
 
-// The offer and return are audited but absent from the technical projection.
+// Both projections audit the same trial. Only the full projection binds consent and return.
 function compileSiteTrial(spec,context) {
   const {source,subject,returnRule,actionVerbs,check}=context;
   const {locate,same}=reviewSources(context);
-  const {id,operation}=spec, at=returnRule.position;
+  const {id,operation,settlement}=spec, at=returnRule.position;
   const stages=[...siteTrialStages,{key:'action',verb:'runTrial'}];
-  check(same(Object.keys(spec).sort(),['id','operation','refusal',...stages.map(s=>s.key)].sort())&&
+  check(same(Object.keys(spec).sort(),['id','operation','refusal',...(settlement?['settlement']:[]),...stages.map(s=>s.key)].sort())&&
     typeof id==='string'&&id.length>0&&same([...actionVerbs.values()].sort(),
       ['verify','negotiate','read','read',...stages.map(s=>s.verb),'raise','offer','return'].sort()),
   '/actions','环境试转须保留原身份、现场核验、本人试转及拒绝');
@@ -251,6 +251,22 @@ function compileSiteTrial(spec,context) {
     rule.release.at!==at&&rule.siteCheck.at===at&&rule.siteCheck.target!==rule.release.target&&
     !denied.a.requires?.length&&same(denied.a.visibleWhen.excludes,[previous,refusal]),
   '/actions','须在原边界分别办理，再于送还现场核实地点，试转前保留拒绝');
+  if(settlement) {
+    check(same(Object.keys(settlement).sort(),['agreement','departure'])&&context.offers.length===1,
+      '/fieldNegotiation','完整试转须有独立的本人同意和手动送还');
+    const consent=locate(settlement.agreement,'offer'), departure=locate(settlement.departure,'return');
+    const [offer]=context.offers, agreement=source.fieldNegotiation.agreements[consent.a.id];
+    const beats=source.investigation.investigationBeats[consent.a.id];
+    check(offer.id===consent.a.id&&agreement?.tier==='optimal'&&
+      same(beats?.[0],[subject,agreement.outcome.quote])&&same(beats?.[1],['me',agreement.receipt.summary])&&
+      departure.a.id===returnRule.actionId&&departure.a.target===returnRule.targetId,
+    consent.path,'须回指原本人答复、协议回执与送还节点');
+    offer.fieldTrial=id;
+    rule.settlement={agreement:offer.id,departure:departure.a.id};
+    pointers.settlement={agreement:consent.path,trial:consent.path+'/requires/0',
+      response:consent.entry.beats+'/0',receipt:'/fieldNegotiation/agreements/'+consent.a.id+'/receipt',
+      departure:departure.path};
+  }
   return {rule,pointers};
 }
 
@@ -617,10 +633,12 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const pledgeOnly=mapping.scope==='pledged-property-only';
   const siteOnly=mapping.scope==='site-trial-only';
   const noSettlement=protectionOnly||pledgeOnly||siteOnly;
-  check(siteOnly===(mapping.fieldTrial?.operation==='site-return-preview')&&(!siteOnly||
-    field&&mapping.sourceAudit===true&&Object.keys(field).every(k=>k==='beats')&&approvedAgreements.size===1&&
+  const siteTrial=mapping.fieldTrial?.operation==='site-return-preview';
+  check((!siteOnly||siteTrial)&&(!siteTrial||field&&mapping.sourceAudit===true&&
+    (siteOnly?mapping.fieldTrial.settlement===undefined:mapping.scope===undefined&&mapping.fieldTrial.settlement)&&
+    Object.keys(field).every(k=>k==='beats')&&approvedAgreements.size===1&&
     Object.keys(mapping).every(k=>['scope','cells','sha256','field','sourceAudit','actions','fieldTrial'].includes(k))),
-  '/actions','环境试转仅供不含同意与送还的技术见证');
+  '/actions','环境试转须区分技术见证与完整本人送还');
   const pledgeFull=mapping.pledgedReturn!==undefined;
   check((pledgeOnly||pledgeFull)===Boolean(mapping.pledgedProperty)&&(!mapping.pledgedProperty||
     field&&mapping.sourceAudit===true&&Object.keys(field).every(k=>k==='beats')&&approvedAgreements.size===1&&
@@ -1139,7 +1157,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       case 'releaseTracking':
       case 'checkContractRange':
       case 'checkReturnSite':
-        check(siteOnly&&grant,path,'缺环境试转声明或原结果');
+        check(siteTrial&&grant,path,'缺环境试转声明或原结果');
         when.variant=id(grant);
         break;
       case 'runTrial':
@@ -1588,10 +1606,12 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
             excludes.length===1&&excludes[0]===carriedReturn.refusal&&!visibleIf.length&&!actorPresent&&action.category==='talk',
             path,'后续协议须保留本人收回及雇主签单前置');
         }
-        if(siteOnly) {
+        if(siteTrial) {
           check(requires.length===1&&requires[0]===sourceActions.get(mapping.fieldTrial.action?.[0])?.grant&&
             excludes.length===1&&excludes[0]===sourceActions.get(mapping.fieldTrial.refusal)?.grant&&
             !visibleIf.length&&!actorPresent&&action.category==='talk',path,'原协议须仅凭试转结果且未拒绝');
+        }
+        if(siteOnly) {
           witnessOmissions.push({id:sourceId,path,requires:path+'/requires',agreement:'/fieldNegotiation/agreements/'+sourceId,
             reason:'现场试转见证不执行本人同意。'});
           continue;
@@ -1702,7 +1722,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(action.visibleIf?{visibleIf:path+'/visibleIf'}:{}),
       ...(action.visibleWhen?.excludes?{excludes:path+'/visibleWhen/excludes'}:{}),
     });
-    const hint=mappedOffer||siteOnly||pledge||mapping.witnessProtection||witnessed||mapping.subjectTestimony||mapping.protectedReview||mapping.privateReview||linked||mapping.localHandoff?.reviewBasis?.escort?action.publicHints?.evidenceRequired:undefined;
+    const hint=mappedOffer||siteTrial||pledge||mapping.witnessProtection||witnessed||mapping.subjectTestimony||mapping.protectedReview||mapping.privateReview||linked||mapping.localHandoff?.reviewBasis?.escort?action.publicHints?.evidenceRequired:undefined;
     const evidenceRequired=typeof hint==='string'?hint:hint?.text;
     if(evidenceRequired) mappedActions[runtimeId].evidenceRequired=path+'/publicHints/evidenceRequired';
     choices[runtimeId]={label,...(detail?{detail}:{}),...(evidenceRequired?{evidenceRequired}:{})};
@@ -1840,7 +1860,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const {rule:privateReview,pointers:privateReviewSource}=mapping.privateReview?compilePrivateReview(mapping.privateReview,reviewContext):{};
   const {rule:subjectTestimony,pointers:testimonySource}=mapping.subjectTestimony?
     compileSubjectTestimony(mapping.subjectTestimony,reviewContext):{};
-  const {rule:fieldTrial,pointers:trialSource}=siteOnly?compileSiteTrial(mapping.fieldTrial,reviewContext):
+  const {rule:fieldTrial,pointers:trialSource}=siteTrial?compileSiteTrial(mapping.fieldTrial,reviewContext):
     mapping.fieldTrial?compileTrial(mapping.fieldTrial,
     {source,subject,returnRule,actionVerbs,sourceActions,mappedActions,materialChecks,facts,offers,refusals,check}):{};
   const {rule:accountability,pointers:accountabilitySource}=compileAccountability(mapping.accountability,

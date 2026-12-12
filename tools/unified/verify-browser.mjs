@@ -8,7 +8,7 @@ import {crossSiteHandoffRoutes,pursuitR04RescueFirst,pursuitR12Revisit,trendR05O
   uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst,privateReviewPaths,testimonyPaths,independentReviewPaths,trialRevisits,arrangementFirst,arrangementRevisits,
   continuityFirst,continuityRevisits,continuityDeadlines,custodyFirst,custodyRevisits,custodyDeadlines,
   contactHandoffCases,witnessedStatementCases,escortedReviewCases,escortedReviewVisit,escortedReviewEdges,
-  signRecovery,signAll,signRevisit,signLimits,pledgedReturnPaths,protectedReviewPaths,
+  signRecovery,signAll,signRevisit,signLimits,pledgedReturnPaths,siteReturnPaths,protectedReviewPaths,
   accountabilityCases,accountabilityRevisits,primaryRoutes,reliefRecovery,reliefEarly,reliefRevisits,reliefCycles,reliefPad,relocationFirst,relocationRevisits,relocationLimits} from './routes.mjs';
 import {serveUnified} from './serve.mjs';
 
@@ -111,6 +111,12 @@ async function traceRefusal(page,address,row,steps,{afterAction,afterReady=false
     assert.equal(view.consentReceipt,null);
     assert.equal(view.report,null);
     assert(!view.actions.some(action=>action.enabled&&steps.slice(-3).includes(action.id)));
+    if(row==='desire.r10') {
+      assert([7,10].includes(view.elapsed));
+      assert.equal(view.fieldTrialState.environment.siteCheck?.revision??0,view.elapsed===10?7:0);
+      assert.equal(view.fieldTrialState.trial,null);
+      assert(!view.actions.some(a=>a.enabled&&/^(checkReturnSite|runTrial|offer|return|raise):/.test(a.id)));
+    }
     if(row==='lost.r05') {
       const {carriedReturnState:property,undertakingReceipt}=JSON.parse(saved).state;
       assert.deepEqual([property.phase,property.redemption?.revision,undertakingReceipt],
@@ -596,6 +602,9 @@ const reviewPlans={
     initial:['read:optional-report:report'],early:8},
 };
 const transactionStages={
+  'desire.r10':{'releaseTracking:point-site1-3:track':'tracking-released',
+    'checkContractRange:point-site1-3:limit':'contract-range-checked','checkReturnSite:point-site2-3:neutral':'return-site-checked',
+    'runTrial:subject:trial':'field-trial','offer:subject:agree':'agreed'},
   'lost.r05':{'redeemPledge:point-site0-2':'pledge-redeemed','sign:point-site1-3':'signed',
     'restoreProperty:subject':'property-restored','offer:subject:agree':'agreed'},
   'outsider.r04':{
@@ -762,7 +771,31 @@ async function resumeTransaction(page,address,row,id,revision) {
   const findRevision=type=>history.findIndex(({event})=>event.type===type)+1;
   assert.equal(event.type,eventType);
   assert.deepEqual(inventory,{});
-  if(row==='lost.r05') {
+  if(row==='desire.r10') {
+    const {environment,trial}=JSON.parse(saved).state.fieldTrialState;
+    const {release,rangeCheck,siteCheck}=environment;
+    for(const [record,type] of [[release,'tracking-released'],[rangeCheck,'contract-range-checked'],
+      [siteCheck,'return-site-checked'],[trial,'field-trial']]) {
+      assert.equal(record?.revision??0,findRevision(type));
+      if(!record) continue;
+      const source=history[record.revision-1].event;
+      assert.deepEqual(source.receipt??source.trial,record);
+      assert.equal(record.packSha256,directory.rows.get(row).binding.packSha256);
+    }
+    if(rangeCheck) assert.equal(rangeCheck.releaseRevision,release.revision);
+    if(siteCheck) assert.equal(siteCheck.rangeRevision,rangeCheck.revision);
+    if(trial) {
+      assert.deepEqual([trial.releaseRevision,trial.rangeRevision,trial.siteRevision,trial.preview.stopped,trial.preview.returned],
+        [release.revision,rangeCheck.revision,siteCheck.revision,true,false]);
+      assert.equal(trial.subject,verified);
+      assert.equal(trial.at,position);
+    }
+    if(consentReceipt) {
+      assert.equal(consentReceipt.trialRevision,trial.revision);
+      assert.deepEqual(consentReceipt.siteBasis,event.siteBasis);
+      assert.equal(event.siteBasis.siteRevision,siteCheck.revision);
+    }
+  } else if(row==='lost.r05') {
     const {carriedReturnState:property,objectHolders}=JSON.parse(saved).state;
     assert.equal(property.redemption?.revision??0,findRevision('pledge-redeemed'));
     assert.equal(property.restoration?.revision??0,findRevision('property-restored'));
@@ -1233,7 +1266,7 @@ async function stagedBoundaries(address,row,steps,{branches,deadlines,success,ex
     const path=await commands(route),last=path.pop();
     let before;
     exhausted[last]=await exhaustAction(address,row,path,last,state=>{
-      const data=[state.carriedReturnState,state.objectHolders,state.undertakingReceipt,state.witnessProtection,state.independentReviewReceipt,state.accountability,state.publicDisclosureState,state.obligations,state.evidence,state.privateReviewReceipt,state.testimonyReceipt,state.actorPositions,state.localHandoffState];
+      const data=[state.fieldTrialState,state.carriedReturnState,state.objectHolders,state.undertakingReceipt,state.witnessProtection,state.independentReviewReceipt,state.accountability,state.publicDisclosureState,state.obligations,state.evidence,state.privateReviewReceipt,state.testimonyReceipt,state.actorPositions,state.localHandoffState];
       if(row==='trend.r08') {
         const disposed=last==='offer:subject:agree';
         assert.deepEqual([state.privateReviewReceipt?.revision,state.evidence.includes('check'),
@@ -1759,6 +1792,11 @@ async function traceSettlement(page,save) {
     const clockStart = actual.findIndex(call=>call[0]==='text'&&call[1]==='行动时钟');
     const clockEnd = actual.findIndex(call=>call[0]==='text'&&call[1].startsWith('剩余预算'));
     const privateLabel = /基准|起评分|评分明细|耗时调整|巧解加分/;
+    if(view.fieldTrialState?.trial?.operation==='site-return-preview') {
+      const internal=/siteBasis|trialRevision|packSha256|bundleSha256|releaseRevision|siteRevision|基准|分项|快于|慢于/;
+      const content=[...labels(actual),document.body.innerText,...Array.from(document.querySelectorAll('[aria-label]'),e=>e.getAttribute('aria-label'))];
+      if(content.some(text=>internal.test(text))) throw Error('Private trial data visible in settlement');
+    }
     if(view.carriedDeparture) {
       const internal=/instanceId|redemptionRevision|settlementRevision|restorationRevision|undertakingRevision|carriedReturnState/;
       if(labels(actual).some(label=>internal.test(label))||internal.test(document.body.innerText))
@@ -2005,8 +2043,16 @@ try {
             revisit:await traceTransactionRoute(address,row,privateReviewPaths().revisit,[13,12,98],{materialCheck:true})}:{}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{materialCheck:true})}:{}),
         ...(transactionRows.has(row)?{coldStages,cancelWrites:0,settlement,
-          ...(['lost.r05','triumph.r04','outsider.r04'].includes(row)||reliefEarly[row]||accountabilityRevisits[row]||reviewPlans[row]?.escort?{}:{refusal:await traceTransactionRefusal(page,address,row,expected.steps)}),
+          ...(row==='desire.r10'?{
+            control:await (await import('./verify-site-return.mjs')).checkBrowserTrial(page,archive,
+              process.argv[7]??resolve('../SummoningProhibited-story-completion/docs/story-drafts/candidate-data')),
+          }:{}),
+          ...(['desire.r10','lost.r05','triumph.r04','outsider.r04'].includes(row)||reliefEarly[row]||accountabilityRevisits[row]||reviewPlans[row]?.escort?{}:{refusal:await traceTransactionRefusal(page,address,row,expected.steps)}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{transaction:true})}:{}),
+          ...(row==='desire.r10'?{
+            boundaries:await stagedBoundaries(address,row,expected.steps,siteReturnPaths()),
+            early:await traceTransactionRoute(address,row,siteReturnPaths().early,[12,11,100]),
+            revisit:await traceTransactionRoute(address,row,siteReturnPaths().revisit,[14,13,96])}:{}),
           ...(row==='lost.r05'?{
             boundaries:await stagedBoundaries(address,row,expected.steps,{...pledgedReturnPaths(),
               deadlines:pledgedReturnPaths().deadlines.slice(4)}),
@@ -2093,6 +2139,7 @@ try {
     'dist/world-local-passage.mjs','dist/v04-route.mjs','dist/v04-ui.mjs',
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-local-handoff.mjs')?['dist/world-local-handoff.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-field-trial.mjs')?['dist/world-field-trial.mjs']:[]),
+    ...(first.some(item=>item.row==='desire.r10')?['dist/world-site-trial.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-obligations.mjs')?['dist/world-obligations.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-subject-agreement.mjs')?['dist/world-subject-agreement.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-linked-signatures.mjs')?['dist/world-linked-signatures.mjs']:[]),

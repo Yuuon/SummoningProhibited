@@ -91,7 +91,7 @@ export function createFieldTrial(rule,context) {
     const {recovery:restored}=s.fieldTrialState;
     const trial=priorTrial(s);
     if(!trial) return null;
-    const result={trialRevision:trial.revision};
+    const result=basis.consentBasis?basis.consentBasis(trial):{trialRevision:trial.revision};
     if(!reversible) return restored===null?result:null;
     return restored&&restored.revision>trial.revision&&restored.revision<=s.revision&&
       sameJSON(restored,recoveryRecord(trial,restored.revision))&&recorded(s,restored,trial)?
@@ -121,9 +121,10 @@ export function createFieldTrial(rule,context) {
   function authorized(s,receipt,event) {
     const result=completed(s);
     return !!result&&receipt.revision>(result.recoveryRevision??result.trialRevision)&&
-      [receipt,event].every(r=>r?.trialRevision===result.trialRevision&&r.recoveryRevision===result.recoveryRevision);
+      [receipt,event].every(r=>r?.trialRevision===result.trialRevision&&r.recoveryRevision===result.recoveryRevision)&&
+      (!basis.accepted||basis.accepted(s,receipt,event,result));
   }
   return {originActions:basis.originActions,outputs:basis.outputs,initial,candidates,apply,completed,authorized,
     environmentCandidates:basis.environmentCandidates,applyEnvironment:basis.applyEnvironment,
-    validOffer:basis.validOffer??(()=>false)};
+    validOffer:basis.validOffer};
 }

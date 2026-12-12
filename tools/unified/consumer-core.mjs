@@ -47,15 +47,17 @@ const independentReviewReaderVersion = 'unified-35';
 const pledgedPropertyReaderVersion = 'unified-36';
 const pledgedReturnReaderVersion = 'unified-37';
 const siteTrialReaderVersion = 'unified-38';
+const siteReturnReaderVersion = 'unified-39';
 export const supportsReaderVersion = version =>
   [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,offerBasisReaderVersion,publicDisclosureReaderVersion,
     requiredOfferActionReaderVersion,filedDisclosureReaderVersion,contractSettlementReaderVersion,crossSiteHandoffReaderVersion,
     scenePassageReaderVersion,hotspotHandoffReaderVersion,initialAssociationReaderVersion,separateHandoffReaderVersion,
     releaseHandoffReaderVersion,subjectStatementReaderVersion,witnessedCheckReaderVersion,preventionReaderVersion,
     stagedPreventionReaderVersion,reviewedHandoffReaderVersion,fieldTrialReaderVersion,arrangementReaderVersion,continuityReaderVersion,custodyReaderVersion,
-    conditionalSignatureReaderVersion,verifiedReliefReaderVersion,accountabilityReaderVersion,escortedReviewReaderVersion,linkedSignatureReaderVersion,privateReviewReaderVersion,protectedReviewReaderVersion,subjectTestimonyReaderVersion,contactHandoffReaderVersion,witnessedStatementReaderVersion,witnessProtectionReaderVersion,independentReviewReaderVersion,pledgedPropertyReaderVersion,pledgedReturnReaderVersion,siteTrialReaderVersion].includes(version);
+    conditionalSignatureReaderVersion,verifiedReliefReaderVersion,accountabilityReaderVersion,escortedReviewReaderVersion,linkedSignatureReaderVersion,privateReviewReaderVersion,protectedReviewReaderVersion,subjectTestimonyReaderVersion,contactHandoffReaderVersion,witnessedStatementReaderVersion,witnessProtectionReaderVersion,independentReviewReaderVersion,pledgedPropertyReaderVersion,pledgedReturnReaderVersion,siteTrialReaderVersion,siteReturnReaderVersion].includes(version);
 export const readerVersionForPack = ({world,evaluation}) =>
-  world.fieldTrial?.operation==='site-return-preview'?siteTrialReaderVersion:
+  world.fieldTrial?.operation==='site-return-preview'?
+    (world.fieldTrial.settlement?siteReturnReaderVersion:siteTrialReaderVersion):
   world.carriedReturn?.mode==='pledged'?
     (world.carriedReturn.completion?pledgedReturnReaderVersion:pledgedPropertyReaderVersion):
   world.witnessProtection?.review?independentReviewReaderVersion:
