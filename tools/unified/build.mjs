@@ -76,6 +76,17 @@ const allocationFixture={
       actionIds:['allocate:hs_walkway_handover_post:state_spot_bounty_verified']},
   },
 };
+// Opt-in technical replay only. The row is absent from the full catalog.
+const deliveryFixture={
+  'despair-r05-allocation-delivery':{
+    rowId:'despair.r05',cells:'AI5:AO5',compiledScope:'allocation-delivery',seed:7,
+    producer:'allocation-delivery',flags:[],
+    packSha256:'e741026e3d7ebbd858a983574f5c7d735a23b03e3d256415a312c2c6e42435a5',
+    sourceMapSha256:'f713f6a5bb39be949eef0c4b2d6db2f2f0e5aa20af52312f9bff41e1168b0b3d',
+    bundleSha256:'57acd708c1379f7583c1dbdbd5f803350d368a8496cb4a92187264a7fa7b531b',
+    lastEvent:{type:'returned',target:'hs_target_hero',fact:null,actionIds:['return:hs_target_hero']},
+  },
+};
 
 async function buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256,fixtureSource,technicalReferences) {
   await mkdir(join(page,'partial/cases'),{recursive:true});
@@ -97,8 +108,11 @@ async function buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256,f
     const bytes=await pinned(join(out,entry.path),packSha256);
     const mapBytes=await pinned(join(out,'source-maps',caseId+'.json'),sourceMapSha256);
     const pack=JSON.parse(bytes), map=JSON.parse(mapBytes);
+    const delivery=fixture&&deliveryFixture[caseId]===ref;
     require(pack.id===caseId&&pack.configId===entry.configId&&pack.version===entry.packVersion&&
-      !pack.world.returnSites.length&&!pack.world.negotiation.offers.length&&!pack.story.endings?.length&&
+      (delivery?entry.readerVersion==='unified-41'&&pack.world.allocation?.delivery&&
+        pack.world.returnSites.length===1&&pack.world.negotiation.offers.length===2&&pack.story.endings.length===2:
+        !pack.world.returnSites.length&&!pack.world.negotiation.offers.length&&!pack.story.endings?.length)&&
       map.rowId===rowId&&map.cells===cells&&map.compiledScope===compiledScope&&
       (!fixture||entry.readerVersion===readerVersionForPack(pack)&&map.source.sha256===ledger.rows[rowId].candidate.sha256)&&
       lastEvent.actionIds.every(id=>Object.hasOwn(map.actions,id))&&
@@ -107,7 +121,7 @@ async function buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256,f
     const sourceMap='partial/source-maps/'+caseId+'.json';
     await writeFile(join(page,binding.path),bytes);
     await writeFile(join(page,sourceMap),mapBytes);
-    cases[caseId]={rowId,cells,compiledScope,seed,displayTitle:pack.publicTitle??pack.title,binding,sourceMap,
+    cases[caseId]={rowId,cells,compiledScope,seed,displayTitle:(pack.publicTitle??pack.title)+(delivery?' · 交割验证 B':''),binding,sourceMap,
       sourceMapSha256,producer,source:map.source,lastEvent,runtimeSha256};
   }
   return {version:1,runtimeSha256,cases};
@@ -193,6 +207,7 @@ async function build(output,source,legacy,technicalReferences) {
       ...['candidate-world-comparison.mjs','witnessed-statement.mjs','field-departure.mjs','relief-verification.mjs','accountability.mjs','producer.mjs','desire-transfer-source.mjs'].map(name=>producerDir+'/'+name),
       producerDir+'/witness-protection-comparison.mjs',producerDir+'/pledged-property.mjs',producerDir+'/pledged-property-comparison.mjs',
       producerDir+'/site-trial-comparison.mjs',producerDir+'/allocation.mjs',producerDir+'/allocation-comparison.mjs',
+      producerDir+'/allocation-delivery-comparison.mjs',
       'tools/unified/build.mjs','tools/unified/partial-references.mjs',producerDir+'/expedition-witness-comparison.mjs']);
     const runtimeSha256=digest(runtime), manifest=[], rows=[];
     for(const [row,caseId] of rowToCase) {
@@ -229,7 +244,7 @@ async function build(output,source,legacy,technicalReferences) {
 }
 const [out,source,legacy,...options]=process.argv.slice(2);
 const fixtures=new Map([['--protection-witness',protectionFixture],['--pledge-witness',pledgeFixture],
-  ['--site-trial-witness',siteTrialFixture],['--allocation-witness',allocationFixture]]);
+  ['--site-trial-witness',siteTrialFixture],['--allocation-witness',allocationFixture],['--allocation-delivery',deliveryFixture]]);
 if(!out||!source||!legacy||new Set(options).size!==options.length||options.some(key=>!fixtures.has(key)))
-  throw new Error('Usage: node tools/unified/build.mjs NEW_DIRECTORY CANDIDATE_DATA PINNED_LEGACY_TREE [--protection-witness] [--pledge-witness] [--site-trial-witness] [--allocation-witness]');
+  throw new Error('Usage: node tools/unified/build.mjs NEW_DIRECTORY CANDIDATE_DATA PINNED_LEGACY_TREE [--protection-witness] [--pledge-witness] [--site-trial-witness] [--allocation-witness] [--allocation-delivery]');
 await build(resolve(out),resolve(source),resolve(legacy),Object.assign({},...options.map(key=>fixtures.get(key))));

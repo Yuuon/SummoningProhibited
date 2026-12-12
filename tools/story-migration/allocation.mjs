@@ -2,7 +2,7 @@ import {allocationStages} from '../../dist/world-allocation.mjs';
 
 // Bind each source operation to its own evidence issuer and dialogue anchor.
 // Multiple actions at one desk can have different documentary sources.
-export function compileAllocation(spec,{source,actionVerbs,facts,check}) {
+export function compileAllocation(spec,{source,actionVerbs,facts,check,delivery}) {
   const {investigation,actions,fieldNegotiation}=source;
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const rule={id:fieldNegotiation.dispute.id}, pointers=new Map();
@@ -37,16 +37,49 @@ export function compileAllocation(spec,{source,actionVerbs,facts,check}) {
   check(raises.length===2&&raises.every(a=>a.afterIdentity===true&&!a.visibleWhen?.completedAction)&&
     raises.some(a=>!a.requires&&!a.visibleWhen)&&raises.some(a=>same(a.requires,[rule.dispatch.resultFact])&&
       same(a.visibleWhen?.excludes,rule.dispatch.excludes)),'/actions','须保留认人后两次可补办的拒绝');
-  function omittedOffer(a,path) {
+  function validateOffer(a,path) {
     const tier=fieldNegotiation.agreements[a.id].tier, preserve=tier==='optimal';
     const required=preserve?[rule.inspect.resultFact,rule.preserve.resultFact]:[rule.divert.resultFact];
     const visible=preserve?undefined:[rule.approve.resultFact];
     check(a.category==='talk'&&!a.visibleIf&&!a.visibleWhen?.actorPresent&&same(a.requires,required)&&
       same(a.visibleWhen?.requires,visible)&&same(a.visibleWhen?.excludes,preserve?rule.dispatch.excludes:rule.approve.excludes),
     path,'原两种交割的可见和可办条件不符');
+    return visible;
+  }
+  function omittedOffer(a,path) {
+    const visible=validateOffer(a,path);
     return {id:a.id,path,requires:path+'/requires',excludes:path+'/visibleWhen/excludes',
       ...(visible?{visibleWith:path+'/visibleWhen/requires'}:{}),agreement:'/fieldNegotiation/agreements/'+a.id,
       beats:'/investigation/investigationBeats/'+a.id,reason:'本切片不执行本人实收或同意。'};
+  }
+  if(delivery) {
+    const {position,targetId,actionId}=fieldNegotiation.returnRule;
+    const desk=rule.inspect;
+    check(same(Object.keys(delivery).sort(),['divert','preserve'])&&desk.at===position&&
+      desk.target!==targetId&&investigation.investigationSpeakers[targetId]?.anchorId===targetId,
+    '/fieldNegotiation','交割须绑定原交割台及受领本人');
+    rule.delivery={at:position,handler:desk.target,recipient:targetId,speaker:desk.speaker};
+    for(const name of ['preserve','divert']) {
+      const {offer,assets}=delivery[name], agreement=fieldNegotiation.agreements[offer];
+      const index=actions.findIndex(a=>a.id===offer), a=actions[index], path='/actions/'+index;
+      const base='/fieldNegotiation/agreements/'+offer, lines=investigation.investigationBeats[offer];
+      check(actionVerbs.get(offer)==='offer'&&agreement?.tier===(name==='preserve'?'optimal':'other')&&
+        a?.at===position&&a.target===targetId&&a.cost===1&&a.afterIdentity===true&&a.negotiation==='agree'&&
+        a.label===agreement.offer.label&&lines?.[1]?.[0]===desk.speaker&&lines?.[2]?.[0]===targetId&&
+        assets.length===(name==='preserve'?3:2)&&new Set(assets).size===assets.length&&
+        assets.every(asset=>asset&&a.detail.includes(asset)&&agreement.offer.detail.includes(asset)),
+      path,'原交割协议、角色、资产或成本不符');
+      const visible=validateOffer(a,path);
+      rule.delivery[name]={offer,assets:[...assets],description:agreement.offer.detail};
+      pointers.set(offer,{at:path+'/at',target:path+'/target',cost:path+'/cost',assets:base+'/offer/detail',
+        receipt:base+'/receipt/summary',handler:pointers.get(rule[name==='preserve'?'inspect':'divert'].sourceAction).target,
+        witness:'/investigation/investigationBeats/'+offer+'/1/0',recipient:'/investigation/investigationBeats/'+offer+'/2/0',
+        ...(visible?{visibleWith:path+'/visibleWhen/requires'}:{}),worldRule:'/world/allocation/delivery/'+name});
+    }
+    const i=actions.findIndex(a=>a.id===actionId), end=actions[i], path='/actions/'+i;
+    check(actionVerbs.get(actionId)==='return'&&end.at===position&&end.target===targetId&&end.cost===0&&
+      end.afterIdentity===true,path,'须由玩家在原地点向本人手动送还');
+    pointers.set(actionId,{at:path+'/at',target:path+'/target',cost:path+'/cost',returnRule:'/fieldNegotiation/returnRule'});
   }
   return {rule,pointers,omittedOffer};
 }

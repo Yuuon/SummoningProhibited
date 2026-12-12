@@ -11,17 +11,17 @@ export const allocationStages=[
   {name:'divert',type:'seat-reassigned',prior:'approve',excludes:preservePath},
 ];
 
-export function createAllocation(rule,{assert,only,key,entities,links,facts,pack,binding,subject,at,refusals}) {
+export function createAllocation(rule,{assert,only,key,entities,links,facts,pack,binding,subject,at,refusals,present}) {
   if(rule===undefined) return null;
-  const {world,story}=pack;
-  assert(only(rule,['id',...allocationStages.map(stage=>stage.name)])&&key(rule.id)&&
-    binding?.contract==='system-exploration'&&binding.readerVersion==='unified-40'&&
+  const {world,story}=pack, deliver=rule.delivery!==undefined;
+  assert(only(rule,['id','delivery',...allocationStages.map(stage=>stage.name)])&&key(rule.id)&&
+    binding?.contract==='system-exploration'&&binding.readerVersion===(deliver?'unified-41':'unified-40')&&
     binding.caseId===pack.id&&binding.configId===pack.configId&&binding.packVersion===pack.version&&
     [binding.packSha256,binding.bundleSha256].every(hash=>/^[0-9a-f]{64}$/.test(hash))&&
     only(world,['entities','links','inventory','facts','negotiation','identitySources','identityProof',
-      'fieldwork','refusals','allocation','returnSites'])&&!world.inventory.length&&!world.returnSites.length&&
-    only(world.negotiation,['identity','offers'])&&!world.negotiation.offers.length&&
-    !story.endings.length&&!Object.keys(story.receipts).length&&
+      'fieldwork','refusals','allocation','returnSites'])&&!world.inventory.length&&
+    only(world.negotiation,['identity','offers'])&&
+    (deliver||!world.returnSites.length&&!world.negotiation.offers.length&&!story.endings.length&&!Object.keys(story.receipts).length)&&
     only(world.fieldwork,['topics','actors','routes','anchors','relocations'])&&
     ['actors','routes','anchors','relocations'].every(k=>!world.fieldwork[k]?.length));
   const steps=allocationStages.map(({name})=>rule[name]);
@@ -72,7 +72,7 @@ export function createAllocation(rule,{assert,only,key,entities,links,facts,pack
 
   // Rebuild from actual commands, including location and predecessor order.
   // A matching fact, or an edited record paired with an ordinary reading, cannot advance the path.
-  function current(s) {
+  function current(s,received=false) {
     if(s.history.length!==s.revision) return null;
     const state=initial();
     let position=pack.start;
@@ -92,6 +92,7 @@ export function createAllocation(rule,{assert,only,key,entities,links,facts,pack
       if(position!==rule[name].at||!sameJSON(entry.args,args(name))||state.records[name]||excluded(state,stage)||
         prior&&!state.records[prior]||!sameJSON(entry.event,transition(state,stage,index+1))) return null;
     }
+    if(received&&state.stock==='ready') state.stock='received';
     if(position!==s.position||!sameJSON(state,s.allocationState)||
       allocationStages.some(({name})=>!!state.records[name]!==s.evidence.includes(rule[name].resultFact))) return null;
     return state;
@@ -117,5 +118,73 @@ export function createAllocation(rule,{assert,only,key,entities,links,facts,pack
     next.allocationState=state;
     return learn(event.facts);
   }
-  return {initial,candidates,apply,outputs:steps.map(step=>step.resultFact)};
+  const delivery=deliver?createDelivery(rule,{assert,only,key,pack,identity,subject,at,present,current}):null;
+  return {initial,candidates,apply,delivery,outputs:steps.map(step=>step.resultFact)};
+}
+
+// The local disposition and consent settle in one offer. Neither inspection
+// nor reassignment is evidence that the recipient has taken delivery.
+function createDelivery(rule,{assert,only,key,pack,identity,subject,at,present,current}) {
+  const d=rule.delivery, {world,story}=pack, {offers}=world.negotiation;
+  assert(only(d,['handler','recipient','at','speaker','preserve','divert'])&&d.at===at&&d.recipient===subject&&
+    d.handler===rule.inspect.target&&d.speaker===rule.inspect.speaker&&story.speakers[subject]?.anchorId===subject&&
+    sameJSON(world.returnSites,[{at,policy:'voluntary'}])&&
+    offers.length===2&&story.endings.length===2&&Object.keys(story.receipts).length===2&&
+    d.preserve?.offer!==d.divert?.offer&&pack.evaluation.best.offer===d.preserve?.offer);
+  for(const name of ['preserve','divert']) {
+    const plan=d[name], preserve=name==='preserve';
+    assert(only(plan,['offer','assets','description'])&&key(plan.offer)&&typeof plan.description==='string'&&
+      Array.isArray(plan.assets)&&plan.assets.length===(preserve?3:2)&&new Set(plan.assets).size===plan.assets.length&&
+      plan.assets.every(asset=>typeof asset==='string'&&asset.trim()&&plan.description.includes(asset))&&
+      story.receipts[plan.offer]?.summary&&story.endings.some(e=>e.when.offer===plan.offer&&e.when.target===subject)&&
+      story.nodes.some(n=>n.when.event==='agreed'&&n.when.offer===plan.offer&&n.when.target===subject&&
+        n.lines[1]?.speaker===d.speaker&&n.lines[2]?.speaker===subject)&&
+      sameJSON(offers.find(o=>o.id===plan.offer),{id:plan.offer,
+        requires:preserve?[rule.inspect.resultFact,rule.preserve.resultFact]:[rule.divert.resultFact],
+        visibleWith:preserve?[]:[rule.approve.resultFact],excludes:preserve?rule.dispatch.excludes:rule.approve.excludes,
+        present:[d.handler]}));
+  }
+
+  function transaction(s,offer,revision,delivered) {
+    const preserve=offer===d.preserve.offer, plan=preserve?d.preserve:d.divert;
+    if(offer!==plan.offer||s.position!==at||s.verified!==subject||!present(s,subject)||!present(s,d.handler)) return null;
+    // A second offer must remain impossible even if both receipt fields
+    // have been removed from a live state while its history still exists.
+    const before=s.history.slice(0,revision-1);
+    if(before.some(h=>h.event.type==='agreed'||h.event.transaction)) return null;
+    const identified=before.findIndex(h=>h.id==='verify:'+subject&&h.event.type==='identified'&&
+      h.event.target===subject&&h.event.outcome==='confirmed');
+    if(identified<0||!before.some((h,i)=>i>identified&&h.id==='negotiate:'+subject&&
+      h.event.type==='opened'&&h.event.target===subject)) return null;
+    const state=current(s,preserve&&delivered);
+    if(!state) return null;
+    const path=preserve?preservePath:diversionPath;
+    if(path.some(k=>!(state.records[k]?.revision<revision))) return null;
+    const basis=Object.fromEntries(path.map(k=>[k,state.records[k].revision]));
+    const warrant=state.records[preserve?'inspect':'divert'];
+    return {...identity,offer,at,handler:d.handler,speaker:d.speaker,recipient:subject,revision,basis,
+      payment:{kind:'allocation',warrant:warrant.resultFact,source:warrant.source,sourceAction:warrant.sourceAction,
+        assets:[...plan.assets],description:plan.description},
+      ...(preserve?{seatReleased:true}:{stranded:{...state.stranded}})};
+  }
+  function ready(s,offer) {
+    return !s.transaction&&!s.consentReceipt&&transaction(s,offer,s.revision+1,false);
+  }
+  function apply(s,next,event) {
+    const receipt=ready(s,event.offer);
+    assert(receipt&&receipt.revision===next.revision&&event.target===subject);
+    next.transaction=receipt;
+    if(receipt.seatReleased) next.allocationState={...s.allocationState,stock:'received'};
+    Object.assign(event,{at,transferRevision:next.revision,transaction:structuredClone(receipt)});
+  }
+  function authorized(s,receipt,event) {
+    const {offerId,revision}=receipt, entry=s.history[revision-1];
+    if(revision!==s.revision||receipt.elapsed!==s.elapsed||receipt.transferRevision!==revision||
+      event?.transferRevision!==revision||event.at!==at||entry.id!=='offer:'+subject+':'+offerId||
+      !sameJSON(entry.args,{targetId:subject,offerId})) return false;
+    const expected=transaction(s,offerId,revision,true);
+    return !!expected&&sameJSON(s.transaction,expected)&&sameJSON(event.transaction,expected)&&
+      sameJSON(receipt.allocationBasis,expected.basis);
+  }
+  return {ready,apply,authorized};
 }

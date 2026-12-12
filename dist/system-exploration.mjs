@@ -353,7 +353,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     independent(identityProof)>=world.identitySources);
   const negotiationPlace=identitySite?.at??entities.get(subject)?.at;
   const traceContext={assert:requireWorld,only,key,text:isText,origins:fieldwork?.origins,facts,subject,at:negotiationPlace};
-  const allocation=createAllocation(world.allocation,{...traceContext,entities,links,pack,binding:fixedBinding,refusals});
+  const allocation=createAllocation(world.allocation,{...traceContext,entities,links,pack,binding:fixedBinding,refusals,present});
   const property=pledged?createPledgedProperty(world.carriedReturn,
     {...traceContext,entities,pack,undertaking,refusals,direct,present,binding:fixedBinding}):null;
   const custody=createWitnessedCustody(world.witnessedCustody,{...traceContext,entities,refusals,undertaking,binding:fixedBinding});
@@ -675,6 +675,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(localHandoff?{localHandoffState:localHandoff.initial()}:{}),
       ...(fieldTrial?{fieldTrialState:fieldTrial.initial()}:{}),
       ...(allocation?{allocationState:allocation.initial()}:{}),
+      ...(allocation?.delivery?{transaction:null}:{}),
       ...(testimony?{testimonyReceipt:null}:{}),
       ...(privateReview?{privateReviewReceipt:null}:{}),
       ...(protectedReview?{protectedReview:protectedReview.initial()}:{}),
@@ -835,6 +836,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           receipt.offerId===s.transaction.offer&&receipt.revision===s.transaction.revision&&receipt.transferRevision===receipt.revision?
           null:'尚未取得本人在交割后的同意。';
         return offer&&accepted&&(!offer.transfer||receipt.transferRevision===s.transaction?.revision)&&
+          (!allocation?.delivery||allocation.delivery.authorized(s,receipt,acceptance))&&
           (!verifiedRelief||verifiedRelief.authorized(s,receipt,acceptance))&&
           (!property||property.authorized(s,receipt,acceptance))&&
           (!subjectAgreement||subjectAgreement.authorized(s,receipt,acceptance))&&
@@ -1091,7 +1093,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         completed:s.evidence.includes(rule.resultFact),blocked:acquired&&hasComparisonRecords(s,rule.requires)?null:'尚缺现场核对所需的材料或依据。'});
     }
     for(const offer of offers.values()) if(localConditions(s,offer)&&hasFacts(s,offer.visibleWith??offer.requires)) {
-      add('offer',id,{offer,cost:offer.cost,blocked:offerReady(s,offer)?null:'尚缺本人核阅所需的事实或有效签收。'});
+      add('offer',id,{offer,cost:offer.cost,confirm:!!allocation?.delivery,
+        blocked:offerReady(s,offer)&&(!allocation?.delivery||allocation.delivery.ready(s,offer.id))?null:'尚缺本人核阅所需的事实或有效签收。'});
     }
   }
 
@@ -1448,7 +1451,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         event.offer=choice.offer.id;
         message=choice.offer.consent===undefined?'本人已接受方案并同意送还。':learn([choice.offer.consent]);
         verifiedRelief?.perform(s,next,event);
-        recordConsent(event.offer,choice.offer.consent,choice.offer.transfer?s.transaction.revision:undefined);
+        allocation?.delivery?.apply(s,next,event);
+        recordConsent(event.offer,choice.offer.consent,choice.offer.transfer?s.transaction.revision:event.transferRevision);
+        if(allocation?.delivery) next.consentReceipt.allocationBasis={...next.transaction.basis};
         property?.settle(s,next,event);
         if(verifiedRelief) next.consentReceipt.performanceRevision=event.performanceRevision;
         if(independentReview) {
@@ -1737,6 +1742,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(property?{carriedReturnState:structuredClone(s.carriedReturnState)}:{}),
       ...(siteTrial?{fieldTrialState:structuredClone(s.fieldTrialState)}:{}),
       ...(allocation?{allocationState:structuredClone(s.allocationState)}:{}),
+      ...(allocation?.delivery?{transaction:structuredClone(s.transaction)}:{}),
       ...(independentReview?{independentReviewReceipt:structuredClone(s.independentReviewReceipt)}:{}),
       ...(relief?{reliefRecords:structuredClone(s.reliefRecords)}:{}),
       ...(transfer?{transaction:s.transaction?structuredClone(s.transaction):null,currentQuote:s.currentQuote}:{}),
