@@ -1,16 +1,8 @@
 import {sameJSON} from './v03-engine.mjs';
 
-// A witness belongs to a single comparison. No persistent actor or attendance
-// flag: both the offer and the return reconstruct its basis from this history.
-export function createWitnessedCheck(rules,{assert,only,key,text,origins,facts,subject,at}) {
-  const selected=rules.filter(rule=>rule.witness!==undefined);
-  if(!selected.length) return null;
-  assert(selected.length===1);
-  const [check]=selected, {witness,resultFact,materials}=check;
-  assert(only(witness,['role','sourceAction','conclusion','inputs'])&&text(witness.role)&&key(witness.sourceAction)&&
-    check.at===at&&materials.length===1&&check.requires.length===0&&
-    Array.isArray(witness.inputs)&&witness.inputs.length>=2);
-  const {role,sourceAction,conclusion,inputs}=witness;
+// Reconstruct the source readings and the subject's opening independently:
+// either can come first. Only the inputs must precede their own conclusion.
+export function createMaterialTrace(check,{conclusion,inputs},{assert,only,origins,facts,subject,at}) {
   const originActions=new Set();
   function validate(record,requires) {
     const fact=facts.get(record?.fact), origin=origins?.get(record?.actionId);
@@ -22,7 +14,7 @@ export function createWitnessedCheck(rules,{assert,only,key,text,origins,facts,s
   }
   for(const input of inputs) validate(input,[]);
   validate(conclusion,inputs.map(row=>row.fact));
-  assert(conclusion.fact===materials[0]&&conclusion.at===at&&
+  assert(conclusion.fact===check.materials[0]&&
     new Set(inputs.map(input=>input.source)).size===inputs.length);
 
   function reading(s,record) {
@@ -32,17 +24,41 @@ export function createWitnessedCheck(rules,{assert,only,key,text,origins,facts,s
     return revision&&s.evidence.includes(record.fact)?{...record,revision}:null;
   }
 
-  function participation(s,revision) {
+  function upstream(s,revision) {
+    const records=inputs.map(input=>reading(s,input));
+    return records.every(r=>r&&r.revision<revision)?records:null;
+  }
+  function provenance(s,revision) {
     if(s.verified!==subject||s.position!==at||check.excludes.some(id=>s.evidence.includes(id))) return null;
     const identityRevision=1+s.history.findIndex(({id,args,event})=>id==='verify:'+subject&&args.targetId===subject&&
       event.type==='identified'&&event.target===subject&&event.outcome==='confirmed');
     const openedRevision=1+s.history.findIndex(({id,args,event})=>id==='negotiate:'+subject&&args.targetId===subject&&
       event.type==='opened'&&event.target===subject);
     if(!identityRevision||identityRevision>=openedRevision||openedRevision>=revision) return null;
-    const basis=reading(s,conclusion), upstream=inputs.map(input=>reading(s,input));
-    if(!basis||basis.revision>=revision||!upstream.every(r=>r&&r.revision<basis.revision)) return null;
-    return {role,sourceAction,subject,at,resultFact,revision,identityRevision,openedRevision,
-      conclusion:basis,inputs:upstream};
+    const basis=reading(s,conclusion);
+    if(!basis||basis.revision>=revision) return null;
+    const records=upstream(s,basis.revision);
+    return records?{subject,at,resultFact:check.resultFact,revision,identityRevision,openedRevision,
+      conclusion:basis,inputs:records}:null;
+  }
+  return {originActions,validate,reading,upstream,provenance};
+}
+
+// A witness participates in just one comparison, without becoming a resident actor.
+export function createWitnessedCheck(rules,context) {
+  const {assert,only,key,text,subject,at}=context;
+  const selected=rules.filter(rule=>rule.witness!==undefined);
+  if(!selected.length) return null;
+  assert(selected.length===1);
+  const [check]=selected, {witness,resultFact,materials}=check;
+  assert(only(witness,['role','sourceAction','conclusion','inputs'])&&text(witness.role)&&key(witness.sourceAction)&&
+    check.at===at&&materials.length===1&&check.requires.length===0&&
+    Array.isArray(witness.inputs)&&witness.inputs.length>=2&&witness.conclusion?.at===at);
+  const {role,sourceAction}=witness;
+  const {originActions,provenance}=createMaterialTrace(check,witness,context);
+  function participation(s,revision) {
+    const basis=provenance(s,revision);
+    return basis?{role,sourceAction,...basis}:null;
   }
   function recorded(s,revision) {
     const step=s.history[revision-1];

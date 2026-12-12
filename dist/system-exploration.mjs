@@ -4,6 +4,7 @@ import {collectFieldRecord,createFieldHistory,fieldChoiceKey} from './field-acti
 import {associateEvidenceDialogue,collectEvidenceDialogue,projectInvestigation} from './v04-investigation.mjs';
 import {createWorldTransfer} from './world-transfer.mjs';
 import {createWitnessedCheck} from './world-witnessed-check.mjs';
+import {createPreventionCheck} from './world-prevention.mjs';
 import {createWorldFieldwork} from './world-fieldwork.mjs';
 import {createWorldObligations} from './world-obligations.mjs';
 import {createWorldProcedures} from './world-procedures.mjs';
@@ -230,7 +231,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const checks=[...entities.values()].flatMap(entity=>entity.checks??[]);
   const materialRules=negotiation?.materialChecks===undefined?[]:negotiation.materialChecks;
   requireWorld(Array.isArray(materialRules)&&materialRules.every(rule=>only(rule,
-    ['at','target','materials','requires','excludes','requiresOpened','resultFact','cost','witness'])&&
+    ['at','target','materials','requires','excludes','requiresOpened','resultFact','cost','witness','prevention'])&&
     rule.target===subject&&places.has(rule.at)&&canAttend(subject,rule.at)&&rule.requiresOpened===true&&positive(rule.cost)&&
     records(rule.materials)&&rule.materials.length>0&&independent(rule.materials)===rule.materials.length&&
     rule.materials.every(id=>facts.get(id).kind==='fact'&&!facts.get(id).derivedFrom)&&
@@ -295,9 +296,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       !facts.get(id).derivedFrom)&&
     independent(identityProof)>=world.identitySources);
   const negotiationPlace=identitySite?.at??entities.get(subject)?.at;
-  const witnessedCheck=createWitnessedCheck(materialRules,{assert:requireWorld,only,key,text:isText,
-    origins:fieldwork?.origins,facts,subject,at:negotiationPlace});
-  if(witnessedCheck) requireWorld(offers.size>0&&!negotiation.openingOnIdentity&&
+  const traceContext={assert:requireWorld,only,key,text:isText,origins:fieldwork?.origins,facts,subject,at:negotiationPlace};
+  const witnessedCheck=createWitnessedCheck(materialRules,traceContext);
+  const prevention=createPreventionCheck(materialRules,traceContext,refusals);
+  if(witnessedCheck||prevention) requireWorld(!(witnessedCheck&&prevention)&&offers.size>0&&!negotiation.openingOnIdentity&&
     materialChecks.size===materialRules.length&&!transfer?.rule.immediate&&fixedBinding?.contract==='system-exploration'&&
     fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
   const requiredActionIds=new Set([...offers.values()].flatMap(offer=>
@@ -374,9 +376,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       (negotiation.openingCost===undefined||positive(negotiation.openingCost))&&(offers.size>0||transfer?.rule.immediate||inspectionOnly)&&
       [...offers.values()].every(offer=>only(offer,['id','requires','consent','visibleWith','undertaking','relief','transfer',
         'present','excludes','obligation','obligationOutcome','procedure','channel','passage','fieldEffect','localHandoff','publicCorrection',
-        'publicDisclosure','disclosureResolution','summoningSource','cost','basisAction','requiredActions','witnessedCheck'])&&
+        'publicDisclosure','disclosureResolution','summoningSource','cost','basisAction','requiredActions','witnessedCheck','prevention'])&&
         records(offer.requires)&&participants(offer.present)&&offer.witnessedCheck===witnessedCheck?.resultFact&&
         (!witnessedCheck||offer.requires.includes(witnessedCheck.resultFact))&&
+        offer.prevention===prevention?.resultFact&&(!prevention||offer.requires.includes(prevention.resultFact))&&
         validRequiredActions(offer)&&
         (offer.cost===undefined||positive(offer.cost))&&
         (offer.basisAction===undefined||only(offer.basisAction,['actionId','target','at','fact'])&&
@@ -539,6 +542,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       seed:Number.isFinite(seed)?seed>>>0:0,revision:0,phase:'explore',elapsed:0,position:pack.start,
       visited:[pack.start],selected:null,verified:null,evidence:[],people:{},passages:{},
       ...(receiptRequired ? {consentReceipt:null} : {}),
+      ...(prevention?{preventionState:prevention.initial()}:{}),
       ...(undertaking ? {undertakingReceipt:null} : {}),
       ...(relief ? {reliefRecords:{dispatch:null,takeover:null}} : {}),
       ...(transfer?transfer.initial():{}),
@@ -626,7 +630,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     const revision=rule&&s.evidence.includes(id)?1+s.history.findIndex(({event,args})=>
       event.type==='compared'&&event.variant===id&&event.target===rule.target&&event.at===rule.at&&
       args.targetId===rule.target&&event.facts?.includes(id)&&sameJSON(args.materialIds,rule.materials)):0;
-    return revision&&rule.witness&&!witnessedCheck.recorded(s,revision)?0:revision;
+    if(revision&&rule.witness&&!witnessedCheck.recorded(s,revision)) return 0;
+    if(revision&&rule.prevention&&!prevention.recorded(s,revision)) return 0;
+    return revision;
   }
   function hasComparisonRecords(s,ids) {
     return hasFacts(s,ids)&&ids.every(id=>!materialChecks.has(id)||comparisonRevision(s,id)>0);
@@ -690,6 +696,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           (!witnessedCheck||receipt.witnessRevision>0&&receipt.witnessRevision<receipt.revision&&
             receipt.witnessRevision===acceptance?.witnessRevision&&
             receipt.witnessRevision===comparisonRevision(s,offer.witnessedCheck))&&
+          (!prevention||receipt.preventionRevision>0&&receipt.preventionRevision<receipt.revision&&
+            receipt.preventionRevision===acceptance?.preventionRevision&&
+            receipt.preventionRevision===comparisonRevision(s,offer.prevention))&&
           (!offer.channel||returnChannel.authorized(s,receipt,acceptance))&&
           (!offer.passage||localPassage.authorized(s,receipt,acceptance))&&
           (!offer.localHandoff||localHandoff.authorized(s,receipt,acceptance))&&
@@ -736,6 +745,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       if(reliefStep) args.unit=relief.unit;
       Object.assign(args,parameters);
       const alreadyRead=completed||reply&&!reply.acquired.length&&hasReadReply(s,entities.get(target),reply);
+      if(!alreadyRead&&!blocked&&id===prevention?.conclusionId&&!prevention.canCheck(s))
+        blocked='须先核查相关材料。';
       const tooLate=mustFinishBeforeLimit&&s.elapsed+cost>=pack.timeLimit;
       const copy=Object.hasOwn(labels,id)?labels[id]:null;
       const presentation=copy?.variants?.find(row=>context(s,row.when))??copy;
@@ -870,7 +881,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
 
   function refusalChoices(s,id,add) {
     for(const topic of refusals.values()) if(topic.target===id&&(topic.at===undefined||topic.at===s.position)&&
-      localConditions(s,topic)&&(!topic.afterIdentity||s.verified===id)&&(!topic.requiresOpened||openedBySubject(s))) {
+      (topic===prevention?.refusal?prevention.canRefuse(s):localConditions(s,topic))&&
+      (!topic.afterIdentity||s.verified===id)&&(!topic.requiresOpened||openedBySubject(s))) {
       add('raise',id,{topic,completed:s.evidence.includes(topic.claim),
         blocked:hasFacts(s,topic.requires)?null:'尚缺提出此说法所需的材料。'});
     }
@@ -899,7 +911,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     for(const rule of materialChecks.values()) if(rule.at===s.position&&rule.target===id&&localConditions(s,rule)&&openedBySubject(s)) {
       const acquired=hasFacts(s,rule.materials)&&rule.materials.every(id=>s.history.some(({event})=>event.facts?.includes(id)))&&
         (!obligations||obligations.canCompare(s,rule.resultFact))&&
-        (!rule.witness||witnessedCheck.participation(s,s.revision+1));
+        (!rule.witness||witnessedCheck.participation(s,s.revision+1))&&
+        (!rule.prevention||prevention.ready(s));
       add('compare',id,{variant:rule.resultFact,materialCheck:rule,cost:rule.cost,parameters:{materialIds:[...rule.materials]},
         completed:s.evidence.includes(rule.resultFact),blocked:acquired&&hasComparisonRecords(s,rule.requires)?null:'尚缺现场核对所需的材料或依据。'});
     }
@@ -1131,11 +1144,13 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'photograph':
         event.type=verb==='photograph'?'photographed':'researched';
         if(choice.variant) event.variant=choice.variant;
-        if(requiredActionIds.has(choice.id)||witnessedCheck?.originActions.has(choice.id)||publicDisclosure?.originActions?.has(choice.id)||
+        if(requiredActionIds.has(choice.id)||witnessedCheck?.originActions.has(choice.id)||prevention?.originActions.has(choice.id)||
+          publicDisclosure?.originActions?.has(choice.id)||
           obligations?.originActions.has(choice.id)||localHandoff?.originActions?.has(choice.id))
           event.at=s.position;
         if(verb==='photograph') next.inventory={...s.inventory,[args.instanceId]:s.inventory[args.instanceId]-1};
         message=learn(choice.discovery)??'现场材料与已有记录相符。';
+        if(choice.id===prevention?.conclusionId) prevention.checked(s,next,event);
         break;
       case 'equip':
         event.type='equipped';
@@ -1156,6 +1171,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           event.variant=choice.materialCheck.resultFact;
           event.at=s.position;
           if(choice.materialCheck.witness) event.witness=witnessedCheck.participation(s,next.revision);
+          if(choice.materialCheck.prevention) prevention.apply(s,next,event);
           Object.assign(event,obligations?.comparisonBasis(s,event.variant));
         }
         message=learn([choice.materialCheck?.resultFact??choice.comparison.result]);
@@ -1189,6 +1205,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         if(witnessedCheck) {
           event.witnessRevision=comparisonRevision(s,choice.offer.witnessedCheck);
           next.consentReceipt.witnessRevision=event.witnessRevision;
+        }
+        if(prevention) {
+          event.preventionRevision=comparisonRevision(s,choice.offer.prevention);
+          next.consentReceipt.preventionRevision=event.preventionRevision;
         }
         if(subjectAgreement) {
           event.undertakingRevision=subjectAgreement.current(s).revision;
@@ -1256,6 +1276,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       case 'raise':
         event.type='refused';
         message=learn([choice.topic.claim]);
+        if(choice.topic===prevention?.refusal) next.preventionState={...s.preventionState,status:'refused'};
         carriedReturn?.refuse(s,next,choice.topic,event);
         break;
       case 'dispatch':

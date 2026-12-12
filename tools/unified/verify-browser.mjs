@@ -96,6 +96,12 @@ async function traceRefusal(page,address,row,steps,{afterAction,afterReady=false
     assert.equal(view.consentReceipt,null);
     assert.equal(view.report,null);
     assert(!view.actions.some(action=>action.enabled&&steps.slice(-3).includes(action.id)));
+    if(preventionSteps[row]) {
+      const {preventionState:record,history}=JSON.parse(saved).state;
+      assert.deepEqual([record.status,record.result],['refused',null]);
+      const checked=history.find(step=>step.id===preventionSteps[row]);
+      if(row==='fall.r11') assert.deepEqual(record.preservation,checked?.event.preservation??null);
+    }
     if(row==='pursuit.r12') {
       assert.equal(JSON.parse(saved).state.obligations['pursuit-r12-dispute'],'released');
       assert(['clean','neutral'].every(id=>view.evidence.some(f=>f.id===id)));
@@ -422,8 +428,11 @@ async function resumeIdentityCheck(page,address,row,id,revision,earlyWitness) {
 }
 
 const departureStep=id=>/^(relocate:|offer:subject:|move:go-0-2$)/.test(id);
-const materialCheckStep=id=>/^(compare:subject:|offer:subject:agree$)/.test(id);
+const preventionSteps={'pursuit.r11':'read:point-site1-4:chain','fall.r11':'read:point-site2-3:check'};
+const materialCheckStep=(id,row)=>/^(compare:subject:|offer:subject:agree$)/.test(id)||id===preventionSteps[row];
 const materialCheckPlans={
+  'pursuit.r11':{stop:['chain','audit']},
+  'fall.r11':{stop:['check','appeal']},
   'lost.r11':{repair:['order']},
   'fall.r06':{witness:['timeline']},
   'outsider.r08':{secret:['private','page'],origin:['id-b']},
@@ -658,13 +667,65 @@ async function resumeTransaction(page,address,row,id,revision) {
   return {page:resumed,stage:{action:id,revision,event:eventType,coldSha256:sha(saved)}};
 }
 
+async function preventionBoundaries(address,row,steps) {
+  const early=await traceRefusal(await open(address),address,row,alternatives.find(entry=>entry.row===row).steps);
+  assert.equal(early.revision,7);
+  let page=await open(address);
+  try {
+    await page.locator('#start').click();
+    await page.locator('#confirm button[value=confirm]').click();
+    await progress(page,0);
+    const prefix=steps.slice(0,steps.indexOf('compare:subject:stop'));
+    const route=[...prefix,'move:go-2-0','move:go-0-1','move:go-1-2'];
+    while(route.length<31) route.push('move:go-2-1','move:go-1-2');
+    assert.equal(route.length,31);
+    for(const [i,id] of [...route,'compare:subject:stop'].entries()) {
+      const session=await directory.consumer().loadSave(await raw(page,row));
+      await use(page,session,id);
+      await progress(page,i+1);
+      if(i<30) continue;
+      const saved=await raw(page,row);
+      await page.close();
+      page=await open(address);
+      await page.locator('#resume').click();
+      assert.equal((await progress(page,i+1)).phase,i===30?'explore':'failed');
+      assert.equal(await raw(page,row),saved);
+      const state=JSON.parse(saved).state;
+      assert.deepEqual([state.elapsed,state.preventionState.result,state.consentReceipt,state.evidence.includes('stop')],
+        [i+1,null,null,false]);
+      if(i===31) assert.equal(state.history.at(-1).event.type,'exhausted');
+    }
+    return {early,exhausted:sha(await raw(page,row))};
+  } finally {if(!page.isClosed()) await page.close();}
+}
+
 async function resumeMaterialCheck(page,address,row,id,revision) {
   const saved=await raw(page,row);
-  const {history,inventory,consentReceipt}=JSON.parse(saved).state;
+  const {history,inventory,consentReceipt,preventionState}=JSON.parse(saved).state;
   const {event,args}=history.at(-1);
   const result=id.split(':').at(-1), plan=materialCheckPlans[row];
   assert.deepEqual(inventory,{});
   const comparisons=history.filter(({event})=>event.type==='compared');
+  if(preventionSteps[row]) {
+    const cross=history.findIndex(step=>step.id===preventionSteps[row])+1;
+    assert(cross>0);
+    if(row==='fall.r11') {
+      const record=preventionState.preservation;
+      assert.deepEqual(record,history[cross-1].event.preservation);
+      assert.deepEqual([record.original.fact,history[record.original.revision-1].id,record.at,record.target,record.revision],
+        ['origin','read:point-site0-3:origin','site2','point-site2-3',cross]);
+    } else assert(!Object.hasOwn(preventionState,'preservation'));
+    if(comparisons.length) {
+      const stopped=preventionState.result;
+      assert.equal(preventionState.status,'prevented');
+      assert.deepEqual(stopped,comparisons[0].event.prevention);
+      assert.deepEqual([stopped.subject,stopped.at,stopped.conclusion.revision,stopped.independent.fact,
+        stopped.revision,stopped.preservationRevision],
+        ['subject','site2',cross,plan.stop[1],history.indexOf(comparisons[0])+1,row==='fall.r11'?cross:undefined]);
+      if(consentReceipt) assert.deepEqual([consentReceipt.preventionRevision,event.preventionRevision],
+        [stopped.revision,stopped.revision]);
+    } else assert.deepEqual([preventionState.status,preventionState.result,consentReceipt],['pending',null,null]);
+  }
   const expectedRole={'lost.r11':'向导','fall.r06':'独立证人'}[row];
   if(expectedRole) {
     const {witness}=comparisons[0].event;
@@ -682,7 +743,9 @@ async function resumeMaterialCheck(page,address,row,id,revision) {
   }
   assert.deepEqual(comparisons.map(({event,args})=>[event.at,event.target,event.variant,args.materialIds]),
     Object.entries(plan).slice(0,comparisons.length).map(([fact,materials])=>['site2','subject',fact,materials]));
-  if(id.startsWith('compare:')) {
+  if(id===preventionSteps[row]) {
+    assert.equal(event.type,'researched');
+  } else if(id.startsWith('compare:')) {
     assert.deepEqual([event.type,event.variant,event.facts,args.targetId,consentReceipt],
       ['compared',result,[result],'subject',null]);
   } else {
@@ -698,6 +761,7 @@ async function resumeMaterialCheck(page,address,row,id,revision) {
   assert.equal(await raw(resumed,row),saved);
   const view=(await directory.consumer().loadSave(saved)).view();
   assert.equal(view.actions.some(action=>action.enabled&&action.id==='return:subject'),Boolean(consentReceipt));
+  if(preventionState?.result) assert(!view.actions.some(a=>a.id==='raise:subject:refusal0'));
   return {page:resumed,stage:{action:id,revision,event:event.type,materials:args.materialIds,coldSha256:sha(saved)}};
 }
 
@@ -791,7 +855,7 @@ async function traceAlternate(address,row,expected,{correction=false,summoningSo
         page=resumed.page;
         coldStages.push(resumed.stage);
       }
-      if(materialCheck&&materialCheckStep(id)) {
+      if(materialCheck&&materialCheckStep(id,row)) {
         const resumed=await resumeMaterialCheck(page,address,row,id,index+1);
         page=resumed.page;
         coldStages.push(resumed.stage);
@@ -1026,7 +1090,7 @@ try {
           const resumed=await resumeDeparture(page,address,row,id,revision);
           page=resumed.page;
           coldStages.push(resumed.stage);
-        } else if(materialCheckRows.has(row)&&materialCheckStep(id)) {
+        } else if(materialCheckRows.has(row)&&materialCheckStep(id,row)) {
           const resumed=await resumeMaterialCheck(page,address,row,id,revision);
           page=resumed.page;
           coldStages.push(resumed.stage);
@@ -1127,6 +1191,7 @@ try {
             initial:row==='fall.r06'?['read:optional-list:list']:[],
             afterAction:row==='outsider.r08'?'compare:subject:secret':undefined,
           }),
+          ...(preventionSteps[row]?{boundaries:await preventionBoundaries(address,row,expected.steps)}:{}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{materialCheck:true})}:{}),
         ...(transactionRows.has(row)?{coldStages,cancelWrites:0,settlement,
           refusal:await traceTransactionRefusal(page,address,row,expected.steps),
@@ -1174,6 +1239,7 @@ try {
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-summoning-source.mjs')?['dist/world-summoning-source.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-public-disclosure.mjs')?['dist/world-public-disclosure.mjs']:[]),
     ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-witnessed-check.mjs')?['dist/world-witnessed-check.mjs']:[]),
+    ...(Object.hasOwn(directory.fingerprints.runtime,'dist/world-prevention.mjs')?['dist/world-prevention.mjs']:[]),
     ...Object.keys(directory.fingerprints.runtime).filter(path=>path.includes('procedure'))];
   for (const path of required) assert(moduleResponses.has(path),'Browser did not request '+path);
   await writeFile(output,JSON.stringify({browser:context.browser()?.version(),checks,completed,
