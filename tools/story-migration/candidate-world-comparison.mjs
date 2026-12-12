@@ -6,6 +6,7 @@ import {createSystemExploration} from '../../dist/system-exploration.mjs';
 import {obligationScopes} from '../../dist/world-obligations.mjs';
 import {readerVersionForPack} from '../unified/consumer-core.mjs';
 import {compileReliefVerification} from './relief-verification.mjs';
+import {compileAccountability} from './accountability.mjs';
 import {digest,json,sha256} from './producer.mjs';
 import {planFieldDeparture} from './field-departure.mjs';
 
@@ -1331,6 +1332,8 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     '/actions','缺现场材料核对映射');
   const {rule:fieldTrial,pointers:trialSource}=mapping.fieldTrial?compileTrial(mapping.fieldTrial,
     {source,subject,returnRule,actionVerbs,sourceActions,mappedActions,materialChecks,facts,offers,refusals,check}):{};
+  const {rule:accountability,pointers:accountabilitySource}=compileAccountability(mapping.accountability,
+    {source,sourceActions,actionVerbs,mappedActions,facts,offers,subject,publicDisclosure,check});
   const reliefSource=mapping.relief?.verification?compileReliefVerification({
     relief,spec:mapping.relief.verification,source,sourceActions,actionVerbs,mappedActions,facts,offers,subject,check}):null;
   const {rule:continuityCheck,pointers:continuitySource}=mapping.continuityCheck?compileContinuity(mapping.continuityCheck,
@@ -1594,6 +1597,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       ...(localPublication?{localPublication}:{}),
       ...(publicCorrection?{publicCorrection}:{}),
       ...(publicDisclosure?{publicDisclosure}:{}),
+      ...(accountability?{accountability}:{}),
       ...(summoningSource?{summoningSource}:{}),
       identitySources:identityRule.sources.length,identityProof:identityRule.proof.map(id),
       facts:source.evidence.map(fact=>({...fact,...(identityRule.proof.includes(fact.id)?{identifies:id(subject)}:{})})),
@@ -1609,6 +1613,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     target:localOnly?{caseId:packId}:{caseId:packId,selector:'case='+packId},
     actions:mappedActions,edges:mappedEdges,layouts,
     ...(reliefSource?{reliefVerification:reliefSource}:{}),
+    ...(accountability?{accountability:accountabilitySource}:{}),
     locations:Object.fromEntries(source.nodes.map((node,index)=>[id(node.id),'/nodes/'+index])),
     identity:'/identityRule',speakers:'/investigation/investigationSpeakers',
     investigation:Object.fromEntries(investigationKeys.map(key=>[key,'/investigation/'+key])),

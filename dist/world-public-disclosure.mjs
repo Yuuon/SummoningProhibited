@@ -21,6 +21,7 @@ export function createWorldPublicDisclosure(rule,context) {
     ['recordId','method','publish','prevention']:['recordId','method','prepare','publish','followup'])&&key(rule.recordId));
   const {recordId,method,prepare,publish,followup,file,resolutions}=rule;
   const statement=method==='subject-statement';
+  const {accountability}=context;
   assert(independent?!!publish&&!!rule.prevention:filed?file&&only(resolutions,['public','hearing'])&&resolutions.public&&resolutions.hearing:
     method==='hearing'||statement?!!prepare&&!!publish&&!followup:method==='materials'&&!prepare&&!!followup);
   const prevention=independent?createHotspotPrevention(rule.prevention,publish,context):null;
@@ -128,7 +129,10 @@ export function createWorldPublicDisclosure(rule,context) {
     const {sourceAction,at,target,resultFact,resultSource}=data;
     const openedRevision=statement&&stage==='publish'?statementOpening(s):undefined;
     if(openedRevision!==undefined&&(!openedRevision||openedRevision>=revision)) return null;
+    const revocation=accountability&&stage==='publish'?accountability.revoke(s,revision,inputs):undefined;
+    if(revocation===null) return null;
     return {recordId,method:filed&&stage!=='file'?stage:method,stage,sourceAction,at,target,resultFact,resultSource,revision,inputs,
+      ...(revocation?{accountability:revocation}:{}),
       ...(openedRevision?{openedRevision}:{}),
       ...(independent?{credentialRevision:inputs[1].revision,preventionRevision:inputs[2].revision}:{}),
       ...(filed&&stage!=='file'?{fileRevision:inputs[0].revision}:{})};
@@ -139,6 +143,7 @@ export function createWorldPublicDisclosure(rule,context) {
   function recorded(s,step) {
     const receipt=s.publicDisclosureState[recordId][step.stage];
     if(!receipt||!s.evidence.includes(step.data.resultFact)||
+      accountability&&step.stage==='publish'&&(!s.accountability||!sameJSON(s.accountability,receipt.accountability))||
       independent&&s.preventionState.completionRevision!==receipt.revision) return null;
     const entry=s.history[receipt.revision-1], inputs=inputsAt(s,step);
     return inputs?.every(input=>input.revision<receipt.revision)&&
@@ -159,7 +164,8 @@ export function createWorldPublicDisclosure(rule,context) {
     if(!steps.every(step=>allowed(s,step))) return null;
     const basis=recorded(s,steps.at(-1));
     const published=followup?recorded(s,upstream.get(publish.resultFact)):basis;
-    return basis&&published?{disclosureRevision:published.revision,disclosureBasisRevision:basis.revision}:null;
+    return basis&&published?{disclosureRevision:published.revision,disclosureBasisRevision:basis.revision,
+      ...(accountability?{accountabilityRevision:published.accountability.revision}:{})}:null;
   }
   function candidates(s,focus,add) {
     prevention?.candidates(s,focus,add);
@@ -167,9 +173,11 @@ export function createWorldPublicDisclosure(rule,context) {
       const {data}=step;
       if(focus!==data.target||s.position!==data.at||!allowed(s,step)||
         data.requiresIdentity&&s.verified!==subject||data.requiresOpened&&!(statement?statementOpening(s):openedBySubject(s))) continue;
+      const inputs=inputsAt(s,step);
+      const ready=inputs&&(!accountability||step.stage!=='publish'||accountability.revoke(s,s.revision+1,inputs));
       add(step.verb,focus,{variant:recordId,category:data.category,cost:data.cost,parameters:args(step),
         completed:!!recorded(s,step),
-        blocked:inputsAt(s,step)&&!s.evidence.includes(data.resultFact)?null:'尚缺本次办理所需的现场记录或材料。'});
+        blocked:ready&&!s.evidence.includes(data.resultFact)?null:'尚缺本次办理所需的现场记录或材料。'});
     }
   }
   function apply(s,next,verb,event,learn) {
@@ -177,6 +185,7 @@ export function createWorldPublicDisclosure(rule,context) {
     const step=steps.find(step=>step.verb===verb);
     const receipt=record(s,step,next.revision,inputsAt(s,step));
     next.publicDisclosureState={[recordId]:{...s.publicDisclosureState[recordId],[step.stage]:receipt}};
+    if(receipt.accountability) next.accountability=receipt.accountability;
     Object.assign(event,eventFor(step,receipt));
     const message=learn([step.data.resultFact]);
     prevention?.completed(s,next,receipt.preventionRevision);

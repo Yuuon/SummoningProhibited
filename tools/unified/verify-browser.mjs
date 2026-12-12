@@ -7,7 +7,7 @@ import {execute,loadBuild,sha} from './verify.mjs';
 import {crossSiteHandoffRoutes,pursuitR04RescueFirst,pursuitR12Revisit,trendR05OriginalRoutes,uprisingR04OpenFirst,
   uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst,trialRevisits,arrangementFirst,arrangementRevisits,
   continuityFirst,continuityRevisits,continuityDeadlines,custodyFirst,custodyRevisits,custodyDeadlines,
-  primaryRoutes,reliefRecovery,reliefEarly,reliefRevisits,reliefCycles,reliefPad,relocationFirst,relocationRevisits,relocationLimits} from './routes.mjs';
+  accountabilityCases,accountabilityRevisits,primaryRoutes,reliefRecovery,reliefEarly,reliefRevisits,reliefCycles,reliefPad,relocationFirst,relocationRevisits,relocationLimits} from './routes.mjs';
 import {serveUnified} from './serve.mjs';
 
 const [root,playwright,chrome,reportPath,output] = process.argv.slice(2);
@@ -98,6 +98,13 @@ async function traceRefusal(page,address,row,steps,{afterAction,afterReady=false
     assert.equal(view.consentReceipt,null);
     assert.equal(view.report,null);
     assert(!view.actions.some(action=>action.enabled&&steps.slice(-3).includes(action.id)));
+    if(accountabilityRevisits[row]) {
+      const {accountability,publicDisclosureState}=JSON.parse(saved).state;
+      const publication=Object.values(publicDisclosureState)[0];
+      assert.equal(publication.followup,null);
+      assert.deepEqual(accountability,publication.publish?.accountability??null);
+      assert(!view.actions.some(a=>a.enabled&&/^(raise|offer|return|followPublicDisclosure|publishDisclosure):/.test(a.id)));
+    }
     if(stagedSteps[row]) {
       const {preventionState,history}=JSON.parse(saved).state;
       const stopped=history.find(step=>step.id===stagedSteps[row].stop);
@@ -504,6 +511,9 @@ const reviewPlans={
     initial:['read:optional-report:report'],early:8},
 };
 const transactionStages={
+  'outsider.r11':{'read:point-site2-3:audit':'researched',
+    'publishDisclosure:point-site2-3:outsider-r11-dispute':'material-disclosed',
+    'followPublicDisclosure:subject:outsider-r11-dispute':'public-disclosure-followed-up','offer:subject:agree':'agreed'},
   'reform.r06':{
     'dispatch:hs_duty_technician':'relief-dispatched',
     'testScenario:hs_pressure_test_rig:doc_controlled_test_data':'scenario-tested',
@@ -647,7 +657,19 @@ async function resumeTransaction(page,address,row,id,revision) {
   const findRevision=type=>history.findIndex(({event})=>event.type===type)+1;
   assert.equal(event.type,eventType);
   assert.deepEqual(inventory,{});
-  if(reliefEarly[row]) {
+  if(accountabilityRevisits[row]) {
+    const {accountability:record,publicDisclosureState}=JSON.parse(saved).state;
+    const {publish,followup}=Object.values(publicDisclosureState)[0];
+    if(!publish) assert.equal(record,null);
+    else {
+      assert.deepEqual(record,publish.accountability);
+      assert.deepEqual([record.revision,record.commandAuthority,record.summoningOrder],
+        [findRevision('material-disclosed'),'revoked','invalidated']);
+      if(followup) assert.equal(followup.inputs[0].revision,record.revision);
+      if(consentReceipt) assert.deepEqual([consentReceipt.accountabilityRevision,consentReceipt.disclosureBasisRevision],
+        [record.revision,followup.revision]);
+    }
+  } else if(reliefEarly[row]) {
     const appoint=row==='reform.r06';
     const {actorPositions,reliefRecords:{checks,dispatch,takeover,performance}}=JSON.parse(saved).state;
     if(event.verification) assert.deepEqual(checks[event.variant],event.verification);
@@ -997,6 +1019,26 @@ async function preventionBoundaries(address,row,steps) {
 }
 
 const relocationRefusal=row=>row==='trend.r07'?'raise:point-site0-3:refusal0':'raise:subject:refusal0';
+async function accountabilityBoundaries(address,row,steps) {
+  const {branches,deadlines,success}=accountabilityCases(row), refused=[];
+  const commands=async route=>(await execute(build,directory.rows.get(row),route)).steps.map(s=>s.command.actionId);
+  for(const branch of branches) {
+    const refusalRoute=await commands(branch);
+    refused.push(await traceRefusal(await open(address),address,row,steps,{refusalRoute}));
+  }
+  const exhausted={};
+  for(const route of deadlines) {
+    const path=await commands(route),last=path.pop();
+    let before;
+    exhausted[last]=await exhaustAction(address,row,path,last,state=>{
+      const data=[state.accountability,state.publicDisclosureState,state.obligations,state.evidence];
+      if(state.elapsed===31) before=data;
+      else assert.deepEqual(data,before);
+    });
+  }
+  return {refused,exhausted,success:await traceTransactionRoute(address,row,success,[32,31,60])};
+}
+
 async function reliefBoundaries(address,row,steps) {
   const cycle=reliefCycles[row], finish=primaryRoutes[row].slice(-2), prefix=primaryRoutes[row].slice(0,-2);
   const padded=time=>reliefPad(prefix,cycle[0],cycle,time);
@@ -1627,10 +1669,12 @@ try {
           ...(preventionSteps[row]?{boundaries:await preventionBoundaries(address,row,expected.steps)}:{}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{materialCheck:true})}:{}),
         ...(transactionRows.has(row)?{coldStages,cancelWrites:0,settlement,
-          ...(reliefEarly[row]?{}:{refusal:await traceTransactionRefusal(page,address,row,expected.steps)}),
+          ...(reliefEarly[row]||accountabilityRevisits[row]?{}:{refusal:await traceTransactionRefusal(page,address,row,expected.steps)}),
           alternate:await traceAlternate(address,row,alternatives.find(entry=>entry.row===row),{transaction:true})}:{}),
         ...(stagedSteps[row]?{boundaries:await preventionBoundaries(address,row,expected.steps)}:{}),
         ...(reviewPlans[row]?{boundaries:await reviewedHandoffBoundaries(address,row,expected.steps)}:{}),
+        ...(accountabilityRevisits[row]?{boundaries:await accountabilityBoundaries(address,row,expected.steps),
+          revisit:await traceTransactionRoute(address,row,accountabilityRevisits[row],[16,15,92])}:{}),
         ...(reliefEarly[row]?{boundaries:await reliefBoundaries(address,row,expected.steps),
           beforeOpening:await traceTransactionRoute(address,row,reliefEarly[row],row==='reform.r06'?[20,19,84]:[19,18,86]),
           revisit:await traceTransactionRoute(address,row,reliefRevisits[row],row==='reform.r06'?[18,17,88]:[17,16,90])}:{}),

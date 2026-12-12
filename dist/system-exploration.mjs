@@ -22,6 +22,7 @@ import {createWorldPublicDisclosure} from './world-public-disclosure.mjs';
 import {createWorldSummoningSource} from './world-summoning-source.mjs';
 import {createContinuityCheck} from './world-continuity.mjs';
 import {createReliefVerification} from './world-relief-verification.mjs';
+import {createAccountability} from './world-accountability.mjs';
 import {createWitnessedCustody} from './world-custody.mjs';
 
 const verbs = {
@@ -123,7 +124,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const {world,evaluation,legacySave,story={}}=pack;
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','handoff','negotiation',
     'identityProof','undertaking','refusals','relief','transfer','fieldwork','obligations','procedures','deviceTests','returnChannel',
-    'localPassage','localHandoff','carriedReturn','localPublication','witnessReadings','publicCorrection','publicDisclosure','summoningSource','fieldTrial','continuityCheck','witnessedCustody'])&&
+    'localPassage','localHandoff','carriedReturn','localPublication','witnessReadings','publicCorrection','publicDisclosure','accountability','summoningSource','fieldTrial','continuityCheck','witnessedCustody'])&&
     Array.isArray(world.returnSites));
   const places=index(pack.nodes), entities=index(world.entities), facts=index(world.facts);
   const links=index(world.links), items=index(world.inventory);
@@ -272,8 +273,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     fieldOrigins:fieldwork?.origins});
   requireWorld(!publicCorrection||negotiation&&offers.size>0&&!transfer?.rule.immediate);
   const refusals=index(world.refusals??[]);
+  const accountability=createAccountability(world.accountability,{assert:requireWorld,only,key,facts,entities,
+    origins:fieldwork?.origins,subject,offers,binding:fixedBinding,disclosure:world.publicDisclosure});
   const publicDisclosure=createWorldPublicDisclosure(world.publicDisclosure,{assert:requireWorld,only,key,records,facts,
-    entities,fieldOrigins:fieldwork?.origins,subject,openedBySubject,refusals});
+    entities,fieldOrigins:fieldwork?.origins,subject,openedBySubject,refusals,accountability});
   requireWorld(!publicDisclosure||negotiation&&offers.size>0&&!transfer?.rule.immediate&&
     fixedBinding?.contract==='system-exploration'&&fixedBinding.caseId===pack.id&&
     fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
@@ -604,6 +607,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(publication?{localPublicationState:publication.initial()}:{}),
       ...(publicCorrection?{publicCorrectionState:publicCorrection.initial()}:{}),
       ...(publicDisclosure?{publicDisclosureState:publicDisclosure.initial()}:{}),
+      ...(accountability?{accountability:null}:{}),
       ...(summoningSource?{summoningSourceState:summoningSource.initial()}:{}),
       ...(transfer?.rule.gather||fieldwork?{actorPositions:(verifiedRelief?.positions??(x=>x))(
         Object.fromEntries([...entities.values()].filter(person).map(e=>[e.id,e.at])))}:{}),
@@ -1226,6 +1230,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         if(choice.variant) event.variant=choice.variant;
         if(requiredActionIds.has(choice.id)||witnessedCheck?.originActions.has(choice.id)||materialPrevention?.originActions.has(choice.id)||
           publicDisclosure?.originActions?.has(choice.id)||
+          accountability?.originActions.has(choice.id)||
           fieldTrial?.originActions.has(choice.id)||
           continuity?.originActions.has(choice.id)||
           custody?.originActions.has(choice.id)||
