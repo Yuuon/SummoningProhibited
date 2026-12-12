@@ -17,6 +17,7 @@ const departureRoutes = {
   'desire.r07':'do-id-a do-record go-0-1 do-id-b do-letter do-escort go-1-2 identify open do-quiet do-meet agree send',
 };
 const routes = {
+  'reform.r06':'act_inspect_return_slip e-gatestall-pumphouse act_inspect_calibration_ledger act_inspect_original_params e-pumphouse-dutyroom act_inspect_shift_roster act_summon_duty_technician e-dutyroom-demofield act_test_original_params act_tech_review_reproducible_data act_identify_eve act_talk_eve act_complete_demo_handover_eve act_repatriate_eve',
   'outsider.r06':'act_inspect_dispatch_slip e-poststation-ceremony act_inspect_ceremony_register act_inspect_initial_oath e-ceremony-outpost act_inspect_capital_preorder e-outpost-witness act_verify_oath_order_mismatch act_arrange_witness_attendance e-witness-outpost act_complete_onsite_witness act_identify_hero act_talk_hero act_witness_resolve_oath_hero act_repatriate_hero',
   'trend.r07':'do-id-a do-letter do-leave go-0-1 do-id-b go-1-2 do-schedule identify open do-show agree send',
   'despair.r07':'do-id-a go-0-1 do-seal go-1-2 do-id-b identify open do-quiet do-joint agree send',
@@ -227,15 +228,20 @@ export function reliefPad(prefix,site,cycle,time) {
   return path;
 }
 export const reliefCycles={
+  'reform.r06':['demofield','dutyroom','pumphouse'],
   'outsider.r06':['outpost','witness','ceremony'],
 };
+export const reliefRecovery=words('act_inspect_return_slip e-gatestall-pumphouse act_inspect_calibration_ledger act_inspect_original_params e-pumphouse-dutyroom act_inspect_rushed_params act_inspect_shift_roster act_summon_duty_technician e-dutyroom-demofield act_test_wrong_params act_identify_eve act_talk_eve act_debate_stop_eve act_present_wrong_params_eve act_present_unverified_arrival_eve act_test_original_params act_present_data_only_eve act_tech_review_reproducible_data act_complete_demo_handover_eve act_repatriate_eve');
 export const reliefEarly={
+  'reform.r06':words('act_inspect_return_slip e-gatestall-pumphouse act_inspect_calibration_ledger act_inspect_original_params e-pumphouse-dutyroom act_inspect_rushed_params act_inspect_shift_roster act_summon_duty_technician e-dutyroom-demofield act_test_wrong_params act_identify_eve act_debate_stop_eve act_present_wrong_params_eve act_present_unverified_arrival_eve act_test_original_params act_present_data_only_eve act_tech_review_reproducible_data act_talk_eve act_complete_demo_handover_eve act_repatriate_eve'),
   'outsider.r06':words('act_inspect_dispatch_slip e-poststation-ceremony act_inspect_ceremony_register act_inspect_initial_oath e-ceremony-outpost act_inspect_capital_preorder e-outpost-witness act_verify_oath_order_mismatch act_inspect_witness_statement act_arrange_witness_attendance e-witness-outpost act_identify_hero act_accuse_duke_motive_hero act_present_order_without_witness_hero act_present_written_witness_only_hero act_complete_onsite_witness act_talk_hero act_witness_resolve_oath_hero act_repatriate_hero'),
 };
 export const reliefRevisits={
+  'reform.r06':words('act_inspect_return_slip e-gatestall-pumphouse act_inspect_calibration_ledger act_inspect_original_params e-pumphouse-dutyroom act_inspect_rushed_params act_inspect_shift_roster act_summon_duty_technician e-dutyroom-demofield act_test_original_params act_test_wrong_params act_tech_review_reproducible_data act_identify_eve act_talk_eve e-demofield-dutyroom e-dutyroom-demofield act_complete_demo_handover_eve act_repatriate_eve'),
   'outsider.r06':words('act_inspect_dispatch_slip e-poststation-ceremony act_inspect_ceremony_register act_inspect_initial_oath e-ceremony-outpost act_inspect_capital_preorder e-outpost-witness act_verify_oath_order_mismatch act_arrange_witness_attendance e-witness-outpost act_complete_onsite_witness act_identify_hero act_talk_hero e-outpost-witness e-witness-outpost act_witness_resolve_oath_hero act_repatriate_hero'),
 };
 export const alternateRoutes = {
+  'reform.r06':words('act_inspect_return_slip e-gatestall-pumphouse act_inspect_calibration_ledger act_inspect_original_params e-pumphouse-demofield act_test_original_params act_identify_eve act_talk_eve act_present_data_only_eve e-demofield-dutyroom act_inspect_shift_roster act_summon_duty_technician e-dutyroom-demofield act_present_unverified_arrival_eve act_tech_review_reproducible_data act_complete_demo_handover_eve act_repatriate_eve'),
   'outsider.r06':words('act_inspect_dispatch_slip e-poststation-ceremony act_inspect_ceremony_register act_inspect_initial_oath e-ceremony-outpost act_inspect_capital_preorder act_identify_hero act_talk_hero act_accuse_duke_motive_hero e-outpost-witness act_verify_oath_order_mismatch act_inspect_witness_statement act_arrange_witness_attendance e-witness-outpost act_present_order_without_witness_hero act_present_written_witness_only_hero act_complete_onsite_witness act_witness_resolve_oath_hero act_repatriate_hero'),
   'trend.r07':words('do-id-a go-0-1 do-id-b go-1-2 do-schedule go-2-0 do-letter do-leave go-0-2 identify open do-show agree send'),
   'despair.r07':words('do-id-a go-0-2 do-id-b identify open do-quiet go-2-1 do-seal go-1-2 do-joint agree send'),

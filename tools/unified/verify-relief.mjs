@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 import {compileCandidateComparison} from '../story-migration/candidate-world-comparison.mjs';
 import {verifiedReliefs} from '../story-migration/verified-relief-comparison.mjs';
 import {digest,json} from '../story-migration/producer.mjs';
-import {primaryRoutes,alternateRoutes,reliefEarly,reliefRevisits,reliefCycles,reliefPad} from './routes.mjs';
+import {primaryRoutes,alternateRoutes,reliefRecovery,reliefEarly,reliefRevisits,reliefCycles,reliefPad} from './routes.mjs';
 import {choose,execute,loadBuild,pointers,sha,snapshot} from './verify.mjs';
 
 const [root,baseline,legacy,candidates]=process.argv.slice(2);
@@ -38,6 +38,7 @@ async function verify(id,scores) {
   const start=await Promise.all(readers.map((make,i)=>make().createRun([row.binding,oldBinding][i],7)));
   const {unit,verification:spec}=mapping.relief, {verification:rule}=pack.world.relief;
   const {inputs,checks,dispatch,onsite,performance}=rule;
+  const appointment=id==='reform.r06';
   const trace=map.reliefVerification, lookup=path=>path.slice(1).split('/').reduce((obj,key)=>obj[key],source);
   const [required]=checks, accept=spec.offer, send=source.actions.at(-1).id;
   assert.deepEqual([row.cells,row.binding.readerVersion,sha(bytes),digest(pack),row.binding.bundleSha256],
@@ -89,6 +90,7 @@ async function verify(id,scores) {
   }
   const state=pair=>snapshot(pair[0]);
   const route=primaryRoutes[id], routes=[route,alternateRoutes[id],reliefEarly[id],reliefRevisits[id]];
+  if(appointment) routes.push(reliefRecovery);
   const [verifyId,openId]=['verify','negotiate'].map(v=>mapping.actions.find(([verb])=>verb===v)[1]);
   const name=i=>source.actions[i].id;
   let main;
@@ -107,16 +109,31 @@ async function verify(id,scores) {
     const checked=records.checks[required.fact];
     assert.deepEqual([checked.revision,checked.readings.map(r=>r.revision),records.dispatch.revision,
       records.takeover.revision,records.takeover.recordRevision,records.takeover.dispatchRevision],
-      [at(required.sourceAction),inputs.slice(0,2).map(x=>at(x.sourceAction)),arranged,arrival,checked.revision,arranged]);
-    assert.equal(history[checked.revision-1].event.type,'records-compared');
+      [at(required.sourceAction),inputs.slice(0,appointment?1:2).map(x=>at(x.sourceAction)),arranged,arrival,checked.revision,arranged]);
+    if(appointment) {
+      assert.equal(records.dispatch.recordRevision,at(inputs[2].sourceAction));
+      assert.equal(records.dispatch.stage,'arrived');
+      assert.equal(records.takeover.stage,'handover-signed');
+      assert.equal(checked.result,'reproducible');
+      const failed=records.checks[checks[1].fact];
+      if(at(checks[1].sourceAction)) {
+        assert.deepEqual(failed.station,checked.station);
+        assert.deepEqual([failed.revision,failed.result,failed.readings[0].revision],
+          [at(checks[1].sourceAction),'failed',at(inputs[1].sourceAction)]);
+        assert.deepEqual(history[failed.revision-1].event.verification,failed);
+        assert.notEqual(records.takeover.recordRevision,failed.revision);
+      } else assert.equal(failed,undefined);
+    }
+    assert.equal(history[checked.revision-1].event.type,appointment?'scenario-tested':'records-compared');
     assert.deepEqual(history[checked.revision-1].event.verification,checked);
     const done=records.performance;
     assert.deepEqual(history[time-1].event.performance,done);
     assert.deepEqual([done.operation,done.performer,done.object,done.unit,done.speaker,done.at,done.dispatchRevision,
       done.recordRevision,done.verificationRevision,done.revision,done.consentRevision,consentReceipt.performanceRevision],
-      [spec.operation,unit,performance.subject,unit,spec.speaker,onsite.at,arranged,checked.revision,arrival,time,time,time]);
+      [spec.operation,appointment?performance.subject:unit,appointment?unit:performance.subject,unit,spec.speaker,
+        onsite.at,arranged,checked.revision,arrival,time,time,time]);
     assert.equal(state(stages[arranged]).reliefRecords.takeover,null);
-    assert.equal(state(stages[arranged]).actorPositions[unit],null);
+    assert.equal(state(stages[arranged]).actorPositions[unit],appointment?onsite.at:null);
     assert.equal(end.actorPositions[unit],onsite.at);
     assert(!Object.hasOwn(end.actorPositions,dispatch.target)&&!Object.hasOwn(end.actorPositions,onsite.target));
     for(const [verb,action] of mapping.actions) if(verb==='raise'&&steps.includes(action)) {
@@ -126,26 +143,51 @@ async function verify(id,scores) {
   }
   const accepted=route.indexOf(accept)+1, r=route.indexOf(onsite.sourceAction)+1, d=route.indexOf(dispatch.sourceAction)+1;
   const c=route.indexOf(required.sourceAction)+1;
-  assert.deepEqual([c,d,r,accepted],[8,9,11,14]);
+  assert.deepEqual([c,d,r,accepted],appointment?[9,7,10,13]:[8,9,11,14]);
+  deny(main[c],required.sourceAction);
+  deny(main[d],dispatch.sourceAction);
+  deny(main[r],onsite.sourceAction);
   deny(main[r],accept);
   deny(main[accepted-1],send);
   const run=async indices=>(await walk(indices.map(n=>typeof n==='string'?n:name(n)))).at(-1);
-  const desk=[1,'e-poststation-ceremony',2,3];
-  const missing=await run([...desk,'e-ceremony-witness']);
-  deny(missing,name(5),true);
-  deny(missing,name(7),true);
-  const letter=await run([...desk,'e-ceremony-outpost',4,'e-outpost-witness',5,6,
-    'e-witness-outpost',9,10,12,13]);
-  deny(letter,name(8),true);
-  deny(letter,accept,true);
-  const noPost=await run([...route.slice(0,r-1),9,10]);
-  deny(noPost,accept,true);
-  const unopened=await run([...route.slice(0,r),9]);
-  deny(unopened,accept);
-  for(const ix of [c,d,r,accepted]) {
-    const prefix=route.slice(0,ix-1), site=state(main[ix-1]).position.slice(4);
-    const path=reliefPad(prefix,site,reliefCycles[id],33);
-    const stages=await walk([...path,route[ix-1]]);
+  if(appointment) {
+    const wrong=await run([1,'e-gatestall-pumphouse',2,3,'e-pumphouse-dutyroom',4,5,6,'e-dutyroom-demofield',8,10,11]);
+    assert.equal(state(wrong).reliefRecords.checks[required.fact],undefined);
+    deny(wrong,name(9),true);
+    deny(wrong,accept,true);
+    deny(main[c-1],name(8),true);
+    const noOriginal=await run([1,'e-gatestall-pumphouse',2,'e-pumphouse-demofield']);
+    deny(noOriginal,name(7),true);
+    const onlyData=await run([1,'e-gatestall-pumphouse',2,3,'e-pumphouse-demofield',7,10,11]);
+    deny(onlyData,name(9),true);
+    deny(onlyData,accept,true);
+    const noRoster=await run([1,'e-gatestall-pumphouse',2,'e-pumphouse-dutyroom']);
+    deny(noRoster,name(6),true);
+    const noReview=await run([...route.slice(0,r-1),10,11]);
+    deny(noReview,accept,true);
+    const unopened=await run([...route.slice(0,r),10]);
+    deny(unopened,accept);
+  } else {
+    const desk=[1,'e-poststation-ceremony',2,3];
+    const missing=await run([...desk,'e-ceremony-witness']);
+    deny(missing,name(5),true);
+    deny(missing,name(7),true);
+    const withoutOath=await run([1,'e-poststation-outpost',4,'e-outpost-witness']);
+    deny(withoutOath,name(5),true);
+    const letter=await run([...desk,'e-ceremony-outpost',4,'e-outpost-witness',5,6,
+      'e-witness-outpost',9,10,12,13]);
+    deny(letter,name(8),true);
+    deny(letter,accept,true);
+    const noPost=await run([...route.slice(0,r-1),9,10]);
+    deny(noPost,accept,true);
+    const unopened=await run([...route.slice(0,r),9]);
+    deny(unopened,accept);
+  }
+  const deadlines=[c,d,r,accepted].map(ix=>[route.slice(0,ix-1),state(main[ix-1]).position,route[ix-1]]);
+  if(appointment) deadlines.push([reliefRecovery.slice(0,reliefRecovery.indexOf(name(8))),onsite.at,name(8)]);
+  for(const [prefix,site,action] of deadlines) {
+    const path=reliefPad(prefix,site.slice(4),reliefCycles[id],33);
+    const stages=await walk([...path,action]);
     for(const session of stages.at(-1)) assert.deepEqual([session.view().phase,session.view().elapsed],['failed',34]);
     const exhausted=state(stages.at(-1)), prior=state(stages.at(-2));
     assert.equal(exhausted.history.at(-1).event.type,'exhausted');
@@ -160,8 +202,11 @@ async function verify(id,scores) {
     const result=engine.v03Dispatch(s,{...command,revision:s.revision,args:{...command.args,...args}});
     assert(!result.ok&&result.state===s,name);
   }
+  reject(main[r-1],onsite.sourceAction,s=>{s.history[d-1].event.type='researched';});
+  reject(main[r-1],onsite.sourceAction,s=>{s.history[c-1].event.type='researched';});
   reject(main[c-1],required.sourceAction,()=>{},{targetId:onsite.target});
   reject(main[r-1],onsite.sourceAction,()=>{},{unit:'other'});
+  if(appointment) reject(main[c-1],required.sourceAction,()=>{},{scenario:'alternate-test'});
   reject(main[accepted],send,()=>{},{targetId:onsite.target});
   const tamper=[
     s=>{s.history[c-1].event.type='researched';},
@@ -173,6 +218,8 @@ async function verify(id,scores) {
     s=>{s.history[r-1].event.speaker=unit;},
     s=>{s.history[r-1].event.type='researched';},
     s=>{s.actorPositions[unit]=dispatch.at;},
+    ...(appointment?[s=>{s.history[c-1].args.scenario='alternate-test';},
+      s=>{s.reliefRecords.checks[required.fact].result='failed';},s=>{s.reliefRecords.takeover.stage='arrived';}]:[]),
   ];
   for(const edit of tamper) reject(main[accepted-1],accept,edit);
   tamper.push(s=>{s.consentReceipt.performanceRevision--;},s=>{delete s.history[accepted-1].event.performance;},
@@ -218,7 +265,9 @@ async function verify(id,scores) {
   const control=compileCandidateComparison(bytes,id,ledger,weak);
   const weakReader=fixture(control.pack,control.sourceMap);
   assert.equal(weakReader.binding.readerVersion,'unified-1');
-  assert.equal(weakReader.binding.packSha256,'3bbc010abece3b4bdbff63b138de20824aff481e078911cd854d1588832a9ffd');
+  assert.equal(weakReader.binding.packSha256,appointment?
+    '48efa4df80bdac7dee39829cb2a171f62eb1f6b048a5cd4f7cd49d88fa2e1f0e':
+    '3bbc010abece3b4bdbff63b138de20824aff481e078911cd854d1588832a9ffd');
   let session=await weakReader.make().createRun(weakReader.binding,7);
   for(const action of route) {
     const view=session.view();
@@ -245,6 +294,7 @@ async function verify(id,scores) {
 }
 
 await verify('outsider.r06',[[14,94],[18,86],[18,86],[16,90]]);
+await verify('reform.r06',[[13,96],[16,90],[19,84],[17,88],[19,84]]);
 
 async function catalogs(build,root) {
   const {openPartialDirectory}=await from(root,'tools/unified/directory.mjs');

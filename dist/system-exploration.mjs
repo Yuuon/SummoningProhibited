@@ -95,6 +95,7 @@ const verbs = {
   sealCustody:{label:'办理封存',category:'inspect'},
   shareCustody:{label:'办理共管',category:'inspect'},
   reviewRecords:{label:'现场比对',category:'inspect'},
+  testScenario:{label:'现场检验',category:'inspect'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -491,6 +492,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const outcomes=['moved','observed','talked','focused','identified','persuaded','confronted','secured',
     'withdrawn','operated','waited','used','compared','requested','reserved','received','acknowledged','opened','agreed','returned',
     'records-compared',
+    'scenario-tested',
     'signed','refused','relief-dispatched','relief-on-post','gathered','quoted','transferred','researched','equipped','photographed',
     'relocated','obligation-released','credential-issued','obligation-settled','procedure-prepared','procedure-effective','device-tested','passage-cleared','passage-cooperated','passage-departed',
     'carry-authorized','publication-stopped','publication-conflict-resolved','witness-read','material-taken','material-discarded',
@@ -1214,6 +1216,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         message=continuity.apply(s,next,choice.variant,event,learn);
         break;
       case 'reviewRecords':
+      case 'testScenario':
         message=verifiedRelief.apply(s,next,choice.variant,event,learn);
         break;
       case 'read':

@@ -12,6 +12,7 @@ import {planFieldDeparture} from './field-departure.mjs';
 const eventFor={talk:'talked',observe:'observed',sign:'signed',signSubject:'signed',verify:'identified',negotiate:'opened',
   raise:'refused',offer:'agreed',return:'returned',dispatch:'relief-dispatched',takeover:'relief-on-post',
   reviewRecords:'records-compared',
+  testScenario:'scenario-tested',
   runTrial:'field-trial',recoverTrial:'trial-recovered',
   testContinuity:'continuity-tested',isolateFunction:'function-isolated',verifyContinuity:'continuity-verified',
   witnessCustody:'custody-witnessed',sealCustody:'custody-sealed',shareCustody:'custody-shared',
@@ -349,6 +350,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       offer:['afterIdentity','negotiation','category','requires'],return:['afterIdentity','negotiation'],
       dispatch:['category','requires','grant'],takeover:['category','requires','grant'],
       reviewRecords:['category','requires','grant'],
+      testScenario:['category','requires','grant'],
       check:['category','requires','grant'],present:['category','requires','grant','afterIdentity'],transfer:['category','requires','grant'],
       read:['category','grant','requires','afterIdentity'],ask:['category','grant','requires','afterIdentity'],
       relocate:['category','requires','grant','actorMoves'],releaseObligation:['category','requires','grant','afterIdentity'],
@@ -706,6 +708,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         break;
       }
       case 'reviewRecords':
+      case 'testScenario':
         check(field&&mapping.relief?.verification?.checks.includes(sourceId)&&grant&&action.category==='inspect',
           path,'核验须绑定原现场动作');
         when.variant=id(grant);

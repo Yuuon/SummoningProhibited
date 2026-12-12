@@ -1,6 +1,36 @@
 import {runCandidateComparison} from './candidate-world-comparison.mjs';
 
 export const verifiedReliefs={
+  'reform.r06':{
+    cells:'AQ6:AW6',sha256:'d5281d91a80e41380c96a6135cae5043718767450407c6af61bc921fd2c1b409',
+    field:{beats:18},relief:{unit:'duty-technician',verification:{
+      operation:'appoint-successor',speaker:'onsite-technician',
+      inputs:['act_inspect_original_params','act_inspect_rushed_params','act_inspect_shift_roster'],
+      checks:['act_test_original_params','act_test_wrong_params'],
+      dispatch:'act_summon_duty_technician',onsite:'act_tech_review_reproducible_data',
+      offer:'act_complete_demo_handover_eve',
+    }},
+    actions:[
+      ['ask','act_ask_returned_gauges'],
+      ['read','act_inspect_return_slip'],
+      ['read','act_inspect_calibration_ledger'],
+      ['read','act_inspect_original_params'],
+      ['read','act_inspect_rushed_params'],
+      ['read','act_inspect_shift_roster'],
+      ['dispatch','act_summon_duty_technician'],
+      ['testScenario','act_test_original_params'],
+      ['testScenario','act_test_wrong_params'],
+      ['takeover','act_tech_review_reproducible_data'],
+      ['verify','act_identify_eve'],
+      ['negotiate','act_talk_eve'],
+      ['raise','act_debate_stop_eve'],
+      ['raise','act_present_wrong_params_eve'],
+      ['raise','act_present_data_only_eve'],
+      ['raise','act_present_unverified_arrival_eve'],
+      ['offer','act_complete_demo_handover_eve'],
+      ['return','act_repatriate_eve'],
+    ],
+  },
   'outsider.r06':{
     cells:'S6:Y6',sha256:'c322d709988d123f736d93d38bffc988f4d76288965395bbbc8edcbc69afd85c',
     field:{beats:16},relief:{unit:'original-witness',verification:{

@@ -16,9 +16,10 @@ export function createReliefVerification(relief,{assert,only,key,origins,facts,s
     step.actionId===[verb,step.target,...(['dispatch','takeover'].includes(verb)?[]:[step.fact])].join(':')&&
     step.target!==subject&&entities.get(step.target)?.at===step.at&&facts.get(step.fact)?.kind==='fact'&&
     !facts.get(step.fact).identifies&&facts.get(step.fact).source===step.source;
+  const appointment=performance?.operation==='appoint-successor';
   assert(only(performance,['operation','offer','speaker','subject','at'])&&performance.subject===subject&&
-    performance.at===at&&postAt===at&&performance.operation==='release-obligation'&&
-    Array.isArray(inputs)&&inputs.length===2&&Array.isArray(checks)&&checks.length===1);
+    performance.at===at&&postAt===at&&(appointment||performance.operation==='release-obligation')&&
+    Array.isArray(inputs)&&inputs.length===(appointment?3:2)&&Array.isArray(checks)&&checks.length===(appointment?2:1));
   const sources=[...inputs,...checks,dispatch,onsite];
   for(const field of ['fact','source','actionId','sourceAction']) assert(new Set(sources.map(x=>x[field])).size===sources.length);
   assert(new Set(inputs.map(x=>x.target)).size===inputs.length&&inputs.every(input=>{
@@ -26,17 +27,23 @@ export function createReliefVerification(relief,{assert,only,key,origins,facts,s
     return valid(input,'read')&&origin?.at===input.at&&origin.kind==='read'&&
       sameJSON(origin.facts,[input.fact])&&!origin.requires.length&&!origin.requiresIdentity&&!origin.requiresOpened;
   }));
-  const [required]=checks;
-  assert(valid(required,'reviewRecords',['operation','requires'])&&required.operation==='compare-records'&&
+  const [required,alternate]=checks;
+  if(appointment) {
+    assert(checks.every((step,i)=>valid(step,'testScenario',['operation','requires'])&&
+      step.operation===['original-test','alternate-test'][i]&&sameJSON(step.requires,[inputs[i].fact]))&&
+      required.target===alternate.target&&required.at===postAt&&alternate.at===postAt&&
+      required.target!==onsite.target&&inputs[2].at===dispatchAt);
+  } else assert(valid(required,'reviewRecords',['operation','requires'])&&required.operation==='compare-records'&&
     sameJSON(required.requires,inputs.map(x=>x.fact)));
   const offer=offers.get(performance.offer);
   assert(valid(dispatch,'dispatch',['speaker'])&&dispatch.target===relief.dispatcher&&dispatch.speaker===unit&&
     dispatch.at===dispatchAt&&dispatch.fact===relief.dispatchFact&&relief.dispatchCost===1&&
-    sameJSON(relief.dispatchRequires,[required.fact])&&valid(onsite,'takeover',['speaker'])&&
+    sameJSON(relief.dispatchRequires,[appointment?inputs[2].fact:required.fact])&&valid(onsite,'takeover',['speaker'])&&
     onsite.target===relief.postTarget&&onsite.at===postAt&&onsite.fact===relief.onPostFact&&
     key(onsite.speaker)&&onsite.speaker===performance.speaker&&relief.takeoverCost===1&&
     sameJSON(relief.takeoverRequires,[required.fact,dispatch.fact])&&offers.size===1&&
-    offer?.relief===unit&&(offer.cost??1)===1&&sameJSON(offer.requires,[required.fact,onsite.fact]));
+    offer?.relief===unit&&(offer.cost??1)===1&&sameJSON(offer.requires,
+      appointment?[required.fact,dispatch.fact,onsite.fact]:[required.fact,onsite.fact]));
 
   function reading(s,input) {
     const revision=1+s.history.findIndex(({id,args,event})=>id===input.actionId&&args.targetId===input.target&&
@@ -46,10 +53,12 @@ export function createReliefVerification(relief,{assert,only,key,origins,facts,s
   }
   function checkRecord(s,check,revision) {
     const readings=check.requires.map(fact=>reading(s,inputs.find(input=>input.fact===fact)));
-    return readings.every(r=>r&&r.revision<revision)?{...check,instance,readings,revision}:null;
+    if(!readings.every(r=>r&&r.revision<revision)) return null;
+    return {...check,instance,readings,revision,...(appointment?{
+      result:check===required?'reproducible':'failed',station:[instance,check.at,check.target]}:{})};
   }
   function checkEvent(record) {
-    return {type:'records-compared',target:record.target,at:record.at,variant:record.fact,
+    return {type:appointment?'scenario-tested':'records-compared',target:record.target,at:record.at,variant:record.fact,
       facts:[record.fact],verification:record};
   }
   function currentCheck(s) {
@@ -57,11 +66,13 @@ export function createReliefVerification(relief,{assert,only,key,origins,facts,s
     if(!record||!s.evidence.includes(required.fact)) return null;
     const entry=s.history[record.revision-1];
     return entry?.id===required.actionId&&entry.args.targetId===required.target&&
+      (!appointment||entry.args.scenario===required.operation)&&
       sameJSON(record,checkRecord(s,required,record.revision))&&sameJSON(entry.event,checkEvent(record))?record:null;
   }
   function candidates(s,id,add) {
     for(const check of checks) if(id===check.target&&s.position===check.at) {
-      add('reviewRecords',id,{variant:check.fact,cost:1,completed:s.evidence.includes(check.fact),
+      add(appointment?'testScenario':'reviewRecords',id,{variant:check.fact,cost:1,completed:s.evidence.includes(check.fact),
+        ...(appointment?{parameters:{scenario:check.operation}}:{}),
         blocked:checkRecord(s,check,s.revision+1)?null:'尚缺现场核验依据。'});
     }
   }
@@ -72,19 +83,22 @@ export function createReliefVerification(relief,{assert,only,key,origins,facts,s
     return learn([fact]);
   }
   function support(s,verb,revision) {
-    const source=verb==='dispatch'?dispatch:onsite, basis=currentCheck(s);
+    const source=verb==='dispatch'?dispatch:onsite;
+    const basis=appointment&&verb==='dispatch'?reading(s,inputs[2]):currentCheck(s);
     if(!basis||basis.revision>=revision) return null;
     return {instance,sourceAction:source.sourceAction,speaker:source.speaker,recordRevision:basis.revision,
+      ...(appointment?{stage:verb==='dispatch'?'arrived':'handover-signed'}:{}),
       ...(verb==='takeover'?{dispatchRevision:s.reliefRecords.dispatch.revision}:{})};
   }
   function ready(s,verb) {
-    return s.actorPositions[unit]===(verb==='dispatch'?dispatchAt:null)&&!!support(s,verb,s.revision+1);
+    return s.actorPositions[unit]===(verb==='dispatch'?dispatchAt:dispatchedPosition)&&!!support(s,verb,s.revision+1);
   }
+  const dispatchedPosition=appointment?postAt:null;
   function applyStep(s,next,verb,record,event) {
     const proof=support(s,verb,next.revision);
     Object.assign(record,proof);
     Object.assign(event,proof);
-    next.actorPositions={...s.actorPositions,[unit]:verb==='dispatch'?null:postAt};
+    next.actorPositions={...s.actorPositions,[unit]:verb==='dispatch'?dispatchedPosition:postAt};
   }
   function recorded(s,verb) {
     const record=s.reliefRecords[verb], step=verb==='dispatch'?dispatch:onsite;
@@ -95,7 +109,7 @@ export function createReliefVerification(relief,{assert,only,key,origins,facts,s
   }
   function result(s,revision) {
     const {dispatch,takeover}=s.reliefRecords;
-    return {...performance,instance,unit,performer:unit,object:subject,recordRevision:takeover.recordRevision,
+    return {...performance,instance,unit,performer:appointment?subject:unit,object:appointment?unit:subject,recordRevision:takeover.recordRevision,
       dispatchRevision:dispatch.revision,verificationRevision:takeover.revision,revision,consentRevision:revision};
   }
   function perform(s,next,event) {

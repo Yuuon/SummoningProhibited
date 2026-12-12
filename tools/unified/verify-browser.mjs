@@ -7,7 +7,7 @@ import {execute,loadBuild,sha} from './verify.mjs';
 import {crossSiteHandoffRoutes,pursuitR04RescueFirst,pursuitR12Revisit,trendR05OriginalRoutes,uprisingR04OpenFirst,
   uprisingR12OpenFirst,trendR04Revisit,uprisingR11PublishFirst,trialRevisits,arrangementFirst,arrangementRevisits,
   continuityFirst,continuityRevisits,continuityDeadlines,custodyFirst,custodyRevisits,custodyDeadlines,
-  primaryRoutes,reliefEarly,reliefRevisits,reliefCycles,reliefPad,relocationFirst,relocationRevisits,relocationLimits} from './routes.mjs';
+  primaryRoutes,reliefRecovery,reliefEarly,reliefRevisits,reliefCycles,reliefPad,relocationFirst,relocationRevisits,relocationLimits} from './routes.mjs';
 import {serveUnified} from './serve.mjs';
 
 const [root,playwright,chrome,reportPath,output] = process.argv.slice(2);
@@ -504,6 +504,17 @@ const reviewPlans={
     initial:['read:optional-report:report'],early:8},
 };
 const transactionStages={
+  'reform.r06':{
+    'dispatch:hs_duty_technician':'relief-dispatched',
+    'testScenario:hs_pressure_test_rig:doc_controlled_test_data':'scenario-tested',
+    'testScenario:hs_pressure_test_rig:rec_wrong_param_failure':'scenario-tested',
+    'takeover:hs_onsite_review_bench':'relief-on-post',
+    'raise:hs_target_eve:note_refuse_debate_only':'refused',
+    'raise:hs_target_eve:note_refuse_wrong_params':'refused',
+    'raise:hs_target_eve:note_refuse_data_only':'refused',
+    'raise:hs_target_eve:note_refuse_arrival_unverified':'refused',
+    'offer:hs_target_eve:act_complete_demo_handover_eve':'agreed',
+  },
   'outsider.r06':{
     'reviewRecords:hs_oath_compare_desk:doc_oath_order_mismatch':'records-compared',
     'dispatch:hs_original_witness':'relief-dispatched',
@@ -637,19 +648,28 @@ async function resumeTransaction(page,address,row,id,revision) {
   assert.equal(event.type,eventType);
   assert.deepEqual(inventory,{});
   if(reliefEarly[row]) {
+    const appoint=row==='reform.r06';
     const {actorPositions,reliefRecords:{checks,dispatch,takeover,performance}}=JSON.parse(saved).state;
     if(event.verification) assert.deepEqual(checks[event.variant],event.verification);
+    if(appoint&&dispatch) assert.deepEqual([dispatch.stage,actorPositions[dispatch.unit]],['arrived','reg-demofield']);
+    if(appoint&&eventType==='scenario-tested') {
+      assert.equal(event.verification.result,args.scenario==='original-test'?'reproducible':'failed');
+      if(event.verification.result==='failed'&&!findRevision('relief-on-post')) assert.equal(takeover,null);
+    }
     if(dispatch) assert.equal(dispatch.revision,findRevision('relief-dispatched'));
     if(takeover) {
       assert.equal(actorPositions[dispatch.unit],takeover.at);
       assert.equal(takeover.dispatchRevision,dispatch.revision);
-      assert.equal(takeover.recordRevision,findRevision('records-compared'));
+      if(appoint) {
+        assert.equal(takeover.stage,'handover-signed');
+        assert.equal(history[takeover.recordRevision-1].event.verification.result,'reproducible');
+      } else assert.equal(takeover.recordRevision,findRevision('records-compared'));
     }
     if(consentReceipt) {
       assert.deepEqual(performance,event.performance);
       assert.equal(performance.verificationRevision,takeover.revision);
       assert.equal(consentReceipt.performanceRevision,revision);
-      assert.equal(performance.operation,'release-obligation');
+      assert.equal(performance.operation,appoint?'appoint-successor':'release-obligation');
     } else assert.equal(performance,null);
   } else if(relocationFirst[row]) {
     const escort=row==='trend.r07', at=escort?'site0':'site2', who=escort?'subject':'point-site2-4';
@@ -1612,8 +1632,9 @@ try {
         ...(stagedSteps[row]?{boundaries:await preventionBoundaries(address,row,expected.steps)}:{}),
         ...(reviewPlans[row]?{boundaries:await reviewedHandoffBoundaries(address,row,expected.steps)}:{}),
         ...(reliefEarly[row]?{boundaries:await reliefBoundaries(address,row,expected.steps),
-          beforeOpening:await traceTransactionRoute(address,row,reliefEarly[row],[19,18,86]),
-          revisit:await traceTransactionRoute(address,row,reliefRevisits[row],[17,16,90])}:{}),
+          beforeOpening:await traceTransactionRoute(address,row,reliefEarly[row],row==='reform.r06'?[20,19,84]:[19,18,86]),
+          revisit:await traceTransactionRoute(address,row,reliefRevisits[row],row==='reform.r06'?[18,17,88]:[17,16,90])}:{}),
+        ...(row==='reform.r06'?{recovery:await traceTransactionRoute(address,row,reliefRecovery,[20,19,84])}:{}),
         ...(relocationFirst[row]?{boundaries:await relocationBoundaries(address,row,expected.steps),
           fieldFirst:await traceTransactionRoute(address,row,relocationFirst[row],row==='trend.r07'?[12,11,100]:[14,13,96]),
           revisit:await traceTransactionRoute(address,row,relocationRevisits[row],row==='trend.r07'?[14,13,96]:[13,12,98])}:{}),
