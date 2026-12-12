@@ -14,6 +14,7 @@ const eventFor={talk:'talked',observe:'observed',sign:'signed',signSubject:'sign
   raise:'refused',offer:'agreed',return:'returned',dispatch:'relief-dispatched',takeover:'relief-on-post',
   reviewRecords:'records-compared',
   testScenario:'scenario-tested',
+  holdIssuer:'issuer-held-accountable',
   runTrial:'field-trial',recoverTrial:'trial-recovered',
   testContinuity:'continuity-tested',isolateFunction:'function-isolated',verifyContinuity:'continuity-verified',
   witnessCustody:'custody-witnessed',sealCustody:'custody-sealed',shareCustody:'custody-shared',
@@ -322,7 +323,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const summoningSource=mapping.summoningSource?{checks:[]}:null;
   const statement=mapping.publicDisclosure==='subject-statement';
   const independentDisclosure=mapping.publicDisclosure==='independent-witness';
-  let siteStop, siteStopSource;
+  let siteStop, siteStopSource, issuerResult;
   for(const [index,action] of source.actions.entries()) {
     const sourceId=action.id, verb=actionVerbs.get(sourceId);
     const publishesStatement=statement&&verb==='publishDisclosure';
@@ -352,6 +353,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
       dispatch:['category','requires','grant'],takeover:['category','requires','grant'],
       reviewRecords:['category','requires','grant'],
       testScenario:['category','requires','grant'],
+      holdIssuer:['category','requires','grant'],
       check:['category','requires','grant'],present:['category','requires','grant','afterIdentity'],transfer:['category','requires','grant'],
       read:['category','grant','requires','afterIdentity'],ask:['category','grant','requires','afterIdentity'],
       relocate:['category','requires','grant','actorMoves'],releaseObligation:['category','requires','grant','afterIdentity'],
@@ -371,7 +373,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     const withConditions=field&&(verb==='sign'&&departure?.sign===sourceId||sourceOperations.has(verb)||disclosureOperations.has(verb)||
       ['read','ask','relocate','raise','offer','verify','present','releaseObligation','settleObligation',
       'beginPassage','clearPassage','divertPassage','readyCollaborator','completeHandoff','preventAtSite',
-      'issueCredential','runTrial','recoverTrial',
+      'holdIssuer','issueCredential','runTrial','recoverTrial',
       'testContinuity','isolateFunction','verifyContinuity',
       'witnessCustody','sealCustody','shareCustody',
       'authorizeCarry','haltPublication','resolvePublicationConflict','signSubject','use','omit',
@@ -1026,6 +1028,14 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
           mapping.obligation.arrangement.evidence===sourceId,path,'须绑定本次撤销后的签发动作');
         when.acquired=id(grant);
         break;
+      case 'holdIssuer':
+        check(mapping.accountability?.mode==='issuer-after-release'&&mapping.accountability.action===sourceId&&
+          !partial&&!issuerResult&&obligation?.scope==='agreement'&&obligation.relationId===fieldNegotiation.dispute?.id&&
+          grant&&requires.length===1&&requires[0]===obligation.resultFact&&target===obligation.target&&at===obligation.at,
+          path,'问责动作须引用本次原契解除');
+        issuerResult=grant;
+        when.variant=obligation.relationId;
+        break;
       case 'releaseObligation': {
         const relation=mapping.obligation;
         check(field&&relation?.action===sourceId&&!obligation&&obligationScopes.includes(relation.scope),path,'缺唯一、有效的源关系范围');
@@ -1118,6 +1128,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
             obligation.verifiedBy&&requires.length===1&&requires[0]===obligation.verifiedBy:
             obligation.scope==='arrangement'?requires.length===1&&requires[0]===sourceActions.get(mapping.obligation.arrangement.confirmation)?.grant:
             localHandoff?.releaseInput!==undefined?requires.length===1&&requires[0]===localHandoff.complete.fact:
+            issuerResult?requires.length===1&&requires[0]===issuerResult:
               mapping.contractSettlement||requires.includes(partial?.resultFact??obligation.resultFact))),
         path,'同意缺少原包授权或前置步骤');
         when.offer=id(sourceId);
@@ -1333,7 +1344,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   const {rule:fieldTrial,pointers:trialSource}=mapping.fieldTrial?compileTrial(mapping.fieldTrial,
     {source,subject,returnRule,actionVerbs,sourceActions,mappedActions,materialChecks,facts,offers,refusals,check}):{};
   const {rule:accountability,pointers:accountabilitySource}=compileAccountability(mapping.accountability,
-    {source,sourceActions,actionVerbs,mappedActions,facts,offers,subject,publicDisclosure,check});
+    {source,sourceActions,actionVerbs,mappedActions,facts,offers,subject,publicDisclosure,obligation,materialChecks,check});
   const reliefSource=mapping.relief?.verification?compileReliefVerification({
     relief,spec:mapping.relief.verification,source,sourceActions,actionVerbs,mappedActions,facts,offers,subject,check}):null;
   const {rule:continuityCheck,pointers:continuitySource}=mapping.continuityCheck?compileContinuity(mapping.continuityCheck,
@@ -1605,7 +1616,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     story:{intro:source.intro,choices,nodes:scenes,speakers,receipts,endings,
       investigation:Object.fromEntries(investigationKeys.map(key=>[key,investigation[key]]))},
   };
-  const localOnly=reliefSource||partial||materialWitness||checkSpec||witnessedCustody||continuityCheck||fieldTrial||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||departure||
+  const localOnly=accountability||reliefSource||partial||materialWitness||checkSpec||witnessedCustody||continuityCheck||fieldTrial||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||departure||
     localHandoff?.dispatchAt!==undefined||localHandoff?.kind==='hotspot'||localHandoff?.reviewBasis||
     passage?.completionTarget!==undefined||optimalOffers.length>1;
   const sourceMap={kind:partial?'partial-obligation-witness':materialWitness?mapping.scope:'isolated-comparison',row,cells:mapping.cells,
@@ -1641,7 +1652,7 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
     ...(mapping.sourceReference?{sourceReference:mapping.sourceReference}:{}),
   };
   try {
-    if(reliefSource||checkSpec||witnessedCustody||continuityCheck||fieldTrial||summoningSource||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||
+    if(accountability||reliefSource||checkSpec||witnessedCustody||continuityCheck||fieldTrial||summoningSource||publicDisclosure||fixedOfferActions||settlementAction||initialBindingSource||arrangementSource||
       localHandoff?.releaseInput||localHandoff?.reviewBasis) {
       validateCatalogPack(pack);
       const packSha256=digest(pack);
@@ -1675,7 +1686,7 @@ export async function emitCandidateComparisons(out,comparisons,{readerVersion}={
     const packSha256=digest(pack);
     manifest.push({contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
       packSha256,readerVersion:readerVersion?.(pack)??
-        (pack.world.relief?.verification||pack.world.negotiation?.materialChecks?.some(rule=>rule.witness||rule.prevention)||pack.world.witnessedCustody||pack.world.continuityCheck||pack.world.fieldTrial||pack.world.summoningSource||
+        (pack.world.accountability||pack.world.relief?.verification||pack.world.negotiation?.materialChecks?.some(rule=>rule.witness||rule.prevention)||pack.world.witnessedCustody||pack.world.continuityCheck||pack.world.fieldTrial||pack.world.summoningSource||
           pack.world.publicDisclosure||pack.world.localHandoff?.dispatchAt!==undefined||pack.world.localHandoff?.reviewBasis||
           pack.world.localHandoff?.kind==='hotspot'||pack.world.localPassage?.completionTarget!==undefined||pack.evaluation?.best?.offers||
           pack.world.obligations?.some(rule=>rule.contractSettlement||rule.initialBinding||rule.arrangement)||

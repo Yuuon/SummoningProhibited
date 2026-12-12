@@ -319,7 +319,7 @@ export function createWorldObligations(rules,{assert,only,key,records,positive,p
     });
   }
 
-  return {byRelation,results,originActions,handoffRelease,initial,initialReceipts,candidates,apply,validOffer,consentBasis,authorized,
+  return {byRelation,results,originActions,handoffRelease,releaseRevision,initial,initialReceipts,candidates,apply,validOffer,consentBasis,authorized,
     arrangement,comparisonBasis,canCompare:(s,result)=>arrangement?!!arrangementBasis(s):!verifications.has(result)||!!comparisonBasis(s,result),
     ready:(s,offer)=>offer.obligationOutcome?!!consentBasis(s,offer):released(s,offer.obligation)};
 }

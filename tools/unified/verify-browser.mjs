@@ -98,7 +98,12 @@ async function traceRefusal(page,address,row,steps,{afterAction,afterReady=false
     assert.equal(view.consentReceipt,null);
     assert.equal(view.report,null);
     assert(!view.actions.some(action=>action.enabled&&steps.slice(-3).includes(action.id)));
-    if(accountabilityRevisits[row]) {
+    if(row==='desire.r11') {
+      const {accountability,obligations}=JSON.parse(saved).state;
+      assert.equal(accountability,null);
+      assert.equal(obligations['desire-r11-dispute'],route.some(x=>x.startsWith('releaseObligation:'))?'released':'active');
+      assert(!view.actions.some(a=>a.enabled&&/^(raise|offer|return|compare|releaseObligation|holdIssuer):/.test(a.id)));
+    } else if(accountabilityRevisits[row]) {
       const {accountability,publicDisclosureState}=JSON.parse(saved).state;
       const publication=Object.values(publicDisclosureState)[0];
       assert.equal(publication.followup,null);
@@ -511,6 +516,8 @@ const reviewPlans={
     initial:['read:optional-report:report'],early:8},
 };
 const transactionStages={
+  'desire.r11':{'compare:subject:compare':'compared','releaseObligation:point-site1-3:desire-r11-dispute':'obligation-released',
+    'holdIssuer:point-site1-3:desire-r11-dispute':'issuer-held-accountable','offer:subject:agree':'agreed'},
   'outsider.r11':{'read:point-site2-3:audit':'researched',
     'publishDisclosure:point-site2-3:outsider-r11-dispute':'material-disclosed',
     'followPublicDisclosure:subject:outsider-r11-dispute':'public-disclosure-followed-up','offer:subject:agree':'agreed'},
@@ -657,7 +664,20 @@ async function resumeTransaction(page,address,row,id,revision) {
   const findRevision=type=>history.findIndex(({event})=>event.type===type)+1;
   assert.equal(event.type,eventType);
   assert.deepEqual(inventory,{});
-  if(accountabilityRevisits[row]) {
+  if(row==='desire.r11') {
+    const {accountability:record}=JSON.parse(saved).state;
+    const comparison=findRevision('compared'), release=findRevision('obligation-released');
+    assert.deepEqual(history[comparison-1].args.materialIds,['original','chain']);
+    assert.equal(obligations['desire-r11-dispute'],release?'released':'active');
+    const audit=findRevision('issuer-held-accountable');
+    if(!audit) assert.equal(record,null);
+    else {
+      assert.deepEqual(history[audit-1].event.accountability,record);
+      assert.deepEqual([record.comparisonRevision,record.releaseRevision,record.revision,record.accountableParty,
+        record.responsibleSource],[comparison,release,audit,'issuer','point-site1-3']);
+      if(consentReceipt) assert.equal(consentReceipt.accountabilityRevision,audit);
+    }
+  } else if(accountabilityRevisits[row]) {
     const {accountability:record,publicDisclosureState}=JSON.parse(saved).state;
     const {publish,followup}=Object.values(publicDisclosureState)[0];
     if(!publish) assert.equal(record,null);
@@ -1674,7 +1694,7 @@ try {
         ...(stagedSteps[row]?{boundaries:await preventionBoundaries(address,row,expected.steps)}:{}),
         ...(reviewPlans[row]?{boundaries:await reviewedHandoffBoundaries(address,row,expected.steps)}:{}),
         ...(accountabilityRevisits[row]?{boundaries:await accountabilityBoundaries(address,row,expected.steps),
-          revisit:await traceTransactionRoute(address,row,accountabilityRevisits[row],[16,15,92])}:{}),
+          revisit:await traceTransactionRoute(address,row,accountabilityRevisits[row],row==='desire.r11'?[14,13,96]:[16,15,92])}:{}),
         ...(reliefEarly[row]?{boundaries:await reliefBoundaries(address,row,expected.steps),
           beforeOpening:await traceTransactionRoute(address,row,reliefEarly[row],row==='reform.r06'?[20,19,84]:[19,18,86]),
           revisit:await traceTransactionRoute(address,row,reliefRevisits[row],row==='reform.r06'?[18,17,88]:[17,16,90])}:{}),

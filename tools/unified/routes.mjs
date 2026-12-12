@@ -17,6 +17,7 @@ const departureRoutes = {
   'desire.r07':'do-id-a do-record go-0-1 do-id-b do-letter do-escort go-1-2 identify open do-quiet do-meet agree send',
 };
 const routes = {
+  'desire.r11':'do-id-a do-chain go-0-1 do-id-b do-original identify open do-compare do-cancel do-audit agree send',
   'outsider.r11':'do-id-a go-0-1 do-id-b do-fake go-1-2 do-audit do-strip identify open do-receipt agree send',
   'reform.r06':'act_inspect_return_slip e-gatestall-pumphouse act_inspect_calibration_ledger act_inspect_original_params e-pumphouse-dutyroom act_inspect_shift_roster act_summon_duty_technician e-dutyroom-demofield act_test_original_params act_tech_review_reproducible_data act_identify_eve act_talk_eve act_complete_demo_handover_eve act_repatriate_eve',
   'outsider.r06':'act_inspect_dispatch_slip e-poststation-ceremony act_inspect_ceremony_register act_inspect_initial_oath e-ceremony-outpost act_inspect_capital_preorder e-outpost-witness act_verify_oath_order_mismatch act_arrange_witness_attendance e-witness-outpost act_complete_onsite_witness act_identify_hero act_talk_hero act_witness_resolve_oath_hero act_repatriate_hero',
@@ -243,6 +244,18 @@ export const reliefRevisits={
 };
 export function accountabilityCases(row) {
   const route=primaryRoutes[row], visit=accountabilityRevisits[row];
+  if(row==='desire.r11') {
+    // Only the original two-way link. Release and consent are reached at even times.
+    const loop=words('go-1-0 go-0-1');
+    const roundTrips=n=>Array.from({length:n},()=>loop).flat();
+    const branches=[7,8,9].map(n=>[...route.slice(0,n),'do-refusal0']);
+    const deadlines=[
+      [...route.slice(0,7),...roundTrips(12),'do-compare'],
+      [...route.slice(0,7),...roundTrips(11),'do-compare','do-cancel','do-audit'],
+      [...route.slice(0,9),...roundTrips(11),'do-refusal0'],
+    ];
+    return {branches,loop,deadlines,success:[...route.slice(0,10),...roundTrips(10),'agree','send']};
+  }
   const early=visit.slice(0,6), late=route.slice(0,9);
   const branches=[early,late].flatMap(prefix=>['do-refusal0','do-refusal1'].map(id=>[...prefix,id]));
   const loop=words('go-2-1 go-1-2');
@@ -258,9 +271,11 @@ export function accountabilityCases(row) {
   return {branches,loop,deadlines,success:[...pad(route.slice(0,-2),30),'agree','send']};
 }
 export const accountabilityRevisits={
+  'desire.r11':words('do-id-a do-chain go-0-1 do-id-b do-original identify open do-compare do-cancel go-1-0 go-0-1 do-audit agree send'),
   'outsider.r11':words('do-id-a go-0-1 do-id-b go-1-2 identify open go-2-1 do-fake go-1-2 do-audit do-strip go-2-1 go-1-2 do-receipt agree send'),
 };
 export const alternateRoutes = {
+  'desire.r11':words('do-id-a go-0-1 do-id-b identify open do-original go-1-0 do-chain go-0-1 do-compare do-cancel do-audit agree send'),
   'outsider.r11':words('go-0-2 do-audit go-2-0 do-id-a go-0-1 do-id-b do-fake go-1-2 identify open do-strip do-receipt agree send'),
   'reform.r06':words('act_inspect_return_slip e-gatestall-pumphouse act_inspect_calibration_ledger act_inspect_original_params e-pumphouse-demofield act_test_original_params act_identify_eve act_talk_eve act_present_data_only_eve e-demofield-dutyroom act_inspect_shift_roster act_summon_duty_technician e-dutyroom-demofield act_present_unverified_arrival_eve act_tech_review_reproducible_data act_complete_demo_handover_eve act_repatriate_eve'),
   'outsider.r06':words('act_inspect_dispatch_slip e-poststation-ceremony act_inspect_ceremony_register act_inspect_initial_oath e-ceremony-outpost act_inspect_capital_preorder act_identify_hero act_talk_hero act_accuse_duke_motive_hero e-outpost-witness act_verify_oath_order_mismatch act_inspect_witness_statement act_arrange_witness_attendance e-witness-outpost act_present_order_without_witness_hero act_present_written_witness_only_hero act_complete_onsite_witness act_witness_resolve_oath_hero act_repatriate_hero'),

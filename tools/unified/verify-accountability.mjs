@@ -4,6 +4,7 @@ import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {compileCandidateComparison} from '../story-migration/candidate-world-comparison.mjs';
 import {accountabilityMappings} from '../story-migration/accountability-comparison.mjs';
+import {partialObligationMappings} from '../story-migration/obligation-comparison.mjs';
 import {digest,json} from '../story-migration/producer.mjs';
 import {primaryRoutes,alternateRoutes,accountabilityRevisits,accountabilityCases} from './routes.mjs';
 import {choose,execute,loadBuild,pointers,sha,snapshot} from './verify.mjs';
@@ -28,6 +29,23 @@ async function cold(make,session) {
   return restored;
 }
 
+function weakIssuer(original,map) {
+  // Isolated counterexample only. Keep the real release but replace accountability with reading.
+  const pack=structuredClone(original),sourceMap=structuredClone(map);
+  const {step,release,excludes}=pack.world.accountability;
+  const {at,target,fact,actionId}=step,readId=['read',target,fact].join(':');
+  pack.world.fieldwork.topics.push({id:fact,target,at,kind:'read',records:[fact],requires:[release.fact],hideWith:excludes});
+  const story=pack.story.nodes.find(n=>n.when.event==='issuer-held-accountable');
+  story.when={event:'researched',target,variant:fact};
+  for(const obj of [pack.story.choices,sourceMap.actions]) {
+    obj[readId]=obj[actionId];
+    delete obj[actionId];
+  }
+  delete pack.world.accountability;
+  delete sourceMap.accountability;
+  return {pack,sourceMap};
+}
+
 async function verify(id,scores) {
   const row=directory.rows.get(id), mapping=accountabilityMappings[id], ledger=rows[id];
   const map=await directory.sourceMap(row), actions=pointers(map), pack=JSON.parse(await read(row.binding.path));
@@ -44,8 +62,11 @@ async function verify(id,scores) {
     [source.actions.length,10,source.edges.length]);
   assert.equal(lookup(trace.id),rule.id);
   assert.equal(lookup(trace.responsibleSource),rule.inputs[0].target);
-  for(const [i,input] of [...rule.inputs,rule.step].entries()) {
-    const pointer=trace[i===2?'action':'input'+i], original=lookup(pointer.action);
+  const issuer=rule.mode==='issuer-after-release';
+  const traced={input0:rule.inputs[0],input1:rule.inputs[1],action:rule.step,
+    ...(issuer?{comparison:rule.comparison,release:rule.release}:{})};
+  for(const [slot,input] of Object.entries(traced)) {
+    const pointer=trace[slot], original=lookup(pointer.action);
     assert.deepEqual([input.sourceAction,input.target,input.at,input.fact,input.target,1,map.actions[input.actionId].beats],
       [original.id,original.target,original.at,original.grant,lookup(pointer.source),lookup(pointer.cost),pointer.beats]);
     assert.equal(lookup(pointer.effect),source.evidence.find(e=>e.id===input.fact).text);
@@ -101,13 +122,27 @@ async function verify(id,scores) {
     assert.deepEqual([record.responsibleSource,record.revision,record.target,record.at,record.fact],
       [inputs[0].target,revision,step.target,step.at,step.fact]);
     const event=history[revision-1].event;
-    assert.equal(event.type,'material-disclosed');
-    assert.deepEqual(event.disclosure.accountability,record);
-    assert.deepEqual([record.commandAuthority,record.summoningOrder,record.endorsementRevision],
-      ['revoked','invalidated',at('do-audit')]);
-    const follow=history[at(finish)-1].event;
-    assert.deepEqual([follow.type,follow.disclosure.inputs[0].revision],['public-disclosure-followed-up',revision]);
-    assert.deepEqual([consentReceipt.disclosureRevision,consentReceipt.disclosureBasisRevision],[revision,at(finish)]);
+    if(issuer) {
+      const comparison=at('do-compare'),release=at('do-cancel');
+      assert.deepEqual(history[comparison-1].args.materialIds,['original','chain']);
+      assert.equal(history[comparison-1].event.type,'compared');
+      assert.equal(history[release-1].event.type,'obligation-released');
+      assert.equal(state(stages[release]).obligations[rule.id],'released');
+      assert.equal(event.type,'issuer-held-accountable');
+      assert.deepEqual(event.accountability,record);
+      assert.deepEqual([record.accountableParty,record.signatureRevision,record.deliveryRevision,
+        record.comparisonRevision,record.releaseRevision],['issuer',at('do-original'),at('do-chain'),comparison,release]);
+      for(const receipt of [consentReceipt,history[time-1].event])
+        assert.deepEqual([receipt.comparisonRevision,receipt.releaseRevision],[comparison,release]);
+    } else {
+      assert.equal(event.type,'material-disclosed');
+      assert.deepEqual(event.disclosure.accountability,record);
+      assert.deepEqual([record.commandAuthority,record.summoningOrder,record.endorsementRevision],
+        ['revoked','invalidated',at('do-audit')]);
+      const follow=history[at(finish)-1].event;
+      assert.deepEqual([follow.type,follow.disclosure.inputs[0].revision],['public-disclosure-followed-up',revision]);
+      assert.deepEqual([consentReceipt.disclosureRevision,consentReceipt.disclosureBasisRevision],[revision,at(finish)]);
+    }
     assert.deepEqual([history[time-1].event.type,history[time].event.type,history[time-1].event.accountabilityRevision,
       consentReceipt.accountabilityRevision],['agreed','returned',revision,revision]);
     assert.equal(state(stages[time-1]).consentReceipt,null);
@@ -121,17 +156,28 @@ async function verify(id,scores) {
     assert.equal(refused.history[branch.length-1].event.type,'refused');
     assert.deepEqual(refused.accountability,prior.accountability);
     assert.deepEqual(refused.publicDisclosureState,prior.publicDisclosureState);
+    assert.deepEqual(refused.obligations,prior.obligations);
     assert.equal(refused.consentReceipt,null);
-    for(const name of [step.sourceAction,finish,'agree','send',branch.at(-1)]) deny(stages.at(-1),name);
+    for(const name of new Set([step.sourceAction,finish,'agree','send',branch.at(-1),
+      ...(issuer?['do-compare','do-cancel']:[])])) deny(stages.at(-1),name);
   }
   for(const claim of rule.excludes) deny(main[10],'do-'+claim);
-  for(const input of inputs) {
-    const pair=await last(route.slice(0,r-1).filter(x=>x!==input.sourceAction));
-    deny(pair,step.sourceAction,true);
+  if(issuer) {
+    for(const input of inputs)
+      deny(await last(route.slice(0,7).filter(x=>x!==input.sourceAction)),'do-compare',true);
+    deny(main[7],'do-cancel',true);
+    deny(main[8],'do-audit',true);
+    deny(main[9],'do-cancel');
+    deny(main[10],'do-audit');
+  } else {
+    for(const input of inputs) {
+      const pair=await last(route.slice(0,r-1).filter(x=>x!==input.sourceAction));
+      deny(pair,step.sourceAction,true);
+    }
+    deny(main[r],step.sourceAction);
+    deny(main[5],step.sourceAction,true);
+    deny(main[r],finish);
   }
-  deny(main[r],step.sourceAction);
-  deny(main[5],step.sourceAction,true);
-  deny(main[r],finish);
   deny(main[9], 'send');
   for(const path of deadlines) {
     const stages=await walk(path);
@@ -151,6 +197,12 @@ async function verify(id,scores) {
   }
   reject(main[r-1],step.sourceAction,()=>{},{targetId:'subject'});
   reject(main[accepted],'send',()=>{},{targetId:step.target});
+  if(issuer) {
+    reject(main[7],'do-compare',()=>{},{materialIds:['chain','original']});
+    reject(main[8],'do-cancel',s=>{s.history[7].event.type='researched';});
+    reject(main[9],'do-audit',s=>{s.history[8].event.type='researched';});
+    reject(main[9],'agree',s=>s.evidence.push('audit'));
+  }
   const tamper=[
     s=>{s.accountability.instance='another-binding';},
     s=>{s.accountability.responsibleSource=inputs[1].target;},
@@ -159,15 +211,24 @@ async function verify(id,scores) {
     s=>{s.history[r-1].event.type='researched';},
     s=>{s.history[route.indexOf(inputs[0].sourceAction)].event.at='elsewhere';},
     s=>{s.evidence=s.evidence.filter(f=>f!==inputs[0].fact);},
-    s=>{s.publicDisclosureState[rule.id].publish.inputs.reverse();},
-    s=>{s.accountability.commandAuthority='active';},
-    s=>{s.history[r-1].event.disclosure.accountability.summoningOrder='valid';},
+    ...(issuer?[
+      s=>{s.obligations[rule.id]='active';},
+      s=>{s.accountability.releaseRevision--;},
+      s=>{s.history[7].args.materialIds.reverse();},
+      s=>{s.history[8].event.type='researched';},
+      s=>{s.history[r-1].event.accountability.accountableParty='intermediary';},
+    ]:[
+      s=>{s.publicDisclosureState[rule.id].publish.inputs.reverse();},
+      s=>{s.accountability.commandAuthority='active';},
+      s=>{s.history[r-1].event.disclosure.accountability.summoningOrder='valid';},
+    ]),
   ];
   for(const edit of tamper) {
-    reject(main[9],finish,edit);
+    if(!issuer) reject(main[9],finish,edit);
     reject(main[10],'agree',edit);
   }
   tamper.push(s=>{s.consentReceipt.accountabilityRevision--;},s=>{s.history[10].event.accountabilityRevision++;});
+  if(issuer) tamper.push(s=>{s.consentReceipt.releaseRevision--;},s=>{s.history[10].event.comparisonRevision++;});
   for(const edit of tamper) {
     reject(main[11],'send',edit);
     const forged=JSON.parse(main[11][0].raw);
@@ -202,10 +263,28 @@ async function verify(id,scores) {
   await assert.rejects(wrong.make().createRun(wrong.binding,7),{code:'pack-reader-mismatch'});
   const weak=structuredClone(mapping);
   delete weak.accountability;
-  const control=compileCandidateComparison(bytes,id,ledger,weak);
+  if(issuer) {
+    for(const change of [
+      w=>{w.negotiation.offers[0].requires=['cancel'];},
+      w=>{w.accountability.responsibleSource=inputs[1].target;},
+      w=>{w.obligations[0].requires=['original'];},
+      w=>{w.accountability.release.sourceAction=step.sourceAction;},
+    ]) {
+      const altered=structuredClone(pack);
+      change(altered.world);
+      assert.throws(()=>createSystemExploration(altered,{fixedBinding:row.binding}),/世界数据无效/);
+    }
+    weak.actions[8][0]='read';
+    assert.throws(()=>compileCandidateComparison(bytes,id,ledger,weak),/actions\/10/);
+    const partial=compileCandidateComparison(bytes,id,ledger,partialObligationMappings[id]);
+    assert.equal(partial.sourceMap.kind,'partial-obligation-witness');
+    assert.equal(partial.registration,null);
+  }
+  const control=issuer?weakIssuer(pack,map):compileCandidateComparison(bytes,id,ledger,weak);
   const weakReader=fixture(control.pack,control.sourceMap);
-  assert.equal(weakReader.binding.readerVersion,'unified-5');
-  assert.equal(weakReader.binding.packSha256,'d4d80648a6d6d7da8d39b01a77e1f830620eb788bbc389dcf60a75612d61ff63');
+  assert.equal(weakReader.binding.readerVersion,issuer?'unified-1':'unified-5');
+  assert.equal(weakReader.binding.packSha256,issuer?'99f10b48c44b4e35d49870440926ad71285eb090c13c8ac33d1420c5aed44a00':
+    'd4d80648a6d6d7da8d39b01a77e1f830620eb788bbc389dcf60a75612d61ff63');
   let session=await weakReader.make().createRun(weakReader.binding,7);
   for(const action of route) {
     const view=session.view();
@@ -214,6 +293,12 @@ async function verify(id,scores) {
   session=await cold(weakReader.make,session);
   assert.deepEqual(score(session),score(main.at(-1)[0]));
   assert.equal(snapshot(session).accountability,undefined);
+  if(issuer) {
+    const weakState=snapshot(session);
+    assert.equal(weakState.obligations[rule.id],'released');
+    assert.deepEqual(weakState.history.slice(7,10).map(x=>x.event.type),['compared','obligation-released','researched']);
+    assert.equal(weakState.consentReceipt.accountabilityRevision,undefined);
+  }
   const swapped=JSON.parse(session.raw);
   swapped.binding=JSON.parse(main.at(-1)[0].raw).binding;
   await assert.rejects(fresh().loadSave(JSON.stringify(swapped)),{code:'invalid-save-state'});
@@ -226,6 +311,7 @@ async function verify(id,scores) {
 }
 
 await verify('outsider.r11',[[11,100],[13,96],[15,92]]);
+await verify('desire.r11',[[11,100],[13,96],[13,96]]);
 
 async function catalogs(build,root) {
   const {openPartialDirectory}=await from(root,'tools/unified/directory.mjs');

@@ -97,6 +97,7 @@ const verbs = {
   shareCustody:{label:'办理共管',category:'inspect'},
   reviewRecords:{label:'现场比对',category:'inspect'},
   testScenario:{label:'现场检验',category:'inspect'},
+  holdIssuer:{label:'核实签发人责任',category:'inspect'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -274,7 +275,11 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   requireWorld(!publicCorrection||negotiation&&offers.size>0&&!transfer?.rule.immediate);
   const refusals=index(world.refusals??[]);
   const accountability=createAccountability(world.accountability,{assert:requireWorld,only,key,facts,entities,
-    origins:fieldwork?.origins,subject,offers,binding:fixedBinding,disclosure:world.publicDisclosure});
+    origins:fieldwork?.origins,subject,offers,binding:fixedBinding,disclosure:world.publicDisclosure,
+    obligations,materialChecks,comparisonRevision});
+  const issuer=accountability?.issuer;
+  if(issuer) requireWorld(fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&
+    fixedBinding.packVersion===pack.version&&!transfer?.rule.immediate);
   const publicDisclosure=createWorldPublicDisclosure(world.publicDisclosure,{assert:requireWorld,only,key,records,facts,
     entities,fieldOrigins:fieldwork?.origins,subject,openedBySubject,refusals,accountability});
   requireWorld(!publicDisclosure||negotiation&&offers.size>0&&!transfer?.rule.immediate&&
@@ -404,6 +409,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ...(verifiedRelief?.outputs??[]),...reliefSteps.map(step=>step.fact),...(transfer?.derived??[]),...relocationResults,...materialRules.map(rule=>rule.resultFact),
       ...(obligations?.results??[]),...(procedures?.results??[]),...(deviceTests?.outputs??[]),...(localPassage?.outputs??[]),
       ...(fieldEffect?.outputs??[]),...(localHandoff?.outputs??[]),...(publicCorrection?.outputs??[]),
+      ...(issuer?[issuer.resultFact]:[]),
       ...(publicDisclosure?.outputs??[]),...(summoningSource?.outputs??[]),...(fieldTrial?.outputs??[]),...(continuity?.outputs??[]),...(custody?.outputs??[]),...boundResults];
     for(const id of witnessReadings?.outputs??[]) {
       if(direct.includes(id)||derived.includes(id)) {
@@ -496,6 +502,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     'withdrawn','operated','waited','used','compared','requested','reserved','received','acknowledged','opened','agreed','returned',
     'records-compared',
     'scenario-tested',
+    'issuer-held-accountable',
     'signed','refused','relief-dispatched','relief-on-post','gathered','quoted','transferred','researched','equipped','photographed',
     'relocated','obligation-released','credential-issued','obligation-settled','procedure-prepared','procedure-effective','device-tested','passage-cleared','passage-cooperated','passage-departed',
     'carry-authorized','publication-stopped','publication-conflict-resolved','witness-read','material-taken','material-discarded',
@@ -724,6 +731,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   }
   const offerReady=(s,offer)=>localConditions(s,offer)&&hasComparisonRecords(s,offer.requires)&&(!offer.undertaking||signed(s))&&
     (!offer.relief||reliefOnPost(s))&&(!offer.transfer||transfer.recorded(s))&&(!offer.obligation||obligations.ready(s,offer))&&
+    (!issuer||issuer.current(s))&&
     (!offer.procedure||procedureReceipt(s,offer))&&(!offer.channel||returnChannel.review(s))&&
     (!offer.passage||localPassage.current(s))&&(!offer.localHandoff||localHandoff.current(s))&&
     (!offer.fieldTrial||fieldTrial.completed(s))&&
@@ -770,6 +778,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
             receipt.basisRevision===acceptance?.basisRevision&&receipt.revision>receipt.basisRevision)&&
           (!offer.requiredActions||actionBasedConsent(s,offer,receipt,acceptance))&&
           (!offer.obligationOutcome||obligations.authorized(s,offer,receipt,acceptance))&&
+          (!issuer||issuer.authorized(s,receipt,acceptance))&&
           (!offer.fieldEffect||receipt.fieldEffectRevision===fieldEffect.current(s)?.revision&&
             receipt.fieldEffectRevision===acceptance?.fieldEffectRevision&&receipt.revision>receipt.fieldEffectRevision)&&
           (!offer.procedure||receipt.procedureRevision===procedureReceipt(s,offer)?.revision&&
@@ -871,7 +880,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       transfer?.candidates(s,id,add);
       fieldwork?.candidates(s,id,add);
       verifiedRelief?.candidates(s,id,add);
-      obligations?.candidates(s,id,add,hasComparisonRecords);
+      obligations?.candidates(s,id,add,issuer?issuer.verified:hasComparisonRecords);
+      issuer?.candidates(s,id,add);
       procedures?.candidates(s,id,add);
       deviceTests?.candidates(s,id,add,witnessReadings?.ready);
       witnessReadings?.candidates(s,id,add);
@@ -979,6 +989,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     for(const rule of materialChecks.values()) if(rule.at===s.position&&rule.target===id&&localConditions(s,rule)&&openedBySubject(s)) {
       const acquired=hasFacts(s,rule.materials)&&rule.materials.every(id=>s.history.some(({event})=>event.facts?.includes(id)))&&
         (!obligations||obligations.canCompare(s,rule.resultFact))&&
+        (!issuer||issuer.canCompare(s))&&
         (!rule.witness||witnessedCheck.participation(s,s.revision+1))&&
         (!rule.prevention||prevention.ready(s));
       add('compare',id,{variant:rule.resultFact,materialCheck:rule,cost:rule.cost,parameters:{materialIds:[...rule.materials]},
@@ -1251,6 +1262,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         fieldwork.applyRelocation(next,choice.relocation,event);
         message=learn([choice.relocation.resultFact]);
         break;
+      case 'holdIssuer':
+        message=issuer.apply(s,next,event,learn);
+        break;
       case 'issueCredential':
       case 'releaseObligation':
       case 'settleObligation':
@@ -1351,6 +1365,11 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         if(choice.offer.publicCorrection) {
           event.publicCorrectionRevision=publicCorrection.current(s).revision;
           next.consentReceipt.publicCorrectionRevision=event.publicCorrectionRevision;
+        }
+        if(issuer) {
+          const basis=issuer.current(s);
+          Object.assign(event,basis);
+          Object.assign(next.consentReceipt,basis);
         }
         if(choice.offer.publicDisclosure) {
           const basis=publicDisclosure.consentBasis(s,choice.offer);
