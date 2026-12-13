@@ -53,6 +53,7 @@ const swap=boundPreview&&catalog.every(r=>r.round?.routing);
 const stageCount=swap&&catalog[0].round.routing.chaosChances?.length;
 export const fieldRoundEntry=boundPreview&&catalog.every(row=>row.round) ?
   Object.freeze({room:true,fieldRound:true,...(swap?{swap,stageCount}:{}),sharedInventory:catalog.every(r=>r.round.exchangePoints),
+    ...(swap&&catalog.every(r=>r.round.categorySource==='ledger')?{ledgerCategories:true}:{}),
     selector:'trial=field-round',label:stageCount>2?'现场出征试点 · '+stageCount+' 关':swap?'现场换关试点':'现场整轮试点',
     saveKey:'summoning-prototype-runtime:room:field-round'}) : null;
 

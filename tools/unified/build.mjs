@@ -152,7 +152,7 @@ async function buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256,f
   return {version:1,runtimeSha256,cases};
 }
 
-async function build(output,source,legacy,technicalReferences,interactions,round,inventory,swap,five) {
+async function build(output,source,legacy,technicalReferences,interactions,round,inventory,swap,five,ledgerCategories) {
   const ledger=JSON.parse(await pinned(join(repo,'docs/story-migration/ledger.json'),inputPins.ledger));
   await pinned(join(repo,'docs/节点大纲.md'),inputPins.outline);
   require(rowToCase.size===108&&accepted.size===108,'统一目录须锁定 108 个不同原表行');
@@ -259,7 +259,7 @@ async function build(output,source,legacy,technicalReferences,interactions,round
     for(const [name,data] of Object.entries({manifest,catalog,fingerprints})) await writeFile(join(page,name+'.json'),json(data));
     await writeFile(join(page,'partial/manifest.json'),json(partial));
     const interactionPins=interactions?{interactionManifestSha256:await buildInteractions({
-      cases,rows,source,page,output,distribution,runtimeSha256,round,inventory,swap,five})}:{};
+      cases,rows,source,page,output,distribution,runtimeSha256,round,inventory,swap,five,ledger,ledgerCategories})}:{};
     const pins={...interactionPins,manifestSha256:digest(manifest),catalogSha256:digest(catalog),fingerprintsSha256:digest(fingerprints),
       ...(Object.keys(technicalReferences).length?{technicalReferences}:{}),
       partialManifestSha256:digest(partial),fullSlotManifestSha256,partialSlotManifestSha256};
@@ -272,10 +272,11 @@ async function build(output,source,legacy,technicalReferences,interactions,round
   }
 }
 const [out,source,legacy,...options]=process.argv.slice(2);
-const fixtures=new Map([['--field-five',{}],['--field-swap',{}],['--field-inventory',{}],['--field-round',{}],['--field-interactions',{}],['--protection-witness',protectionFixture],['--pledge-witness',pledgeFixture],
+const fixtures=new Map([['--ledger-categories',{}],['--field-five',{}],['--field-swap',{}],['--field-inventory',{}],['--field-round',{}],['--field-interactions',{}],['--protection-witness',protectionFixture],['--pledge-witness',pledgeFixture],
   ['--site-trial-witness',siteTrialFixture],['--allocation-witness',allocationFixture],['--allocation-delivery',deliveryFixture]]);
 if(!out||!source||!legacy||new Set(options).size!==options.length||options.some(key=>!fixtures.has(key)))
-  throw new Error('Usage: node tools/unified/build.mjs NEW_DIRECTORY CANDIDATE_DATA PINNED_LEGACY_TREE [--field-interactions] [--field-round] [--field-inventory] [--field-swap] [--field-five] [--protection-witness] [--pledge-witness] [--site-trial-witness] [--allocation-witness] [--allocation-delivery]');
-const five=options.includes('--field-five');
+  throw new Error('Usage: node tools/unified/build.mjs NEW_DIRECTORY CANDIDATE_DATA PINNED_LEGACY_TREE [--field-interactions] [--field-round] [--field-inventory] [--field-swap] [--field-five [--ledger-categories]] [--protection-witness] [--pledge-witness] [--site-trial-witness] [--allocation-witness] [--allocation-delivery]');
+const five=options.includes('--field-five'), ledgerCategories=options.includes('--ledger-categories');
+require(!ledgerCategories||five,'--ledger-categories 只适用于 --field-five');
 const swap=five||options.includes('--field-swap'), inventory=swap||options.includes('--field-inventory'), round=inventory||options.includes('--field-round');
-await build(resolve(out),resolve(source),resolve(legacy),Object.assign({},...options.map(key=>fixtures.get(key))),options.includes('--field-interactions')||round,round,inventory,swap,five);
+await build(resolve(out),resolve(source),resolve(legacy),Object.assign({},...options.map(key=>fixtures.get(key))),options.includes('--field-interactions')||round,round,inventory,swap,five,ledgerCategories);

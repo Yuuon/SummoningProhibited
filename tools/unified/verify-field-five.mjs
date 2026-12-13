@@ -165,7 +165,7 @@ async function canvas(browser,url,branch) {
   try {
     const page=await ctx.newPage();
     const {debug,click,act,idle,dismiss}=canvasDriver(page);
-    const key='summoning-prohibited:field-swap-5:1';
+    const key=fieldRoundEntry.ledgerCategories?'summoning-prohibited:field-ledger-5:1':'summoning-prohibited:field-swap-5:1';
     const guards=['single-run','field-preview','field-round','field-inventory','field-swap'].map(k=>'summoning-prohibited:'+k+':1');
     const read=(k=key)=>page.evaluate(k=>localStorage.getItem(k),k);
     const saved=async()=>{

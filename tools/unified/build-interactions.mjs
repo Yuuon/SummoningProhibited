@@ -3,6 +3,7 @@ import {mkdir,readFile,writeFile,copyFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {json,digest,sha256} from '../story-migration/producer.mjs';
 import {compileTopicInteractions} from '../story-migration/topic-interactions.mjs';
+import {rowToCase} from './rows.mjs';
 import {createFixedCaseConsumer,readerVersionForPack} from './consumer-core.mjs';
 
 // Selection only. Both slots go through exactly the same compiler and reader.
@@ -24,7 +25,25 @@ const extendedReserve=[...reserve,
 const routing={tool:{id:'trial-pass',label:'换关券（试用）',uses:1,visual:'pass'},
   challenge:false,avoidConsecutiveChaos:true,chaosChances:[0,0],replacements:[]};
 
-export async function buildInteractions({cases,rows,source,page,output,distribution,runtimeSha256,round,inventory,swap,five}) {
+// build.mjs pins the ledger, outline and source bytes. Both interaction
+// variants and round-only packs must resolve through their original row.
+export function ledgerCategory(ledger,{rowId,cells,source,binding}) {
+  const match=/^([a-z][a-z0-9-]*)\.r(\d{2})$/.exec(rowId);
+  const templates=ledger.templates.filter(t=>t.id===match?.[1]);
+  const record=ledger.rows[rowId],candidate=record?.candidate;
+  assert(match&&templates.length===1&&rowToCase.has(rowId)&&rowToCase.get(rowId)===binding?.caseId,
+    rowId+' 原表行或绑定不明');
+  const [{domain,columns}]=templates;
+  assert(['standard','abnormal'].includes(domain),rowId+' 缺少有效的普通关卡类别');
+  assert(/^[A-Z]+:[A-Z]+$/.test(columns)&&cells===columns.split(':').map(col=>col+Number(match[2])).join(':'),
+    rowId+' 原表单元格不符');
+  assert(record?.status==='isolated-candidate'&&candidate&&/^[a-f0-9]{64}$/.test(candidate.sha256)&&
+    ['file','sha256','id','version'].every(k=>typeof candidate[k]==='string'&&candidate[k].trim()&&candidate[k]===source?.[k]),
+    rowId+' 案包来源与固定候选不符');
+  return domain;
+}
+
+export async function buildInteractions({cases,rows,source,page,output,distribution,runtimeSha256,round,inventory,swap,five,ledger,ledgerCategories}) {
   const dir=join(page,'interactions'), single=join(output,'dist/cases');
   await mkdir(join(dir,'cases'),{recursive:true});
   await mkdir(join(dir,'source-maps'));
@@ -41,6 +60,8 @@ export async function buildInteractions({cases,rows,source,page,output,distribut
     assert.equal(chaosChances.length,5);
     policy.routing={...routing,chaosChances,avoidConsecutiveChaos};
   } else if(swap) policy.routing=routing;
+  const roundFor=(parent,trialCategory)=>({scriptId:parent.rowId,weight:1,...policy,
+    ...(ledgerCategories?{category:ledgerCategory(ledger,parent),categorySource:'ledger'}:{category:trialCategory})});
   const manifest=[], catalog=[];
   for(const [rowId,expected] of registrations) {
     const parent=rows.find(r=>r.rowId===rowId);
@@ -59,13 +80,13 @@ export async function buildInteractions({cases,rows,source,page,output,distribut
     manifest.push({...parent,binding,sourceMap:path,sourceMapSha256:digest(sourceMap),producer:'topic-interactions',
       parentProducer:parent.producer,parent:parent.binding});
     catalog.push({id:pack.id,label:parent.displayTitle,localPreview:true,binding,
-      ...(round?{round:{scriptId:rowId,category:'standard',weight:1,...policy}}:{})});
+      ...(round?{round:roundFor(parent,'standard')}:{})});
   }
   if(swap) for(const [scriptId,category,expected] of five?extendedReserve:reserve) {
-    const {displayTitle:label,binding}=rows.find(r=>r.rowId===scriptId);
+    const parent=rows.find(r=>r.rowId===scriptId),{displayTitle:label,binding}=parent;
     assert.equal(binding.bundleSha256,expected);
     catalog.push({id:binding.caseId,label,binding,localPreview:true,roundOnly:true,
-      round:{scriptId,category,weight:1,...policy}});
+      round:roundFor(parent,category)});
   }
   if(five) {
     const ids=new Set(catalog.map(r=>r.round.scriptId));
