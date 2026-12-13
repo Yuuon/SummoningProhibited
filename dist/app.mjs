@@ -3296,12 +3296,14 @@ function drawRunPanel(current) {
     para(settled?`已完成 ${reports.length} 关　　局外货币 +${run.earned}`:
       `本关已完成　　用时 ${last.rawV03.elapsed}　　得分 ${report?.breakdown?.total??'—'}`,x,y,w,23);
     if(settled) {
-      if(run.failed&&entry.fieldRound) para(last.rawV03.notice,x,y+254,w,19);
-      const page=current.page??0;
-      reports.slice(page*4,page*4+4).forEach((rep,i)=>control('report-'+i,
-        `第 ${page*4+i+1} 关 · ${rep.breakdown?.solution??'已送还'} · ${rep.breakdown?.total??'—'} 分`,0,57+i*49,
-        ()=>showReport(rep,page*4+i),false,620));
-      if(reports.length>4) control('reports',page?'上一页':'下一页',0,272,()=>change({...current,page:page?0:1}));
+      // Leave a separate band for the hand-in receipt or failure notice.
+      const compact=entry.sharedInventory&&run.count>3;
+      const size=compact?3:4, page=current.page??0, start=page*size;
+      if(run.failed&&entry.fieldRound) para(last.rawV03.notice,x,y+(compact?217:254),w,19);
+      reports.slice(start,start+size).forEach((rep,i)=>control('report-'+i,
+        `第 ${start+i+1} 关 · ${rep.breakdown?.solution??'已送还'} · ${rep.breakdown?.total??'—'} 分`,0,57+i*49,
+        ()=>showReport(rep,start+i),false,620));
+      if(reports.length>size) control('reports',page?'上一页':'下一页',0,compact?291:272,()=>change({...current,page:page?0:1}));
       if(entry.sharedInventory&&!run.failed) previewReturn();
       control('home','确认并返回房间',0,364,()=>send('home'));
     } else {
