@@ -27,6 +27,7 @@ export function fieldView({confirm,execute}) {
   const items = document.getElementById('items'), target = document.getElementById('target');
   const journal = document.getElementById('journal'), response = document.getElementById('response');
   const review = document.getElementById('review'), reviewContent = document.getElementById('review-content');
+  const status = document.getElementById('case-status'), caseActions = document.getElementById('case-actions');
   let session, raw, model, history, renderer, objects = [], selectedItem = '', selectedTarget = '';
 
   function paint() {
@@ -40,6 +41,19 @@ export function fieldView({confirm,execute}) {
   new ResizeObserver(paint).observe(canvas);
 
   function renderActions() {
+    caseActions.replaceChildren();
+    for (const action of raw.actions) {
+      const discard = action.entry === 'box' && action.type === 'discard' && action.args.instanceId === selectedItem;
+      if (!discard && action.entry !== 'case') continue;
+      const node = button(action.label,async () => {
+        const command = buildV03Command(raw,action);
+        const text = discard ? '确认舍弃选中的原件？' : '确认结束调查？本案将以未送还结束。';
+        if (await confirm(action.label,text)) await execute(command);
+      });
+      node.disabled = !action.enabled;
+      node.dataset.action = action.id;
+      caseActions.append(node);
+    }
     actions.replaceChildren();
     const point = objects.find(point => point.id === selectedTarget);
     if (!point) return;
@@ -108,8 +122,9 @@ export function fieldView({confirm,execute}) {
       if (recalled?.scene) entry.append(button('回顾对白',() => showReview(beats(recalled.scene))));
       return entry;
     });
-    for (const record of history.records.filter(record => !record.acquired.length && record.scene)) {
-      nodes.push(button('回顾 · '+record.action.label,() => showReview(beats(session.review(record.revision)))));
+    for (const record of history.records.filter(record => !record.acquired.length && (record.scene || record.feedback.length))) {
+      nodes.push(button('回顾 · '+record.action.label,() =>
+        showReview(beats(session.review(record.revision)).concat(record.feedback.map(paragraph)))));
     }
     showReview(nodes.length ? nodes : [paragraph('暂无已取得的材料。')]);
   });
@@ -119,6 +134,8 @@ export function fieldView({confirm,execute}) {
       session = null; model = null; raw = null;
       objects = []; selectedTarget = ''; selectedItem = '';
       field.hidden = true;
+      status.replaceChildren();
+      caseActions.replaceChildren();
       progress.replaceChildren();
       for (const key of Object.keys(progress.dataset)) delete progress.dataset[key];
       response.replaceChildren();
@@ -135,7 +152,10 @@ export function fieldView({confirm,execute}) {
       const {packVersion} = session.binding;
       Object.assign(progress.dataset,{caseId,configId,position,revision,elapsed,phase,packVersion});
       const outcome = raw.report?.outcome?.result;
-      canvas.setAttribute('aria-label',raw.report?
+      status.textContent = phase === 'explore' ? [
+        raw.focused && '调查对象 · '+raw.focused.label, raw.blockedResolution,
+      ].filter(Boolean).join('　') : '';
+      canvas.setAttribute('aria-label',phase === 'failed' ? raw.notice : raw.report?
         `调查结果。用时 ${elapsed} 时，预算 ${raw.timeLimit} 时。`:
         '调查现场。下方可用键盘选择同一现场目标。');
       progress.textContent = `${model.area.name} · ${elapsed} / ${raw.timeLimit} 时`;
@@ -146,7 +166,8 @@ export function fieldView({confirm,execute}) {
       paint();
       renderTargets();
       response.replaceChildren(...beats(scene));
-      if (message) response.append(paragraph(message));
+      if (phase === 'failed') response.append(paragraph(raw.notice));
+      else if (message) response.append(paragraph(message));
       if (outcome) response.append(paragraph(outcome));
       const score = raw.report?.score ?? raw.report?.breakdown?.total;
       if (score != null) response.append(paragraph(`${score} 分`));

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import ledger from '../docs/story-migration/ledger.json' with {type:'json'};
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -210,7 +211,7 @@ for(const row of cases) test(row.key+' CLI, legacy observations and real actor r
         mutate(other.actions[index]);
         const bytes=Buffer.from(JSON.stringify(other));
         const sha=sha256(bytes);
-        assert.throws(()=>compileCandidateComparison(bytes,map.row,{status:'isolated-candidate',candidate:{...map.source,sha256:sha}},
+        assert.throws(()=>compileCandidateComparison(bytes,map.row,{status:'isolated-candidate',candidate:{...ledger.rows[map.row].candidate,sha256:sha}},
           {...mapping,sha256:sha}),error=>error.message.startsWith(map.row+'/actions/'+index+'/'+field+'：'));
       }
       if(rule.actors.length===2) {
@@ -219,7 +220,7 @@ for(const row of cases) test(row.key+' CLI, legacy observations and real actor r
         other.actions[handoff].visibleWhen.actorPresent='proof';
         const bytes=Buffer.from(JSON.stringify(other));
         const sha=sha256(bytes);
-        assert.throws(()=>compileCandidateComparison(bytes,map.row,{status:'isolated-candidate',candidate:{...map.source,sha256:sha}},
+        assert.throws(()=>compileCandidateComparison(bytes,map.row,{status:'isolated-candidate',candidate:{...ledger.rows[map.row].candidate,sha256:sha}},
           {...mapping,sha256:sha}),error=>error.message.startsWith(map.row+'/actions/'+handoff+'/visibleWhen/actorPresent：'));
       }
       const {story,...rules}=pack;

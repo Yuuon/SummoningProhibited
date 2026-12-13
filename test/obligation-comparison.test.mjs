@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import ledger from '../docs/story-migration/ledger.json' with {type:'json'};
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -228,7 +229,7 @@ for(const [name,row] of Object.entries(cases)) test(name+' fixed obligation comp
       const action=pointer(source,actionPointer);
       action.visibleWhen.unmapped=true;
       const bytes=Buffer.from(JSON.stringify(source)), sha=sha256(bytes);
-      const approved={status:'isolated-candidate',candidate:{...map.source,sha256:sha}};
+      const approved={status:'isolated-candidate',candidate:{...ledger.rows[map.row].candidate,sha256:sha}};
       assert.throws(()=>compileCandidateComparison(bytes,map.row,approved,{...mapping,sha256:sha}),
         error=>error.message.startsWith(map.row+actionPointer+'/visibleWhen/unmapped：'));
       const invalid=structuredClone(pack);

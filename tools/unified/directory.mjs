@@ -58,7 +58,8 @@ export async function openPartialDirectory(read) {
       JSON.stringify(last.actionIds)===JSON.stringify(ref.lastEvent.actionIds),'row-binding-mismatch',caseId+' 的局部参照绑定不符。');
   }
   return {cases,manifest,fingerprints,
-    consumer:()=>createFixedCaseConsumer({manifest:[...cases.values()].map(record=>record.binding),readPack:read,sha256}),
+    // Technical references retain the interaction surface of their original snapshots.
+    consumer:()=>createFixedCaseConsumer({freeInquiry:false,manifest:[...cases.values()].map(record=>record.binding),readPack:read,sha256}),
     sourceMap:record=>pinned(record.sourceMap,record.sourceMapSha256)};
 }
 

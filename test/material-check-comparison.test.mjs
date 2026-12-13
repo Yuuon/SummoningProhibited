@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import ledger from '../docs/story-migration/ledger.json' with {type:'json'};
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -230,7 +231,7 @@ for(const [name,row] of Object.entries(routes)) test(name+' fixed material-check
       pointer(other,sourceAction.path).visibleWhen.completedAction='identify';
       const bytes=Buffer.from(JSON.stringify(other));
       const sha=sha256(bytes);
-      assert.throws(()=>compileCandidateComparison(bytes,map.row,{status:'isolated-candidate',candidate:{...map.source,sha256:sha}},
+      assert.throws(()=>compileCandidateComparison(bytes,map.row,{status:'isolated-candidate',candidate:{...ledger.rows[map.row].candidate,sha256:sha}},
         {...mapping,sha256:sha}),error=>error.message.startsWith(map.row+sourceAction.opening+'：'));
       const sameSource=structuredClone(pack);
       sameSource.world.facts.find(fact=>fact.id===firstRule.resultFact).source='different-source';

@@ -64,10 +64,12 @@ start.addEventListener('click',() => attempt(async () => {
   const raw = slot.read();
   if (raw !== null && !await confirm('开始新调查',partial?'确认后替换当前局部参照档案。':'确认后替换当前原表行的档案。')) return;
   session = await slot.start(raw,seed);
+  field.clear();
   field.set(session);
 }));
 resume.addEventListener('click',() => attempt(async () => {
   session = await slot.resume();
+  field.clear();
   field.set(session);
 }));
 

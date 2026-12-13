@@ -32,6 +32,7 @@ import {createContinuityCheck} from './world-continuity.mjs';
 import {createReliefVerification} from './world-relief-verification.mjs';
 import {createAccountability} from './world-accountability.mjs';
 import {createWitnessedCustody} from './world-custody.mjs';
+import {createFieldInteractions,eventTypes} from './field-interactions.mjs';
 
 const verbs = {
   move:{type:'travel',category:'navigate',cost:1},
@@ -121,6 +122,10 @@ const verbs = {
   checkContractRange:{category:'inspect'},
   checkReturnSite:{category:'inspect'},
   allocate:{category:'talk'},
+  survey:{label:'勘察现场',category:'inspect'},
+  inquire:{label:'询问情况',category:'talk'},
+  attempt:{label:'尝试核实身份',category:'identify'},
+  closeInquiry:{label:'结束本案调查',category:'action',cost:0},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -143,7 +148,7 @@ function index(rows) {
   return byId;
 }
 
-export function createSystemExploration(definition,{allowHistoricalItemExpiry=true,fixedBinding}={}) {
+export function createSystemExploration(definition,{allowHistoricalItemExpiry=true,fixedBinding,freeInquiry=true}={}) {
   const pack=structuredClone(definition);
   const {world,evaluation,legacySave,story={}}=pack;
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','handoff','negotiation',
@@ -533,6 +538,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       !direct.some(id=>stages.includes(id)||results.includes(id))&&!boundResults.some(id=>stages.includes(id)));
   }
 
+  const allowInquiry=Boolean(freeInquiry&&negotiation&&offers.size&&world.fieldwork&&!transfer?.rule.immediate);
+  const interactions=createFieldInteractions(pack.interactions,{assert:requireWorld,only,key,entities,places,facts,
+    topics:world.fieldwork?.topics??[],canAttend,allowInquiry});
+
   // Story nodes describe presentation. A selected reply also identifies what can be reviewed.
   const nodes=story.nodes??[], endings=story.endings??[];
   const locations=story.locations??[], labels=story.choices??{};
@@ -540,7 +549,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   const speakers=story.speakers??{};
   const {trade,negotiation:negotiationCopy}=story;
   const validContext=value=>only(value,['at','facts','excludes','actors','verified','quote','hasQuote','paid','gathered','seen','entered',
-    'opened','consented'])&&
+    'opened','consented','flags','without'])&&
+    interactions.validFlags(value.flags??[])&&interactions.validFlags(value.without??[])&&
     (value.at===undefined||places.has(value.at))&&records(value.facts??[])&&records(value.excludes??[])&&
     (value.actors===undefined||Array.isArray(value.actors)&&value.actors.every(id=>entities.has(id)))&&
     (value.quote===undefined||transfer?.quotes.has(value.quote))&&
@@ -548,7 +558,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       .every(flag=>flag===undefined||typeof flag==='boolean')&&
     (value.seen===undefined||isText(value.seen));
   function context(s,w={}) {
-    return (w.at===undefined||s.position===w.at)&&hasFacts(s,w.facts??[])&&!(w.excludes??[]).some(id=>s.evidence.includes(id))&&
+    return interactions.holds(s,{flags:w.flags,without:w.without})&&(w.at===undefined||s.position===w.at)&&hasFacts(s,w.facts??[])&&!(w.excludes??[]).some(id=>s.evidence.includes(id))&&
       (w.actors??[]).every(id=>present(s,id))&&(w.verified===undefined||Boolean(s.verified)===w.verified)&&
       (w.quote===undefined||s.currentQuote===w.quote)&&(w.hasQuote===undefined||Boolean(s.currentQuote)===w.hasQuote)&&
       (w.paid===undefined||Boolean(s.transaction)===w.paid)&&(w.gathered===undefined||Boolean(s.gathered)===w.gathered)&&
@@ -557,7 +567,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       (w.consented===undefined||Boolean(s.consentReceipt)===w.consented)&&
       (w.seen===undefined||s.history.some(entry=>entry.id===w.seen&&entry.event.type!=='exhausted'));
   }
-  const outcomes=['moved','observed','talked','focused','identified','persuaded','confronted','secured',
+  const outcomes=[...Object.values(eventTypes),'moved','observed','talked','focused','identified','persuaded','confronted','secured',
     'withdrawn','operated','waited','used','compared','requested','reserved','received','acknowledged','opened','agreed','returned',
     'records-compared',
     'scenario-tested',
@@ -711,9 +721,16 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     const offered=[...new Set([...(entity.testimony??[]),...terms])];
     const acquired=offered.filter(id=>!s.evidence.includes(id));
     const event={type:'talked',target:entity.id,facts:acquired};
-    const {node,notice}=talkPresentation({evidence:[...s.evidence,...acquired]},event);
+    const {node,notice}=talkPresentation({flags:s.flags,evidence:[...s.evidence,...acquired]},event);
     // The selected branch identifies the reply. Evidence receipts are tracked separately.
-    const condition=entry=>entry ? [entry.when.target??null,[...new Set(entry.when.facts??[])].sort()] : null;
+    function condition(entry) {
+      if(!entry) return null;
+      const {target,facts,state,before}=entry.when;
+      const branch=[target??null,[...new Set(facts??[])].sort()];
+      if([state,before].some(w=>w?.flags||w?.without))
+        branch.push(...[state,before].map(w=>[w?.flags??[],w?.without??[]]));
+      return branch;
+    }
     const visible=node ? ['node',condition(node)] : notice ? ['notice',condition(notice)] : ['default'];
     return {visibleKey:JSON.stringify(visible),recordKey:JSON.stringify([visible,acquired]),
       previousKey:JSON.stringify([condition(node),offered]),node,notice,acquired};
@@ -722,6 +739,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     const known={evidence:[]};
     for(const {event} of s.history) {
       if(event.type==='talked'&&event.target===entity.id&&talkReply(known,entity)[key]===reply[key]) return true;
+      interactions.replayFlags(known,event);
       known.evidence.push(...(event.facts??[]));
     }
     return false;
@@ -883,12 +901,20 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       ? null : '送还通道目前不安全。';
   }
 
+  // Refusal claims are permanent. Transient absence, lacking evidence and
+  // currently disabled offers are not proof that a case has become unwinnable.
+  function sealed(s) {
+    if(!freeInquiry||!offers.size||transfer?.rule.immediate||s.consentReceipt||s.phase!=='explore') return false;
+    const claims=new Set(s.history.filter(r=>r.event.type==='refused').flatMap(r=>r.event.facts??[]));
+    return claims.size>0&&[...offers.values()].every(o=>o.excludes?.some(id=>claims.has(id)&&s.evidence.includes(id)));
+  }
+
   function candidates(s) {
     if(s.phase!=='explore') return [];
     const picks=[];
     function add(verb,target,{label,link,item,blocked,reply,comparison,proof,offer,topic,reliefStep,completed=false,
       cost,category,parameters,variant,confirm,tradeQuote,discovery,equipment,repeatable,relocation,materialCheck,obligation,
-      procedure,procedureOption,deviceTest,witnessReading,mustFinishBeforeLimit=false}={}) {
+      procedure,procedureOption,deviceTest,witnessReading,interaction,mustFinishBeforeLimit=false}={}) {
       const spec=verbs[verb], id=[verb,target,item?.id??comparison?.material??offer?.id??topic?.id??variant,
         procedure?.id,procedureOption?.id].filter(Boolean).join(':');
       const args=link?{edgeId:link.id}:item?{targetId:target,instanceId:item.id}:{targetId:target};
@@ -899,6 +925,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       if(verb==='sign') args.undertakingId=undertaking.id;
       if(reliefStep) args.unit=relief.unit;
       Object.assign(args,parameters);
+      const gate=(verb==='ask'||verb==='read')&&interactions.gates.get(variant);
+      if(gate&&!interactions.holds(s,gate.visibleWhen)) return;
+      if(gate&&!interactions.holds(s,gate.requires)) blocked??='现场条件不足。';
       const alreadyRead=completed||reply&&!reply.acquired.length&&hasReadReply(s,entities.get(target),reply);
       if(!alreadyRead&&!blocked&&id===protection?.accountId&&!protection.current(s))
         blocked='尚缺本次安置记录。';
@@ -910,9 +939,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       const copy=Object.hasOwn(labels,id)?labels[id]:null;
       const presentation=copy?.variants?.find(row=>context(s,row.when))??copy;
       picks.push({verb,id,type:spec.type??'interact',target,args,reply,comparison,offer,topic,reliefStep,tradeQuote,variant,
-        discovery,relocation,materialCheck,obligation,procedure,procedureOption,deviceTest,witnessReading,
+        discovery,relocation,materialCheck,obligation,procedure,procedureOption,deviceTest,witnessReading,interaction,
         cost:alreadyRead?0:cost??link?.cost??reliefStep?.cost??(verb==='receive'?handoff.cost:verb==='sign'?undertaking.cost:spec.cost),
-        label:presentation?.label??label??spec.label,enabled:!blocked&&!alreadyRead&&!tooLate,
+        label:verb==='verify'&&interactions.followUp(s,target)&&!blocked?'补交材料并复核身份':presentation?.label??label??spec.label,enabled:!blocked&&!alreadyRead&&!tooLate,
         ...(presentation?.detail?{detail:presentation.detail}:{}),
         disabledReason:alreadyRead?{code:'alreadyDone',text:deviceTest?'该项检验已记录，可回顾。':
           witnessReading?'该项核阅已记录，可回顾。':
@@ -920,9 +949,9 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           tooLate?{code:'insufficientTime',text:'剩余时间不足以完成这项操作。'}:
             blocked?{code:'worldConditionRequired',text:offer||allocation||siteTrial||reviewEscort||linkedSignatures||afterReview||protectedReview||protection||
               world.publicDisclosure?.method==='witnessed-statement'?presentation?.evidenceRequired??blocked:blocked}:null,
-        entry:link?'map':verb==='discardMaterial'?'box':'hotspot',fieldChoice:{category:category??(materialCheck||obligation&&person(entities.get(target))?'talk':spec.category),
+        entry:verb==='closeInquiry'?'case':link?'map':verb==='discardMaterial'?'box':'hotspot',fieldChoice:{category:category??(materialCheck||obligation&&person(entities.get(target))?'talk':spec.category),
           order:Object.keys(verbs).indexOf(verb),
-          node:reply?.recordKey??null,repeatable:repeatable??(!reply&&!receiptRequired),publicBlocked:verb==='return'},
+          node:reply?.recordKey??interaction?.id??null,repeatable:repeatable??(!reply&&!receiptRequired),publicBlocked:verb==='return'},
         ...(verb==='return'?{fieldReturn:true,requiresConfirmation:true}:{}),
         ...(verb==='receive'||confirm?{fieldConfirmation:true,requiresConfirmation:true}:{}),
         ...(item?{itemId:item.id,toolName:item.label}:{}),
@@ -937,6 +966,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       if(present(s,recipient.id)) add('return',recipient.id,{blocked:returnBlock(s,recipient)});
       return picks;
     }
+    if(sealed(s)) add('closeInquiry','case',{confirm:true});
+    else if(interactions.unresolved(s)) add('closeInquiry','case',{confirm:true,label:'放弃本次调查'});
     for(const link of links.values()) if(link.from===s.position&&placeOpen(s,places.get(link.to))) {
       const blocked=link.requiresAny&&!link.requiresAny.some(id=>s.evidence.includes(id))||
         link.requiresVisit&&!s.visited.includes(link.requiresVisit);
@@ -967,6 +998,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       }
       transfer?.candidates(s,id,add);
       fieldwork?.candidates(s,id,add);
+      if(!person(entity)) interactions.candidates(s,entity,add);
       verifiedRelief?.candidates(s,id,add);
       obligations?.candidates(s,id,add,issuer?issuer.verified:hasComparisonRecords);
       issuer?.candidates(s,id,add);
@@ -999,8 +1031,13 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         if(entity.testimony?.length) add('talk',id,{reply:talkReply(s,entity)});
         if(handoff) handoffChoices(s,entity,add);
         else negotiationChoices(s,entity,add);
+        const local=picks.filter(p=>p.entry==='hotspot'&&p.target===id);
+        const configured=interactions.at(s,id);
+        if((allowInquiry&&local.length||configured)&&!s.verified&&s.selected!==id) add('focus',id,{repeatable:true});
+        if(local.length||configured) interactions.candidates(s,entity,add,local.find(p=>p.verb==='verify'));
         continue;
       }
+      interactions.candidates(s,entity,add);
       if(!busy(stance(s,id))) add('talk',id,{reply:talkReply(s,entity)});
       if(s.selected!==id) {
         add('focus',id);
@@ -1028,9 +1065,11 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       comparison,completed:s.evidence.includes(comparison.result),
       blocked:s.evidence.includes(comparison.material)?null:'还缺用于当面核对的材料。',
     });
-    if(s.verified!==id) add('verify',id,{cost:identitySite?.cost,
+    const ready=identitySources(s,id).size>=world.identitySources;
+    const cost=identitySite?.cost??verbs.verify.cost;
+    if(s.verified!==id) add('verify',id,{cost:ready&&interactions.followUp(s,id)?Math.max(0,cost-1):cost,
       proof:(identityProof??comparisons.map(pair=>pair.result)).filter(id=>s.evidence.includes(id)),
-      blocked:identitySources(s,id).size>=world.identitySources?null:'尚缺独立的本人核对材料。'});
+      blocked:ready?null:'尚缺独立的本人核对材料。'});
   }
 
   function handoffChoices(s,entity,add) {
@@ -1204,6 +1243,21 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         event.type='talked';
         message=learn(choice.reply.acquired)??'询问结束，未取得新的陈述。';
         break;
+      case 'closeInquiry':
+        event.type='closed';
+        next.phase='failed';
+        message=sealed(s)?'调查已结束。可用方案均已被拒绝，未执行送还。':
+          '调查已结束。身份未核实，未执行送还。';
+        break;
+      case 'survey':
+      case 'inquire':
+      case 'attempt':
+        Object.assign(event,{type:eventTypes[verb],at:s.position,variant:choice.variant,outcome:choice.interaction.id});
+        interactions.apply(next,choice.interaction);
+        message=verb!=='attempt'?'已记录本次调查结果。':
+          event.outcome==='partial'?'已核对现有材料，仍无法确认身份。可以继续调查并回访。':
+          '现有材料无法核实身份。已记录本次尝试，可继续调查并回访。';
+        break;
       case 'focus':
         event.type='focused';
         release();
@@ -1357,6 +1411,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           event.at=s.position;
         if(verb==='photograph') next.inventory={...s.inventory,[args.instanceId]:s.inventory[args.instanceId]-1};
         message=learn(choice.discovery)??'现场材料与已有记录相符。';
+        if(verb!=='photograph') interactions.apply(next,interactions.gates.get(choice.variant));
         if(choice.id===prevention?.conclusionId) prevention.checked(s,next,event);
         if(choice.id===protection?.accountId) protection.recordAccount(s,next,event);
         if(choice.id===localHandoff?.review?.actionId) localHandoff.review.reviewed(s,next,event);
@@ -1699,7 +1754,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     }
     const hotspots=[
       ...local.map(entity=>({...appearance({...entity,...fieldwork?.layout(entity.id,s.position)},entityLabel(s,entity)),
-        actions:choices.filter(choice=>choice.target===entity.id).map(choice=>choice.id)})),
+        actions:choices.filter(choice=>choice.entry==='hotspot'&&choice.target===entity.id).map(choice=>choice.id)})),
       ...exitGroups.values(),
     ].filter(point=>!fieldwork||point.actions.length>0);
     const evidence=s.evidence.map(id=>{
@@ -1720,8 +1775,10 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         .map(n=>({...n,visited:s.visited.includes(n.id)||n.id===s.position})),
       edges:[...links.values()].filter(link=>visible.has(link.from)&&visible.has(link.to))
         .map(({id,from,to,cost})=>({id,from,to,cost}))},
+      ...(allowInquiry&&s.selected&&!s.verified?{focused:{id:s.selected,label:entityLabel(s,entities.get(s.selected))}}:{}),
+      ...(sealed(s)?{blockedResolution:'所有可用方案均已被拒绝。可以回顾记录或结束本案调查。'}:{}),
       hotspots,actions:choices.map(({verb,reply,comparison,offer,topic,reliefStep,tradeQuote,discovery,variant,relocation,materialCheck,obligation,
-        procedure,procedureOption,deviceTest,witnessReading,...choice})=>choice),
+        procedure,procedureOption,deviceTest,witnessReading,interaction,...choice})=>choice),
       ...(fieldwork?.relocations.size||reviewEscort?{sceneActors:fieldwork.actorIds.filter(id=>present(s,id)).map(id=>({id,holds:[]}))}:{}),
       ...(verifiedRelief?{sceneActors:s.actorPositions[relief.unit]===s.position?[{id:relief.unit,holds:[]}]:[]}:{}),
       box:{width:3,height:3,items:[...items.values()].filter(item=>Object.hasOwn(s.inventory,item.id))
@@ -1817,7 +1874,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     const legacy=!!input&&isLegacy(input);
     if((!legacy&&input?.version!==pack.version)||input?.configId!==pack.configId||
       !nonnegative(input.seed)||!Array.isArray(input.history)||
-      input.history.length>pack.timeLimit+Number(!!fieldwork?.gear)+Number(identitySite?.cost===0)+(fieldwork?.pickups.size??0)) return null;
+      input.history.length>pack.timeLimit+Number(!!fieldwork?.gear)+Number(allowInquiry||identitySite?.cost===0)+(fieldwork?.pickups.size??0)) return null;
     let state=createV03Run(input.seed), scene=null;
     if(legacy) state.version=legacySave.version;
     const fieldHistory=revision==='field'?createFieldHistory():null;

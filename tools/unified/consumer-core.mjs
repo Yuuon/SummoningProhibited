@@ -150,7 +150,7 @@ function session(binding,reader,state,raw = JSON.stringify({schema,binding,state
  * Sessions are read-only snapshots. A successful submit returns a new session
  * whose raw save is ready for the caller to persist in its own storage.
  */
-export function createFixedCaseConsumer({manifest,readPack,sha256}) {
+export function createFixedCaseConsumer({manifest,readPack,sha256,freeInquiry=true}) {
   if (!Array.isArray(manifest) || typeof readPack !== 'function' || typeof sha256 !== 'function') {
     fail('invalid-manifest','Expected a fixed case manifest and a raw pack reader.');
   }
@@ -190,7 +190,7 @@ export function createFixedCaseConsumer({manifest,readPack,sha256}) {
     checkIdentity(binding,{caseId:pack.id,configId:pack.configId,version:pack.version},'pack');
     if (binding.readerVersion !== readerVersionForPack(pack)) fail('pack-reader-mismatch','The reader version does not match the fixed pack capability.');
     try {
-      return createSystemExploration(pack,{allowHistoricalItemExpiry:false,fixedBinding:binding});
+      return createSystemExploration(pack,{allowHistoricalItemExpiry:false,fixedBinding:binding,freeInquiry});
     } catch (error) {
       fail('invalid-pack',`Reader rejected pack at ${path}: ${error.message}`,error);
     }
