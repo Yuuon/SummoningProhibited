@@ -23,8 +23,8 @@ const candidate=['royal-r04','triumph','despair-relief','outsider-r05','field-re
 const all=[...direct,...reference,...candidate];
 const accepted=new Map([...rowToCase].map(([row,id])=>[id,row]));
 const fullSlotManifestSha256='90e1b3f12d91bd6700203740bb573f544ec42ae6149427ddb9e6c228d40a2a44';
-// Same 107 bindings except the versioned restoration of the source tool shape.
-const baselineManifestSha256='a62f0183f96b320a1b59750396b2cbc03478cd12122d0416d8f017e0cf5b263a';
+// The 107-entry pin includes the round supply provenance of two fixed packs.
+const baselineManifestSha256='8456ae8af1831b5786ae1f97cfb18858de4870bae3c74059412ac2d0e3047eef';
 const partialSlotManifestSha256='a15b7d015e181ddf54a76a233100f0df50b329fa7a5b2091243e1805dfa3bce1';
 const previousRuntimeSha256='1350c41203435cf8f6e894d73f5edebaabbbc5a68d8078b951d717ac885693d7';
 
@@ -33,6 +33,29 @@ async function pinned(path,hash) {
   const bytes=await readFile(path);
   require(sha256(bytes)===hash,path+'，固定摘要不符');
   return bytes;
+}
+
+// Resolve producer references against the exact bytes already cited by each
+// source map. Round-only registration keeps standalone pack and slot IDs intact.
+async function suppliesFor(refs,root,source,pack) {
+  require(Array.isArray(refs)&&refs.length&&new Set(refs.map(r=>r.instanceId)).size===refs.length,
+    pack.id+' 支给来源登记无效');
+  const supplies=[];
+  for(const {file,key,instanceId} of refs) {
+    const hash=(source.files??source.references)?.[file];
+    require(hash&&file.startsWith('dist/')&&!file.includes('..'),pack.id+' 支给来源不在固定清单');
+    const data=JSON.parse(await pinned(join(root,file),hash));
+    const item=Object.hasOwn(data,key)&&data[key];
+    const local=pack.world.inventory.find(i=>i.id===instanceId);
+    require(item?.origin==='bureau'&&item.instanceId===instanceId&&local?.origin===item.origin&&
+      (local.itemId===undefined||local.itemId===item.itemId)&&local.visual===item.itemId&&
+      local.uses===item.maxUses&&local.label===item.label&&
+      item.width===(local.width??1)&&item.height===(local.height??1)&&item.rotatable===(local.rotatable??false),
+      pack.id+' 支给定义与原件不符');
+    const {itemId,label,origin,width,height,rotatable,maxUses}=item;
+    supplies.push({instanceId,source:{file,key,sha256:hash},definition:{itemId,label,origin,width,height,rotatable,maxUses}});
+  }
+  return supplies;
 }
 
 // Opt-in technical samples never enter the full manifest or the two default references.
@@ -217,6 +240,8 @@ async function build(output,source,legacy,technicalReferences,interactions,round
       const path='cases/'+caseId+'.json', sourceMap='source-maps/'+caseId+'.json';
       const fixed={contract:'system-exploration',caseId,configId:pack.configId,packVersion:pack.version,
         packSha256:binding.packSha256,readerVersion:readerVersionForPack(pack),bundleSha256:binding.bundleSha256,path};
+      if(binding.supplySources) fixed.supplies=await suppliesFor(binding.supplySources,
+        reference.includes(name)?legacy:repo,map.source,pack);
       await writeFile(join(page,path),bytes);
       await writeFile(join(page,sourceMap),mapBytes);
       manifest.push(fixed);

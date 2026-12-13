@@ -48,7 +48,7 @@ function prepareCase(pack,config) {
 export function createRoomEngine(config,packs,bindings=null) {
   const caseLocal=config.inventoryMode==='case-local';
   const tool=config.swapTool;
-  const inventory=config.inventoryMode==='shared-field'?fieldInventory(packs,config.exchangePoints,tool):null;
+  const inventory=config.inventoryMode==='shared-field'?fieldInventory(packs,config.exchangePoints,tool,bindings):null;
   if((caseLocal||inventory)&&(!bindings||config.equipment.length||(!tool&&Object.values(config.cases).some(row=>row.events?.length))))
     throw new TypeError('本试点不支持房间选装或剧情事件。');
   const planner = compileItinerary(config.itinerary,new Set(packs.keys()),config.cases);

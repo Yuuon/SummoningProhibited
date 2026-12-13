@@ -1,4 +1,5 @@
 import {createFixedCaseConsumer,fixedBindingKey,supportsReaderVersion,readerVersionForPack} from './consumer-core.mjs';
+import {sameJSON} from '../../dist/v03-engine.mjs';
 import * as pins from './pins.mjs';
 import {rowToCase} from './rows.mjs';
 import {partialReferences} from './partial-references.mjs';
@@ -28,7 +29,8 @@ export async function openDirectory(read) {
     'invalid-catalog','统一目录的行数或版本不符。');
   for(const [[rowId,caseId],entry] of [...rowToCase].map((row,i)=>[row,manifest[i]])) {
     const record=rows.get(rowId);
-    require(record&&fixedBindingKey(record.binding)===fixedBindingKey(entry)&&entry.caseId===caseId&&
+    require(record&&fixedBindingKey(record.binding)===fixedBindingKey(entry)&&
+      sameJSON(record.binding.supplies,entry.supplies)&&entry.caseId===caseId&&
       entry.contract==='system-exploration'&&supportsReaderVersion(entry.readerVersion)&&entry.path==='cases/'+caseId+'.json'&&
       record.sourceMap==='source-maps/'+caseId+'.json'&&record.runtimeSha256===catalog.runtimeSha256,
     'row-binding-mismatch',rowId+' 的固定绑定不符。');
@@ -103,7 +105,8 @@ export const readBoundPreview=(binding,registration)=>readLocal(new URL('./',loc
   await pinReader(read)('/cases/catalog.json',directory.catalogSha256);
   const source=registration?.roundOnly?await openDirectory(read):directory;
   const row=[...source.rows.values()].find(r=>fixedBindingKey(r.binding)===fixedBindingKey(binding));
-  require(row&&binding.path===row.binding.path&&(!registration||row.rowId===registration.round.scriptId),
+  require(row&&binding.path===row.binding.path&&sameJSON(binding.supplies,row.binding.supplies)&&
+    (!registration||row.rowId===registration.round.scriptId),
     'row-binding-mismatch','案包登记不符。');
   const pack=await pinReader(read)(row.binding.path,row.binding.packSha256);
   require(pack.id===binding.caseId&&pack.configId===binding.configId&&pack.version===binding.packVersion&&

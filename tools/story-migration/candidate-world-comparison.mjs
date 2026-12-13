@@ -2251,7 +2251,7 @@ export async function writeCandidateComparisons(root,out,mappings,{ledgerSha256}
 
 export async function emitCandidateComparisons(out,comparisons,{readerVersion}={}) {
   const manifest=[], registration=[], outputs={};
-  for(const {pack,sourceMap,registration:entry} of comparisons) {
+  for(const {pack,sourceMap,registration:entry,supplySources} of comparisons) {
     const path='cases/'+pack.id+'.json';
     const packSha256=digest(pack);
     manifest.push({contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
@@ -2262,7 +2262,7 @@ export async function emitCandidateComparisons(out,comparisons,{readerVersion}={
           pack.world.obligations?.some(rule=>rule.contractSettlement||rule.initialBinding||rule.arrangement)||
           pack.world.negotiation?.offers?.some(offer=>offer.requiredActions||offer.basisAction)?
           readerVersionForPack(pack):'1'),
-      bundleSha256:digest({packSha256,sourceMap}),path});
+      bundleSha256:digest({packSha256,sourceMap}),path,...(supplySources?{supplySources}:{})});
     outputs[path]=pack;
     outputs['source-maps/'+pack.id+'.json']=sourceMap;
     if(entry) registration.push(entry);

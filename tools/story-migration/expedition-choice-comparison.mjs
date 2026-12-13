@@ -217,7 +217,8 @@ export async function compileExpeditionChoice(root) {
   actions:mapped,hotspots,evidence:Object.fromEntries(evidence.map(fact=>[fact.id,factPointers.get(fact.id)])),
   omitted:omitted.map(({id})=>({id,sourcePointer:pointers.get(id),reason:'旧版传闻照片保留在原入口'}))};
   catalogSession(pack);
-  return {pack,sourceMap,registration:null};
+  return {pack,sourceMap,registration:null,
+    supplySources:[{file:stagePath,key:'camera',instanceId:camera.instanceId}]};
 }
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url) {

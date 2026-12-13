@@ -202,7 +202,8 @@ export async function compileDesireComparison() {
     variants:Object.fromEntries(Object.keys(variantConditions).map(id=>[id,'/investigation/investigationBeatVariants/'+id])),
     report:'/fieldOffers/witnessedExchange/reporting',contact:'/actors',identity:'/identityRule',layout:'/hotspots',
     inventory:'/inventory',investigation:'/investigation',stages:['D01','D02','D03','D04','D05','D06','D07','D08']};
-  return {pack,sourceMap,registration:{id,label:source.publicTitle,localPreview:true}};
+  return {pack,sourceMap,registration:{id,label:source.publicTitle,localPreview:true},
+    supplySources:[{file:'dist/v03-stage2.json',key:'camera',instanceId:camera.instanceId}]};
 }
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url) {

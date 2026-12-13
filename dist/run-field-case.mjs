@@ -3,10 +3,36 @@ import {pickupPreview,validPlacements} from './v03-packing.mjs';
 import {validateExchangeItems} from './v03-campaign.mjs';
 import {sameJSON} from './v03-engine.mjs';
 
+const text=value=>typeof value==='string'&&!!value.trim();
+
+// An item definition can have multiple instances. Each source slot must
+// identify a single definition, independently of the order of the packs.
+function registerSupplies(registrations,definitions,sources) {
+  const supplies=new Map();
+  if(registrations===undefined) return supplies;
+  if(!Array.isArray(registrations)||!registrations.length) throw new TypeError('支给来源登记无效。');
+  for(const registration of registrations) {
+    const {instanceId,source,definition}=registration??{};
+    if(![instanceId,source?.file,source?.key,source?.sha256,definition?.itemId].every(text)||
+       !/^[a-f0-9]{64}$/.test(source.sha256)||definition.origin!=='bureau'||supplies.has(instanceId))
+      throw new TypeError('支给来源登记无效。');
+    const slot=JSON.stringify([source.file,source.key]);
+    const prior=definitions.get(definition.itemId);
+    if((sources.has(slot)&&sources.get(slot)!==definition.itemId)||
+       (prior&&(!sameJSON(prior.source,source)||!sameJSON(prior.definition,definition))))
+      throw new TypeError('支给物品定义或来源冲突。');
+    sources.set(slot,definition.itemId);
+    definitions.set(definition.itemId,{source,definition});
+    supplies.set(instanceId,registration);
+  }
+  return supplies;
+}
+
 // Validate every declaration. Only acquired instances occupy the box.
-export function fieldInventory(packs,exchangePoints,tool) {
-  const known=new Map();
-  for(const {world} of packs.values()) {
+export function fieldInventory(packs,exchangePoints,tool,bindings) {
+  const known=new Map(),definitions=new Map(),sources=new Map();
+  for(const [ref,{world}] of packs) {
+    const supplies=registerSupplies(bindings?.get(ref)?.supplies,definitions,sources);
     for(const item of world.inventory) {
       const {id:instanceId,visual,label,uses:maxUses,x,y,story=false}=item;
       const origin=item.origin??(story?'world':undefined);
@@ -17,16 +43,28 @@ export function fieldInventory(packs,exchangePoints,tool) {
       if(!['world','bureau'].includes(origin)||typeof story!=='boolean'||(story&&origin!=='world')||
          (origin==='world'&&(typeof item.itemId!=='string'||!item.itemId.trim()||!Object.hasOwn(exchangePoints,item.itemId))))
         throw new TypeError('缺少物品来源或兑换登记。');
-      const row={instanceId,itemId:item.itemId??instanceId,label,origin,story,maxUses,
-        width,height,rotation,rotatable,visual,
-        ...(item.useUnit?{useUnit:item.useUnit}:{}),...(item.useLabel?{useLabel:item.useLabel}:{})};
+      const supply=supplies.get(instanceId);
+      supplies.delete(instanceId);
+      const itemId=item.itemId??supply?.definition.itemId??instanceId;
+      const definition={itemId,label,origin,width,height,rotatable,maxUses};
+      if(supply&&(item.itemId===null||visual!==itemId||!sameJSON(supply.definition,definition)||
+         (item.useUnit!==undefined&&(maxUses===null||!text(item.useUnit)))||
+         (item.useLabel!==undefined&&(!text(item.useLabel)||!text(item.useUnit)))))
+        throw new TypeError('支给物品与登记定义冲突。');
+      // A verified supply has one physical identity. Its use protocol and
+      // counter text are case-local. Unbound legacy rows retain strict equality.
+      const row={instanceId,...definition,story,rotation,visual,
+        ...(!supply&&item.useUnit?{useUnit:item.useUnit}:{}),
+        ...(!supply&&item.useLabel?{useLabel:item.useLabel}:{})};
       const prior=known.get(instanceId);
       if(prior) {
         // A world acquisition cannot be re-issued as a starter in another case.
-        if(origin!=='bureau'||!sameJSON(prior.row,row)||prior.medium!==item.medium)
+        if(origin!=='bureau'||!sameJSON(prior.row,row)||!sameJSON(prior.source,supply?.source)||
+           (!supply&&prior.medium!==item.medium))
           throw new TypeError('跨关物品实例冲突。');
-      } else known.set(instanceId,{row,medium:item.medium,x,y});
+      } else known.set(instanceId,{row,source:supply?.source,medium:supply?undefined:item.medium,x,y});
     }
+    if(supplies.size) throw new TypeError('支给登记缺少对应实例。');
   }
   if(tool) {
     const {id:instanceId,visual,label,uses:maxUses}=tool;
@@ -68,7 +106,12 @@ export function fieldInventory(packs,exchangePoints,tool) {
   }
   const initial=()=>tool?bag({inventory:{[tool.id]:tool.uses}}):[];
   function view(held,v,canDrop) {
-    v.box.items=held.map(({visual,...item})=>({...item,name:item.label,itemId:visual}));
+    const local=new Map(v.box.items.map(i=>[i.instanceId,i]));
+    v.box.items=held.map(({visual,...item})=>{
+      const display=local.get(item.instanceId);
+      return {...item,name:item.label,itemId:visual,
+        ...(display?.useUnit?{useUnit:display.useUnit,useLabel:display.useLabel}:{})};
+    });
     const discards=v.actions.filter(a=>a.type==='discard'&&a.enabled);
     for(const action of v.actions) if(action.pickupPreview&&action.enabled) {
       const id=action.item.instanceId;

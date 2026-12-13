@@ -54,7 +54,7 @@ const aggregate=list=>Object.fromEntries([...new Set(list)].sort().map(k=>[k,lis
 // Record secondary inventory blockers even for partial rows. Keep the actual
 // admission decision with the shared inventory code, including for collisions.
 const byInstance=new Map();
-function inventoryCheck(row,pack) {
+function inventoryCheck(row,pack,binding) {
   const issues=[];
   for(const item of pack.world.inventory) {
     const origin=item.origin??(item.story?'world':undefined);
@@ -62,10 +62,11 @@ function inventoryCheck(row,pack) {
     else if(origin==='world'&&(!item.itemId||!Object.hasOwn(policy.exchangePoints,item.itemId)))
       issues.push({instance:item.id,issue:'unregistered-exchange',itemId:item.itemId??null});
     if(!byInstance.has(item.id)) byInstance.set(item.id,[]);
-    byInstance.get(item.id).push({id:row.id,item});
+    const supply=binding.supplies?.find(s=>s.instanceId===item.id);
+    byInstance.get(item.id).push({id:row.id,item,...(supply?{supply}:{})});
   }
   try {
-    fieldInventory(new Map([[pack.id,pack]]),policy.exchangePoints,policy.swapTool);
+    fieldInventory(new Map([[pack.id,pack]]),policy.exchangePoints,policy.swapTool,new Map([[pack.id,binding]]));
   } catch(error) {
     if(!issues.length||!(error instanceof TypeError)) throw error;
     row.inventoryIssues=issues;
@@ -113,7 +114,7 @@ for(const record of directory.rows.values()) {
     routes.set(id,steps.map(s=>s.command.actionId));
     const pack=JSON.parse(await read(binding.path));
     validateCatalogPack(pack);
-    if(!inventoryCheck(row,pack)) {
+    if(!inventoryCheck(row,pack,binding)) {
       row.exclusion='inventory';
       continue;
     }
@@ -132,7 +133,7 @@ for(const [key,record] of partial.cases) {
   const row={id:record.rowId,cells:record.cells,caseId:key,packSha256:record.binding.packSha256,
     producer:partialReferences[key].producer,reader:record.binding.readerVersion,
     standalone:null,round:false,exclusion:record.compiledScope};
-  inventoryCheck(row,JSON.parse(await read(record.binding.path)));
+  inventoryCheck(row,JSON.parse(await read(record.binding.path)),record.binding);
   rows.push(row);
 }
 const outside=expected.filter(id=>!rows.some(row=>row.id===id)).map(id=>({id,status:ledger.rows[id].status}));
