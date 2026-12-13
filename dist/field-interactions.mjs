@@ -60,10 +60,11 @@ export function createFieldInteractions(config,{assert,only,key,entities,places,
   }
   // A system attempt is a real paid visit, never an identity receipt. Reuse
   // that one unit only for this person's later legal check at the same site.
+  // The evidence view exposes the identity capability, never whom it identifies.
+  const materials=[...facts.values()].filter(f=>f.identifies).map(f=>f.id);
   if(allowInquiry) for(const person of people) {
     const target=person.id, flag=pending(target);
     const partial=supplemented(target);
-    const materials=[...facts.values()].filter(f=>f.identifies===target).map(f=>f.id);
     const supplement={id:'partial',cost:1,set:[flag,partial]};
     rules.set(flag,{id:flag,verb:'attempt',target,system:true,
       visibleWhen:{selected:target,verified:false,without:[flag]},
@@ -90,17 +91,36 @@ export function createFieldInteractions(config,{assert,only,key,entities,places,
     return s.selected===id && s.flags?.includes(pending(id)) && s.history.some(({event})=>
       event.type==='attempted'&&event.target===id&&event.at===s.position&&[pending(id),supplemented(id)].includes(event.variant));
   }
-  function candidates(s,entity,add,atSite) {
+  // Pre-fix saves could record 'unverified' with materials in hand. Preserve
+  // their exact receipts only when replaying a previously legal first attempt.
+  function oldAttempt(s,entry) {
+    if(!allowInquiry||!entry||entry.id!=='attempt:'+s.selected+':'+pending(s.selected)) return false;
+    if(!(entry.event?.type==='exhausted'||entry.event?.outcome==='unverified')) return false;
+    return materials.some(id=>s.evidence.includes(id))&&
+      !materials.some(id=>s.evidence.includes(id)&&facts.get(id).identifies===s.selected);
+  }
+  function hadMaterials(s,target) {
+    // A previous first attempt with materials must not re-enable a second
+    // attempt on load just because its historical flag was absent.
+    for(const {event} of s.history) {
+      if(event.type==='attempted'&&event.variant===pending(target)) break;
+      if(event.facts?.some(id=>materials.includes(id))) return true;
+    }
+    return false;
+  }
+  function candidates(s,entity,add,atSite,old=false) {
     for(const rule of rules.values()) {
       if(rule.target!==entity.id || !holds(s,rule.visibleWhen)) continue;
-      if(rule.system ? atSite?.enabled : rule.at!==s.position) continue;
+      const historical=old&&rule.id===pending(entity.id);
+      if(rule.system ? !historical&&(atSite?.enabled||atSite?.disabledReason?.code==='alreadyDone') : rule.at!==s.position) continue;
+      if(rule.id===supplemented(entity.id)&&hadMaterials(s,entity.id)) continue;
       if(rule.verb==='attempt' && s.selected!==rule.target) continue;
-      const outcome=rule.outcomes.find(row=>holds(s,row.when));
+      const outcome=historical?rule.outcomes.at(-1):rule.outcomes.find(row=>holds(s,row.when));
       const done=s.history.some(({event})=>event.target===rule.target&&event.variant===rule.id&&
         event.type===eventTypes[rule.verb]&&event.outcome===outcome.id);
       add(rule.verb,rule.target,{label:rule.label,variant:rule.id,interaction:outcome,repeatable:false,cost:outcome.cost,completed:done,
         blocked:holds(s,rule.requires)?null:'现场条件不足。'});
     }
   }
-  return {at,candidates,unresolved,followUp,validFlags,apply,replayFlags,holds,gates};
+  return {at,oldAttempt,hadMaterials,candidates,unresolved,followUp,validFlags,apply,replayFlags,holds,gates};
 }

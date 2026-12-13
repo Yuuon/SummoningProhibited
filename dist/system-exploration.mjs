@@ -909,7 +909,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     return claims.size>0&&[...offers.values()].every(o=>o.excludes?.some(id=>claims.has(id)&&s.evidence.includes(id)));
   }
 
-  function candidates(s) {
+  const publicProof=identityProof??comparisons.map(pair=>pair.result);
+  function candidates(s,oldAttempt=false) {
     if(s.phase!=='explore') return [];
     const picks=[];
     function add(verb,target,{label,link,item,blocked,reply,comparison,proof,offer,topic,reliefStep,completed=false,
@@ -936,7 +937,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       if(!alreadyRead&&!blocked&&id===localHandoff?.review?.actionId&&!localHandoff.review.canReview(s))
         blocked='须先核实两份独立材料。';
       const tooLate=mustFinishBeforeLimit&&s.elapsed+cost>=pack.timeLimit;
-      const copy=Object.hasOwn(labels,id)?labels[id]:null;
+      // A target-specific label or hint can disclose the answer before submission.
+      const copy=verb==='verify'&&allowInquiry?null:Object.hasOwn(labels,id)?labels[id]:null;
       const presentation=copy?.variants?.find(row=>context(s,row.when))??copy;
       picks.push({verb,id,type:spec.type??'interact',target,args,reply,comparison,offer,topic,reliefStep,tradeQuote,variant,
         discovery,relocation,materialCheck,obligation,procedure,procedureOption,deviceTest,witnessReading,interaction,
@@ -1030,11 +1032,11 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       if(receiptRequired) {
         if(entity.testimony?.length) add('talk',id,{reply:talkReply(s,entity)});
         if(handoff) handoffChoices(s,entity,add);
-        else negotiationChoices(s,entity,add);
+        else negotiationChoices(s,entity,add,()=>picks.some(p=>p.entry==='hotspot'&&p.target===id));
         const local=picks.filter(p=>p.entry==='hotspot'&&p.target===id);
         const configured=interactions.at(s,id);
         if((allowInquiry&&local.length||configured)&&!s.verified&&s.selected!==id) add('focus',id,{repeatable:true});
-        if(local.length||configured) interactions.candidates(s,entity,add,local.find(p=>p.verb==='verify'));
+        if(local.length||configured) interactions.candidates(s,entity,add,local.find(p=>p.verb==='verify'),oldAttempt);
         continue;
       }
       interactions.candidates(s,entity,add);
@@ -1065,10 +1067,12 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       comparison,completed:s.evidence.includes(comparison.result),
       blocked:s.evidence.includes(comparison.material)?null:'还缺用于当面核对的材料。',
     });
-    const ready=identitySources(s,id).size>=world.identitySources;
+    if(s.verified) return;
+    const proof=(allowInquiry?publicProof:identityProof??comparisons.map(pair=>pair.result)).filter(ref=>s.evidence.includes(ref));
+    const ready=allowInquiry?independent(proof)>=world.identitySources:identitySources(s,id).size>=world.identitySources;
     const cost=identitySite?.cost??verbs.verify.cost;
-    if(s.verified!==id) add('verify',id,{cost:ready&&interactions.followUp(s,id)?Math.max(0,cost-1):cost,
-      proof:(identityProof??comparisons.map(pair=>pair.result)).filter(id=>s.evidence.includes(id)),
+    const completed=allowInquiry&&s.history.some(({event})=>event.type==='identified'&&event.target===id);
+    add('verify',id,{proof,completed,cost:ready&&interactions.followUp(s,id)?Math.max(0,cost-1):cost,
       blocked:ready?null:'尚缺独立的本人核对材料。'});
   }
 
@@ -1096,7 +1100,16 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     }
   }
 
-  function negotiationChoices(s,entity,add) {
+  // A witness in a group hotspot or an escort in transit need not have a
+  // separate point. Do not create one just by visiting an identity site.
+  function independentPoint(s,id) {
+    if(!identityProof) return !!entities.get(id).comparisons?.length;
+    const {anchors=[],topics,routes=[]}=world.fieldwork;
+    return !anchors.some(a=>atPlace(s,a.id)&&a.actors.includes(id))&&
+      !topics.some(t=>t.at===s.position&&t.present?.includes(id))&&
+      !routes.some(r=>r.moves.some(m=>m.escort&&m.actor===id&&m.to===s.position));
+  }
+  function negotiationChoices(s,entity,add,hasPoint) {
     const {id}=entity;
     if(linkedSignatures) linkedSignatures.candidates(s,id,add);
     else if(!property&&!subjectAgreement&&id===undertaking?.signer&&localConditions(s,undertaking)) add('sign',id,{completed:!!s.undertakingReceipt,
@@ -1108,10 +1121,11 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         blocked:ready?null:'尚缺本次调派或现场核验的依据。'});
     }
     refusalChoices(s,id,add);
-    if(id!==subject||s.position!==negotiationPlace||
-      identitySite&&(!hasFacts(s,identitySite.visibleWith)||!localConditions(s,identitySite))) return;
-    compareAndIdentify(s,entity,add);
-    if(s.verified!==id) return;
+    if(s.position!==negotiationPlace||identitySite&&
+      (!hasFacts(s,identitySite.visibleWith)||!localConditions(s,identitySite))) return;
+    // Use public capabilities here. Only the reducer can confirm a match.
+    if(allowInquiry ? hasPoint()||independentPoint(s,id) : id===subject) compareAndIdentify(s,entity,add);
+    if(id!==subject||s.verified!==id) return;
     if(!offers.size&&!inspectionOnly) return;
     if(!negotiationStarted(s)) {
       add('negotiate',id,{cost:negotiation.openingCost});
@@ -1170,8 +1184,11 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     if(event?.type==='observed'&&event.outcome==='open') return '通道当前开放。';
     if(event?.type==='observed'&&event.outcome==='closed') return '通道当前关闭。';
   }
+  const partialNotice='已核对现有材料，仍无法确认身份。可以继续调查并回访。';
   function noticeFor(s) {
     const event=presentationEvent(s,s.history.at(-1)?.event);
+    if(event?.type==='attempted'&&event.outcome==='unverified'&&event.variant==='pending-'+event.target&&
+      interactions.hadMaterials(s,event.target)) return partialNotice;
     const notice=event?.type==='talked' ? talkPresentation(s,event).notice : storyNotice(s,event);
     return notice?.text??passageNotice(event)??s.notice;
   }
@@ -1255,7 +1272,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         Object.assign(event,{type:eventTypes[verb],at:s.position,variant:choice.variant,outcome:choice.interaction.id});
         interactions.apply(next,choice.interaction);
         message=verb!=='attempt'?'已记录本次调查结果。':
-          event.outcome==='partial'?'已核对现有材料，仍无法确认身份。可以继续调查并回访。':
+          event.outcome==='partial'?partialNotice:
           '现有材料无法核实身份。已记录本次尝试，可继续调查并回访。';
         break;
       case 'focus':
@@ -1838,7 +1855,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
   function dispatch(s,command,recordField,replayEntry) {
     const reject=(code,text)=>({ok:false,state:s,view:v03View(s),reason:{code,text}});
     if(command?.revision!==s.revision) return reject('staleRevision','请刷新当前操作。');
-    const choice=candidates(s).find(a=>command.actionId===a.id);
+    const choice=candidates(s,interactions.oldAttempt(s,replayEntry)).find(a=>command.actionId===a.id);
     if(!choice&&s.phase==='explore'&&command.type==='interact') {
       const rule=fieldwork?.relocations.get(command.args?.relocationId);
       if(rule?.at===s.position&&command.actionId===['relocate',rule.target,rule.id].join(':')&&
@@ -1867,6 +1884,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
           scene,feedback:scene?[]:[result.message],acquired:result.state.history.at(-1).event.facts??[]}}:{})};
   }
 
+  // Each person can receive at most one zero-cost verification (including a revisit).
+  const maxChecks=[...entities.values()].filter(person).length;
   function replay(raw,revision) {
     const checked=typeof raw==='string'?parseSnapshot(raw):{ok:true,value:raw};
     if(!checked.ok) return null;
@@ -1874,12 +1893,12 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     const legacy=!!input&&isLegacy(input);
     if((!legacy&&input?.version!==pack.version)||input?.configId!==pack.configId||
       !nonnegative(input.seed)||!Array.isArray(input.history)||
-      input.history.length>pack.timeLimit+Number(!!fieldwork?.gear)+Number(allowInquiry||identitySite?.cost===0)+(fieldwork?.pickups.size??0)) return null;
+      input.history.length>pack.timeLimit+Number(!!fieldwork?.gear)+(allowInquiry?maxChecks:Number(identitySite?.cost===0))+(fieldwork?.pickups.size??0)) return null;
     let state=createV03Run(input.seed), scene=null;
     if(legacy) state.version=legacySave.version;
     const fieldHistory=revision==='field'?createFieldHistory():null;
     for(const entry of input.history) {
-      const option=candidates(state).find(a=>a.id===entry?.id);
+      const option=candidates(state,interactions.oldAttempt(state,entry)).find(a=>a.id===entry?.id);
       if(!option) return null;
       const result=dispatch(state,{revision:state.revision,actionId:entry.id,args:entry.args,type:option.type},
         !!fieldHistory,entry);

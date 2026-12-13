@@ -131,6 +131,83 @@ async function varyOrder() {
 }
 await varyOrder();
 
+// Compare the same public person before and after changing only the private
+// identity bindings. Keep action labels, evidence, positions and costs fixed.
+const identityPairs=[
+  ['reform.r08','eve','eda','read:reform-copy:arrival-copy',['read:reform-witness:witness']],
+  ['triumph.r04','hs_target_hero','hs_clinic_apprentice','read:hs_credit_counter:doc_clinic_army_seal',
+    ['move:e-clinic-archive','read:hs_merit_desk:doc_refuse_solo_merit','move:e-archive-clinic']],
+];
+const firstAttempt=id=>'attempt:'+id+':pending-'+id;
+const supplement=id=>'attempt:'+id+':supplemented-'+id;
+const move=(s,id)=>{
+  const next=s.submit(command(s,id));
+  assert(next.ok,id+' '+JSON.stringify(next.reason));
+  return next.session;
+};
+async function identityChecks() {
+  const previous=process.env.PREVIOUS_UNIFIED_BUILD&&await loadBuild(resolve(process.env.PREVIOUS_UNIFIED_BUILD));
+  for(const [row,person,other,one,rest] of identityPairs) {
+    const binding=directory.rows.get(row).binding;
+    const pack=JSON.parse(await read(binding.path));
+    delete pack.world.entities.find(e=>e.id===person).summoned;
+    pack.world.entities.find(e=>e.id===other).summoned=true;
+    for(const fact of pack.world.facts) if(fact.identifies===person) fact.identifies=other;
+    // Post-identification refusal rules must name the same recipient.
+    for(const refusal of pack.world.refusals??[]) if(refusal.afterIdentity) refusal.target=other;
+    const bytes=Buffer.from(JSON.stringify(pack));
+    const flipped={...binding,packSha256:sha(bytes),bundleSha256:sha(bytes)};
+    const alternate=createFixedCaseConsumer({manifest:[flipped],readPack:()=>bytes,sha256:sha});
+    const initial=await directory.consumer().createRun(binding,7), swapped=await alternate.createRun(flipped,7);
+    for(const id of [person,other]) {
+      const focus='focus:'+id, attempt=firstAttempt(id), verify='verify:'+id;
+      for(const path of [[focus,attempt,one,supplement(id)],[one,focus,attempt],[one,...rest]]) {
+        let normal=initial, flip=swapped;
+        assert.deepEqual(normal.view(),flip.view());
+        for(const step of path) {
+          normal=await cold(move(normal,step));
+          flip=await alternate.loadSave(move(flip,step).raw);
+          assert.deepEqual(normal.view(),flip.view(),row+' '+step);
+          assert.deepEqual(normal.reviewField(),flip.reviewField());
+        }
+        if(!find(normal,verify).enabled) {
+          assert(!normal.submit(command(normal,verify)).ok);
+          continue;
+        }
+        for(const [s,correct] of [[normal,id===person],[flip,id===other]]) {
+          const result=move(s,verify);
+          assert.equal(result.view().identity.confirmed,correct);
+          assert.equal(!!find(result,'negotiate:'+id),correct);
+          assert(!snapshot(result).consentReceipt);
+          assert.equal(result.submit(command(result,verify)).ok,false);
+        }
+      }
+    }
+    if(previous) {
+      const old=await previous.directory.consumer().createRun(binding,7);
+      for(const id of [person,other]) {
+        for(const path of [[one,'focus:'+id,firstAttempt(id)],['focus:'+id,firstAttempt(id),one],
+          ...(id===other?[[one,...rest,'focus:'+id,firstAttempt(id)]]:[])]) {
+          const original=path.reduce(move,old);
+          const restored=await cold(await directory.consumer().loadSave(original.raw));
+          assert.equal(restored.raw,original.raw);
+          assert(!snapshot(restored).verified);
+          if(path[0]===one) {
+            assert(!find(restored,supplement(id)));
+            assert.match(restored.view().notice,/仍无法确认/);
+            assert.match(restored.reviewField().records.at(-1).feedback[0],/仍无法确认/);
+          } else assert(find(restored,supplement(id)).enabled);
+          const continued=path.length===3?rest.reduce(move,restored):restored;
+          assert((await cold(move(continued,'verify:'+person))).view().identity.confirmed);
+        }
+      }
+    }
+    console.log(row,'identity swap passed',previous?'and five prior saves continued':'');
+  }
+}
+await identityChecks();
+
+
 
 const desire = [
   'move:go-0-2','focus:subject','attempt:subject:pending-subject',
@@ -249,6 +326,54 @@ async function player() {
       assert.doesNotMatch(await response(),/基准|标准时|parTime|最优用时/);
       assert.match(await response(),/分/);
       console.log(row,s.view().phase,s.view().revision,s.view().elapsed);
+    }
+
+    // The real page uses lowDifficultyHints:false. Inspect labels, titles,
+    // disabled states and costs, including previously read choices.
+    async function panel(id) {
+      await page.selectOption('#target',id);
+      return control('#target-actions button').evaluateAll(nodes=>nodes
+        .filter(n=>/^(verify|focus|attempt):/.test(n.dataset.action))
+        .map(n=>[n.textContent,n.title,n.disabled]));
+    }
+    for(const [name,subject,other,one] of identityPairs) {
+      await open(name);
+      const results=[];
+      const people=[subject,other,...(name==='triumph.r04'?['hs_clinic_receiver']:[])];
+      for(const id of people) {
+        await start();
+        const states=[await panel(id)];
+        assert(find(s,'verify:'+id)&&!find(s,'verify:'+id).enabled);
+        await go('focus:'+id);
+        await go(firstAttempt(id));
+        states.push(await response(),await panel(id));
+        await go(one);
+        await resume();
+        states.push(await panel(id));
+        await go(supplement(id));
+        states.push(await response(),await panel(id));
+        await start();
+        await go(one);
+        await go('focus:'+id);
+        await go(firstAttempt(id));
+        states.push(await response(),await panel(id));
+        assert(!find(s,supplement(id))&&!snapshot(s).verified);
+        results.push(states);
+      }
+      for(const result of results.slice(1)) assert.deepEqual(result,results[0],name);
+      await start();
+      const map=pointers(await directory.sourceMap(directory.rows.get(name)));
+      for(const step of primaryRoutes[name]) {
+        const id=choose(s.view(),map,step).id;
+        if(id==='verify:'+subject) {
+          assert.deepEqual(await panel(subject),await panel(other));
+          await go('verify:'+other);
+          assert(!snapshot(s).verified&&!snapshot(s).consentReceipt);
+          await resume();
+        }
+        await go(id);
+      }
+      await report();
     }
 
     await open('desire.r10');
