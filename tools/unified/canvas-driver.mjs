@@ -28,7 +28,7 @@ export function canvasDriver(page) {
       else break;
     }
   }
-  async function act(v,id,checkCancel) {
+  async function select(v,id,checkCancel) {
     const action=v.actions.find(a=>a.id===id), point=v.hotspots.find(p=>p.actions.includes(id));
     assert(action.enabled&&(point||action.entry==='case'),id);
     if(action.type==='use') {
@@ -49,7 +49,10 @@ export function canvasDriver(page) {
       assert(choice,JSON.stringify([id,(await debug()).hits.map(h=>h.id)]));
       await click(choice.id);
     }
+  }
+  async function act(v,id,checkCancel) {
+    await select(v,id,checkCancel);
     if((await debug()).dialogKind==='confirm') await click('confirm-ok');
   }
-  return {debug,idle,click,dismiss,act,errors,seen};
+  return {debug,idle,click,dismiss,select,act,errors,seen};
 }

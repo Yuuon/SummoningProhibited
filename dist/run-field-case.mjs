@@ -1,10 +1,9 @@
 import {createSystemExploration} from './system-exploration.mjs';
-import {packings,validPlacements} from './v03-packing.mjs';
+import {pickupPreview,validPlacements} from './v03-packing.mjs';
 import {validateExchangeItems} from './v03-campaign.mjs';
 import {sameJSON} from './v03-engine.mjs';
 
-// World boxes currently describe single-cell instances. Reserve a stable layout
-// for the whole pilot, including later pickups. Never drop an item to make room.
+// Validate every declaration. Only acquired single-cell instances occupy the box.
 export function fieldInventory(packs,exchangePoints,tool) {
   const known=new Map();
   for(const {world} of packs.values()) {
@@ -35,25 +34,65 @@ export function fieldInventory(packs,exchangePoints,tool) {
     known.set(instanceId,{row:{instanceId,itemId:instanceId,label,visual,origin:'bureau',story:false,
       maxUses,width:1,height:1,rotation:0,rotatable:false}});
   }
-  const all=Array.from(known.values(),({row,x,y})=>({...row,x,y}));
-  validateExchangeItems(all,exchangePoints);
-  const layout=validPlacements(all,all)?all:packings(all).next().value;
-  if(!layout) throw new TypeError('本轮现场物品无法共同装箱。');
-  const entries=layout.map(p=>({...known.get(p.instanceId).row,...p}));
-  const bag=field=>entries.filter(row=>Object.hasOwn(field.inventory,row.instanceId))
-    .map(row=>({...row,usesLeft:field.inventory[row.instanceId]}));
-  const initial=()=>tool?bag({inventory:{[tool.id]:tool.uses}}):[];
-  return {bag,initial,view(field,view) {
-    const held=bag(field);
-    view.box.items=held.map(({visual,...item})=>({...item,name:item.label,itemId:visual}));
-    for(const action of view.actions) if(action.pickupPreview) {
-      const incoming=entries.find(i=>i.instanceId===action.item.instanceId);
-      action.item={...action.item,x:incoming.x,y:incoming.y};
-      action.pickupPreview.placements=[...held.filter(i=>i.instanceId!==incoming.instanceId),incoming]
-        .map(({instanceId,x,y,rotation})=>({instanceId,x,y,rotation}));
+  validateExchangeItems(Array.from(known.values(),e=>e.row),exchangePoints);
+
+  function bag(field,previous=[]) {
+    const held=previous.filter(i=>Object.hasOwn(field.inventory,i.instanceId))
+      .map(i=>({...i,usesLeft:field.inventory[i.instanceId]}));
+    if(!validPlacements(held,held)) return null;
+    for(const [id,usesLeft] of Object.entries(field.inventory)) {
+      if(held.some(i=>i.instanceId===id)) continue;
+      const entry=known.get(id);
+      if(!entry) return null;
+      const {fits,placements}=pickupPreview(held,entry.row,[]);
+      if(!fits) return null;
+      held.push({...entry.row,...placements.find(p=>p.instanceId===id),usesLeft});
     }
-    return view;
-  }};
+    return held;
+  }
+  const initial=()=>tool?bag({inventory:{[tool.id]:tool.uses}}):[];
+  function view(held,v,canDrop) {
+    v.box.items=held.map(({visual,...item})=>({...item,name:item.label,itemId:visual}));
+    const discards=v.actions.filter(a=>a.type==='discard'&&a.enabled);
+    for(const action of v.actions) if(action.pickupPreview&&action.enabled) {
+      const id=action.item.instanceId;
+      if(held.some(i=>i.instanceId===id)) {
+        action.enabled=false;
+        action.disabledReason={code:'alreadyHeld',text:'该物品已在手提箱内。'};
+        action.pickupPreview={fits:false,placements:[],discardOptions:[]};
+        continue;
+      }
+      const preview=pickupPreview(held,known.get(id).row,discards.map(a=>a.args.instanceId));
+      preview.discardOptions=preview.discardOptions.filter(option=>canDrop(action,option,discards));
+      const cell=preview.placements.find(p=>p.instanceId===id);
+      if(cell) action.item={...action.item,...cell};
+      action.pickupPreview=preview;
+    }
+    return v;
+  }
+
+  // Before dynamic packing, a save encoded catalogue coordinates. Verify this
+  // exact historical projection only on a replay mismatch, then return the
+  // replayed state. Never use these coordinates to admit a pickup or departure.
+  function matchesLegacy(saved,state) {
+    if(known.size>9||state.history.some(c=>c.type==='pickup'&&c.args?.discardInstanceIds)) return false;
+    const ids=[...known.keys()];
+    const authored=!tool&&new Set(Array.from(known.values(),({x,y})=>x+3*y)).size===ids.length;
+    if(!authored) ids.sort();
+    const rank=i=>ids.indexOf(i.instanceId);
+    const ordered=list=>list.slice().sort((a,b)=>rank(a)-rank(b));
+    const project=list=>ordered(list).map(i=>{
+      const n=rank(i),{x,y}=known.get(i.instanceId);
+      return {...i,x:authored?x:n%3,y:authored?y:Math.floor(n/3)};
+    });
+    const old={...state,bag:project(state.bag)};
+    const receipt=r=>({...r,keep:project(r.keep),exchange:ordered(r.exchange),refills:ordered(r.refills)});
+    if(state.returnReceipt) old.returnReceipt=receipt(state.returnReceipt);
+    if(state.lastSettlement?.returnReceipt) old.lastSettlement={...state.lastSettlement,
+      returnReceipt:receipt(state.lastSettlement.returnReceipt)};
+    return sameJSON(saved,old);
+  }
+  return {bag,initial,view,matchesLegacy};
 }
 
 export async function fieldRoundConfig(rows,defaults) {
@@ -87,21 +126,43 @@ export async function fieldRoundConfig(rows,defaults) {
 export function prepareFieldCase(pack,binding,inventory) {
   if(!pack.world||pack.actions||binding?.contract!=='system-exploration'||binding.caseId!==pack.id||
     binding.configId!==pack.configId||binding.packVersion!==pack.version) throw new TypeError('整轮现场绑定不符。');
-  const engine=createSystemExploration(pack,{fixedBinding:binding,allowHistoricalItemExpiry:false});
+  const engine=createSystemExploration(pack,{fixedBinding:binding,allowHistoricalItemExpiry:false,dynamicBox:!!inventory});
+  // Simulate only an enabled free discard. Recheck pickup requirements after
+  // removing its evidence. Neither child state is published until both succeed.
+  function drop(field,action,option,discards) {
+    const discard=discards.find(d=>sameJSON([d.args.instanceId],option.instanceIds));
+    if(!discard||discard.cost!==0||field.elapsed+action.cost>=pack.timeLimit) return null;
+    const result=engine.v03Dispatch(field,{type:discard.type,actionId:discard.id,args:discard.args,revision:field.revision});
+    return result.ok&&result.view.actions.some(a=>a.id===action.id&&a.enabled)?result.state:null;
+  }
+  function v03View(field,held) {
+    const view=engine.v03View(field);
+    return inventory?inventory.view(held,view,(...args)=>!!drop(field,...args)):view;
+  }
+  function v03Dispatch(field,command,options) {
+    if(!inventory||command.type!=='pickup') return engine.v03Dispatch(field,command,options);
+    const reject=()=>({ok:false,reason:{code:'invalidPlacement',text:'请重新选择可用的携带方案。'}});
+    const view=v03View(field,options.held);
+    const action=view.actions.find(a=>a.id===command.actionId);
+    if(!action?.pickupPreview||!action.enabled||command.revision!==field.revision) return reject();
+    if(action.pickupPreview.fits) return engine.v03Dispatch(field,command,options);
+    const option=action.pickupPreview.discardOptions.find(o=>sameJSON(command.args,
+      {...action.args,discardInstanceIds:o.instanceIds,placements:o.placements}));
+    if(!option) return reject();
+    const after=drop(field,action,option,view.actions.filter(a=>a.type==='discard'&&a.enabled));
+    if(!after) return reject();
+    return engine.v03Dispatch(after,{...command,revision:after.revision,args:action.args},options);
+  }
   const fits=(_seed,bag)=>inventory?validPlacements(bag,bag):!bag.length;
   return {
-    ...engine,fits,
-    v03View(field) {
-      const view=engine.v03View(field);
-      return inventory?inventory.view(field,view):view;
-    },
+    ...engine,fits,v03View,v03Dispatch,
     enter(seed,bag,health,stored) {
       if(!fits(seed,bag)||health!==null||stored.length) return null;
       const state=engine.createV03Run(seed);
       for(const item of bag) state.inventory[item.instanceId]=item.usesLeft;
-      return state;
+      return inventory&&!inventory.bag(state,bag)?null:state;
     },
-    carry:field=>({bag:inventory?inventory.bag(field):[],health:null}),
+    carry:(field,previous)=>({bag:inventory?inventory.bag(field,previous.bag):[],health:null}),
     report({report,elapsed}) {
       const {score,endingLabel,outcome,handoverSteps,notes}=report;
       if(!Number.isFinite(score)) throw new TypeError('现场结案缺少评分。');

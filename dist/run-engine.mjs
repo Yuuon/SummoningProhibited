@@ -129,7 +129,7 @@ export function createRoomEngine(config,packs,bindings=null) {
       refundable:exchangedHere(s,row.id),canStore:!fits && s.bag.some(i=>i.instanceId===row.id && i.origin==='bureau')}));
   }
   function v03View(s) {
-    const child = s.field ? localEngine(s).v03View(s.field) : {};
+    const child = s.field ? localEngine(s).v03View(s.field,inventory?s.bag:undefined) : {};
     const controls = {phase:s.phase,stage:s.index+1,count:config.itinerary.chaosChances.length,
       wallet:s.wallet,points:s.points,round:s.round,loadoutCost:s.selected.reduce((v,id)=>v+gear.get(id).cost,0),
       limit:config.costLimit,equipment:equipment(s),reports:s.reports,lastSettlement:s.lastSettlement,
@@ -170,10 +170,11 @@ export function createRoomEngine(config,packs,bindings=null) {
     if (c?.revision!==s.revision) return null;
     if (c.type!=='run') {
       if (s.phase!=='field') return null;
-      const result = localEngine(s).v03Dispatch(s.field,{...c,revision:s.field.revision},{recordField});
+      const result = localEngine(s).v03Dispatch(s.field,{...c,revision:s.field.revision},{recordField,held:s.bag});
       if (!result.ok) return {reason:result.reason};
       const field = result.state;
       let next = {...s,field,...localEngine(s).carry(field,s)};
+      if (inventory&&!next.bag) return packingRefusal('请先腾出空间。');
       if (field.phase!=='failed') {
         for (const event of progressEvents.get(caseRef(s))) {
           if ((event.on!=='action' && field.phase!=='complete') || (event.action && event.action!==c.actionId) ||
@@ -302,7 +303,7 @@ export function createRoomEngine(config,packs,bindings=null) {
         collectFieldRecord(fieldHistory,result.fieldRecord);
       }
     }
-    return sameJSON(saved,state)?{state,scene,fieldHistory}:null;
+    return sameJSON(saved,state)||inventory?.matchesLegacy(saved,state)?{state,scene,fieldHistory}:null;
   }
   return {createV03Run,v03View,v03Dispatch(s,c) {
     const command=needsDraw(s,c) ? {...c,draw:crypto.getRandomValues(new Uint32Array(1))[0]} : c;

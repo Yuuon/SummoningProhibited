@@ -148,7 +148,7 @@ function index(rows) {
   return byId;
 }
 
-export function createSystemExploration(definition,{allowHistoricalItemExpiry=true,fixedBinding,freeInquiry=true}={}) {
+export function createSystemExploration(definition,{allowHistoricalItemExpiry=true,fixedBinding,freeInquiry=true,dynamicBox=false}={}) {
   const pack=structuredClone(definition);
   const {world,evaluation,legacySave,story={}}=pack;
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','handoff','negotiation',
@@ -263,7 +263,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     [...items.values()].every(item=>isText(item.label)&&isText(item.visual)&&/^[a-z][a-z0-9_-]*$/i.test(item.visual)&&
       key(item.medium)&&(item.uses===null||positive(item.uses))&&
       [item.x,item.y].every(value=>nonnegative(value)&&value<3))&&
-    new Set([...items.values()].map(item=>item.x+3*item.y)).size===items.size);
+    // The shared room owns placement. A standalone case still uses fixed coordinates.
+    (dynamicBox||new Set([...items.values()].map(item=>item.x+3*item.y)).size===items.size));
 
   const boundResults=boundReadings.flatMap(entity=>entity.reading.records);
   requireWorld(new Set(boundResults).size===boundResults.length&&boundReadings.every(({id,reading})=>{
