@@ -44,9 +44,9 @@ export function validateCatalogPack(pack) {
   }
 }
 
-export function catalogSession(pack) {
+export function catalogSession(pack,fixedBinding) {
   validateCatalogPack(pack);
-  const engine=pack.world ? createSystemExploration(pack) : createV03Engine(pack);
+  const engine=pack.world ? createSystemExploration(pack,{fixedBinding,allowHistoricalItemExpiry:!fixedBinding}) : createV03Engine(pack);
   return session('catalog',pack.profile,engine,undefined,catalogSaveKey(pack.id));
 }
 

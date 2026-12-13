@@ -1,4 +1,4 @@
-import {readCatalog,readPartialCatalog} from './directory.mjs';
+import {readCatalog,readPartialCatalog,readInteractions} from './directory.mjs';
 import {createSlot,createPartialSlot} from './slots.mjs';
 import {fieldView} from './field.mjs';
 
@@ -6,6 +6,7 @@ const byId = id => document.getElementById(id);
 const rowsMenu = byId('case-row'), start = byId('start'), resume = byId('resume');
 const status = byId('message'), summary = byId('archive-summary');
 const dialog = byId('confirm');
+const interactions=location.pathname==='/unified/interactions/';
 const partial=location.pathname==='/unified/partial/';
 const selector=partial?'case':'row';
 let slot, session, busy = false;
@@ -74,7 +75,8 @@ resume.addEventListener('click',() => attempt(async () => {
 }));
 
 try {
-  const directory = partial?await readPartialCatalog():await readCatalog();
+  const directory = partial?await readPartialCatalog():interactions?await readInteractions():await readCatalog();
+  if(interactions) document.querySelector('h1').textContent=document.title='现场交互试点';
   const entries=partial?directory.cases:directory.rows;
   const openSlot=partial?createPartialSlot:createSlot;
   if(partial) {

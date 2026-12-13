@@ -1,4 +1,4 @@
-import {createFixedCaseConsumer,fixedBindingKey,supportsReaderVersion} from './consumer-core.mjs';
+import {createFixedCaseConsumer,fixedBindingKey,supportsReaderVersion,readerVersionForPack} from './consumer-core.mjs';
 import * as pins from './pins.mjs';
 import {rowToCase} from './rows.mjs';
 import {partialReferences} from './partial-references.mjs';
@@ -34,6 +34,24 @@ export async function openDirectory(read) {
     'row-binding-mismatch',rowId+' 的固定绑定不符。');
   }
   return {rows,catalog,fingerprints,consumer:()=>createFixedCaseConsumer({manifest,readPack:read,sha256}),
+    sourceMap:row=>pinned(row.sourceMap,row.sourceMapSha256)};
+}
+
+export async function openInteractionDirectory(read) {
+  const parent=await openDirectory(read), pinned=pinReader(read);
+  const data=await pinned('interactions/manifest.json',pins.interactionManifestSha256);
+  const rows=new Map(), manifest=[];
+  require(data.version===1&&data.runtimeSha256===parent.catalog.runtimeSha256,'invalid-catalog','试点运行版本不符。');
+  for(const row of data.rows) {
+    const base=parent.rows.get(row.rowId), b=row.binding;
+    require(base&&!rows.has(row.rowId)&&fixedBindingKey(base.binding)===fixedBindingKey(row.parent)&&
+      b.caseId===base.binding.caseId+'-field'&&b.configId===b.caseId&&b.readerVersion===base.binding.readerVersion&&
+      b.path==='interactions/cases/'+b.caseId+'.json'&&row.sourceMap==='interactions/source-maps/'+b.caseId+'.json'&&
+      row.runtimeSha256===data.runtimeSha256,'row-binding-mismatch',row.rowId+' 试点绑定不符。');
+    rows.set(row.rowId,row);
+    manifest.push(b);
+  }
+  return {rows,catalogSha256:data.catalogSha256,consumer:()=>createFixedCaseConsumer({manifest,readPack:read,sha256}),
     sourceMap:row=>pinned(row.sourceMap,row.sourceMapSha256)};
 }
 
@@ -76,3 +94,17 @@ function readLocal(base,pathname,open) {
 
 export const readCatalog=(base=new URL('./',location.href))=>readLocal(base,'/unified/',openDirectory);
 export const readPartialCatalog=(base=new URL('./',location.href))=>readLocal(base,'/unified/partial/',openPartialDirectory);
+
+export const readInteractions=()=>readLocal(new URL('./',location.href),'/unified/interactions/',openInteractionDirectory);
+
+// The local catalog entry and the isolated page use one physical pack and one pin.
+export const readBoundPreview=binding=>readLocal(new URL('./',location.href),'/',async read=>{
+  const directory=await openInteractionDirectory(read);
+  await pinReader(read)('/cases/catalog.json',directory.catalogSha256);
+  const row=[...directory.rows.values()].find(r=>fixedBindingKey(r.binding)===fixedBindingKey(binding));
+  require(row&&binding.path===row.binding.path,'row-binding-mismatch','单案登记不符。');
+  const pack=await pinReader(read)(row.binding.path,row.binding.packSha256);
+  require(pack.id===binding.caseId&&pack.configId===binding.configId&&pack.version===binding.packVersion&&
+    readerVersionForPack(pack)===binding.readerVersion,'pack-contract-mismatch','单案版本不符。');
+  return pack;
+});

@@ -1,7 +1,7 @@
 import {archiveOptions,createFieldHistory,fieldCategory,fieldChoiceKey,fieldOptions} from './field-actions.mjs';
 import {actionListLayout,drawActionList,drawActionRing} from './field-action-ui.mjs';
 import {prototypeSourceKey} from './v1-field-data.mjs';
-import {entriesFor,entrySaveKey,entryURL,resolveEntry,roomEntry,poolTrialEntryFor,loadRegisteredEntry} from './runtime-entries.mjs';
+import {entriesFor,entrySaveKey,entryURL,resolveEntry,roomEntry,poolTrialEntryFor,loadRegisteredEntry,boundPreview} from './runtime-entries.mjs';
 import {ACTIVE_SAVE_KEY,activeEntry,createActiveSaveStore} from './runtime-slot-entry.mjs';
 import {isEndingRouteChoice} from './v04-false-ending.mjs';
 import { createRenderer } from './webgl.mjs';
@@ -120,7 +120,7 @@ let saveOverview=null;
 let slotEntry=null;
 const isV04CampaignRoute=Boolean(entry?.campaign);
 const SAVE_KEY=entry?.session.saveKey ?? null;
-const SETTINGS_KEY=prototypeSourceKey+':settings';
+const SETTINGS_KEY=(boundPreview?ACTIVE_SAVE_KEY:prototypeSourceKey)+':settings';
 function adaptContractView(raw,opts={}) {
   const options={saveNamespace:SAVE_KEY,...opts};
   if (!raw.run) return adaptRuntimeView(raw,options);
@@ -2174,6 +2174,16 @@ function paint(now) {
         viewportCssScale,
         sceneOverlayOwnsLeftPortrait:(sceneActive||dialog?.kind==='field-choices')&&!portraitGuard,
       },activeRadialTarget?null:bind,now);
+      if(boundPreview&&!dialog&&!activeRadialTarget&&last.phase==='explore') {
+        const exit=last.actions.find(a=>a.entry==='case');
+        const info=last.rawV03?.blockedResolution??(last.rawV03?.focused?'调查对象 · '+last.rawV03.focused.label:'');
+        if(info) {
+          r.rect(340,80,540,40,COLORS.paper,.9);
+          r.text(info,350,90,tOptions(15,COLORS.cream,600,{maxWidth:515}));
+        }
+        if(exit) button(RECT(895,80,180,40),exit.label,'field:exit',
+          ()=>selectFieldAction({label:exit.label,description:'确认结束调查？本案将以未送还结束。'},exit));
+      }
       lastRecentClueLayout=hudOut?.recentClue??null;
       if(renderView?.confrontation?.visibleInScene&&!sceneActive) {
         const exRev=resolveExchangeRevision(renderView);
@@ -3405,7 +3415,11 @@ function drawEntryMenu(current,x,y,w) {
   const choose=(id,label,run)=>buttons.push({id,label,run});
   const go=item=>location.assign(entryURL(location,item));
   const back=()=>change({kind:'home'});
-  if(!current.page) {
+  if(boundPreview) {
+    para(current.error||'现场交互试点',x,y+12,w,17,current.error?'#efb6a8':COLORS.cream);
+    for(const item of entriesFor(new URL(location.href)).filter(item=>item.binding))
+      choose(item.selector,item.label,()=>go(item));
+  } else if(!current.page) {
     if(current.error) para(current.error,x,y+12,w,17,'#efb6a8');
     const owner=activeEntry(saveOverview);
     if(owner) choose('continue','继续当前对局 · '+owner.label,()=>resumeCurrent(saveOverview));

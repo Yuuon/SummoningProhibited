@@ -39,16 +39,26 @@ export function catalogEntriesFor(rows) {
   }
   return rows.filter(row => typeof row?.id === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row.id) &&
     !duplicates.has(row.id) && typeof row.label === 'string' && row.label.trim())
-    .map(({id,label,aliases,localPreview}) => Object.freeze({
+    .map(({id,label,aliases,localPreview,binding}) => Object.freeze({
       id,label,selector:'case='+id,saveKey:catalogSaveKey(id),
       ...(localPreview === true ? {localPreview:true} : {}),
+      ...(localPreview===true&&binding?{binding}:{}),
       aliases:Object.freeze(catalogAliases(aliases)),
     }));
 }
 
+export const boundPreview=catalog.length>0&&catalog.every(row=>row.localPreview===true&&row.binding);
+
 export async function readCatalogPack(id) {
   const registration=catalogEntriesFor(catalog).find(row=>row.id===id);
   if (!registration) throw new TypeError('案包未登记。');
+  if(registration.binding) {
+    if(!boundPreview||registration.binding.caseId!==id) throw new TypeError('试点登记不符。');
+    const {readBoundPreview}=await import('../tools/unified/directory.mjs');
+    const pack=await readBoundPreview(registration.binding);
+    validateCatalogPack(pack);
+    return pack;
+  }
   const {default:pack}=await import('./cases/'+id+'.json',{with:{type:'json'}});
   if (pack.id!==id) throw new TypeError('案包标识与目录不符。');
   if (pack.world&&!registration.localPreview) throw new TypeError('自由探索试点仅限本机预览。');
@@ -62,7 +72,7 @@ export async function loadRegisteredEntry(item) {
     return {...item,session:await roomSession({preview:item.poolPreview,saveKey:item.saveKey})};
   }
   const pack=await readCatalogPack(item.id);
-  return {...item,session:catalogSession(pack)};
+  return {...item,session:catalogSession(pack,catalogEntriesFor(catalog).find(r=>r.id===item.id)?.binding)};
 }
 
 export const entries = Object.freeze([
@@ -88,6 +98,11 @@ export const entrySaveKey = item => item.saveKey ?? item.session.saveKey;
 export function resolveEntry(url,defaultEntry=null) {
   const params = new URLSearchParams(url.search);
   const localPreview = isLocalPreview(url);
+  if(boundPreview) {
+    if(localPreview&&!params.size) return {entry:null};
+    const item=localPreview&&entries.find(e=>e.binding&&e.selector===params.toString());
+    return item?{entry:item}:{entry:null,error:'请从本机试点单案链接进入。'};
+  }
   if (!url.hash && params.size === 1) {
     const poolTrial = poolTrialEntryFor(url);
     if (poolTrial && params.toString() === poolTrial.selector) return {entry:poolTrial};

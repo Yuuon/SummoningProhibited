@@ -5,6 +5,7 @@ import {join,relative,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {digest,json,sha256} from '../story-migration/producer.mjs';
+import {buildInteractions} from './build-interactions.mjs';
 import {readerVersionForPack} from './consumer-core.mjs';
 import {partialReferences} from './partial-references.mjs';
 import {inputPins,origins,rowToCase} from './rows.mjs';
@@ -127,7 +128,7 @@ async function buildPartialReferences(page,scratch,legacy,ledger,runtimeSha256,f
   return {version:1,runtimeSha256,cases};
 }
 
-async function build(output,source,legacy,technicalReferences) {
+async function build(output,source,legacy,technicalReferences,interactions) {
   const ledger=JSON.parse(await pinned(join(repo,'docs/story-migration/ledger.json'),inputPins.ledger));
   await pinned(join(repo,'docs/节点大纲.md'),inputPins.outline);
   require(rowToCase.size===108&&accepted.size===108,'统一目录须锁定 108 个不同原表行');
@@ -208,7 +209,7 @@ async function build(output,source,legacy,technicalReferences) {
       producerDir+'/witness-protection-comparison.mjs',producerDir+'/pledged-property.mjs',producerDir+'/pledged-property-comparison.mjs',
       producerDir+'/site-trial-comparison.mjs',producerDir+'/allocation.mjs',producerDir+'/allocation-comparison.mjs',
       producerDir+'/allocation-delivery-comparison.mjs',
-      'tools/unified/build.mjs','tools/unified/partial-references.mjs',producerDir+'/expedition-witness-comparison.mjs']);
+      'tools/unified/build.mjs','tools/unified/build-interactions.mjs',producerDir+'/topic-interactions.mjs','tools/unified/partial-references.mjs',producerDir+'/expedition-witness-comparison.mjs']);
     const runtimeSha256=digest(runtime), manifest=[], rows=[];
     for(const [row,caseId] of rowToCase) {
       const {pack,bytes,map,mapBytes,binding,name}=cases.get(row);
@@ -231,7 +232,9 @@ async function build(output,source,legacy,technicalReferences) {
     const fingerprints={runtime,producers,origins,inputs:inputPins};
     for(const [name,data] of Object.entries({manifest,catalog,fingerprints})) await writeFile(join(page,name+'.json'),json(data));
     await writeFile(join(page,'partial/manifest.json'),json(partial));
-    const pins={manifestSha256:digest(manifest),catalogSha256:digest(catalog),fingerprintsSha256:digest(fingerprints),
+    const interactionPins=interactions?{interactionManifestSha256:await buildInteractions({
+      cases,rows,source,page,output,distribution,runtimeSha256})}:{};
+    const pins={...interactionPins,manifestSha256:digest(manifest),catalogSha256:digest(catalog),fingerprintsSha256:digest(fingerprints),
       ...(Object.keys(technicalReferences).length?{technicalReferences}:{}),
       partialManifestSha256:digest(partial),fullSlotManifestSha256,partialSlotManifestSha256};
     await writeFile(join(output,'tools/unified/pins.mjs'),Object.entries(pins)
@@ -243,8 +246,8 @@ async function build(output,source,legacy,technicalReferences) {
   }
 }
 const [out,source,legacy,...options]=process.argv.slice(2);
-const fixtures=new Map([['--protection-witness',protectionFixture],['--pledge-witness',pledgeFixture],
+const fixtures=new Map([['--field-interactions',{}],['--protection-witness',protectionFixture],['--pledge-witness',pledgeFixture],
   ['--site-trial-witness',siteTrialFixture],['--allocation-witness',allocationFixture],['--allocation-delivery',deliveryFixture]]);
 if(!out||!source||!legacy||new Set(options).size!==options.length||options.some(key=>!fixtures.has(key)))
-  throw new Error('Usage: node tools/unified/build.mjs NEW_DIRECTORY CANDIDATE_DATA PINNED_LEGACY_TREE [--protection-witness] [--pledge-witness] [--site-trial-witness] [--allocation-witness] [--allocation-delivery]');
-await build(resolve(out),resolve(source),resolve(legacy),Object.assign({},...options.map(key=>fixtures.get(key))));
+  throw new Error('Usage: node tools/unified/build.mjs NEW_DIRECTORY CANDIDATE_DATA PINNED_LEGACY_TREE [--field-interactions] [--protection-witness] [--pledge-witness] [--site-trial-witness] [--allocation-witness] [--allocation-delivery]');
+await build(resolve(out),resolve(source),resolve(legacy),Object.assign({},...options.map(key=>fixtures.get(key))),options.includes('--field-interactions'));

@@ -34,6 +34,11 @@ export async function serveUnified(directory,port = 42871) {
   }
   routes.set('/unified/','unified/index.html');
   if(routes.has('/unified/partial/manifest.json')) routes.set('/unified/partial/','unified/index.html');
+  if(routes.has('/unified/interactions/manifest.json')) {
+    routes.set('/unified/interactions/','unified/interactions/index.html');
+    routes.set('/','dist/index.html');
+    for(const path of entries) if(path.startsWith('dist/')) routes.set('/'+path.slice(5),path);
+  }
   const server = createServer(async (request,response) => {
     const host = `127.0.0.1:${server.address().port}`;
     if (request.headers.host !== host || !['GET','HEAD'].includes(request.method)) {

@@ -1,8 +1,8 @@
-import {entrySaveKey,loadRegisteredEntry,saveEntries} from './runtime-entries.mjs';
+import {entrySaveKey,loadRegisteredEntry,saveEntries,boundPreview} from './runtime-entries.mjs';
 import {importMetadataKeys} from './v03-slot-import-metadata.mjs';
 import {formatV03StorageError,withV03SlotLock} from './v03-storage.mjs';
 
-export const ACTIVE_SAVE_KEY = 'summoning-prohibited:single-run:1';
+export const ACTIVE_SAVE_KEY = boundPreview?'summoning-prohibited:field-preview:1':'summoning-prohibited:single-run:1';
 const registered = new Map(saveEntries.map(entry => [entrySaveKey(entry),entry]));
 const legacySaves = [...new Set(saveEntries.flatMap(entry => [entrySaveKey(entry),entry.sourceKey].filter(Boolean)))].sort();
 const legacyMetadata = [...registered.keys()].map(importMetadataKeys);
@@ -81,6 +81,7 @@ export function createActiveSaveStore({storage,locks}={}) {
   }
 
   function readLegacy(store) {
+    if(boundPreview) return [];
     const keys = new Set(legacyKeys);
     for (let i=0;i<store.length;i++) {
       const key=store.key(i);

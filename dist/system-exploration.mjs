@@ -928,7 +928,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       Object.assign(args,parameters);
       const gate=(verb==='ask'||verb==='read')&&interactions.gates.get(variant);
       if(gate&&!interactions.holds(s,gate.visibleWhen)) return;
-      if(gate&&!interactions.holds(s,gate.requires)) blocked??='现场条件不足。';
+      if(gate&&!interactions.holds(s,gate.requires)) blocked??='须先核查相关材料。';
       const alreadyRead=completed||reply&&!reply.acquired.length&&hasReadReply(s,entities.get(target),reply);
       if(!alreadyRead&&!blocked&&id===protection?.accountId&&!protection.current(s))
         blocked='尚缺本次安置记录。';
