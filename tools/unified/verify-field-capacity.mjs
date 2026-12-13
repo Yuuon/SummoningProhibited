@@ -11,7 +11,7 @@ import {json,digest} from '../story-migration/producer.mjs';
 import {campaignDefinition} from '../../dist/v04-campaign-data.mjs';
 
 const [root,pw,chrome]=process.argv.slice(2);
-assert(root&&Boolean(pw)===Boolean(chrome),'Usage: verify-field-capacity.mjs FIVE_BUILD [PLAYWRIGHT_MODULE CHROME]');
+assert(root&&Boolean(pw)===Boolean(chrome),'Usage: verify-field-capacity.mjs FIVE_OR_INVENTORY_BUILD [PLAYWRIGHT_MODULE CHROME]');
 const runtime=(dir,path)=>import(pathToFileURL(resolve(dir,path)));
 const load=async path=>JSON.parse(await readFile(path));
 const target='point-site0-2',r10='royal-mandate.r10';
@@ -34,13 +34,22 @@ function populate(pack,issued,pickups=0) {
   }
 }
 // Only re-pin a disposable build. Runtime and source files remain identical.
-async function fixture(dir) {
+async function fixture(dir,pages,protectedItems) {
   await cp(resolve(root),dir,{recursive:true});
   const catalogPath=join(dir,'dist/cases/catalog.json'),catalog=await load(catalogPath);
   const path=join(dir,'unified/interactions/manifest.json'),manifest=await load(path),old=digest(manifest);
   const row=manifest.rows.find(r=>r.rowId===r10),binding=row.binding;
   const file=join(dir,'unified',binding.path),pack=await load(file);
-  populate(pack,6,3);
+  if(pages) {
+    populate(pack,0,10);
+    if(protectedItems) pack.world.fieldwork.pickups[9].requires=Array.from({length:9},(_,i)=>'held-'+(i+1));
+    for(let n=4;n<=9;n++) {
+      const pickup=pack.world.fieldwork.pickups[n-1];
+      pickup.at='site1';
+      pickup.target=n<=6?'point-site1-2':'point-site1-3';
+      pack.world.facts.find(f=>f.id===pickup.result).source=pickup.target;
+    }
+  } else populate(pack,6,3);
   binding.packVersion=pack.version+='-capacity-test';
   binding.packSha256=digest(pack);
   const sourceMap=await load(join(dir,'unified',row.sourceMap));
@@ -237,6 +246,35 @@ async function priorChecks(base,dir) {
   console.log('Parent failure reproduced; verified',n,'parent snapshots and continued next round');
 }
 
+function session(page,key,url) {
+  const {click,idle,debug,dismiss,act,select}=canvasDriver(page);
+  const raw=()=>page.evaluate(k=>localStorage.getItem(k),key);
+  const saved=async()=>JSON.parse(JSON.parse(await raw()).active.rawSave);
+  async function resume() {
+    const before=await raw();
+    await page.reload({waitUntil:'networkidle'});
+    await idle();
+    await click('preview-continue');
+    await dismiss();
+    assert.equal(await raw(),before);
+  }
+  async function start(seed) {
+    await page.goto(new URL('/?trial=field-round',url).href,{waitUntil:'networkidle'});
+    await idle();
+    await page.evaluate(seed=>{
+      const random=crypto.getRandomValues.bind(crypto);
+      crypto.getRandomValues=a=>{
+        if(!(a instanceof Uint32Array)||a.length!==1) return random(a);
+        delete crypto.getRandomValues;
+        return a.fill(seed);
+      };
+    },seed);
+    await click('run-launch');
+    await dismiss();
+  }
+  return {click,idle,debug,dismiss,act,select,raw,saved,resume,start};
+}
+
 async function canvas(dir,ctx,{engine,s,next}) {
   const {chromium}=await import(pathToFileURL(resolve(pw)));
   const {server,url}=await serveUnified(dir,0);
@@ -246,40 +284,16 @@ async function canvas(dir,ctx,{engine,s,next}) {
     browser=await chromium.launch({executablePath:chrome,headless:true,timeout:0,
       args:['--enable-unsafe-swiftshader','--disable-background-networking']});
     const page=await browser.newPage({viewport:{width:1440,height:810}});
-    const {click,idle,debug,dismiss,act,select}=canvasDriver(page);
-    const raw=()=>page.evaluate(k=>localStorage.getItem(k),key);
-    const saved=async()=>JSON.parse(JSON.parse(await raw()).active.rawSave);
-    async function resume() {
-      const before=await raw();
-      await page.reload({waitUntil:'networkidle'});
-      await idle();
-      await click('preview-continue');
-      await dismiss();
-      assert.equal(await raw(),before);
-    }
-    async function start(page,seed,{idle,click,dismiss}) {
-      await page.goto(new URL('/?trial=field-round',url).href,{waitUntil:'networkidle'});
-      await idle();
-      await page.evaluate(seed=>{
-        const random=crypto.getRandomValues.bind(crypto);
-        crypto.getRandomValues=a=>{
-          if(!(a instanceof Uint32Array)||a.length!==1) return random(a);
-          delete crypto.getRandomValues;
-          return a.fill(seed);
-        };
-      },seed);
-      await click('run-launch');
-      await dismiss();
-    }
+    const {click,debug,dismiss,act,select,raw,saved,resume,start}=session(page,key,url);
     const light=await browser.newPage({viewport:{width:1440,height:810}});
-    await start(light,1,canvasDriver(light));
+    await session(light,key,url).start(1);
     const disk=JSON.parse(await light.evaluate(k=>localStorage.getItem(k),key));
     const one=JSON.parse(disk.active.rawSave);
     assert.deepEqual(one,ctx.launch(engine,1).state);
     assert.equal(one.bag.length,1);
     await light.close();
     console.log('Chrome launched with a single held instance despite twelve declarations');
-    await start(page,ctx.seed,{idle,click,dismiss});
+    await start(ctx.seed);
     for(const i of [1,2]) {
       await act(engine.v03View(await saved()),take(i));
       await dismiss();
@@ -313,12 +327,131 @@ async function canvas(dir,ctx,{engine,s,next}) {
     try {await browser?.close()} finally {server.close()}
   }
 }
+
+// The two-stage inventory build has no issued swap tool. All nine cells
+// can therefore be occupied by legally discardable field originals.
+async function discardPages(dir,ctx,protectedItems) {
+  const {chromium}=await import(pathToFileURL(resolve(pw)));
+  const {server,url}=await serveUnified(dir,0);
+  const key='summoning-prohibited:field-inventory:1';
+  const engine=ctx.make();
+  const route=[take(1),take(2),take(3),'move:go-0-1',
+    ...[4,5,6,7,8,9].map(i=>take(i).replace(target,i<=6?'point-site1-2':'point-site1-3')),'move:go-1-0'];
+  async function exercise(browser,viewport) {
+    const page=await browser.newPage({viewport});
+    const {click,idle,debug,dismiss,act,select,raw,saved,resume,start}=session(page,key,url);
+    await start(ctx.seed);
+    for(const id of route) {
+      await act(engine.v03View(await saved()),id);
+      await dismiss();
+    }
+    const full=await saved(),before=await raw(),v=engine.v03View(full);
+    assert.equal(full.bag.length,9);
+    const options=v.actions.find(a=>a.id===take(10)).pickupPreview.discardOptions;
+    assert.deepEqual(options.map(o=>o.instanceIds),protectedItems?[]:Array.from({length:9},(_,i)=>[ticket(i+1)]));
+    await select(v,take(10));
+    const state=async()=>{const d=await debug();return d.pickupPreviewState.selectedDiscardIndex};
+    const available=async id=>(await debug()).hits.some(h=>h.id===id&&!h.disabled);
+    const blocked=async()=>{
+      assert.equal(await state(),null);
+      assert(!await available('confirm-ok'));
+      assert.equal(await raw(),before);
+    };
+    async function clickAt(x,y) {
+      const h=(await debug()).hits.find(h=>h.id==='confirm-cancel');
+      const b=h.cssRect;
+      await page.mouse.click(b.x+(x-h.x)*b.w/h.w,b.y+(y-h.y)*b.h/h.h);
+      await idle();
+    }
+    async function checkPage(indexes) {
+      const hits=(await debug()).hits.filter(h=>h.id.startsWith('pickup-discard:'));
+      assert.deepEqual(hits.map(h=>h.id),indexes.map(i=>'pickup-discard:'+i));
+      for(const h of hits) {
+        const b=h.cssRect;
+        assert(b.x>=0&&b.y>=0&&b.x+b.w<=viewport.width+1&&b.y+b.h<=viewport.height+1);
+        assert(h.y+h.h<=513);
+      }
+    }
+    await blocked();
+    await clickAt(430,637); // disabled confirm
+    await blocked();
+    if(protectedItems) {
+      await checkPage([]);
+      await click('confirm-cancel');
+      assert.equal(await raw(),before);
+      await resume();
+      console.log('Chrome',viewport.width,viewport.height,'all originals required; no discard, cancel and resume passed');
+      await page.close();
+      return;
+    }
+    await checkPage([0,1,2,3,4,5]);
+    await clickAt(740,532); // old fifth row under detail panel
+    await blocked();
+    for(const i of [0,1,2,3,4,5]) {
+      await click('pickup-discard:'+i);
+      assert.equal(await state(),i);
+      assert.equal(await raw(),before);
+    }
+    await click('pickup-next');
+    await checkPage([6,7,8]);
+    await blocked();
+    await clickAt(740,532); // old fifth row under detail panel
+    await blocked();
+    for(const i of [6,7,8]) {
+      await click('pickup-discard:'+i);
+      assert.equal(await state(),i);
+      assert.equal(await raw(),before);
+    }
+    await click('pickup-prev');
+    await blocked();
+    await click('confirm-cancel');
+    assert.equal(await raw(),before);
+    await resume();
+    await select(v,take(10));
+    await click('pickup-next');
+    await blocked();
+    await click('pickup-discard:8');
+    assert.equal(await state(),8);
+    assert.equal(await raw(),before);
+    await click('confirm-ok');
+    await dismiss();
+    const after=await saved();
+    const expected=engine.v03Dispatch(full,ctx.act(engine,full,take(10),options[8]));
+    assert(expected.ok);
+    assert.deepEqual(after,expected.state);
+    assert.equal(after.field.elapsed,full.field.elapsed+1);
+    assert.deepEqual(after.bag.map(i=>i.instanceId),[...full.bag.slice(0,8).map(i=>i.instanceId),ticket(10)]);
+    await resume();
+    assert.deepEqual(await saved(),after);
+    console.log('Chrome',viewport.width,viewport.height,'visible options 1–6 / 7–9; detail inert, cancel, explicit 9 → 10, cold resume passed');
+    await page.close();
+  }
+  let browser;
+  try {
+    browser=await chromium.launch({executablePath:chrome,headless:true,timeout:0,
+      args:['--enable-unsafe-swiftshader','--disable-background-networking']});
+    for(const [width,height] of [[1440,810],[960,540]]) await exercise(browser,{width,height});
+  } finally {
+    try {await browser?.close()} finally {server.close()}
+  }
+}
 const base=await setup(root);
-declarations(base);
-if(process.env.PREVIOUS_FIELD_BUILD) await priorChecks(base,process.env.PREVIOUS_FIELD_BUILD);
+const pages=!base.config.swapTool;
+if(pages) assert(pw,'Two-stage discard page test requires Chrome');
+else declarations(base);
+if(!pages&&process.env.PREVIOUS_FIELD_BUILD) await priorChecks(base,process.env.PREVIOUS_FIELD_BUILD);
 const dir=await mkdtemp(join(tmpdir(),'field-capacity-'));
 try {
-  await fixture(dir);
-  const ctx=await setup(dir),result=material(ctx);
-  if(pw) await canvas(dir,ctx,result);
+  if(pages) {
+    for(const protectedItems of [false,true]) {
+      const build=join(dir,protectedItems?'protected':'discardable');
+      await fixture(build,pages,protectedItems);
+      await discardPages(build,await setup(build),protectedItems);
+    }
+  } else {
+    await fixture(dir,pages);
+    const ctx=await setup(dir);
+    const result=material(ctx);
+    if(pw) await canvas(dir,ctx,result);
+  }
 } finally {await rm(dir,{recursive:true,force:true})}

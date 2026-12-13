@@ -26,6 +26,7 @@ import {
 import { validPlacements } from './v03-packing.mjs';
 import {
   minimapLayout,
+  pickupConfirmLayout,
   expandedMapLayout,
   settlementLayout,
   transitionPreviewLayout,
@@ -725,7 +726,7 @@ function openConfirm(target, action, {returnRadial=null,returnDialog=null,source
     actionId:live.id,
     returnRadial,
     returnDialog,
-    ...(preview ? {selectedDiscardIndex:!preview.fits&&preview.discardOptions.length>0?0:null} : {}),
+    ...(preview ? {discardPage:0,selectedDiscardIndex:null} : {}),
     ...(confirmMode==='ending-route' ? {endingStage:last.falseEnding.stage} : {}),
     committed:false,
     error:null,
@@ -749,9 +750,8 @@ function confirmExecute(current) {
   let finalArgs=current.confirmMode==='restart'?{mode:transitionMode(live)}:null;
   if(current.confirmMode==='pickup') {
     const pv=live.pickupPreview;
-    if(!pv.fits && (current.selectedDiscardIndex==null || !pv.discardOptions?.[current.selectedDiscardIndex])) {
-      return;
-    }
+    if(!pv.fits && !pickupConfirmLayout(SCENE,pv,current.discardPage).discardButtons
+      .some(button=>button.index===current.selectedDiscardIndex)) return;
     finalArgs=buildPickupCommandArgs(live,current.selectedDiscardIndex,current.customPlacements??null);
   }
   current.committed=true;
@@ -1908,6 +1908,7 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
         {...ui,hover:hover??keyboard,focus:keyboard},
         bind,
         {
+          onDiscardPage:discardPage=>change({...current,discardPage,selectedDiscardIndex:null,customPlacements:null,error:null}),
           onSelectDiscard:idx=>change({...current,selectedDiscardIndex:idx,customPlacements:null,error:null}),
           onToggleRotate:nextPlacements=>change({...current,customPlacements:nextPlacements,error:null}),
           onConfirm:()=>confirmExecute(current),
