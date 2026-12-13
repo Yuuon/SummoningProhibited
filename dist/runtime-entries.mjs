@@ -49,6 +49,14 @@ export function catalogEntriesFor(rows) {
 
 export const boundPreview=catalog.length>0&&catalog.every(row=>row.localPreview===true&&row.binding);
 
+export const fieldRoundEntry=boundPreview&&catalog.every(row=>row.round) ?
+  Object.freeze({room:true,fieldRound:true,selector:'trial=field-round',label:'现场整轮试点',
+    saveKey:'summoning-prototype-runtime:room:field-round'}) : null;
+
+export function fieldRoundFor(url) {
+  return isLocalPreview(url)&&url.protocol==='http:'&&url.hostname==='127.0.0.1'?fieldRoundEntry:null;
+}
+
 export async function readCatalogPack(id) {
   const registration=catalogEntriesFor(catalog).find(row=>row.id===id);
   if (!registration) throw new TypeError('案包未登记。');
@@ -69,7 +77,8 @@ export async function loadRegisteredEntry(item) {
   if (!item || item.session) return item;
   if (item.room) {
     const {roomSession} = await import('./run-session.mjs');
-    return {...item,session:await roomSession({preview:item.poolPreview,saveKey:item.saveKey})};
+    return {...item,session:await roomSession({preview:item.poolPreview,saveKey:item.saveKey,
+      fieldRows:item===fieldRoundEntry?catalog:null})};
   }
   const pack=await readCatalogPack(item.id);
   return {...item,session:catalogSession(pack,catalogEntriesFor(catalog).find(r=>r.id===item.id)?.binding)};
@@ -99,6 +108,7 @@ export function resolveEntry(url,defaultEntry=null) {
   const params = new URLSearchParams(url.search);
   const localPreview = isLocalPreview(url);
   if(boundPreview) {
+    if(fieldRoundFor(url)&&params.toString()===fieldRoundEntry.selector) return {entry:fieldRoundEntry};
     if(localPreview&&!params.size) return {entry:null};
     const item=localPreview&&entries.find(e=>e.binding&&e.selector===params.toString());
     return item?{entry:item}:{entry:null,error:'请从本机试点单案链接进入。'};

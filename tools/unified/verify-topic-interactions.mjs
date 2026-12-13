@@ -1,3 +1,4 @@
+import {canvasDriver} from './canvas-driver.mjs';
 import assert from 'node:assert/strict';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -125,6 +126,7 @@ assert.equal(early.reduce(step,await start(r10)).view().phase,'complete');
 
 async function browserChecks() {
   const {chromium}=await import(pathToFileURL(resolve(pw)));
+  const {fieldRoundEntry}=await runtime('dist/runtime-entries.mjs');
   const {url,server}=await serveUnified(resolve(root),0);
   let browser;
   try {
@@ -133,46 +135,20 @@ async function browserChecks() {
     for(const [name,path] of [[r10,early],[r10,normal],[r12,chain],[r10,alternate],[r10,refusal]]) {
       const phase=path===refusal?'failed':'complete';
       const page=await browser.newPage({viewport:{width:1440,height:810}});
-      page.setDefaultTimeout(0);
-      const errors=[],seen=[];
-      page.on('pageerror',err=>errors.push(err.message));
-      page.on('response',r=>{if(!r.ok())errors.push(r.status()+' '+r.url());seen.push(new URL(r.url()).pathname)});
+      const {debug,idle,click,dismiss,act,errors,seen}=canvasDriver(page);
       const row=directory.rows.get(name), key=slotKey(row);
       const readKey=k=>page.evaluate(k=>localStorage.getItem(k),k);
       const single=async()=>{
         const db=JSON.parse(await readKey(active));
         return db?.active?.rawSave??Object.values(db?.records??{})[0]?.rawSave;
       };
-      const debug=()=>page.evaluate(()=>globalThis.__uiHitDebug());
-      const frame=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))));
-      const idle=async()=>{
-        await frame();
-        while((await debug()).v03Busy) await frame();
-        assert.deepEqual(errors,[]);
-      };
-      async function click(id) {
-        const d=await debug();
-        const hit=d.hits.find(h=>h.id===id);
-        assert(hit&&!hit.disabled,JSON.stringify([id,d.dialogKind,d.hits.map(h=>[h.id,h.label])]));
-        const {x,y,w,h}=hit.cssRect;
-        await page.mouse.click(x+w/2,y+h/2);
-        await idle();
-      }
-      async function dismiss() {
-        for(;;) {
-          const d=await debug();
-          if(d.dialogKind==='v04-scene') await click('scene-play:advance');
-          else if(d.dialogKind==='result') await click('result-back');
-          else break;
-        }
-      }
       const open=async()=>{await page.goto(new URL('/?case='+row.binding.caseId,url).href,{waitUntil:'networkidle'});await idle()};
       await page.goto(url,{waitUntil:'networkidle'});
       await page.evaluate(key=>localStorage.setItem(key,'untouched'),ordinary);
       await page.goto(new URL('/',url).href,{waitUntil:'networkidle'});
       await idle();
       const menu=(await debug()).hits.filter(h=>h.id.startsWith('entry-'));
-      assert.equal(menu.length,2,JSON.stringify(menu.map(h=>h.id)));
+      assert.equal(menu.length,fieldRoundEntry?3:2,JSON.stringify(menu.map(h=>h.id)));
       const {x,y,w,h}=menu.find(h=>h.id==='entry-case='+row.binding.caseId).cssRect;
       await Promise.all([page.waitForURL(new URL('/?case='+row.binding.caseId,url).href,{waitUntil:'networkidle'}),
         page.mouse.click(x+w/2,y+h/2)]);
@@ -185,27 +161,8 @@ async function browserChecks() {
       assert.deepEqual(initial,snapshot(session));
       console.log('Canvas started',name);
       for(const id of path) {
-        const v=session.view(), action=get(session,id), point=v.hotspots.find(p=>p.actions.includes(id));
-        assert(action.enabled&&(point||action.entry==='case'),id);
-        if(action.type==='use') {
-          const item=(await debug()).hits.find(h=>h.id.startsWith('item:'));
-          assert(item);
-          await click(item.id);
-        }
-        if(action.entry==='case') {
-          await click('field:exit');
-          await click('confirm-cancel');
-          await dismiss();
-          assert.deepEqual(JSON.parse(await single()),snapshot(session));
-          await click('field:exit');
-        } else await click('scene:'+point.id);
-        if((await debug()).radialTarget) {
-          await click('radial:'+action.fieldChoice.category);
-          const choice=(await debug()).hits.find(h=>h.actionId===id);
-          assert(choice,JSON.stringify([id,(await debug()).hits.map(h=>h.id)]));
-          await click(choice.id);
-        }
-        if((await debug()).dialogKind==='confirm') await click('confirm-ok');
+        const v=session.view();
+        await act(v,id,async()=>assert.deepEqual(JSON.parse(await single()),snapshot(session)));
         session=step(session,id);
         await dismiss();
         const persisted=JSON.parse(await single());

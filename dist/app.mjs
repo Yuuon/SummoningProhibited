@@ -1,7 +1,7 @@
 import {archiveOptions,createFieldHistory,fieldCategory,fieldChoiceKey,fieldOptions} from './field-actions.mjs';
 import {actionListLayout,drawActionList,drawActionRing} from './field-action-ui.mjs';
 import {prototypeSourceKey} from './v1-field-data.mjs';
-import {entriesFor,entrySaveKey,entryURL,resolveEntry,roomEntry,poolTrialEntryFor,loadRegisteredEntry,boundPreview} from './runtime-entries.mjs';
+import {entriesFor,entrySaveKey,entryURL,resolveEntry,roomEntry,poolTrialEntryFor,loadRegisteredEntry,boundPreview,fieldRoundFor} from './runtime-entries.mjs';
 import {ACTIVE_SAVE_KEY,activeEntry,createActiveSaveStore} from './runtime-slot-entry.mjs';
 import {isEndingRouteChoice} from './v04-false-ending.mjs';
 import { createRenderer } from './webgl.mjs';
@@ -3205,7 +3205,7 @@ function submitRun(actionId,args,current,approval) {
     v03Status='ready'; saveAvailable=true; homeMode=null;
     last=adaptContractView(res.rawView);
     item=null; hudHidden=false;
-    if(actionId==='launch' && state.phase==='field') { sessionScenes.clear(); sessionExchangeRevisions.clear(); }
+    if((actionId==='launch'||(entry.fieldRound&&actionId==='advance')) && state.phase==='field') { sessionScenes.clear(); sessionExchangeRevisions.clear(); }
     const panel=phaseDialog();
     const message=res.dispatchResult?.message;
     change(panel && message ? {...panel,error:message} : panel);
@@ -3214,13 +3214,15 @@ function submitRun(actionId,args,current,approval) {
 function drawRunPanel(current) {
   const run=last.run;
   const room=run.phase==='room', supply=run.phase==='supply', settled=run.phase==='settlement';
-  const title=room?entry.label:supply?'管理局补给':settled?(run.failed?'行动时间耗尽':'本轮出征完成'):'关间交接';
+  const title=room?entry.label:supply?'管理局补给':settled?(run.failed?(entry.fieldRound?'本轮调查未完成':'行动时间耗尽'):'本轮出征完成'):'关间交接';
   const bounds=RECT(310,108,820,580);
   panel(bounds,title,room?(entry.poolPreview?'独立试玩 · 共五关':'出发准备'):`本轮出征 · 第 ${run.stage} / ${run.count} 关`,false);
   const x=bounds.x+38,y=bounds.y+104,w=bounds.w-76;
   const showReport=(report,i)=>{
     const {solution,elapsed,total}=report.breakdown??{};
-    const text=[solution,report.outcome?.quote,report.outcome?.result,...(report.handoverSteps??[]),
+    const quote=report.outcome?.quote;
+    const line=entry.fieldRound&&quote&&report.outcome.speaker?report.outcome.speaker+'：'+quote:quote;
+    const text=[solution,line,report.outcome?.result,...(report.handoverSteps??[]),
       ...(report.notes??[]),`用时 ${elapsed??'—'}　得分 ${total??'—'}`].filter(Boolean).join('\n');
     change({kind:'recent-clue-full',title:`第 ${i+1} 关成果`,text,scrollY:0,returnDialog:current,returnLabel:'返回'});
   };
@@ -3228,7 +3230,8 @@ function drawRunPanel(current) {
     button(RECT(x+left,y+top,width,46),label,'run-'+id,act,{disabled});
   const send=(id,args={})=>submitRun(id,args,current);
   if(room||supply) {
-    para(room?`局外货币 ${run.wallet}　　支给额度 ${run.loadoutCost} / ${run.limit}`:
+    if(entry.fieldRound) para(`本轮共 ${run.count} 关　　局外货币 ${run.wallet}。各案独立配备，物品不跨关。`,x,y,w);
+    else para(room?`局外货币 ${run.wallet}　　支给额度 ${run.loadoutCost} / ${run.limit}`:
       `补给点 ${run.points}　　随行物品：${run.bag.map(i=>i.label).join('、')||'无'}`,x,y,w);
     const page=current.page??0,rows=run.equipment.slice(page*3,page*3+3);
     rows.forEach((g,i)=>{
@@ -3262,6 +3265,7 @@ function drawRunPanel(current) {
     para(settled?`已完成 ${reports.length} 关　　局外货币 +${run.earned}`:
       `本关已完成　　用时 ${last.rawV03.elapsed}　　得分 ${report?.breakdown?.total??'—'}`,x,y,w,23);
     if(settled) {
+      if(run.failed&&entry.fieldRound) para(last.rawV03.notice,x,y+254,w,19);
       const page=current.page??0;
       reports.slice(page*4,page*4+4).forEach((rep,i)=>control('report-'+i,
         `第 ${page*4+i+1} 关 · ${rep.breakdown?.solution??'已送还'} · ${rep.breakdown?.total??'—'} 分`,0,57+i*49,
@@ -3270,9 +3274,17 @@ function drawRunPanel(current) {
       control('home','确认并返回房间',0,364,()=>send('home'));
     } else {
       control('report','查看本关成果',0,130,()=>showReport(report,reports.length-1));
-      para('直行保留随身物品；回局上交异界物品，补充支给。',x,y+68,w,19);
-      control('advance','带物直行',0,364,()=>send('advance'));
-      control('resupply','回管理局补给',285,364,()=>send('resupply'));
+      if(entry.fieldRound) {
+        para('进入下一关将开始独立调查，仅保留本轮结案记录。',x,y+68,w,19);
+        if(current.confirmAdvance) {
+          control('advance-ok','确认进入下一关',0,364,()=>send('advance'));
+          control('advance-cancel','取消',285,364,()=>change({...current,confirmAdvance:false}));
+        } else control('advance','前往下一关',0,364,()=>change({...current,confirmAdvance:true}));
+      } else {
+        para('直行保留随身物品；回局上交异界物品，补充支给。',x,y+68,w,19);
+        control('advance','带物直行',0,364,()=>send('advance'));
+        control('resupply','回管理局补给',285,364,()=>send('resupply'));
+      }
     }
   }
   control('trials','返回主菜单',570,364,openTrials,false,174);
@@ -3417,6 +3429,8 @@ function drawEntryMenu(current,x,y,w) {
   const back=()=>change({kind:'home'});
   if(boundPreview) {
     para(current.error||'现场交互试点',x,y+12,w,17,current.error?'#efb6a8':COLORS.cream);
+    const round=fieldRoundFor(new URL(location.href));
+    if(round) choose(round.selector,round.label,()=>go(round));
     for(const item of entriesFor(new URL(location.href)).filter(item=>item.binding))
       choose(item.selector,item.label,()=>go(item));
   } else if(!current.page) {
