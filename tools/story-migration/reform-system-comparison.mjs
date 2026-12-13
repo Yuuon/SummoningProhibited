@@ -218,14 +218,17 @@ function compile(source,ref,{offlineReturn,workerReview}) {
   }
   const {scoringPolicy}=source;
   const id=rowId.replace('.','-')+(isolatedReturn?'-offline-comparison':workers?'-worker-review':'-inspection');
-  const pack={id,configId:id,version:id+'-1',profile,title:source.title,regionId:source.regionId,
+  const pack={id,configId:id,version:id+(isolatedReturn?'-2':'-1'),profile,title:source.title,regionId:source.regionId,
     start:source.start,settlement:source.settlement,timeLimit:source.timeLimit,nodes:source.nodes,
     evaluation:{ordinary:scoringPolicy.base.other,optimal:scoringPolicy.base.optimal,parTime:source.parTime,
       timeWeight:scoringPolicy.pointsPerUnit,...(isolatedReturn?{
         best:{basis:'voluntary',offer:offers[0].id,timeWeight:scoringPolicy.pointsPerUnit},
       }:{})},
     world:{entities,links,facts:evidence,identityProof:proof,identitySources:identityRule.candidateCheck.minSources,
-      inventory:[{id:oldTool.instanceId,label:oldTool.label,visual:oldTool.itemId,medium:'echo',uses:oldTool.maxUses,x:0,y:0}],
+      inventory:[{id:oldTool.instanceId,label:oldTool.label,visual:oldTool.itemId,medium:'echo',uses:oldTool.maxUses,x:0,y:0,
+        // Keep the frozen, incomplete inspection references byte-identical.
+        ...(isolatedReturn?{itemId:oldTool.itemId,origin:oldTool.origin,width:oldTool.width,
+          height:oldTool.height,rotatable:oldTool.rotatable}:{})}],
       negotiation:{opening:wish.grant,openingCost:wish.cost,identity:{at:proofAction.at,cost:proofAction.cost,visibleWith:[]},offers},
       returnSites,fieldwork:{topics},deviceTests:{devices:[{id:'pressure-system',access:[condition.at,wish.at]}],witnesses,tests},
       ...(witnessReadings?{witnessReadings}:{}),

@@ -117,7 +117,7 @@ function transitionChecks(ctx) {
   [...variants.values()][0].world.inventory.find(i=>i.id===camera.instanceId).uses++;
   assert.throws(()=>createRoomEngine(config,variants,bindings));
   const large=structuredClone(packs);
-  [...large.values()][0].world.inventory[0].width=2;
+  [...large.values()][0].world.inventory[0].width=4;
   assert.throws(()=>createRoomEngine(config,large,bindings));
   const conflict=structuredClone(packs);
   [...conflict.values()][0].world.inventory.find(i=>i.story).origin='bureau';

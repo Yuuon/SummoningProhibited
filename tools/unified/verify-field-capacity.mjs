@@ -10,6 +10,8 @@ import {serveUnified} from './serve.mjs';
 import {json,digest} from '../story-migration/producer.mjs';
 import {campaignDefinition} from '../../dist/v04-campaign-data.mjs';
 
+// SINGLE_CELL_BUILD may point to the previous --field-five output. Chrome
+// switches builds on one loopback origin without rewriting the saved slot.
 const [root,pw,chrome]=process.argv.slice(2);
 assert(root&&Boolean(pw)===Boolean(chrome),'Usage: verify-field-capacity.mjs FIVE_OR_INVENTORY_BUILD [PLAYWRIGHT_MODULE CHROME]');
 const runtime=(dir,path)=>import(pathToFileURL(resolve(dir,path)));
@@ -34,13 +36,24 @@ function populate(pack,issued,pickups=0) {
   }
 }
 // Only re-pin a disposable build. Runtime and source files remain identical.
-async function fixture(dir,pages,protectedItems) {
+async function fixture(dir,pages,protectedItems,shape) {
   await cp(resolve(root),dir,{recursive:true});
   const catalogPath=join(dir,'dist/cases/catalog.json'),catalog=await load(catalogPath);
   const path=join(dir,'unified/interactions/manifest.json'),manifest=await load(path),old=digest(manifest);
   const row=manifest.rows.find(r=>r.rowId===r10),binding=row.binding;
   const file=join(dir,'unified',binding.path),pack=await load(file);
-  if(pages) {
+  if(shape==='bars') {
+    const {directory}=await loadBuild(resolve(root));
+    const r=directory.rows.get('reform.r08');
+    catalog.push({id:r.binding.caseId,label:r.displayTitle,binding:r.binding,roundOnly:true,localPreview:true,
+      round:{...catalog.find(e=>e.round.scriptId===r10).round,scriptId:r.rowId}});
+    populate(pack,0,3);
+    for(const item of pack.world.inventory) item.width=2;
+  } else if(shape==='rotate') {
+    populate(pack,0,2);
+    pack.world.inventory[0].width=2;
+    Object.assign(pack.world.inventory[1],{height:3,rotatable:true});
+  } else if(pages) {
     populate(pack,0,10);
     if(protectedItems) pack.world.fieldwork.pickups[9].requires=Array.from({length:9},(_,i)=>'held-'+(i+1));
     for(let n=4;n<=9;n++) {
@@ -49,7 +62,10 @@ async function fixture(dir,pages,protectedItems) {
       pickup.target=n<=6?'point-site1-2':'point-site1-3';
       pack.world.facts.find(f=>f.id===pickup.result).source=pickup.target;
     }
-  } else populate(pack,6,3);
+  } else {
+    populate(pack,6,3);
+    if(shape==='pair') pack.world.inventory.at(-1).width=2;
+  }
   binding.packVersion=pack.version+='-capacity-test';
   binding.packSha256=digest(pack);
   const sourceMap=await load(join(dir,'unified',row.sourceMap));
@@ -99,7 +115,7 @@ async function setup(dir) {
     const v=e.v03View(s),a=v.actions.find(a=>a.id===name)??choose(v,maps.get(s.field.caseId),name);
     return buildV03Command(v,a,option&&{discardInstanceIds:option.instanceIds,placements:option.placements});
   };
-  return {make,launch,seed,ref,packs,config,bindings,act,cold};
+  return {make,launch,seed,ref,packs,config,bindings,act,cold,plan};
 }
 function declarations(ctx) {
   const {packs,ref,make,launch,cold}=ctx;
@@ -119,7 +135,7 @@ function declarations(ctx) {
   const ten=make(data);
   assert.deepEqual(launch(ten,1).state,one);
   cold(ten,one);
-  for(const change of [{width:2},{origin:'other'},{origin:'world',itemId:'absent'}]) {
+  for(const change of [{width:4},{height:0},{height:1.5},{rotation:90},{rotatable:1},{origin:'other'},{origin:'world',itemId:'absent'}]) {
     const bad=structuredClone(data);
     Object.assign(bad.get(ref).world.inventory.at(-1),change);
     assert.throws(()=>make(bad));
@@ -435,6 +451,176 @@ async function discardPages(dir,ctx,protectedItems) {
     try {await browser?.close()} finally {server.close()}
   }
 }
+// Disposable five-stage registrations only. The real source-bound reform
+// pack is used unchanged. Other shapes are data-only inventory controls.
+async function shapeTrials(dir) {
+  const {chromium}=await import(pathToFileURL(resolve(pw)));
+  const browser=await chromium.launch({executablePath:chrome,headless:true,timeout:0,
+    args:['--enable-unsafe-swiftshader','--disable-background-networking']});
+  const key='summoning-prohibited:field-swap-5:1';
+  const area=s=>s.bag.reduce((n,i)=>n+i.width*i.height,0);
+  const bar=s=>s.bag.find(i=>i.instanceId==='clamp');
+  async function exercise(kind) {
+    const folder=join(dir,kind);
+    await fixture(folder,false,false,kind);
+    const ctx=await setup(folder),e=ctx.make();
+    const bars=kind==='bars';
+    const seed=bars?Array.from({length:4096},(_,i)=>i).find(i=>{
+      const [first,next]=ctx.plan.generate(i).stages;
+      return ctx.config.cases[first.caseRef].scriptId==='reform.r08'&&next.caseRef===ctx.ref;
+    }):ctx.seed;
+    assert.notEqual(seed,undefined);
+    const {url,server}=await serveUnified(folder,0);
+    const page=await browser.newPage({viewport:{width:1440,height:810}});
+    const {click,debug,dismiss,act,select,raw,saved,resume,start}=session(page,key,url);
+    try {
+      await start(seed);
+      let s=ctx.launch(e,seed).state;
+      async function check(command) {
+        await dismiss();
+        const out=e.v03Dispatch(s,command);
+        assert(out.ok,JSON.stringify([command,out.reason]));
+        s=out.state;
+        ctx.cold(e,s);
+        assert.deepEqual(await saved(),s);
+      }
+      async function step(name) {
+        const c=ctx.act(e,s,name);
+        await act(e.v03View(s),c.actionId);
+        await check(c);
+      }
+      if(bars) {
+        assert.deepEqual(await saved(),s);
+        const item=bar(s);
+        assert.deepEqual([item.origin,item.width,item.height,item.rotatable],['bureau',2,1,false]);
+        assert.equal(area(s),3);
+        const tile=(await debug()).boxSlots.find(i=>i.instanceId===item.instanceId);
+        assert.equal(tile.width,2);
+        assert.equal(tile.height,1);
+        await resume();
+        for(const name of primaryRoutes['reform.r08']) await step(name);
+        await click('run-resupply');
+        await click('run-resupply-ok');
+        await check({type:'run',actionId:'resupply',args:{},revision:s.revision});
+        assert.deepEqual(bar(s),item);
+        assert(!s.returnReceipt.exchange.length);
+        await resume();
+        await click('run-advance');
+        await check({type:'run',actionId:'advance',args:{},revision:s.revision});
+        assert.equal(s.field.caseId,ctx.ref);
+        assert.deepEqual(bar(s),item);
+      }
+      await step(take(1));
+      if(kind==='rotate') {
+        const v=e.v03View(s),pv=v.actions.find(a=>a.id===take(2)).pickupPreview;
+        assert(pv.fits);
+        const cell=pv.placements.find(p=>p.instanceId===ticket(2));
+        assert.equal(cell.rotation,90);
+        const original=await raw(),before=s;
+        await select(v,take(2));
+        await click('pickup-rotate');
+        assert.equal(await raw(),original);
+        await click('confirm-ok');
+        await dismiss();
+        const next=await saved();
+        ctx.cold(e,next);
+        const item=next.bag.find(i=>i.instanceId===ticket(2));
+        assert.deepEqual([item.width,item.height,item.rotation],[1,3,0]);
+        assert(next.bag.some(i=>before.bag.some(b=>b.instanceId===i.instanceId&&(b.x!==i.x||b.y!==i.y))));
+        const command=structuredClone(next.history.at(-1));
+        command.args.placements[0].y=3;
+        assert(!e.v03Dispatch(before,command).ok);
+        await resume();
+        console.log('Chrome alternate rotation, full reflow and exact cold resume passed');
+        return;
+      }
+      await step(take(2));
+      const v=e.v03View(s),preview=v.actions.find(a=>a.id===take(3)).pickupPreview;
+      // Three unrotatable 2x1 bars leave two free cells in different rows.
+      // In the full-box control both loose originals must leave together.
+      assert.equal(area(s),bars?7:9);
+      assert.equal(preview.fits,false);
+      assert.deepEqual(preview.discardOptions.map(o=>o.instanceIds),
+        bars?[[ticket(1)],[ticket(2)]]:[[ticket(1),ticket(2)]]);
+      const option=preview.discardOptions[0],command=ctx.act(e,s,take(3),option);
+      const bad=structuredClone(command);
+      bad.args.placements[0].x=3;
+      assert(!e.v03Dispatch(s,bad).ok);
+      const incomplete=structuredClone(command);
+      incomplete.args.discardInstanceIds.pop();
+      assert(!e.v03Dispatch(s,incomplete).ok);
+      if(!bars) {
+        // Dropping either required input must block the whole discard set.
+        const protectedData=structuredClone(ctx.packs);
+        protectedData.get(ctx.ref).world.fieldwork.pickups[2].requires=['held-2'];
+        const guarded=ctx.make(protectedData);
+        assert.deepEqual(guarded.v03View(s).actions.find(a=>a.id===take(3)).pickupPreview.discardOptions,[]);
+        const refused=guarded.v03Dispatch(s,command);
+        assert(!refused.ok);
+        assert.equal(refused.state,s);
+      }
+      const before=await raw(),elapsed=s.field.elapsed;
+      await select(v,take(3));
+      await click('pickup-discard:0');
+      await click('confirm-cancel');
+      assert.equal(await raw(),before);
+      await resume();
+      await select(v,take(3));
+      assert.equal((await debug()).pickupPreviewState.selectedDiscardIndex,null);
+      await click('pickup-discard:0');
+      await click('confirm-ok');
+      await check(command);
+      assert.equal(s.field.elapsed,elapsed+1);
+      assert.deepEqual(s.field.evidence,bars?['held-2','held-3']:['held-3']);
+      assert.equal(area(s),bars?7:9);
+      assert(!e.v03Dispatch(s,command).ok);
+      for(const p of option.placements) {
+        const item=s.bag.find(i=>i.instanceId===p.instanceId);
+        assert.deepEqual([item.x,item.y,item.rotation],[p.x,p.y,p.rotation]);
+      }
+      await resume();
+      console.log('Chrome',kind,'seed',seed,'cancel, exact placements, single charge and cold resume passed');
+    } finally {await page.close();server.close()}
+  }
+  async function parentSlot(parent) {
+    const before=await setup(parent),after=await setup(root),e=after.make();
+    assert.equal(before.config.version,after.config.version);
+    const id='royal-mandate.r12';
+    const seed=Array.from({length:256},(_,i)=>i).find(i=>
+      before.config.cases[before.plan.generate(i).stages[0].caseRef].scriptId===id);
+    assert.notEqual(seed,undefined);
+    const page=await browser.newPage({viewport:{width:1440,height:810}});
+    const first=await serveUnified(parent,0);
+    let server=first.server;
+    try {
+      const {start,saved,raw,resume,dismiss,act}=session(page,key,first.url);
+      await start(seed);
+      const original=await saved();
+      assert(original.bag.length===2&&original.bag.every(i=>i.width===1&&i.height===1));
+      before.cold(before.make(),original);
+      after.cold(e,original);
+      const bytes=await raw(),port=server.address().port;
+      await new Promise(resolve=>server.close(resolve));
+      server=(await serveUnified(root,port)).server;
+      await resume();
+      assert.equal(await raw(),bytes);
+      const c=after.act(e,original,primaryRoutes[id][0]);
+      await act(e.v03View(original),c.actionId);
+      await dismiss();
+      const next=e.v03Dispatch(original,c);
+      assert(next.ok);
+      assert.deepEqual(await saved(),next.state);
+      await resume();
+      console.log('Chrome resumed parent single-cell slot in place and continued',id,seed);
+    } finally {await page.close();server.close()}
+  }
+  try {
+    if(process.env.SINGLE_CELL_BUILD) await parentSlot(process.env.SINGLE_CELL_BUILD);
+    await exercise('rotate');
+    await exercise('bars');
+    await exercise('pair');
+  } finally {await browser.close()}
+}
 const base=await setup(root);
 const pages=!base.config.swapTool;
 if(pages) assert(pw,'Two-stage discard page test requires Chrome');
@@ -452,6 +638,9 @@ try {
     await fixture(dir,pages);
     const ctx=await setup(dir);
     const result=material(ctx);
-    if(pw) await canvas(dir,ctx,result);
+    if(pw) {
+      await canvas(dir,ctx,result);
+      await shapeTrials(dir);
+    }
   }
 } finally {await rm(dir,{recursive:true,force:true})}

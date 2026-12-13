@@ -173,7 +173,7 @@ export function createRoomEngine(config,packs,bindings=null) {
       const result = localEngine(s).v03Dispatch(s.field,{...c,revision:s.field.revision},{recordField,held:s.bag});
       if (!result.ok) return {reason:result.reason};
       const field = result.state;
-      let next = {...s,field,...localEngine(s).carry(field,s)};
+      let next = {...s,field,...localEngine(s).carry(field,s,result.layout)};
       if (inventory&&!next.bag) return packingRefusal('请先腾出空间。');
       if (field.phase!=='failed') {
         for (const event of progressEvents.get(caseRef(s))) {

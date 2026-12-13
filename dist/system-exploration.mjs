@@ -1,4 +1,5 @@
 import {sameJSON} from './v03-engine.mjs';
+import {validPlacements} from './v03-packing.mjs';
 import {parseSnapshot} from './v1-save-json.mjs';
 import {collectFieldRecord,createFieldHistory,fieldChoiceKey} from './field-actions.mjs';
 import {associateEvidenceDialogue,collectEvidenceDialogue,projectInvestigation} from './v04-investigation.mjs';
@@ -157,6 +158,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     Array.isArray(world.returnSites));
   const places=index(pack.nodes), entities=index(world.entities), facts=index(world.facts);
   const links=index(world.links), items=index(world.inventory);
+  const shapes=[...items.values()].map(({id:instanceId,width=1,height=1,rotation=0,rotatable=false,x,y})=>
+    ({instanceId,width,height,rotation,rotatable,x,y}));
   const positionOf=(s,id)=>s.actorPositions?.[id]??entities.get(id)?.at;
   const atPlace=(s,id)=>positionOf(s,id)===s.position;
   const travellers=[...entities.values()].filter(e=>person(e)&&e.summoned===true);
@@ -264,7 +267,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
       key(item.medium)&&(item.uses===null||positive(item.uses))&&
       [item.x,item.y].every(value=>nonnegative(value)&&value<3))&&
     // The shared room owns placement. A standalone case still uses fixed coordinates.
-    (dynamicBox||new Set([...items.values()].map(item=>item.x+3*item.y)).size===items.size));
+    (dynamicBox?shapes.every(i=>validPlacements([i],[{...i,x:0,y:0}])):validPlacements(shapes,shapes)));
 
   const boundResults=boundReadings.flatMap(entity=>entity.reading.records);
   requireWorld(new Set(boundResults).size===boundResults.length&&boundReadings.every(({id,reading})=>{
@@ -960,7 +963,7 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
         ...(item?{itemId:item.id,toolName:item.label}:{}),
         ...(equipment?{itemId:equipment.visual,item:boxItem(equipment,equipment.uses),
           pickupPreview:{fits:true,placements:[...(verb==='takeMaterial'?[...items.values()].filter(item=>
-            Object.hasOwn(s.inventory,item.id)):[]),equipment].map(item=>({instanceId:item.id,x:item.x,y:item.y,rotation:0})),
+            Object.hasOwn(s.inventory,item.id)):[]),equipment].map(item=>({instanceId:item.id,x:item.x,y:item.y,rotation:item.rotation??0})),
           discardOptions:[]}}:{}),
       });
     }
@@ -1718,8 +1721,8 @@ export function createSystemExploration(definition,{allowHistoricalItemExpiry=tr
     return s.verified===entity.id?entity.confirmedLabel??label:label;
   };
   const boxItem=(item,uses)=>({instanceId:item.id,itemId:item.visual,name:item.label,label:item.label,
-    x:item.x,y:item.y,width:1,height:1,usesLeft:uses,maxUses:item.uses,
-    ...(fieldwork?{rotation:0,rotatable:false,...(item.origin?{origin:item.origin}:{})}:{}),
+    x:item.x,y:item.y,width:item.width??1,height:item.height??1,usesLeft:uses,maxUses:item.uses,
+    ...(fieldwork?{rotation:item.rotation??0,rotatable:item.rotatable??false,...(item.origin?{origin:item.origin}:{})}:{}),
     ...(item.useUnit?{useUnit:item.useUnit,useLabel:item.useLabel}:{})});
 
   function tradeView(s,choices) {

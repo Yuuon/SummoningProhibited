@@ -23,7 +23,8 @@ const candidate=['royal-r04','triumph','despair-relief','outsider-r05','field-re
 const all=[...direct,...reference,...candidate];
 const accepted=new Map([...rowToCase].map(([row,id])=>[id,row]));
 const fullSlotManifestSha256='90e1b3f12d91bd6700203740bb573f544ec42ae6149427ddb9e6c228d40a2a44';
-const baselineManifestSha256='56f19307acd1fc2e48850857831c06c193e6e8b4bcf3fb0fec0764c98b34cfb8';
+// Same 107 bindings except the versioned restoration of the source tool shape.
+const baselineManifestSha256='a62f0183f96b320a1b59750396b2cbc03478cd12122d0416d8f017e0cf5b263a';
 const partialSlotManifestSha256='a15b7d015e181ddf54a76a233100f0df50b329fa7a5b2091243e1805dfa3bce1';
 const previousRuntimeSha256='1350c41203435cf8f6e894d73f5edebaabbbc5a68d8078b951d717ac885693d7';
 
