@@ -16,7 +16,7 @@ export async function roomSession({preview=false,fieldRows=null,saveKey=preview?
   const config = fieldRows ? await fieldRoundConfig(fieldRows,publishedConfig) : local ? {...publishedConfig,...local.previewConfig} : publishedConfig;
   const packs = new Map();
   for (const [ref,row] of Object.entries(config.cases)) {
-    const pack=row.catalog ? await readCatalogPack(row.catalog) : published.get(row.builtin) ?? local?.previewBuiltins.get(row.builtin);
+    const pack=row.catalog ? await readCatalogPack(row.catalog,!!config.swapTool) : published.get(row.builtin) ?? local?.previewBuiltins.get(row.builtin);
     if (!pack) throw new TypeError('未找到整轮案包：'+ref);
     packs.set(ref,pack);
   }

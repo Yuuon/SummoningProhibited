@@ -98,11 +98,13 @@ export const readPartialCatalog=(base=new URL('./',location.href))=>readLocal(ba
 export const readInteractions=()=>readLocal(new URL('./',location.href),'/unified/interactions/',openInteractionDirectory);
 
 // The local catalog entry and the isolated page use one physical pack and one pin.
-export const readBoundPreview=binding=>readLocal(new URL('./',location.href),'/',async read=>{
+export const readBoundPreview=(binding,registration)=>readLocal(new URL('./',location.href),'/',async read=>{
   const directory=await openInteractionDirectory(read);
   await pinReader(read)('/cases/catalog.json',directory.catalogSha256);
-  const row=[...directory.rows.values()].find(r=>fixedBindingKey(r.binding)===fixedBindingKey(binding));
-  require(row&&binding.path===row.binding.path,'row-binding-mismatch','单案登记不符。');
+  const source=registration?.roundOnly?await openDirectory(read):directory;
+  const row=[...source.rows.values()].find(r=>fixedBindingKey(r.binding)===fixedBindingKey(binding));
+  require(row&&binding.path===row.binding.path&&(!registration||row.rowId===registration.round.scriptId),
+    'row-binding-mismatch','案包登记不符。');
   const pack=await pinReader(read)(row.binding.path,row.binding.packSha256);
   require(pack.id===binding.caseId&&pack.configId===binding.configId&&pack.version===binding.packVersion&&
     readerVersionForPack(pack)===binding.readerVersion,'pack-contract-mismatch','单案版本不符。');

@@ -11,7 +11,16 @@ const registrations=[
   ['royal-mandate.r12','7cbdfd8a5a18947f0bb833252396712606a45d756bb16ec27ca4fc75feefdb46'],
 ];
 
-export async function buildInteractions({cases,rows,source,page,output,distribution,runtimeSha256,round,inventory}) {
+// These are existing pinned rows, not new single-case or published entries.
+// Category and the single-use supply are isolated test data only.
+const reserve=[
+  ['outsider.r11','05e023b25b6bda28678840186da7894a2ff4218d7507604864d73083da2043f9'],
+  ['desire.r11','af85789141e1b1ed4523e4df9e8817f5b4609f2493f106127789f96dd32e9d3d'],
+];
+const routing={tool:{id:'trial-pass',label:'换关券（试用）',uses:1,visual:'pass'},
+  challenge:false,avoidConsecutiveChaos:true,chaosChances:[0,0],replacements:[]};
+
+export async function buildInteractions({cases,rows,source,page,output,distribution,runtimeSha256,round,inventory,swap}) {
   const dir=join(page,'interactions'), single=join(output,'dist/cases');
   await mkdir(join(dir,'cases'),{recursive:true});
   await mkdir(join(dir,'source-maps'));
@@ -21,6 +30,7 @@ export async function buildInteractions({cases,rows,source,page,output,distribut
   // New single-case registrations require an explicit review before entering this trial.
   if(round) assert.equal(registrations.length,2,'整轮试点仅限已核对的两个登记项');
   const policy=inventory?{exchangePoints:(await import('../../dist/v04-campaign-data.mjs')).campaignDefinition.exchangePoints}:{};
+  if(swap) policy.routing=routing;
   const manifest=[], catalog=[];
   for(const [rowId,expected] of registrations) {
     const parent=rows.find(r=>r.rowId===rowId);
@@ -40,6 +50,12 @@ export async function buildInteractions({cases,rows,source,page,output,distribut
       parentProducer:parent.producer,parent:parent.binding});
     catalog.push({id:pack.id,label:parent.displayTitle,localPreview:true,binding,
       ...(round?{round:{scriptId:rowId,category:'standard',weight:1,...policy}}:{})});
+  }
+  if(swap) for(const [scriptId,expected] of reserve) {
+    const {displayTitle:label,binding}=rows.find(r=>r.rowId===scriptId);
+    assert.equal(binding.bundleSha256,expected);
+    catalog.push({id:binding.caseId,label,binding,localPreview:true,roundOnly:true,
+      round:{scriptId,category:'abnormal',weight:1,...policy}});
   }
   const data={version:1,runtimeSha256,rows:manifest,catalogSha256:digest(catalog)};
   await writeFile(join(dir,'manifest.json'),json(data));

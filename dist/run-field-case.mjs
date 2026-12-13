@@ -5,7 +5,7 @@ import {sameJSON} from './v03-engine.mjs';
 
 // World boxes currently describe single-cell instances. Reserve a stable layout
 // for the whole pilot, including later pickups. Never drop an item to make room.
-export function fieldInventory(packs,exchangePoints) {
+export function fieldInventory(packs,exchangePoints,tool) {
   const known=new Map();
   for(const {world} of packs.values()) {
     for(const item of world.inventory) {
@@ -27,6 +27,14 @@ export function fieldInventory(packs,exchangePoints) {
       } else known.set(instanceId,{row,medium:item.medium,x,y});
     }
   }
+  if(tool) {
+    const {id:instanceId,visual,label,uses:maxUses}=tool;
+    if(![instanceId,visual,label].every(v=>typeof v==='string'&&v.trim())||
+       known.has(instanceId)||!Number.isSafeInteger(maxUses)||maxUses<1)
+      throw new TypeError('换关支给登记不符。');
+    known.set(instanceId,{row:{instanceId,itemId:instanceId,label,visual,origin:'bureau',story:false,
+      maxUses,width:1,height:1,rotation:0,rotatable:false}});
+  }
   const all=Array.from(known.values(),({row,x,y})=>({...row,x,y}));
   validateExchangeItems(all,exchangePoints);
   const layout=validPlacements(all,all)?all:packings(all).next().value;
@@ -34,7 +42,8 @@ export function fieldInventory(packs,exchangePoints) {
   const entries=layout.map(p=>({...known.get(p.instanceId).row,...p}));
   const bag=field=>entries.filter(row=>Object.hasOwn(field.inventory,row.instanceId))
     .map(row=>({...row,usesLeft:field.inventory[row.instanceId]}));
-  return {bag,view(field,view) {
+  const initial=()=>tool?bag({inventory:{[tool.id]:tool.uses}}):[];
+  return {bag,initial,view(field,view) {
     const held=bag(field);
     view.box.items=held.map(({visual,...item})=>({...item,name:item.label,itemId:visual}));
     for(const action of view.actions) if(action.pickupPreview) {
@@ -49,15 +58,25 @@ export function fieldInventory(packs,exchangePoints) {
 
 export async function fieldRoundConfig(rows,defaults) {
   const cases=Object.fromEntries(rows.map(({id,round})=>[id,
-    {catalog:id,scriptId:round.scriptId,category:round.category}]));
+    {catalog:id,scriptId:round.scriptId,category:round.category,
+      ...(round.routing&&round.events?{events:round.events}:{})}]));
   if(Object.keys(cases).length!==rows.length||rows.length<2) throw new TypeError('整轮试点登记不完整。');
   const policy=rows[0].round.exchangePoints;
   if(rows.some(row=>!sameJSON(row.round.exchangePoints,policy))) throw new TypeError('关间兑换规则不一致。');
+  const routing=rows[0].round.routing;
+  if(rows.some(r=>!sameJSON(r.round.routing,routing))||routing&&(!policy||!routing.tool))
+    throw new TypeError('换关配置不一致。');
+  if(routing&&new Set(rows.map(r=>r.round.scriptId)).size!==rows.length)
+    throw new TypeError('现场试点须按原表行唯一登记。');
+  const pool=selected=>selected.map(({id,round})=>({caseRef:id,weight:round.weight}));
   const config={
     cases,inventoryMode:policy?'shared-field':'case-local',equipment:[],exchangePoints:policy??{},costLimit:defaults.costLimit,
     scorePerCurrency:defaults.scorePerCurrency,scorePerSupplyPoint:defaults.scorePerSupplyPoint,
-    itinerary:{mode:'script-pool',regular:rows.map(({id,round})=>({caseRef:id,weight:round.weight})),
-      chaos:[],chaosChances:[0,0],replacements:[]},
+    ...(routing?{swapTool:routing.tool}:{}),
+    itinerary:{mode:'script-pool',regular:pool(rows.filter(r=>!routing||!['chaos','story'].includes(r.round.category))),
+      chaos:pool(rows.filter(r=>routing&&r.round.category==='chaos')),chaosChances:routing?.chaosChances??[0,0],
+      replacements:routing?.replacements??[],
+      ...(routing?{challenge:routing.challenge??false,avoidConsecutiveChaos:routing.avoidConsecutiveChaos??false}:{})},
   };
   const bytes=new TextEncoder().encode(JSON.stringify([config,rows.map(r=>r.binding)]));
   const hash=await crypto.subtle.digest('SHA-256',bytes);

@@ -3205,7 +3205,7 @@ function submitRun(actionId,args,current,approval) {
     v03Status='ready'; saveAvailable=true; homeMode=null;
     last=adaptContractView(res.rawView);
     item=null; hudHidden=false;
-    if((actionId==='launch'||(entry.fieldRound&&actionId==='advance')) && state.phase==='field') { sessionScenes.clear(); sessionExchangeRevisions.clear(); }
+    if((actionId==='launch'||(entry.fieldRound&&['advance','swap'].includes(actionId))) && state.phase==='field') { sessionScenes.clear(); sessionExchangeRevisions.clear(); }
     const panel=phaseDialog();
     const message=res.dispatchResult?.message;
     change(panel && message ? {...panel,error:message} : panel);
@@ -3237,9 +3237,28 @@ function drawRunPanel(current) {
     const bonus=run.reportPoints==null?'':'　结案补给 +'+run.reportPoints;
     para('交回 '+handIn+'　物品兑换 +'+supplyPoints+' 补给点'+bonus+'\n补满 '+refill,x,y+220,w,18);
   }
+  if(run.swap&&current.swapCategory) {
+    const {id,label}=run.swap,category=current.swapCategory;
+    para('使用'+label+'，随机换为'+(category==='standard'?'标准':'异常')+'关并立即出发？',x,y+58,w,22);
+    para('消耗一次，原预定剧本归池。下一关跳过混沌判定。',x,y+126,w,19);
+    control('swap-ok','确认使用并出发',0,364,()=>send('swap',{id,category}));
+    control('swap-cancel','取消',285,364,()=>change({...current,swapCategory:null,error:null}));
+    if(current.error) para(current.error,x,y+420,w,16,'#efb6a8');
+    return;
+  }
+  if(run.swap&&!current.confirmAdvance&&!current.confirmSupply) {
+    const {choices}=run.swap;
+    for(const [i,{category,reason}] of choices.entries()) {
+      const name=category==='standard'?'标准':'异常';
+      control('swap-'+category,reason?name+' · '+(reason.code==='noEligibleScript'?'无可用剧本':reason.text):'换为'+name+'关…',
+        i*285,300,()=>change({...current,swapCategory:category}),!!reason);
+    }
+  }
   if(room||supply) {
     if(entry.sharedInventory) {
       para(room?'局外货币 '+run.wallet+'　　共 '+run.count+' 关':'补给点 '+run.points+'　　物品兑换 +'+run.returnReceipt.supplyPoints,x,y,w);
+      if(room&&entry.swap&&!run.lastSettlement?.returnReceipt)
+        para('本轮配发换关支给。关间可主动选择类别，确认后立即出发。',x,y+62,w,18);
       if(supply||run.lastSettlement?.returnReceipt)
         para((room?'通关归局 · 本轮补给点 '+run.lastSettlement.supplyPoints:'回程后')+'　随身物品 '+contents,x,y+62,w,18);
     } else if(entry.fieldRound) para(`本轮共 ${run.count} 关　　局外货币 ${run.wallet}。各案独立配备，物品不跨关。`,x,y,w);

@@ -37,7 +37,7 @@ export function catalogEntriesFor(rows) {
     if (seen.has(row?.id)) duplicates.add(row?.id);
     seen.add(row?.id);
   }
-  return rows.filter(row => typeof row?.id === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row.id) &&
+  return rows.filter(row => !row?.roundOnly && typeof row?.id === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row.id) &&
     !duplicates.has(row.id) && typeof row.label === 'string' && row.label.trim())
     .map(({id,label,aliases,localPreview,binding}) => Object.freeze({
       id,label,selector:'case='+id,saveKey:catalogSaveKey(id),
@@ -49,21 +49,24 @@ export function catalogEntriesFor(rows) {
 
 export const boundPreview=catalog.length>0&&catalog.every(row=>row.localPreview===true&&row.binding);
 
+const swap=boundPreview&&catalog.every(r=>r.round?.routing);
 export const fieldRoundEntry=boundPreview&&catalog.every(row=>row.round) ?
-  Object.freeze({room:true,fieldRound:true,sharedInventory:catalog.every(r=>r.round.exchangePoints),selector:'trial=field-round',label:'现场整轮试点',
+  Object.freeze({room:true,fieldRound:true,...(swap?{swap}:{}),sharedInventory:catalog.every(r=>r.round.exchangePoints),
+    selector:'trial=field-round',label:swap?'现场换关试点':'现场整轮试点',
     saveKey:'summoning-prototype-runtime:room:field-round'}) : null;
 
 export function fieldRoundFor(url) {
   return isLocalPreview(url)&&url.protocol==='http:'&&url.hostname==='127.0.0.1'?fieldRoundEntry:null;
 }
 
-export async function readCatalogPack(id) {
-  const registration=catalogEntriesFor(catalog).find(row=>row.id===id);
+export async function readCatalogPack(id,round=false) {
+  const registration=round&&fieldRoundEntry?.swap ? catalog.find(r=>r.id===id) :
+    catalogEntriesFor(catalog).find(row=>row.id===id);
   if (!registration) throw new TypeError('案包未登记。');
   if(registration.binding) {
     if(!boundPreview||registration.binding.caseId!==id) throw new TypeError('试点登记不符。');
     const {readBoundPreview}=await import('../tools/unified/directory.mjs');
-    const pack=await readBoundPreview(registration.binding);
+    const pack=await readBoundPreview(registration.binding,round&&fieldRoundEntry?.swap?registration:null);
     validateCatalogPack(pack);
     return pack;
   }

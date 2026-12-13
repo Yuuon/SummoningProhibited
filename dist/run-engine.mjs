@@ -4,7 +4,7 @@ import {createV03Engine,sameJSON} from './v03-engine.mjs';
 import {packings,validPlacements} from './v03-packing.mjs';
 import {inventoryManifest,transferInventory,validateExchangeItems} from './v03-campaign.mjs';
 import {fieldInventory,prepareFieldCase} from './run-field-case.mjs';
-import {compileItinerary} from './run-itinerary.mjs';
+import {compileItinerary,ordinaryCategories} from './run-itinerary.mjs';
 
 const emptyBox = {items:[],tools:[],targets:[],endpoints:[],initial:[],discardable:[]};
 const levelOf = (s,id) => Object.hasOwn(s.levels,id) ? s.levels[id] : 0;
@@ -47,21 +47,26 @@ function prepareCase(pack,config) {
 }
 export function createRoomEngine(config,packs,bindings=null) {
   const caseLocal=config.inventoryMode==='case-local';
-  const inventory=config.inventoryMode==='shared-field'?fieldInventory(packs,config.exchangePoints):null;
-  if((caseLocal||inventory)&&(!bindings||config.equipment.length||Object.values(config.cases).some(row=>row.events?.length)))
+  const tool=config.swapTool;
+  const inventory=config.inventoryMode==='shared-field'?fieldInventory(packs,config.exchangePoints,tool):null;
+  if((caseLocal||inventory)&&(!bindings||config.equipment.length||(!tool&&Object.values(config.cases).some(row=>row.events?.length))))
     throw new TypeError('本试点不支持房间选装或剧情事件。');
   const planner = compileItinerary(config.itinerary,new Set(packs.keys()),config.cases);
+  if(tool&&(!inventory||!planner.replaceNext)) throw new TypeError('换关需要随行物品和独立剧本池。');
   const engines = new Map([...packs].map(([ref,pack])=>[ref,caseLocal||inventory?
     prepareFieldCase(pack,bindings.get(ref),inventory):prepareCase(pack,config)]));
   const progressEvents = new Map();
   for (const [ref,pack] of packs) {
     const events=config.cases[ref].events??[];
+    // A field can publish an explicit completion event, never its local state.
+    const evidence=tool?pack.world.facts:pack.evidence;
     if (!Array.isArray(events) || events.some(e=>!e || typeof e.flag!=='string' || !e.flag ||
         !['complete','action'].includes(e.on??'complete') || !['run','persistent'].includes(e.scope??'run') ||
+        (tool&&((e.on??'complete')!=='complete'||e.action||(e.scope??'run')!=='run')) ||
         (e.on==='action' && !e.action) || (e.action && !pack.actions.some(a=>a.id===e.action)) ||
-        !(e.evidence??[]).every(id=>pack.evidence.some(row=>row.id===id))))
+        !(e.evidence??[]).every(id=>evidence.some(row=>row.id===id))))
       throw new TypeError('无效的关卡事件声明：'+ref);
-    progressEvents.set(ref,events);
+    progressEvents.set(ref,tool&&config.itinerary.challenge?[]:events);
   }
   const gear = new Map(config.equipment.map(row=>[row.item.instanceId,row]));
   if (!config.version || gear.size!==config.equipment.length || !natural(config.costLimit) ||
@@ -98,6 +103,19 @@ export function createRoomEngine(config,packs,bindings=null) {
     const next=upcoming(s);
     return localEngine(next).fits(next.plan.stages[next.index].seed,bag);
   }
+  function swap(s,id,category,commit=false) {
+    if(!tool||id!==tool.id||!['between','supply'].includes(s.phase)) return null;
+    const item=s.bag.find(i=>i.instanceId===id);
+    if(!item||!positive(item.usesLeft)) return {reason:{code:'spent',text:'没有剩余次数。'}};
+    const index=s.index+1;
+    const args=[s.plan,index,category,[...s.progressFlags,...s.flags],s.departureFlags];
+    if(!commit) return {reason:planner.replacementReason(...args)};
+    const replacement=planner.replaceNext(...args);
+    if(!replacement.ok) return {reason:replacement.reason};
+    const bag=s.bag.map(i=>i===item?{...i,usesLeft:i.usesLeft-1}:i);
+    // This is arrival itself. Do not enterNext and roll chaos after a successful use.
+    return nextField({...s,index,plan:replacement.plan,bag});
+  }
   function equipment(s) {
     const rows=[...gear].map(([id,g])=>({id,label:g.item.label,cost:g.cost,points:g.points,selected:s.selected.includes(id),
       remaining:issued(s,id).maxUses,unit:g.item.useUnit,level:levelOf(s,id),nextPrice:g.upgrades[levelOf(s,id)]?.price??null}));
@@ -116,6 +134,11 @@ export function createRoomEngine(config,packs,bindings=null) {
       wallet:s.wallet,points:s.points,round:s.round,loadoutCost:s.selected.reduce((v,id)=>v+gear.get(id).cost,0),
       limit:config.costLimit,equipment:equipment(s),reports:s.reports,lastSettlement:s.lastSettlement,
       earned:fee(s.reports,config.scorePerCurrency),failed:s.field?.phase==='failed',bag:s.bag};
+    if(tool&&['between','supply'].includes(s.phase)) {
+      controls.swap={id:tool.id,label:tool.label,choices:ordinaryCategories.map(category=>({
+        category,reason:swap(s,tool.id,category).reason,
+      }))};
+    }
     if(inventory) {
       if(s.phase==='between') controls.reportPoints=fee(s.reports.slice(-1),config.scorePerSupplyPoint);
       if(s.phase==='between'||s.phase==='settlement'&&!controls.failed)
@@ -168,9 +191,10 @@ export function createRoomEngine(config,packs,bindings=null) {
     const params=c.args??{};
     const oldLaunch=!caseLocal && !inventory && replaying && c.actionId==='launch' && s.pendingSeed===undefined && c.draw===undefined;
     if (!params || typeof params!=='object' || Array.isArray(params) ||
-        !sameJSON(Object.keys(params).sort(), ['select','upgrade','exchange','refund','store','retrieve'].includes(c.actionId)?['id']:
+        !sameJSON(Object.keys(params).sort(), c.actionId==='swap'?['category','id']:['select','upgrade','exchange','refund','store','retrieve'].includes(c.actionId)?['id']:
           oldLaunch?['seed']:[])) return null;
     const id = params.id;
+    if(c.actionId==='swap') return swap(s,id,params.category,true);
     const g = gear.get(id);
     const level=levelOf(s,id);
     const ok = state => ({state});
@@ -190,9 +214,9 @@ export function createRoomEngine(config,packs,bindings=null) {
       if (c.actionId==='launch') {
         const seed=s.pendingSeed??c.draw??(oldLaunch?params.seed:undefined);
         if (!natural(seed) || seed>0xffffffff) return null;
-        const bag = packBox(s.selected.map(key=>issued(s,key)));
+        const bag = tool?inventory.initial():packBox(s.selected.map(key=>issued(s,key)));
         const {pendingSeed,...departing}=s;
-        const entry=nextField({...departing,round:s.round+1,plan:planner.generate(seed),index:0,bag,health:null,departureFlags:[...s.progressFlags],flags:[],reports:[],points:0});
+        const entry=nextField({...departing,round:s.round+1,plan:planner.generate(seed,s.progressFlags),index:0,bag,health:null,departureFlags:[...s.progressFlags],flags:[],reports:[],points:0});
         // A previously saved room may have a loadout but no draw yet. Pin that
         // first rejected draw once without starting the round or spending anything.
         if (c.draw!==undefined && entry.reason?.code==='arrivalBoxFull')
