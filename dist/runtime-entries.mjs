@@ -50,7 +50,7 @@ export function catalogEntriesFor(rows) {
 export const boundPreview=catalog.length>0&&catalog.every(row=>row.localPreview===true&&row.binding);
 
 export const fieldRoundEntry=boundPreview&&catalog.every(row=>row.round) ?
-  Object.freeze({room:true,fieldRound:true,selector:'trial=field-round',label:'现场整轮试点',
+  Object.freeze({room:true,fieldRound:true,sharedInventory:catalog.every(r=>r.round.exchangePoints),selector:'trial=field-round',label:'现场整轮试点',
     saveKey:'summoning-prototype-runtime:room:field-round'}) : null;
 
 export function fieldRoundFor(url) {

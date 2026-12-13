@@ -32,7 +32,7 @@ export function canvasDriver(page) {
     const action=v.actions.find(a=>a.id===id), point=v.hotspots.find(p=>p.actions.includes(id));
     assert(action.enabled&&(point||action.entry==='case'),id);
     if(action.type==='use') {
-      const item=(await debug()).hits.find(h=>h.id.startsWith('item:'));
+      const item=(await debug()).hits.find(h=>h.id==='item:'+action.args.instanceId);
       assert(item);
       await click(item.id);
     }

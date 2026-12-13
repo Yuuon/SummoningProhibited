@@ -3,7 +3,7 @@ import { collectEvidenceDialogue, forgetRemovedEvidenceDialogue, withSceneContex
 import {createV03Engine,sameJSON} from './v03-engine.mjs';
 import {packings,validPlacements} from './v03-packing.mjs';
 import {inventoryManifest,transferInventory,validateExchangeItems} from './v03-campaign.mjs';
-import {prepareFieldCase} from './run-field-case.mjs';
+import {fieldInventory,prepareFieldCase} from './run-field-case.mjs';
 import {compileItinerary} from './run-itinerary.mjs';
 
 const emptyBox = {items:[],tools:[],targets:[],endpoints:[],initial:[],discardable:[]};
@@ -47,11 +47,12 @@ function prepareCase(pack,config) {
 }
 export function createRoomEngine(config,packs,bindings=null) {
   const caseLocal=config.inventoryMode==='case-local';
-  if(caseLocal&&(!bindings||config.equipment.length||Object.values(config.cases).some(row=>row.events?.length)))
-    throw new TypeError('本试点不支持跨关携带或剧情事件。');
+  const inventory=config.inventoryMode==='shared-field'?fieldInventory(packs,config.exchangePoints):null;
+  if((caseLocal||inventory)&&(!bindings||config.equipment.length||Object.values(config.cases).some(row=>row.events?.length)))
+    throw new TypeError('本试点不支持房间选装或剧情事件。');
   const planner = compileItinerary(config.itinerary,new Set(packs.keys()),config.cases);
-  const engines = new Map([...packs].map(([ref,pack])=>[ref,caseLocal?
-    prepareFieldCase(pack,bindings.get(ref)):prepareCase(pack,config)]));
+  const engines = new Map([...packs].map(([ref,pack])=>[ref,caseLocal||inventory?
+    prepareFieldCase(pack,bindings.get(ref),inventory):prepareCase(pack,config)]));
   const progressEvents = new Map();
   for (const [ref,pack] of packs) {
     const events=config.cases[ref].events??[];
@@ -100,7 +101,7 @@ export function createRoomEngine(config,packs,bindings=null) {
   function equipment(s) {
     const rows=[...gear].map(([id,g])=>({id,label:g.item.label,cost:g.cost,points:g.points,selected:s.selected.includes(id),
       remaining:issued(s,id).maxUses,unit:g.item.useUnit,level:levelOf(s,id),nextPrice:g.upgrades[levelOf(s,id)]?.price??null}));
-    if (s.phase!=='supply') return rows;
+    if (inventory||s.phase!=='supply') return rows;
     const stored=s.bureauHold??[];
     const fits=fitsDeparture(s,s.bag);
     for (const item of [...s.bag,...stored]) {
@@ -115,11 +116,20 @@ export function createRoomEngine(config,packs,bindings=null) {
       wallet:s.wallet,points:s.points,round:s.round,loadoutCost:s.selected.reduce((v,id)=>v+gear.get(id).cost,0),
       limit:config.costLimit,equipment:equipment(s),reports:s.reports,lastSettlement:s.lastSettlement,
       earned:fee(s.reports,config.scorePerCurrency),failed:s.field?.phase==='failed',bag:s.bag};
+    if(inventory) {
+      if(s.phase==='between') controls.reportPoints=fee(s.reports.slice(-1),config.scorePerSupplyPoint);
+      if(s.phase==='between'||s.phase==='settlement'&&!controls.failed)
+        controls.returnPreview=inventoryManifest(s.bag,s.phase==='between'?'resupply':'finalReturn',config.exchangePoints);
+      if(s.phase==='supply') controls.returnReceipt=s.returnReceipt;
+    }
     return {...child,revision:s.revision,run:controls};
   }
   function nextField(s) {
     const field=localEngine(s).enter(s.plan.stages[s.index].seed,s.bag,s.health,s.bureauHold??[]);
-    if (field) return {state:{...s,phase:'field',field}};
+    if (field) {
+      const {returnReceipt,...rest}=s;
+      return {state:{...rest,phase:'field',field,...(inventory?localEngine(s).carry(field,s):{})}};
+    }
     const hint={room:'请调整携带的支给。',between:'可以回管理局整理。',supply:'请撤回兑换或暂存随行支给。'};
     return packingRefusal(hint[s.phase]);
   }
@@ -156,7 +166,7 @@ export function createRoomEngine(config,packs,bindings=null) {
       return {state:next,scene:result.scene,fieldRecord:result.fieldRecord,message:result.message};
     }
     const params=c.args??{};
-    const oldLaunch=!caseLocal && replaying && c.actionId==='launch' && s.pendingSeed===undefined && c.draw===undefined;
+    const oldLaunch=!caseLocal && !inventory && replaying && c.actionId==='launch' && s.pendingSeed===undefined && c.draw===undefined;
     if (!params || typeof params!=='object' || Array.isArray(params) ||
         !sameJSON(Object.keys(params).sort(), ['select','upgrade','exchange','refund','store','retrieve'].includes(c.actionId)?['id']:
           oldLaunch?['seed']:[])) return null;
@@ -165,7 +175,7 @@ export function createRoomEngine(config,packs,bindings=null) {
     const level=levelOf(s,id);
     const ok = state => ({state});
     if (c.actionId==='withdraw') {
-      const {pendingSeed,bureauHold,...roomState}=s;
+      const {pendingSeed,bureauHold,returnReceipt,...roomState}=s;
       return ok({...roomState,phase:'room',plan:null,field:null,index:0,bag:[],points:0,flags:[],
         departureFlags:[],reports:[],health:null});
     }
@@ -193,6 +203,7 @@ export function createRoomEngine(config,packs,bindings=null) {
     if (!caseLocal && s.phase==='between' && c.actionId==='resupply') {
       const manifest = inventoryManifest(s.bag,'resupply',config.exchangePoints);
       return ok({...s,phase:'supply',health:null,bag:transferInventory(s.bag,manifest),
+        ...(inventory?{field:null,returnReceipt:manifest}:{}),
         points:s.points+manifest.supplyPoints+fee(s.reports.slice(-1),config.scorePerSupplyPoint)});
     }
     if (s.phase==='supply') {
@@ -227,8 +238,12 @@ export function createRoomEngine(config,packs,bindings=null) {
     if (s.phase==='settlement' && c.actionId==='home') {
       const earned=fee(s.reports,config.scorePerCurrency);
       const {bureauHold,...roomState}=s;
-      return ok({...roomState,phase:'room',wallet:s.wallet+earned,plan:null,field:null,index:0,bag:[],points:0,flags:[],departureFlags:[],reports:[],
-        lastSettlement:{round:s.round,finished:s.field.phase==='complete',reports:s.reports,earned}});
+      const receipt=inventory&&s.field.phase==='complete'?inventoryManifest(s.bag,'finalReturn',config.exchangePoints):null;
+      const points=receipt?s.points+receipt.supplyPoints:0;
+      return ok({...roomState,phase:'room',wallet:s.wallet+earned,plan:null,field:null,index:0,
+        bag:receipt?transferInventory(s.bag,receipt):[],points,flags:[],departureFlags:[],reports:[],
+        lastSettlement:{round:s.round,finished:s.field.phase==='complete',reports:s.reports,earned,
+          ...(receipt?{returnReceipt:receipt,supplyPoints:points}:{})}});
     }
     return null;
   }
@@ -256,7 +271,7 @@ export function createRoomEngine(config,packs,bindings=null) {
       const result=apply(state,command,ledger,!!fieldHistory);
       if (!result.ok) return null;
       state=result.state;
-      if (until===state.revision && (!caseLocal || (state.index===saved.index&&state.round===saved.round&&saved.field))) scene=result.scene??null;
+      if (until===state.revision && (!(caseLocal||inventory) || (state.index===saved.index&&state.round===saved.round&&saved.field))) scene=result.scene??null;
       if (fieldHistory && state.round===saved.round && state.index===saved.index) {
         forgetRemovedEvidenceDialogue(fieldHistory.evidence,before.field?.evidence,state.field?.evidence);
         collectEvidenceDialogue(fieldHistory.evidence,result.scene);

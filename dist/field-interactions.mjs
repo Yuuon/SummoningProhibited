@@ -15,15 +15,16 @@ export function createFieldInteractions(config,{assert,only,key,entities,places,
   const known = new Set([...writable,...(allowInquiry?people.flatMap(e=>[pending(e.id),supplemented(e.id)]):[])]);
   const validFlags = names => list(names,id=>known.has(id));
   function validCondition(c) {
-    return only(c,['flags','without','facts','anyFacts','excludes','selected','verified']) &&
+    return only(c,['items','flags','without','facts','anyFacts','excludes','selected','verified']) &&
       !Object.values(c).includes(null) &&
       (c.anyFacts===undefined || list(c.anyFacts,id=>facts.has(id))&&c.anyFacts.length>0) &&
-      validFlags(c.flags??[]) && validFlags(c.without??[]) &&
+      list(c.items??[],key) && validFlags(c.flags??[]) && validFlags(c.without??[]) &&
       list(c.facts??[],id=>facts.has(id)) && list(c.excludes??[],id=>facts.has(id)) &&
       (c.selected===undefined || entities.get(c.selected)?.kind==='person') &&
       (c.verified===undefined || typeof c.verified==='boolean');
   }
-  const holds = (s,c={}) => (c.flags??[]).every(id=>s.flags?.includes(id)) &&
+  const holds = (s,c={}) => (c.items??[]).every(id=>Object.hasOwn(s.inventory,id)&&
+    (s.inventory[id]===null||s.inventory[id]>0)) && (c.flags??[]).every(id=>s.flags?.includes(id)) &&
     !(c.without??[]).some(id=>s.flags?.includes(id)) &&
     (!c.anyFacts||c.anyFacts.some(id=>s.evidence.includes(id))) &&
     (c.facts??[]).every(id=>s.evidence.includes(id)) && !(c.excludes??[]).some(id=>s.evidence.includes(id)) &&
