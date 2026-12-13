@@ -36,13 +36,14 @@ function populate(pack,issued,pickups=0) {
   }
 }
 // Only re-pin a disposable build. Runtime and source files remain identical.
-async function fixture(dir,pages,protectedItems,shape) {
-  await cp(resolve(root),dir,{recursive:true});
+async function fixture(dir,pages,protectedItems,shape,source=root) {
+  await cp(resolve(source),dir,{recursive:true});
   const catalogPath=join(dir,'dist/cases/catalog.json'),catalog=await load(catalogPath);
   const path=join(dir,'unified/interactions/manifest.json'),manifest=await load(path),old=digest(manifest);
   const row=manifest.rows.find(r=>r.rowId===r10),binding=row.binding;
   const file=join(dir,'unified',binding.path),pack=await load(file);
-  if(shape==='bars') {
+  if(shape==='deadline') populate(pack,0,1);
+  else if(shape==='bars') {
     const {directory}=await loadBuild(resolve(root));
     const r=directory.rows.get('reform.r08');
     catalog.push({id:r.binding.caseId,label:r.displayTitle,binding:r.binding,roundOnly:true,localPreview:true,
@@ -149,6 +150,66 @@ function declarations(ctx) {
   assert(!full.state.plan);
   console.log('Nine vs ten declarations, identical one-item snapshot; invalid declarations and arrival overflow rejected');
 }
+// Compare the last successful pickup with the same action at the limit.
+// Reach both states using ordinary movement, never by editing elapsed time.
+function deadline(ctx,full) {
+  const {make,launch,act,cold}=ctx,e=make(),item=full?take(3):take(1);
+  let s=launch(e).state;
+  const approach=[];
+  function step(id) {
+    const c=act(e,s,id),result=e.v03Dispatch(s,c);
+    assert(result.ok,id);
+    approach.push(c.actionId);
+    s=result.state;
+  }
+  if(full) {step(take(1));step(take(2));}
+  for(let i=0;i<(full?14:15);i++) {step('move:go-0-1');step('move:go-1-0');}
+  const at30=s;
+  assert.equal(s.field.elapsed,30);
+  assert.equal(s.bag.length,full?9:1);
+  const preview=e.v03View(s).actions.find(a=>a.id===item).pickupPreview;
+  assert.equal(preview.fits,!full);
+  const command=act(e,s,item,preview.discardOptions[0]);
+  const success=e.v03Dispatch(s,command);
+  assert(success.ok);
+  assert.equal(success.state.field.elapsed,31);
+  assert.equal(success.state.phase,'field');
+  assert.equal(success.state.bag.length,full?9:2);
+  assert(success.state.bag.some(i=>i.instanceId===ticket(full?3:1)));
+  if(full) assert(!success.state.bag.some(i=>i.instanceId===ticket(1)));
+  cold(e,success.state);
+  step('do-id-b');
+  const at31=s;
+  assert.equal(s.field.elapsed,31);
+  cold(e,s);
+  const result=e.v03Dispatch(s,{...command,revision:s.revision});
+  if(full) {
+    // A formerly valid choice cannot be applied once an atomic swap is too late.
+    assert.deepEqual(e.v03View(s).actions.find(a=>a.id===item).pickupPreview.discardOptions,[]);
+    assert(!result.ok);
+    assert.equal(result.state,s);
+  } else {
+    assert(result.ok,JSON.stringify(result.reason));
+    const end=result.state;
+    assert.equal(end.phase,'settlement');
+    assert.equal(end.field.phase,'failed');
+    assert.equal(end.field.elapsed,32);
+    assert.equal(end.field.history.at(-1).event.type,'exhausted');
+    assert.equal(end.revision,s.revision+1);
+    for(const k of ['bag','wallet','points','reports','index','plan']) assert.deepEqual(end[k],s[k]);
+    for(const k of ['inventory','evidence']) assert.deepEqual(end.field[k],s.field[k]);
+    cold(e,end);
+    const home=e.v03Dispatch(end,{type:'run',actionId:'home',args:{},revision:end.revision});
+    assert(home.ok);
+    assert.equal(home.state.lastSettlement.finished,false);
+    assert.equal(home.state.lastSettlement.earned,0);
+    assert.equal(home.state.wallet,s.wallet);
+    assert.equal(home.state.points,0);
+    cold(e,home.state);
+  }
+  return {e,approach,item,at30,at31,success:success.state,end:result.state};
+}
+
 function material(ctx) {
   const {make,launch,cold,act}=ctx;
   const engine=make();
@@ -582,6 +643,75 @@ async function shapeTrials(dir) {
       console.log('Chrome',kind,'seed',seed,'cancel, exact placements, single charge and cold resume passed');
     } finally {await page.close();server.close()}
   }
+  async function deadlineCanvas(folder,ctx,full,parent) {
+    const t=deadline(ctx,full);
+    const startDir=parent??folder;
+    if(parent) {
+      const prior=await setup(parent);
+      assert.equal(prior.config.version,ctx.config.version);
+      const old=deadline(prior,false);
+      for(const k of ['at31','end']) {
+        ctx.cold(t.e,old[k]);
+        assert.deepEqual(t[k],old[k]);
+      }
+    }
+    const first=await serveUnified(startDir,0);
+    let server=first.server;
+    const page=await browser.newPage({viewport:{width:1440,height:810}});
+    const {start,saved,raw,resume,act,select,dismiss,debug,click}=session(page,key,first.url);
+    const view=async()=>t.e.v03View(await saved());
+    async function play(id) {
+      await act(await view(),id);
+      await dismiss();
+    }
+    async function restore(bytes) {
+      // Restore an untouched Chrome checkpoint in this temporary profile.
+      await page.evaluate(([key,bytes])=>localStorage.setItem(key,bytes),[key,bytes]);
+      await resume();
+    }
+    try {
+      await start(ctx.seed);
+      for(const id of t.approach.slice(0,-1)) await play(id);
+      assert.deepEqual(await saved(),t.at30);
+      const before=await raw();
+      await play(t.approach.at(-1));
+      assert.deepEqual(await saved(),t.at31);
+      const late=await raw();
+      if(full) {
+        await select(await view(),t.item);
+        assert.equal((await debug()).pickupPreviewState.discardOptionCount,0);
+        assert(!(await debug()).hits.some(h=>h.id==='confirm-ok'&&!h.disabled));
+        await click('confirm-cancel');
+        assert.equal(await raw(),late);
+      } else {
+        if(parent) {
+          await play(t.item);
+          assert.deepEqual(await saved(),t.end);
+          const port=server.address().port;
+          await new Promise(resolve=>server.close(resolve));
+          server=(await serveUnified(folder,port)).server;
+          await resume();
+          assert.deepEqual(await saved(),t.end);
+          await restore(late);
+          assert.deepEqual(await saved(),t.at31);
+        }
+        await play(t.item);
+        assert.deepEqual(await saved(),t.end);
+        await resume();
+      }
+      await restore(before);
+      if(full) {
+        await select(await view(),t.item);
+        await click('pickup-discard:0');
+        await click('confirm-ok');
+        await dismiss();
+      } else await play(t.item);
+      assert.deepEqual(await saved(),t.success);
+      await resume();
+      console.log('Chrome seed',ctx.seed,full?'full: 30 swap; 31 no discard':'light: 30 pickup; 31 exhaustion without grant',
+        parent?'parent 31/32 cold resumes passed':'');
+    } finally {await page.close();server.close()}
+  }
   async function parentSlot(parent) {
     const before=await setup(parent),after=await setup(root),e=after.make();
     assert.equal(before.config.version,after.config.version);
@@ -615,7 +745,15 @@ async function shapeTrials(dir) {
     } finally {await page.close();server.close()}
   }
   try {
-    if(process.env.SINGLE_CELL_BUILD) await parentSlot(process.env.SINGLE_CELL_BUILD);
+    const light=join(dir,'deadline');
+    let parent;
+    if(process.env.SINGLE_CELL_BUILD) {
+      parent=join(dir,'parent-deadline');
+      await fixture(parent,false,false,'deadline',process.env.SINGLE_CELL_BUILD);
+      await parentSlot(process.env.SINGLE_CELL_BUILD);
+    }
+    await deadlineCanvas(light,await setup(light),false,parent);
+    await deadlineCanvas(dir,await setup(dir),true);
     await exercise('rotate');
     await exercise('bars');
     await exercise('pair');
@@ -638,6 +776,10 @@ try {
     await fixture(dir,pages);
     const ctx=await setup(dir);
     const result=material(ctx);
+    const light=join(dir,'deadline');
+    await fixture(light,false,false,'deadline');
+    deadline(await setup(light),false);
+    deadline(ctx,true);
     if(pw) {
       await canvas(dir,ctx,result);
       await shapeTrials(dir);

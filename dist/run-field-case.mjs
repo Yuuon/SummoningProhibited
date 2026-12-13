@@ -186,6 +186,10 @@ export function prepareFieldCase(pack,binding,inventory) {
     const after=fits?field:drop(field,action,option,view.actions.filter(a=>a.type==='discard'&&a.enabled));
     if(!after) return reject();
     const result=engine.v03Dispatch(after,{...command,revision:after.revision,args:action.args},options);
+    // Exhaustion is a committed turn without a pickup. Its preview cannot
+    // place a new item or authorize losing items from a simulated discard.
+    if(!result.ok) return result;
+    if(!Object.hasOwn(result.state.inventory,action.item.instanceId)) return fits?result:reject();
     return {...result,layout};
   }
   const fits=(_seed,bag)=>inventory?validPlacements(bag,bag):!bag.length;
