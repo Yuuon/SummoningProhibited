@@ -1,3 +1,4 @@
+import {derivedEvidenceSource} from '../../dist/evidence-origin.mjs';
 import assert from 'node:assert/strict';
 import {digest,sha256} from './producer.mjs';
 
@@ -11,7 +12,7 @@ export function sharedTopicSources(source) {
     const {fact,sources}=group;
     assert.deepEqual(Object.keys(group).sort(),['fact','sources']);
     const definitions=source.evidence.filter(e=>e.id===fact);
-    assert(definitions.length===1&&definitions[0].kind==='fact'&&!definitions[0].derivedFrom&&
+    assert(definitions.length===1&&definitions[0].kind==='fact'&&derivedEvidenceSource(definitions[0])===null&&
       !source.identityRule.proof.includes(fact)&&!shared.has(fact),'Invalid shared fact: '+fact);
     assert(Array.isArray(sources)&&sources.length>1&&sources.some(s=>s.target===definitions[0].source));
     const members=new Set();

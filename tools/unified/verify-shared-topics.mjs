@@ -11,7 +11,7 @@ import {fourRegularComparisons} from '../story-migration/four-regular-comparison
 import {compileTopicInteractions} from '../story-migration/topic-interactions.mjs';
 import {json,digest,sha256} from '../story-migration/producer.mjs';
 import {createFixedCaseConsumer,readerVersionForPack} from './consumer-core.mjs';
-import {buildV03Command} from '../../dist/v03-adapter.mjs';
+import {adaptV03View,buildV03Command} from '../../dist/v03-adapter.mjs';
 import ferry from '../../dist/cases/timed-evacuation-exploration.json' with {type:'json'};
 import {snapshot} from './verify.mjs';
 
@@ -179,6 +179,31 @@ const empty=await step(await step(await denied.start(),enter,denied),A,denied);
 assert.equal(empty.view().phase,'failed');
 assert.deepEqual(snapshot(empty).evidence,[]);
 assert(!snapshot(empty).flags?.length);
+// Exercise both boundaries independently. consumer() computes a fresh digest
+// so a stale binding cannot masquerade as rejection of a derived fact.
+for(const key of ['derivedFrom','photoOf','copiedFrom']) {
+  assert.throws(()=>produce(s=>{s.evidence.find(f=>f.id==='front')[key]='id-a'}),
+    /Invalid shared fact: front/);
+  const invalid=structuredClone(sample);
+  invalid.pack.world.facts.find(f=>f.id==='front')[key]='id-a';
+  await assert.rejects(consumer(invalid).start(),{code:'invalid-pack'});
+
+  // Ordinary legacy topics may still collect and display a copy.
+  const ordinary=structuredClone(legacy);
+  ordinary.world.facts.find(f=>f.id==='shared')[key]='arrival-stub';
+  const compatible=consumer({pack:ordinary,sourceMap:{}});
+  const s=await step(await compatible.start(),'read:arrival-ring:aa',compatible);
+  const copy=adaptV03View(s.view()).evidence.find(f=>f.id==='shared');
+  assert.equal(copy.derivedFrom,'arrival-stub');
+  assert.equal(copy.isPhoto,true);
+  assert.equal(find(s,'ask:arrival-clerk:bb').disabledReason.code,'alreadyDone');
+  console.log(key,'shared source rejected at production and load; legacy cold read passed');
+}
+const aliases={derivedFrom:'first',photoOf:'second',copiedFrom:'third'};
+const origin=ev=>adaptV03View({evidence:[{id:'copy',...ev}]}).evidence[0].derivedFrom;
+assert.equal(origin(aliases),'first');
+assert.equal(origin({...aliases,derivedFrom:null}),'second');
+assert.equal(origin({}),null);
 for(const change of [
   s=>delete s.sharedTopicFacts,
   s=>s.sharedTopicFacts[0].sources.pop(),
@@ -188,7 +213,6 @@ for(const change of [
   s=>s.investigation.investigationBeats['peer-check']=[['me','?']],
   s=>s.evidence.push({...s.evidence.find(e=>e.id==='front')}),
   s=>s.identityRule.proof.push('front'),
-  s=>s.evidence.find(e=>e.id==='front').derivedFrom='id-a',
   s=>s.evidence.find(e=>e.id==='front').kind='claim',
 ]) assert.throws(()=>produce(change));
 assert.throws(()=>produce(undefined,[{from:'peer-check',to:'do-id-a'}]),/Unrelated/);

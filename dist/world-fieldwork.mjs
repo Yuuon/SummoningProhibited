@@ -1,3 +1,4 @@
+import {derivedEvidenceSource} from './evidence-origin.mjs';
 export const objectHeldBy=(s,instanceId,actor)=>s.objectHolders?.[instanceId]===actor;
 
 export function createWorldFieldwork(rule,{assert,only,index,records,facts,places,entities,links,items,atPlace,positionOf,
@@ -51,7 +52,7 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
     const fact=row.records[0], definition=facts.get(fact);
     const peers=[...topics.values()].filter(t=>t.records.includes(fact)||t.additional?.records.includes(fact));
     assert(row.independent===true&&row.records.length===1&&!row.additional&&!row.repeat&&
-      definition.kind==='fact'&&!definition.identifies&&!definition.derivedFrom&&
+      definition.kind==='fact'&&!definition.identifies&&derivedEvidenceSource(definition)===null&&
       peers.length>1&&peers.every(t=>t.independent===true));
   }
   assert(gear===undefined||only(gear,['target','at','item'])&&entities.get(gear.target)?.at===gear.at&&items.has(gear.item));

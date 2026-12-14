@@ -1,3 +1,4 @@
+import {derivedEvidenceSource} from './evidence-origin.mjs';
 import itemPresentation from './item-presentation.json' with {type:'json'};
 /**
  * v0.3 Frontend Contract Adapter & Dynamic Engine Loader.
@@ -895,7 +896,7 @@ function normalizeEvidenceList(rawList) {
   const evidence = rawEvidence.map(ev => {
     const capabilities = Array.isArray(ev.capabilities) ? ev.capabilities : [];
     const mediaRaw = String(ev.media ?? ev.medium ?? ev.format ?? ev.role ?? '').toLowerCase();
-    const derivedFrom = ev.derivedFrom ?? ev.photoOf ?? ev.copiedFrom ?? null;
+    const derivedFrom = derivedEvidenceSource(ev);
     const isPhoto =
       ev.isPhoto === true ||
       ev.role === 'photo' ||
