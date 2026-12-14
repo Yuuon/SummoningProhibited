@@ -26,7 +26,7 @@ function checkNext(plan,index) {
   if (!Number.isInteger(index) || index < 1 || index >= plan.stages.length) throw new RangeError('下一关不存在。');
 }
 
-const categories = ['standard','abnormal'];
+export const ordinaryCategories = Object.freeze(['standard','abnormal']);
 function compileScriptPool({regular,chaos,chaosChances,replacements = [],avoidConsecutiveChaos},available,cases,storyRule) {
   const ids = new Map();
   const sourceIds = {catalog:new Map(),builtin:new Map()};
@@ -52,7 +52,7 @@ function compileScriptPool({regular,chaos,chaosChances,replacements = [],avoidCo
     throw new TypeError(`普通剧本池不足：需要 ${chaosChances.length} 个不同剧本，只有 ${ordinaryIds.size} 个。`);
   const ordinary = regular.map(row=>{
     const category = cases[row.caseRef]?.category;
-    if (!categories.includes(category)) throw new TypeError('无效的普通剧本类别：'+row.caseRef);
+    if (!ordinaryCategories.includes(category)) throw new TypeError('无效的普通剧本类别：'+row.caseRef);
     return {...row,category,scriptId:scriptId(row.caseRef)};
   });
   // A forced script has its own slot and must be available whenever its rule matches.
@@ -74,8 +74,19 @@ function compileScriptPool({regular,chaos,chaosChances,replacements = [],avoidCo
       throw new TypeError('混沌剧本与普通池或剧情关次共用标识：'+id);
   }
 
+  // Public availability depends only on the category and occupied scripts.
+  // The unentered suffix reserves each pending script until its slot is replaced.
+  function replacement(plan,category) {
+    const refuse = (code,text) => ({ok:false,plan,reason:{code,text}});
+    if (!ordinaryCategories.includes(category)) return refuse('invalidCategory','无法指定此关卡类别。');
+    const occupied = new Set(plan.stages.filter(stage=>!stage.isChaos).map(stage=>scriptId(stage.caseRef)));
+    const pool = ordinary.filter(row=>row.category === category && !occupied.has(row.scriptId));
+    if (!pool.length) return refuse('noEligibleScript','本轮没有可替换的该类别剧本。');
+    return {ok:true,pool};
+  }
+
   return {
-    generate(seed) {
+    generate(seed,departureFlags=[]) {
       if (!validSeed(seed)) throw new TypeError('无效的轮次种子。');
       const rng = {value:seed};
       let remaining = ordinary;
@@ -85,6 +96,8 @@ function compileScriptPool({regular,chaos,chaosChances,replacements = [],avoidCo
         remaining = remaining.filter(row=>row.scriptId !== id);
         return {...stage,isChaos:false};
       });
+      const opening=storyRule(0,departureFlags,departureFlags);
+      if(opening) stages[0]={...draw(opening.pool,rng),replacement:true};
       return {stages,cursor:rng.value};
     },
     enterNext(plan,index,flags,departureFlags=[]) {
@@ -99,18 +112,20 @@ function compileScriptPool({regular,chaos,chaosChances,replacements = [],avoidCo
       if (sample(rng) >= chance) return {...plan,cursor:rng.value};
       return replaceStage(plan,index,{...draw(chaos,rng),isChaos:true},rng);
     },
+    replacementReason(plan,index,category) {
+      checkNext(plan,index);
+      return replacement(plan,category).reason??null;
+    },
     // index is the next unentered slot. The caller owns item use and arrival as one transaction.
     // The old reservation stays occupied until a different script is selected.
     replaceNext(plan,index,category,flags,departureFlags=[]) {
       checkNext(plan,index);
-      const refuse = (code,text) => ({ok:false,plan,reason:{code,text}});
+      // Evaluate hidden rules only on submission, before sampling or spending.
       if (storyRule(index,flags,departureFlags))
-        return refuse('storyRequired','下一关由剧情指定。');
-      if (!categories.includes(category)) return refuse('invalidCategory','无法指定此关卡类别。');
-      // Earlier entries stay in the sequence, alongside all pending reservations.
-      const occupied = new Set(plan.stages.filter(stage=>!stage.isChaos).map(stage=>scriptId(stage.caseRef)));
-      const pool = ordinary.filter(row=>row.category === category && !occupied.has(row.scriptId));
-      if (!pool.length) return refuse('noEligibleScript','本轮没有可替换的该类别剧本。');
+        return {ok:false,plan,reason:{code:'storyRequired',text:'本次无法换关，道具未消耗。'}};
+      const choice=replacement(plan,category);
+      if(!choice.ok) return choice;
+      const {pool}=choice;
       const rng = {value:plan.cursor};
       return {ok:true,plan:replaceStage(plan,index,{...draw(pool,rng),replacement:true},rng)};
     },
@@ -121,6 +136,7 @@ export function compileItinerary(config,available,cases={}) {
   const {mode,chaosChances,regular,chaos,replacements = [],avoidConsecutiveChaos = false} = config;
   if (mode !== undefined && mode !== 'script-pool') throw new TypeError('无效的关序模式。');
   const scriptPool = mode === 'script-pool';
+  if (scriptPool && typeof (config.challenge??false)!=='boolean') throw new TypeError('无效的挑战模式。');
   const risingFrom = scriptPool ? 3 : 1;
   if (!Array.isArray(chaosChances) || chaosChances[0] !== 0 ||
       (scriptPool && chaosChances.length > 1 && chaosChances[1] !== 0) ||
@@ -135,14 +151,15 @@ export function compileItinerary(config,available,cases={}) {
   // The catalog can be developed before its first chaos script is authored.
   checkPool(chaos,true);
   for (const rule of replacements) {
-    if ((rule.stage !== undefined && (!Number.isInteger(rule.stage) || rule.stage < 2 || rule.stage > chaosChances.length)) ||
+    if ((rule.stage !== undefined && (!Number.isInteger(rule.stage) || rule.stage < (scriptPool?1:2) || rule.stage > chaosChances.length)) ||
         ![rule.flags,rule.atDeparture??[]].every(list=>Array.isArray(list) && list.every(f=>typeof f==='string' && f)) ||
-        !(rule.flags.length || rule.atDeparture?.length))
+        !(rule.flags.length || rule.atDeparture?.length || (scriptPool && rule.stage!==undefined)))
       throw new TypeError('无效的关间替换条件。');
     checkPool(rule.pool,false);
   }
   const storyRule = (index,flags,departureFlags) =>
-    replacements.find(r => (r.stage === undefined || r.stage === index+1) && r.flags.every(f=>flags.includes(f)) &&
+    scriptPool && config.challenge ? undefined :
+    replacements.find(r => (r.stage === undefined ? index>0 : r.stage === index+1) && r.flags.every(f=>flags.includes(f)) &&
       (r.atDeparture??[]).every(f=>departureFlags.includes(f)));
   // Saves in the original mode depend on the exact draw order and snapshot shape.
   if (scriptPool) return compileScriptPool(config,available,cases,storyRule);

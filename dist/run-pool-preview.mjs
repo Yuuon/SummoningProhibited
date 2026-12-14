@@ -1,4 +1,5 @@
 import {gauge,gaugeExchangePoints,reformPack} from './v04-reform-case.mjs';
+import rules from './run-pool-rules.json' with {type:'json'};
 import lost from './v04-lost-case.mjs';
 
 export const previewBuiltins = new Map([
@@ -15,7 +16,9 @@ const cases = {
   'timed-evacuation':{catalog:'timed-evacuation',category:'abnormal'},
 };
 
+// Keep the original loadout and economy paired with the preview save version.
 export const previewConfig = {
+  ...rules,
   version:'room-script-pool-preview-1',
   cases,
   itinerary:{
