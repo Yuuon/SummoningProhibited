@@ -2175,7 +2175,7 @@ function paint(now) {
         viewportCssScale,
         sceneOverlayOwnsLeftPortrait:(sceneActive||dialog?.kind==='field-choices')&&!portraitGuard,
       },activeRadialTarget?null:bind,now);
-      if(boundPreview&&!dialog&&!activeRadialTarget&&last.phase==='explore') {
+      if((boundPreview||entry?.fieldRound)&&!dialog&&!activeRadialTarget&&last.phase==='explore') {
         const exit=last.actions.find(a=>a.entry==='case');
         const info=last.rawV03?.blockedResolution??(last.rawV03?.focused?'调查对象 · '+last.rawV03.focused.label:'');
         if(info) {

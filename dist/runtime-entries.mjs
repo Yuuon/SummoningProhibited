@@ -61,6 +61,23 @@ export function fieldRoundFor(url) {
   return isLocalPreview(url)&&url.protocol==='http:'&&url.hostname==='127.0.0.1'?fieldRoundEntry:null;
 }
 
+// An isolated build can register room-only rows without replacing the menu
+// or exposing those rows through the single-case or trial selectors.
+export function localRoomRows(config) {
+  if(boundPreview||typeof location==='undefined'||location.protocol!=='http:'||location.hostname!=='127.0.0.1'||!isLocalPreview(new URL(location.href)))
+    throw new TypeError('现场房间配置仅限本机。');
+  return Object.values(config.cases).map(({catalog:id,scriptId})=>{
+    const matches=catalog.filter(r=>r.id===id);
+    const row=matches[0];
+    if(matches.length!==1||row.localPreview!==true||row.roundOnly!==true||
+       typeof scriptId!=='string'||!scriptId.trim()||row.round?.scriptId!==scriptId||
+       typeof id!=='string'||!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)||
+       row.binding?.caseId!==id||row.binding.path!=='cases/'+id+'.json')
+      throw new TypeError('现场房间案包未登记。');
+    return row;
+  });
+}
+
 export async function readCatalogPack(id,round=false) {
   const registration=round&&fieldRoundEntry?.swap ? catalog.find(r=>r.id===id) :
     catalogEntriesFor(catalog).find(row=>row.id===id);
@@ -82,8 +99,9 @@ export async function loadRegisteredEntry(item) {
   if (!item || item.session) return item;
   if (item.room) {
     const {roomSession} = await import('./run-session.mjs');
-    return {...item,session:await roomSession({preview:item.poolPreview,saveKey:item.saveKey,
-      fieldRows:item===fieldRoundEntry?catalog:null})};
+    const session=await roomSession({preview:item.poolPreview,saveKey:item.saveKey,
+      fieldRows:item===fieldRoundEntry?catalog:null});
+    return {...item,session,...(session.sharedField?{fieldRound:true,sharedInventory:true}:{})};
   }
   const pack=await readCatalogPack(item.id);
   return {...item,session:catalogSession(pack,catalogEntriesFor(catalog).find(r=>r.id===item.id)?.binding)};
