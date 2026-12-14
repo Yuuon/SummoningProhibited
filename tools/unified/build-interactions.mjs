@@ -6,7 +6,8 @@ import {compileTopicInteractions} from '../story-migration/topic-interactions.mj
 import {rowToCase} from './rows.mjs';
 import {createFixedCaseConsumer,readerVersionForPack} from './consumer-core.mjs';
 
-// Selection only. Both slots go through exactly the same compiler and reader.
+// Each registration pins the original bundle. Optional {from,to} pairs of
+// source action IDs narrow existing prerequisites in the interaction build.
 const registrations=[
   ['royal-mandate.r10','a8a081b9be49583aec07b58705452f4b1670d9b8e5eafbabc1cf6e4a7306ec87'],
   ['royal-mandate.r12','7cbdfd8a5a18947f0bb833252396712606a45d756bb16ec27ca4fc75feefdb46'],
@@ -63,11 +64,11 @@ export async function buildInteractions({cases,rows,source,page,output,distribut
   const roundFor=(parent,trialCategory)=>({scriptId:parent.rowId,weight:1,...policy,
     ...(ledgerCategories?{category:ledgerCategory(ledger,parent),categorySource:'ledger'}:{category:trialCategory})});
   const manifest=[], catalog=[];
-  for(const [rowId,expected] of registrations) {
+  for(const [rowId,expected,sourceRequirements] of registrations) {
     const parent=rows.find(r=>r.rowId===rowId);
     assert.equal(parent.binding.bundleSha256,expected);
     const {pack,sourceMap}=compileTopicInteractions({...cases.get(rowId),binding:parent.binding},
-      await readFile(join(source,parent.source.file)));
+      await readFile(join(source,parent.source.file)),sourceRequirements);
     const bytes=Buffer.from(json(pack)), packSha256=sha256(bytes);
     const binding={...parent.binding,caseId:pack.id,configId:pack.configId,packVersion:pack.version,
       path:'interactions/cases/'+pack.id+'.json',packSha256,bundleSha256:digest({packSha256,sourceMap})};

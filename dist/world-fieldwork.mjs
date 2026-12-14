@@ -36,7 +36,7 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
       (move.escort===undefined||typeof move.escort==='boolean'))&&
     (row.blocked===undefined||only(row.blocked,['actor','requires'])&&actors.has(row.blocked.actor)&&records(row.blocked.requires))));
   assert([...topics.values()].every(row=>only(row,['id','target','at','kind','records','requires','visibleWith','hideWith',
-    'holding','additional','repeat','present','requiresOpened','requiresIdentity','cost'])&&entities.has(row.target)&&places.has(row.at)&&
+    'holding','additional','repeat','independent','present','requiresOpened','requiresIdentity','cost'])&&entities.has(row.target)&&places.has(row.at)&&
     ['read','ask'].includes(row.kind)&&records(row.records)&&row.records.length>0&&
     factList(row.requires)&&factList(row.visibleWith)&&factList(row.hideWith)&&holding(row.holding)&&
     (row.present===undefined||actorList(row.present))&&
@@ -45,6 +45,15 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
     (row.repeat===undefined||typeof row.repeat==='boolean')&&
     (row.cost===undefined||Number.isSafeInteger(row.cost)&&row.cost>0)&&
     (row.additional===undefined||only(row.additional,['requires','records'])&&records(row.additional.requires)&&records(row.additional.records))));
+  // Only explicitly independent sources complete by their own successful
+  // event. Ordinary, mutually exclusive and repeatable topics keep their rules.
+  for(const row of topics.values()) if(row.independent!==undefined) {
+    const fact=row.records[0], definition=facts.get(fact);
+    const peers=[...topics.values()].filter(t=>t.records.includes(fact)||t.additional?.records.includes(fact));
+    assert(row.independent===true&&row.records.length===1&&!row.additional&&!row.repeat&&
+      definition.kind==='fact'&&!definition.identifies&&!definition.derivedFrom&&
+      peers.length>1&&peers.every(t=>t.independent===true));
+  }
   assert(gear===undefined||only(gear,['target','at','item'])&&entities.get(gear.target)?.at===gear.at&&items.has(gear.item));
   assert(new Set([...pickups.values()].map(row=>row.item)).size===pickups.size&&[...pickups.values()].every(row=>
     only(row,['id','target','at','item','requires','result','cost'])&&entities.get(row.target)?.at===row.at&&
@@ -86,7 +95,10 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
       const additional=topic.additional&&has(s,topic.additional.requires)?topic.additional.records:[];
       const collected=[...topic.records,...additional];
       add(topic.kind,target,{variant:topic.id,discovery:collected,repeatable:topic.repeat===true,cost:topic.cost,
-        completed:!topic.repeat&&has(s,collected),blocked:has(s,topic.requires)?null:'须先核查相关材料。'});
+        completed:topic.independent?s.history.some(({event})=>
+          event.type==='researched'&&event.target===target&&event.variant===topic.id):
+          !topic.repeat&&has(s,collected),
+        blocked:has(s,topic.requires)?null:'须先核查相关材料。'});
     }
     for(const shot of photos.values()) if(shot.at===s.position&&shot.target===target&&Object.hasOwn(s.inventory,shot.item)&&
       has(s,shot.visibleWith)&&holds(s,shot.holding)) {

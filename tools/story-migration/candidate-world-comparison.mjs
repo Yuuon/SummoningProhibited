@@ -10,6 +10,7 @@ import {compileReliefVerification} from './relief-verification.mjs';
 import {compileAccountability} from './accountability.mjs';
 import {compileWitnessedStatement} from './witnessed-statement.mjs';
 import {digest,json,sha256} from './producer.mjs';
+import {sharedTopicSources} from './topic-interactions.mjs';
 import {planFieldDeparture} from './field-departure.mjs';
 import {compilePledgedProperty} from './pledged-property.mjs';
 import {siteTrialStages} from '../../dist/world-site-trial.mjs';
@@ -686,6 +687,10 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
   }
   const targetId=ref=>id(field?.aliases?.[ref]??ref);
   const actionVerbs=new Map(mapping.actions.map(([verb,id])=>[id,verb]));
+  const shared=sharedTopicSources(source);
+  for(const members of shared.values()) for(const action of members)
+    check(field&&['read','ask'].includes(actionVerbs.get(action))&&id(action)===action,
+      '/sharedTopicFacts','共享事实须绑定普通调查主题');
   check(actionVerbs.size===mapping.actions.length&&source.actions.length===actionVerbs.size&&
     Object.keys(investigation.investigationBeats).length===(field?.beats??source.actions.length),'/actions','动作或短拍分母与映射不符');
   const departure=planFieldDeparture(source,mapping,{id,targetId,check,actionVerbs});
@@ -865,8 +870,9 @@ export function compileCandidateComparison(bytes,row,ledgerRow,mapping) {
         check(field&&grant&&action.category===(verb==='ask'?'talk':'inspect'),path,'调查主题类型不符');
         if(fieldClaims.includes(sourceId)) check(verb==='ask'&&completedAction&&facts.get(grant).kind==='claim'&&
           facts.get(grant).source===target&&!identityRule.proof.includes(grant),path+'/grant','未核实的现场说法须保留为陈述');
-        when.variant=id(grant);
+        when.variant=shared.has(grant)?id(sourceId):id(grant);
         topics.push({id:when.variant,target:local,at:id(at),kind:verb,records:[id(grant)],requires:requires.map(id),
+          ...(shared.has(grant)?{independent:true}:{}),
           ...(visibleIf.length?{visibleWith:visibleIf.map(id)}:{}),...(excludes.length?{hideWith:excludes.map(id)}:{}),...presence,
           ...(completedAction?{requiresOpened:true}:{}),...(afterIdentity?{requiresIdentity:true}:{})});
         break;
