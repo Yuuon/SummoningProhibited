@@ -78,8 +78,8 @@ export function actionListLayout(r,bounds,options,{archive=false,faces=[]}={}) {
   const y = header.y+header.h+(archive?12:20);
   const viewport = rect(x,y,width,Math.max(60,bounds.h-y-18));
   const buttonsRight = archive ? header.x+header.w : x+width;
-  const close = rect(buttonsRight-78,header.y,78,44);
-  const back = archive ? null : rect(close.x-86,close.y,78,44);
+  const close = archive ? rect(buttonsRight-78,header.y,78,44) : null;
+  const back = archive ? null : rect(buttonsRight-164,header.y,78,44);
   let cursor=0;
   const rows=options.map(option=>{
     const lines=wrapBubbleText(option.label,width-50,size,{weight:650,measure:r.measure});
@@ -128,7 +128,7 @@ export function drawActionList(r,bounds,layout,{archive,category,options,scrollY
   }
   const title=archive?'现场记录':speech?'问些什么呢？':thought?'检查什么呢？':fieldCategories[category];
   text(r,title,header.x+15,header.y+12,18,'#30242c');
-  for (const [b,id,label,run] of [[back,'field:back','返回',callbacks.back],[close,'field:close',archive?'返回':'关闭',callbacks.close]]) {
+  for (const [b,id,label,run] of [[back,'field:back','返回',callbacks.back],[close,'field:close','返回',callbacks.close]]) {
     if (!b) continue;
     const active=hover===id||focus===id;
     r.rect(b.x,b.y,b.w,b.h,active?'#684e3c':'#322833');

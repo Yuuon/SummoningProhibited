@@ -9,6 +9,7 @@ import {
   getRearrangeActions,
 } from './v03-adapter.mjs';
 const W=1440, H=810;
+const LEFT_SUBHEADER=Object.freeze({x:157,y:67});
 const P=Object.freeze({
   edge:'#0d1019', ink:'#17202c', plate:'#202431', plateHi:'#272c39',
   wood:'#29212a', woodHi:'#432e2e', woodLo:'#211a23',
@@ -27,6 +28,7 @@ export const LAYOUT=Object.freeze({
   suitcase:Object.freeze({x:1142,y:529,w:264,h:234}),
   menu:Object.freeze({x:1297,y:18,w:117,h:38}),
   journal:Object.freeze({x:22,y:93,w:120,h:38}),
+  clueBoard:Object.freeze({...LEFT_SUBHEADER,w:120,h:38}),
   dialogue:Object.freeze({x:324,y:548,w:720,h:132}),
   npc:Object.freeze({x:940,y:223,w:144,h:285})
 });
@@ -109,7 +111,7 @@ function symbol(r,id,x,y,c=P.brass) {
     diamond(r,x+13,y+14,7,c);
   }
 }
-function leftPortrait(r,v,ui,hit,theme) {
+function leftPortrait(r,v,ui,theme) {
   const box=LAYOUT.left;
   const wounded=(v.health??6)<5, grave=(v.health??6)<4;
   if(!ui.sceneOverlayOwnsLeftPortrait) {
@@ -118,8 +120,7 @@ function leftPortrait(r,v,ui,hit,theme) {
   }
   const state=grave?P.red:wounded?P.brass:P.jade;
   r.circle(29,68,4,state);
-  f(r,v.healthLabel||'无碍',40,57,{size:16,color:state,weight:720});
-  button(r,LAYOUT.journal,ui,hit,'journal',v.investigation?.version===1?'线索板':'调查案卷',{accent:true,compact:true,kind:'journal'});
+  if(v.healthLabel!=='调查中') f(r,v.healthLabel||'无碍',40,57,{size:16,color:state,weight:720});
 }
 function clockPanel(r,v,ui,hit,theme) {
   const b=LAYOUT.clock, x=b.x+67, y=b.y+66;
@@ -511,13 +512,18 @@ function umbrella(r,ui,hit,theme){
 }
 export function drawHud(r,v,ui={},hit,now=0) {
   const theme=themeFor(v,ui);
-  const v03SubHeader = v.isV03
-    ? v.supplyPoints != null
-      ? (v.parTime != null ? `补给点 ${v.supplyPoints} · 基准 ${v.parTime} 时` : `补给点 ${v.supplyPoints}`)
-      : (v.walletBadge || (v.wallet != null ? '局外货币 '+v.wallet : null) || (v.parTime != null ? `基准 ${v.parTime} 时` : '调查中'))
-    : '局外货币 ' + (v.wallet ?? 0);
-  f(r,v03SubHeader,157,67,{size:15,color:P.brass,weight:650});
-  leftPortrait(r,v,ui,hit,theme);
+  const hasClueBoard=v.investigation?.version===1;
+  const badge=v.isV03 ? String(v.walletBadge??'').split('·').map(part=>part.trim())
+    .filter(part=>part&&part!=='调查中'&&!/^基准\s*\S+\s*时$/.test(part)).join(' · ') : '';
+  const accountText=v.isV03&&v.supplyPoints!=null ? `补给点 ${v.supplyPoints}`
+    : badge || (v.wallet!=null||!v.isV03 ? `局外货币 ${v.wallet??0}` : '');
+  if(accountText) {
+    const anchor=hasClueBoard ? {x:LAYOUT.journal.x,y:LAYOUT.journal.y+6} : LEFT_SUBHEADER;
+    f(r,accountText,anchor.x,anchor.y,{size:15,color:P.brass,weight:650});
+  }
+  leftPortrait(r,v,ui,theme);
+  button(r,hasClueBoard?LAYOUT.clueBoard:LAYOUT.journal,ui,hit,'journal',hasClueBoard?'线索板':'调查案卷',
+    {accent:true,compact:true,kind:'journal'});
   hangingRack(r,theme);
   clockPanel(r,v,{...ui,now},hit,theme);
   mapPanel(r,v,ui,hit);
