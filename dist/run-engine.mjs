@@ -175,7 +175,7 @@ export function createRoomEngine(config,packs) {
         if (!natural(seed) || seed>0xffffffff) return null;
         const bag = packBox(s.selected.map(key=>issued(s,key)));
         const {pendingSeed,...departing}=s;
-        const entry=nextField({...departing,round:s.round+1,plan:planner.generate(seed),index:0,bag,health:null,departureFlags:[...s.progressFlags],flags:[],reports:[],points:0});
+        const entry=nextField({...departing,round:s.round+1,plan:planner.generate(seed,s.progressFlags),index:0,bag,health:null,departureFlags:[...s.progressFlags],flags:[],reports:[],points:0});
         // A previously saved room may have a loadout but no draw yet. Pin that
         // first rejected draw once without starting the round or spending anything.
         if (c.draw!==undefined && entry.reason?.code==='arrivalBoxFull')

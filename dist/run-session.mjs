@@ -10,7 +10,7 @@ import {createV03SlotCoordinator} from './v03-storage.mjs';
 const published = new Map([['expedition=self-interested',expedition],['desire=justice',housing],['desire=self-interested',deed]]);
 export async function roomSession({preview=false,saveKey=preview?'summoning-prototype-runtime:room:script-pool-preview':'summoning-prototype-runtime:room'}={}) {
   const local = preview ? await import('./run-pool-preview.mjs') : null;
-  const config = local ? {...publishedConfig,...local.previewConfig} : publishedConfig;
+  const config = local?.previewConfig ?? publishedConfig;
   const packs = new Map();
   for (const [ref,row] of Object.entries(config.cases)) {
     const pack=row.catalog ? await readCatalogPack(row.catalog) : published.get(row.builtin) ?? local?.previewBuiltins.get(row.builtin);

@@ -1594,13 +1594,10 @@ export function drawV03PickupConfirmModal(r, viewModel, currentDialog, sceneBoun
   const action = currentDialog?.action;
   const preview = action?.pickupPreview;
   if (!action || !preview) return;
-  const layout = pickupConfirmLayout(sceneBounds, preview);
-  const selectedIdx =
-    !preview.fits && preview.discardOptions.length > 0
-      ? Math.max(0, Math.min(preview.discardOptions.length - 1, currentDialog.selectedDiscardIndex ?? 0))
-      : null;
-  const activeOption = selectedIdx != null ? preview.discardOptions[selectedIdx] : null;
-  const basePlacements = preview.fits ? preview.placements : activeOption?.placements ?? [];
+  const layout = pickupConfirmLayout(sceneBounds, preview, currentDialog.discardPage);
+  const selectedIdx = currentDialog.selectedDiscardIndex;
+  const activeOption = layout.discardButtons.find(button => button.index === selectedIdx)?.option;
+  const basePlacements = preview.fits ? preview.placements : activeOption?.placements ?? viewModel.v03Box?.items ?? [];
   const activePlacements =
     Array.isArray(currentDialog.customPlacements) && currentDialog.customPlacements.length > 0
       ? currentDialog.customPlacements
@@ -1664,8 +1661,8 @@ export function drawV03PickupConfirmModal(r, viewModel, currentDialog, sceneBoun
   r.rect(sb.x + 1, sb.y + 1, 5, sb.h - 2, preview.fits ? P.teal : activeOption ? P.brass : P.red);
   const statusHeadline = preview.fits
     ? '可直接放入手提箱（无需舍弃）'
-    : activeOption
-    ? '当前格形放不下 · 需先舍弃旧物再拾取'
+    : preview.discardOptions.length
+    ? '请选择要舍弃的物品'
     : '当前无法放入手提箱';
   const costText = action.cost > 0 ? `耗时 ${action.cost} 时` : '不消耗时间';
   f(r, statusHeadline, sb.x + 16, sb.y + 10, {
@@ -1684,7 +1681,9 @@ export function drawV03PickupConfirmModal(r, viewModel, currentDialog, sceneBoun
   const statusSub = preview.fits
     ? `确认后装入「${preview.incomingItem?.label || action.label}」，箱内现有物件全部保留。`
     : activeOption
-    ? `当前余 ${viewModel.v03Box?.freeCells ?? 0} 格但形状不相容；确认后将原子舍弃所选旧物并装入新件。`
+    ? `确认后舍弃 ${activeOption.summary}，装入「${preview.incomingItem?.label || action.label}」。`
+    : preview.discardOptions.length
+    ? '选择方案后可预览新布局。确认前不会舍弃任何物品。'
     : action.disabledReason || '没有可用的舍弃方案可腾出相容格形；可直接取消并保留原物。';
   f(r, statusSub, sb.x + 16, sb.y + 36, {
     size: 12,
@@ -1717,11 +1716,19 @@ export function drawV03PickupConfirmModal(r, viewModel, currentDialog, sceneBoun
       });
     }
   } else if (layout.discardButtons.length > 0) {
-    f(r, `可选舍弃方案（共 ${layout.discardButtons.length} 种，点击切换预览）`, oa.x + 12, oa.y + 7, {
-      size: 13,
-      weight: 700,
-      color: P.brass,
-    });
+    const {pager} = layout;
+    const title = pager ? `舍弃方案 · 第 ${pager.current + 1} / ${pager.pageCount} 页`
+      : `可选舍弃方案（共 ${layout.discardButtons.length} 种，点击切换预览）`;
+    f(r, title, oa.x + 12, oa.y + (pager ? 15 : 7), {size: 13, weight: 700, color: P.brass});
+    if (pager) {
+      for (const [key, label, delta] of [['prev', '上一页', -1], ['next', '下一页', 1]]) {
+        const dest = pager.current + delta;
+        modalButton(r, pager[key], ui, hit, 'pickup-' + key, label, {
+          quiet: true, disabled: dest < 0 || dest >= pager.pageCount,
+          props: {run: () => callbacks.onDiscardPage?.(dest)},
+        });
+      }
+    }
     for (const btn of layout.discardButtons) {
       const id = 'pickup-discard:' + btn.index;
       const chosen = btn.index === selectedIdx;

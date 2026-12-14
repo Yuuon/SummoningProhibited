@@ -463,7 +463,7 @@ export function usePickerLayout(sceneBounds, entries = []) {
  * Single-canvas WebGL layout for Stage 3 Pickup Preview & Atomic Discard-and-Pickup Confirmation.
  * Displays real 3x3 grid preview on the left and status / discard options / confirmation on the right.
  */
-export function pickupConfirmLayout(sceneBounds, pickupPreview = null) {
+export function pickupConfirmLayout(sceneBounds, pickupPreview = null, page = 0) {
   const panel = rect(
     Math.round((sceneBounds.w - 860) / 2),
     Math.round((sceneBounds.h - 560) / 2),
@@ -496,22 +496,32 @@ export function pickupConfirmLayout(sceneBounds, pickupPreview = null) {
   const detailBox = rect(rx, panel.y + 398, rw, 68);
 
   const discardOpts = Array.isArray(pickupPreview?.discardOptions) ? pickupPreview.discardOptions : [];
-  const count = discardOpts.length;
+  const pageSize = 6;
+  const pageCount = Math.max(1, Math.ceil(discardOpts.length / pageSize));
+  const current = Number.isInteger(page) && page >= 0 && page < pageCount ? page : 0;
+  const offset = current * pageSize;
+  const visible = discardOpts.slice(offset, offset + pageSize);
+  const count = visible.length;
   const cols = count > 3 ? 2 : 1;
+  const pager = pageCount > 1 ? {
+    current, pageCount,
+    prev: rect(rx + rw - 194, optionsArea.y + 6, 88, 36),
+    next: rect(rx + rw - 98, optionsArea.y + 6, 88, 36),
+  } : null;
   const colGap = 10;
   const rowGap = 8;
-  const headerInset = 28;
+  const headerInset = pager ? 50 : 28;
   const innerY = optionsArea.y + headerInset;
   const innerH = Math.max(40, optionsArea.h - headerInset - 8);
   const rows = Math.max(1, Math.ceil(Math.max(1, count) / cols));
   const rowH = Math.min(54, Math.max(38, Math.floor((innerH - (rows - 1) * rowGap) / rows)));
   const itemW = cols === 1 ? optionsArea.w - 20 : Math.floor((optionsArea.w - 20 - colGap) / 2);
 
-  const discardButtons = discardOpts.map((option, index) => {
-    const col = index % cols;
-    const row = Math.floor(index / cols);
+  const discardButtons = visible.map((option, slot) => {
+    const col = slot % cols;
+    const row = Math.floor(slot / cols);
     return {
-      index,
+      index: offset + slot,
       option,
       rect: rect(optionsArea.x + 10 + col * (itemW + colGap), innerY + row * (rowH + rowGap), itemW, rowH),
     };
@@ -535,6 +545,7 @@ export function pickupConfirmLayout(sceneBounds, pickupPreview = null) {
     statusBanner,
     optionsArea,
     discardButtons,
+    pager,
     detailBox,
     confirmBtn,
     cancelBtn,
