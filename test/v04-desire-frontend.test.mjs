@@ -1147,7 +1147,7 @@ test('drawHud synthesizes both v0.3 Stage 4 supplyPoints/non-consumable hints an
     text(v) { texts.push(String(v ?? '')); },
   };
 
-  // v0.3 Stage 4 keeps the budget visible and shows a tool caption on selection.
+  // v0.3 Stage 4 keeps the supply points and clock visible.
   texts.length = 0;
   const cabinetView = {
     isV03: true,
@@ -1166,7 +1166,9 @@ test('drawHud synthesizes both v0.3 Stage 4 supplyPoints/non-consumable hints an
     },
   };
   drawHud(mockR, cabinetView, { selectedItem: null });
-  assert.ok(texts.some(t => t.includes('补给点 3') && t.includes('基准 7 时')), 'v0.3 Stage 4 subheader preserves supplyPoints');
+  assert.ok(texts.includes('补给点 3'));
+  assert.ok(texts.includes('基准 7'), 'clock still shows the benchmark');
+  assert.ok(!texts.some(t => t.includes('基准 7 时')), 'subheader omits the duplicate benchmark');
   assert.deepEqual(texts.filter(t => t.startsWith('签柜')), ['签柜'], 'unselected cabinet shows only its item label');
 
   texts.length = 0;
@@ -1196,7 +1198,8 @@ test('drawHud synthesizes both v0.3 Stage 4 supplyPoints/non-consumable hints an
   };
   texts.length = 0;
   drawHud(mockR, v04CameraView, { selectedItem: null });
-  assert.ok(texts.some(t => t === '基准 15 时 · 独立档'), 'v0.4 Desire walletBadge preserved');
+  assert.ok(texts.includes('独立档'), 'unrelated walletBadge text is preserved');
+  assert.ok(!texts.some(t => t.includes('基准 15 时')));
   assert.equal(texts.some(t => t.includes('即时相机已用完')), false, 'v0.4 Desire unselected suitcase footer stays blank');
 
   texts.length = 0;

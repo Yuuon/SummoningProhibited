@@ -1016,6 +1016,7 @@ export function createScenePlayer(
     beatStartedAt: nowMs,
     pageStartedAt: nowMs,
     lastActionAt: nowMs,
+    lastTapAt: nowMs,
     revealed: !typewriter,
     typewriter: !!typewriter,
     returnDialog,
@@ -1378,6 +1379,7 @@ export function advanceScenePlayer(
     reducedMotion = false,
     minIntervalMs = SCENE_TAP_GUARD_MS,
     intent = 'step',
+    input = 'pointer',
     sceneBounds = null,
     r = null,
     pagination = null,
@@ -1390,7 +1392,8 @@ export function advanceScenePlayer(
   } = {}
 ) {
   if (!player?.scene?.beats?.length) return { status: 'finished', nextDialog: null };
-  if (nowMs - (player.lastActionAt ?? -Infinity) < minIntervalMs) {
+  const lastTapAt = player.lastTapAt ?? player.lastActionAt ?? -Infinity;
+  if (input !== 'keyboard' && nowMs - lastTapAt < minIntervalMs) {
     return { status: 'ignored-guard', player };
   }
   const stageAnchors = Array.isArray(renderedObjects) ? renderedObjects : Array.isArray(worldHotspots) ? worldHotspots : null;
@@ -1407,13 +1410,14 @@ export function advanceScenePlayer(
   });
   if (intent === 'reveal' && snap.pageFullyRevealed) return {status:'shown',player};
   if (intent === 'advance' && !snap.pageFullyRevealed) return {status:'ignored-unrevealed',player};
+  const actionTimes = { lastActionAt: nowMs, lastTapAt: input === 'keyboard' ? lastTapAt : nowMs };
   if (!snap.pageFullyRevealed) {
     return {
       status: 'completed-line',
       player: {
         ...player,
         revealed: true,
-        lastActionAt: nowMs,
+        ...actionTimes,
       },
     };
   }
@@ -1424,7 +1428,7 @@ export function advanceScenePlayer(
         ...player,
         pageIndex: snap.pageIndex + 1,
         pageStartedAt: nowMs,
-        lastActionAt: nowMs,
+        ...actionTimes,
         revealed: typewriter === false,
       },
     };
@@ -1467,7 +1471,7 @@ export function advanceScenePlayer(
         pageIndex: 0,
         beatStartedAt: nowMs,
         pageStartedAt: nowMs,
-        lastActionAt: nowMs,
+        ...actionTimes,
         revealed: typewriter === false,
         transitionFromBubbles: fromBubbles,
       },
@@ -1499,6 +1503,7 @@ export function replayScenePlayer(player, nowMs = 0, { typewriter = player?.type
     beatStartedAt: nowMs,
     pageStartedAt: nowMs,
     lastActionAt: nowMs,
+    lastTapAt: nowMs,
     revealed: typewriter === false,
     typewriter: typewriter !== false,
     transitionFromBubbles: null,
@@ -3803,7 +3808,6 @@ export function drawV04SceneOverlay(
     reducedMotion = false,
     portraitRegistry = null,
     portraitStatuses = null,
-    callbacks = {},
   } = {}
 ) {
   const stageAnchors = Array.isArray(renderedObjects) ? renderedObjects : worldHotspots;
@@ -3848,7 +3852,7 @@ export function drawV04SceneOverlay(
   // Soft scrim keeping characters, nameplates, and right HUD rail clearly visible
   r.rect(sceneBounds.x, sceneBounds.y, sceneBounds.w, sceneBounds.h, '#0d0c14', 0.26);
 
-  // Leave the field behind the bubbles inert during playback.
+  // Register the play surface without exposing a second keyboard focus stop.
   hit?.({
     x: sceneBounds.x,
     y: sceneBounds.y,
@@ -3924,8 +3928,6 @@ export function drawV04SceneOverlay(
     ...bubble,
     id: 'scene-play:advance',
     label: !snap.pageFullyRevealed ? '显示整句' : closes ? '收起对白' : snap.isLastPage ? '下一句' : '下一页',
-    revealOnly: !snap.pageFullyRevealed,
-    run: snap.pageFullyRevealed ? callbacks.onAdvance : callbacks.onReveal,
   });
   if (snap.pageFullyRevealed) {
     drawBubbleAdvanceMark(r, bubble, {

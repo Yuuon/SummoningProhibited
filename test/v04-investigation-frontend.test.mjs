@@ -61,10 +61,11 @@ import {
 } from '../dist/v04-route.mjs';
 import { buildV03Command } from '../dist/v03-adapter.mjs';
 import { SCENE, SAFE_SCENE, drawHud, computeRecentClueLayout, resolveSuitcaseSelectedCaption } from '../dist/hud-gl.mjs';
-import { drawScene, hotspots, renderedSceneObjects } from '../dist/scene-gl.mjs';
+import { drawScene, hotspots, pointInHotspot, renderedSceneObjects } from '../dist/scene-gl.mjs';
 import { v04SettlementLayout, drawV04SettlementModal } from '../dist/v04-ui.mjs';
 import { overlayBounds, mainMenuButton } from '../dist/ui-logic.mjs';
 import { overlaps, inside } from '../dist/v03-layout.mjs';
+import { actionListLayout, drawActionList } from '../dist/field-action-ui.mjs';
 
 const sceneControlIds = ['scene-play:replay', 'scene-play:skip', 'scene-play:reveal', 'scene-play:advance'];
 
@@ -379,6 +380,74 @@ test('typewriter click-completes-line-then-advances, double-click guard blocks r
   assert.deepEqual(a2.nextDialog, { kind: 'complete' });
 });
 
+test('keyboard reveal leaves the scene opening and consecutive pointer tap guards intact', () => {
+  const scene = {
+    version: 1, revision: 1, actionId: 'talk',
+    beats: [
+      { mode: 'speech', speakerId: 'hero', speakerLabel: '外来者', text: '先让我把这一段话说完。' },
+      { mode: 'speech', speakerId: 'hero', speakerLabel: '外来者', text: '接下来还有一句。' },
+    ],
+  };
+  const start = createScenePlayer(scene);
+  const key = advanceScenePlayer(start, 80, { input: 'keyboard' });
+  assert.equal(key.status, 'completed-line');
+  assert.equal(key.player.beatIndex, 0);
+  assert.equal(advanceScenePlayer(key.player, 139).status, 'ignored-guard');
+  const tap = advanceScenePlayer(key.player, 141);
+  assert.equal(tap.status, 'next-beat', 'the first legal tap works within 140 ms of a key');
+  const nextKey = advanceScenePlayer(tap.player, 150, { input: 'keyboard' });
+  assert.equal(nextKey.status, 'completed-line');
+  assert.equal(advanceScenePlayer(nextKey.player, 280).status, 'ignored-guard');
+  assert.equal(advanceScenePlayer(nextKey.player, 281).status, 'finished');
+});
+
+test('the last dialogue bubble keeps its full hit area and a pixel triangle when revealed', () => {
+  const player = createScenePlayer({
+    version: 1, revision: 1, actionId: 'talk',
+    beats: [{ mode: 'speech', speakerId: 'hero', speakerLabel: '外来者', text: '这是这次交谈的最后一句。' }],
+  });
+  const typing = makeRecorder();
+  const { snap, layout } = drawV04SceneOverlay(typing.r, player, SCENE, {}, typing.hit, 160, { reducedMotion: true });
+  assert.equal(snap.pageFullyRevealed, false);
+  const { x, y, w, h } = layout.bubbleRect;
+  const textPoint = { x: x + 12, y: y + h / 2 };
+  const hitAt = (rec, pt) => rec.hits.findLast(hit => pointInHotspot(hit, pt));
+  const measureMarker = rec => rec.rects.filter(rect => rect.color === '#553b2f');
+  assert.equal(hitAt(typing, textPoint).label, '显示整句');
+  assert.equal(measureMarker(typing).length, 0);
+
+  const reveal = advanceScenePlayer(player, 500, { intent: 'reveal' });
+  assert.equal(reveal.status, 'shown', 'a tap held through natural completion stays reveal-only');
+  assert.equal(advanceScenePlayer(player, 500, { input: 'keyboard' }).status, 'finished',
+    'a key uses the live page even when the last drawn frame still showed typing');
+  const shown = makeRecorder();
+  drawV04SceneOverlay(shown.r, player, SCENE, {}, shown.hit, 500, { reducedMotion: true });
+  assert.equal(hitAt(shown, textPoint).label, '收起对白');
+  assert.equal(hitAt(shown, { x: x + w - 2, y: y + 2 }).id, 'scene-play:advance');
+  assert.equal(hitAt(shown, { x: 1, y: 1 }).id, 'scene-play:backdrop');
+  assert.deepEqual(measureMarker(shown).map(rect => [rect.x, rect.y, rect.w, rect.h]),
+    [2, 4, 6, 8, 6, 4, 2].map((width, i) => [x + w - 27, y + h - 21 + i * 2, width, 2]));
+});
+
+test('field choices have one Return control while the archive still returns to its caller', () => {
+  for (const bounds of [SCENE, { x: 0, y: 0, w: 844, h: 390 }]) {
+    for (const archive of [false, true]) {
+      const rec = makeRecorder();
+      const layout = actionListLayout(rec.r, bounds, [], { archive });
+      const toRing = () => {};
+      const toJournal = () => {};
+      drawActionList(rec.r, bounds, layout,
+        { archive, category: 'talk', options: [], scrollY: 0 }, rec.hit,
+        { back: toRing, close: toJournal });
+      const id = archive ? 'field:close' : 'field:back';
+      assert.deepEqual(rec.hits.map(hit => hit.id), [id]);
+      assert.equal(rec.hits[0].label, '返回');
+      assert.equal(rec.hits[0].run, archive ? toJournal : toRing);
+      assert.ok(!rec.texts.some(text => text.value === '关闭'));
+    }
+  }
+});
+
 test('extractSceneFromCommitResult enforces commit ok, revision/action match, failed precedence, and zero hotspot inference', () => {
   const validScene = {
     version: 1,
@@ -630,16 +699,29 @@ test('settings typewriter button geometry, HUD journal label fallback, and real 
   // HUD journal button label adapts cleanly based on investigation.version === 1
   const recOld = makeRecorder();
   drawHud(recOld.r, { isV03: true, isV04: true, title: '旧案', investigation: null }, {}, recOld.hit);
-  assert.equal(recOld.hits.find(h => h.id === 'journal')?.label, '调查案卷');
+  assert.deepEqual(recOld.hits.find(h => h.id === 'journal'),
+    { id: 'journal', label: '调查案卷', kind: 'journal', x: 22, y: 93, w: 120, h: 38 });
 
   const recV1 = makeRecorder();
   drawHud(
     recV1.r,
-    { isV03: true, isV04: true, title: '欲望 · 利己', investigation: investigationFixtures.samples[0].view.investigation },
+    { isV03: true, isV04: true, parTime: 23, wallet: 0, walletBadge: '基准 23 时', healthLabel: '无碍',
+      investigation: investigationFixtures.samples[0].view.investigation },
     {},
     recV1.hit
   );
-  assert.equal(recV1.hits.find(h => h.id === 'journal')?.label, '线索板');
+  assert.deepEqual(recV1.hits.find(h => h.id === 'journal'),
+    { id: 'journal', label: '线索板', kind: 'journal', x: 157, y: 67, w: 120, h: 38 });
+  assert.ok(recV1.rects.some(b => b.x === 157 && b.y === 67 && b.w === 120 && b.h === 38));
+  assert.ok(recV1.texts.some(t => t.value === '线索板' && t.x === 217 && t.y === 73));
+  assert.ok(recV1.texts.some(t => t.value === '局外货币 0' && t.x === 22 && t.y === 99));
+  assert.ok(recV1.texts.some(t => t.value === '无碍' && t.x === 40 && t.y === 57));
+  assert.ok(recV1.texts.some(t => t.value === '基准 23' && t.x > 1120));
+  assert.ok(!recV1.texts.some(t => t.value === '基准 23 时'));
+
+  const recNoAccount = makeRecorder();
+  drawHud(recNoAccount.r, { isV03: true, walletBadge: '调查中', healthLabel: '调查中' });
+  assert.ok(!recNoAccount.texts.some(t => t.value === '调查中'));
 
   // Real dist/v04-desire.mjs loads & adapts cleanly regardless of whether backend S1 investigation is present yet
   const loaded = await loadV04DesireEngine();

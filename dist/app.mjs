@@ -1487,7 +1487,7 @@ function drawFieldList(current,world,bounds) {
   drawActionList(r,bounds,lastFieldListLayout,{
     archive,category:current.category,options:annotated,scrollY:current.scrollY,hover,focus:keyboard,
   },bind,{
-    back:()=>returnToRing(current),close:()=>change(archive?current.returnDialog:null),
+    back:()=>returnToRing(current),close:()=>change(current.returnDialog),
     select:(option,id)=>{
       if(dialog!==current||option.redacted) return;
       const back={...current,focusId:id};
@@ -1599,19 +1599,18 @@ function buildLiveBoardModel() {
     evidenceReviews:readFieldHistory().evidence,
   });
 }
-function handleSceneAdvance(current,intent,minIntervalMs) {
-  if(current!==dialog||current?.kind!=='v04-scene'||isMobilePortraitGuardActive()) return;
-  const bounds=useViewportOverlayFor(current)?activeViewportBounds():SCENE;
-  const res=advanceScenePlayer(current,performance.now(),{
-    intent,
-    minIntervalMs,
+function scenePlaybackOptions(current) {
+  return {
     typewriter:settings.typewriter,
     reducedMotion:settings.reducedMotion,
-    sceneBounds:bounds,
+    sceneBounds:useViewportOverlayFor(current)?activeViewportBounds():SCENE,
     r,
-    worldHotspots:lastRenderedSceneObjects,
     renderedObjects:lastRenderedSceneObjects,
-  });
+  };
+}
+function handleSceneAdvance(current,intent,input) {
+  if(current!==dialog||current?.kind!=='v04-scene'||isMobilePortraitGuardActive()) return;
+  const res=advanceScenePlayer(current,performance.now(),{...scenePlaybackOptions(current),intent,input});
   if(res.player===current) return;
   if(res.status==='finished') { change(res.nextDialog??null); return; }
   change(res.player);
@@ -1658,10 +1657,6 @@ function popup(current, world=[], overlayBoundsRect=SCENE) {
       renderedObjects:lastRenderedSceneObjects,
       typewriter:settings.typewriter,
       reducedMotion:settings.reducedMotion,
-      callbacks:{
-        onAdvance:()=>handleSceneAdvance(current,'advance'),
-        onReveal:()=>handleSceneAdvance(current,'reveal'),
-      },
     });
     return;
   }
@@ -2916,6 +2911,10 @@ window.addEventListener('blur',()=>{
   hover=null;
   canvas.style.cursor='default';
 });
+// The play surface and bubble are one pointer action. Keep only the bubble focusable.
+function pointerActionId(hit) {
+  return hit?.id==='scene-play:backdrop' ? 'scene-play:advance' : hit?.id;
+}
 canvas.addEventListener('pointerdown',e=>{
   if(!inputAllowed()||isMobilePortraitGuardActive()||!(e.button===0||e.pointerType==='touch')) return;
   const pt=toActivePoint(e);
@@ -2929,10 +2928,13 @@ canvas.addEventListener('pointerdown',e=>{
     else if(pointInBox(pt,lastNarrowBoardLayout.detailViewport)&&lastNarrowBoardLayout.detailMaxScroll>0) zone='detail';
   }
   const res=handleNarrowBoardPointerDown(narrowPointerState,{
-    pointerId:e.pointerId,pt,hitId:blocked?null:h?.id,zone,isPrimary:e.isPrimary!==false,
+    pointerId:e.pointerId,pt,hitId:blocked?null:pointerActionId(h),zone,isPrimary:e.isPrimary!==false,
   });
   // A tap that starts while typing can only reveal, even if the page fills before release.
-  if(res.started) narrowPointerState.gesture.revealOnly=h?.revealOnly;
+  if(res.started&&narrowPointerState.gesture.startHitId==='scene-play:advance') {
+    const snap=getSceneBeatSnapshot(dialog,performance.now(),scenePlaybackOptions(dialog));
+    narrowPointerState.gesture.revealOnly=!snap.pageFullyRevealed;
+  }
   if(res.multiTouch) hover=null;
 });
 canvas.addEventListener('pointermove',e=>{
@@ -2971,11 +2973,12 @@ canvas.addEventListener('pointerup',e=>{
   const pt=toActivePoint(e);
   const endHit=pick(pt);
   const revealOnly=narrowPointerState.gesture?.revealOnly;
-  const res=handleNarrowBoardPointerUp(narrowPointerState,{pointerId:e.pointerId,pt,endHitId:endHit?.id});
+  const endActionId=pointerActionId(endHit);
+  const res=handleNarrowBoardPointerUp(narrowPointerState,{pointerId:e.pointerId,pt,endHitId:endActionId});
   if(!res.allowClick) return;
   canvas.focus({preventScroll:true});
   const wasDialogue=dialog?.kind==='v04-scene';
-  if(wasDialogue&&revealOnly) handleSceneAdvance(dialog,'reveal');
+  if(wasDialogue&&endActionId==='scene-play:advance') handleSceneAdvance(dialog,revealOnly?'reveal':'step','pointer');
   else fire(endHit);
   if(wasDialogue&&dialog?.kind!=='v04-scene') {
     recentlyClosedDialogue={x:e.clientX,y:e.clientY,until:performance.now()+320};
@@ -3016,8 +3019,11 @@ window.addEventListener('keydown',e=>{
   if(!inputAllowed())return;
   if(dialog?.kind==='v04-scene') {
     if(e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey||e.repeat||e.isComposing||e.keyCode===229) return;
+    if(e.target?.isContentEditable||e.target?.closest?.('input, textarea, select')) return;
+    if(e.shiftKey&&e.key!=='Tab') return;
+    // These commands are suspended during playback, including as advance keys.
+    if(['h','m','g'].includes(e.key.toLowerCase())) return;
     const printable=[...e.key].length===1;
-    if(e.shiftKey&&!printable&&e.key!=='Tab') return;
     const ordinary=printable ||
       ['Enter','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Backspace','Delete','Insert','Home','End','PageUp','PageDown'].includes(e.key);
     if(!ordinary&&e.key!=='Tab'&&e.key!=='Escape') return;
@@ -3025,11 +3031,7 @@ window.addEventListener('keydown',e=>{
     if(isMobilePortraitGuardActive()) return;
     if(e.key==='Tab') keyStep(e.shiftKey?-1:1);
     else if(e.key==='Escape') dismiss();
-    else {
-      const bubble=hits.find(hit=>hit.id==='scene-play:advance');
-      // Repeat events are filtered above. Only pointer taps need the time guard.
-      if(bubble) handleSceneAdvance(dialog,bubble.revealOnly?'reveal':'advance',0);
-    }
+    else handleSceneAdvance(dialog,'step','keyboard');
     return;
   }
   if(isMobilePortraitGuardActive()) { e.preventDefault(); return; }
