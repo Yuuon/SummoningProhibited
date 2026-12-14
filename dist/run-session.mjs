@@ -37,12 +37,7 @@ export async function roomSession({preview=false,fieldRows=null,saveKey=preview?
   const rows=sharedField?localRoomRows(publishedConfig):fieldRows;
   const loadPack=sharedField?await localRoomLoader(publishedConfig,rows):null;
   const bindings=rows&&new Map(rows.map(row=>[row.id,row.binding]));
-  const config = fieldRows ? await fieldRoundConfig(fieldRows,publishedConfig) : local ? {...publishedConfig,...local.previewConfig} : publishedConfig;
-  // A separate legacy pool preview must not inherit the room's field adapter.
-  if(local&&publishedConfig.inventoryMode==='shared-field') {
-    delete config.inventoryMode;
-    delete config.swapTool;
-  }
+  const config = fieldRows ? await fieldRoundConfig(fieldRows,publishedConfig) : local?.previewConfig ?? publishedConfig;
   const packs = new Map();
   for (const [ref,row] of Object.entries(config.cases)) {
     if(loadPack) {

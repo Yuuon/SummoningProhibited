@@ -13,8 +13,8 @@ import defaults from '../../dist/run-config.json' with {type:'json'};
 import catalog from '../../dist/cases/catalog.json' with {type:'json'};
 import {canvasDriver} from './canvas-driver.mjs';
 
-const [pw,chrome]=process.argv.slice(2);
-assert(pw&&chrome,'Usage: node tools/unified/verify-room-menu.mjs PLAYWRIGHT_MODULE CHROME');
+const [pw,chrome,previous]=process.argv.slice(2);
+assert(pw&&chrome,'Usage: node tools/unified/verify-room-menu.mjs PLAYWRIGHT_MODULE CHROME [PREVIOUS_TREE]');
 const sha256=b=>createHash('sha256').update(b).digest('hex');
 const key='summoning-prohibited:single-run:1';
 const owner='summoning-prototype-runtime:room';
@@ -73,7 +73,7 @@ async function build(out,prefix,subject='one') {
 }
 
 // Only data varies. Serve the actual release assets unchanged on an ephemeral origin.
-async function open(browser,data) {
+async function open(browser,data,previousDist) {
   const mime={'.html':'text/html','.json':'application/json','.mjs':'text/javascript','.css':'text/css',
     '.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg'};
   const server=createServer(async(req,res)=>{
@@ -83,7 +83,7 @@ async function open(browser,data) {
       const file=path==='/'?'/index.html':path;
       const type=mime[extname(file)];
       if(!type||file.includes('..')||!/^\/[a-z0-9_.\/-]+$/i.test(file)) throw Error();
-      const url=new URL('../../dist'+file,import.meta.url);
+      const url=previousDist?join(previousDist,file):new URL('../../dist'+file,import.meta.url);
       const body=data.get(file)??await readFile(url);
       res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-store'}).end(body);
     } catch {res.writeHead(404).end()}
@@ -99,18 +99,20 @@ async function open(browser,data) {
   }
   const ui=canvasDriver(page);
   const {debug,idle}=ui;
-  async function enter() {
+  async function enter(preview=false) {
     await page.goto(root+'#trials',{waitUntil:'networkidle'});
     await idle();
     const menu=(await debug()).hits;
     assert(!menu.some(h=>h.id==='entry-trial=field-round'));
-    const {x,y,w,h}=menu.find(h=>h.id==='entry-room').cssRect;
-    await Promise.all([page.waitForURL(root,{waitUntil:'networkidle'}),page.mouse.click(x+w/2,y+h/2)]);
+    const id=preview?'entry-trial=script-pool':'entry-room';
+    const target=preview?root+'?runtime-preview=script-pool':root;
+    const {x,y,w,h}=menu.find(h=>h.id===id).cssRect;
+    await Promise.all([page.waitForURL(target,{waitUntil:'networkidle'}),page.mouse.click(x+w/2,y+h/2)]);
     await idle();
-    assert.equal(page.url(),root);
+    assert.equal(page.url(),target);
   }
   const close=async()=>{try {await page.close()} finally {server.close()}};
-  return {...ui,page,enter,close};
+  return {...ui,page,enter,close,useCurrent:()=>{previousDist=null}};
 }
 async function exercise(browser,{data,engine,rows,subject},reverse=false) {
   const {page,debug,idle,enter,click,act,dismiss,seen,close}=await open(browser,data);
@@ -245,6 +247,82 @@ async function exercise(browser,{data,engine,rows,subject},reverse=false) {
     return initial;
   } finally {await close()}
 }
+// Load a real previous distribution on the same origin first. Change server
+// inputs only, leaving the active profile and its save untouched throughout.
+async function previewEquipment(browser,sample,previous) {
+  const oldDist=resolve(previous,'dist');
+  const original=JSON.parse(await readFile(join(oldDist,'run-config.json')));
+  const {previewConfig}=await import('../../dist/run-pool-preview.mjs');
+  for(const k of ['equipment','costLimit','scorePerCurrency','scorePerSupplyPoint'])
+    assert.deepEqual(previewConfig[k],original[k],k);
+  const item=original.equipment.find(g=>g.cost<=original.costLimit).item;
+  const select='run-select-'+item.instanceId;
+  const ownerKey=owner+':script-pool-preview';
+  const raw=ui=>ui.page.evaluate(key=>localStorage.getItem(key),key);
+  const has=async(ui,id)=>(await ui.debug()).hits.some(h=>h.id===id&&!h.disabled);
+  async function launch(ui,equipped) {
+    await ui.enter(true);
+    if(await has(ui,'preview-new')) await ui.click('preview-new');
+    assert(await has(ui,select),'missing original loadout control');
+    if(equipped) await ui.click(select);
+    await ui.click('run-launch');
+    await ui.dismiss();
+    const snapshot=await raw(ui);
+    const {active}=JSON.parse(snapshot);
+    assert.equal(active.key,ownerKey);
+    const state=JSON.parse(active.rawSave);
+    assert.equal(state.phase,'field');
+    assert.equal(state.plan.stages.length,5);
+    assert.equal(state.selected.includes(item.instanceId),equipped);
+    assert.equal(state.bag.some(i=>i.instanceId===item.instanceId&&i.usesLeft===item.maxUses),equipped);
+    console.log('Launch',state.version,state.selected);
+    return snapshot;
+  }
+  async function resume(ui,snapshot,equipped) {
+    await ui.enter(true);
+    assert(await has(ui,'preview-continue'),'cannot resume original preview');
+    await ui.click('preview-continue');
+    await ui.dismiss();
+    assert(await has(ui,'menu'),'preview did not resume the field');
+    assert.equal(await has(ui,'item:'+item.instanceId),equipped);
+    assert.equal(await raw(ui),snapshot);
+  }
+  for(const equipped of [true,false]) {
+    const data=new Map();
+    const ui=await open(browser,data,oldDist);
+    try {
+      const snapshot=await launch(ui,equipped);
+      ui.useCurrent();
+      await resume(ui,snapshot,equipped);
+      console.log('Previous -> default OK',equipped);
+      for(const [path,body] of sample.data) data.set(path,body);
+      await resume(ui,snapshot,equipped);
+      console.log('Previous -> registered room OK',equipped);
+    } finally {await ui.close()}
+  }
+  const fresh=await open(browser,sample.data);
+  try {
+    const snapshot=await launch(fresh,true);
+    await resume(fresh,snapshot,true);
+    console.log('Fresh equipped preview OK');
+  } finally {await fresh.close()}
+  const room=await open(browser,sample.data);
+  try {
+    await room.enter();
+    assert(!await has(room,select));
+    await room.click('run-launch');
+    await room.dismiss();
+    const {active}=JSON.parse(await raw(room));
+    assert.equal(active.key,owner);
+    const state=JSON.parse(active.rawSave);
+    assert.equal(state.phase,'field');
+    assert.deepEqual(state.selected,[]);
+    assert.deepEqual(state.bag.map(i=>i.instanceId),['meter']);
+    assert(sample.engine.loadV03Save(state));
+    console.log('Registered room keeps its own equipment',state.bag.map(i=>i.instanceId));
+  } finally {await room.close()}
+}
+
 const temp=await mkdtemp(join(tmpdir(),'menu-'));
 let browser;
 try {
@@ -252,6 +330,14 @@ try {
   browser=await chromium.launch({executablePath:chrome,headless:true,timeout:0,
     args:['--enable-unsafe-swiftshader','--disable-background-networking']});
   const sample=await build(join(temp,'first'),'pair');
+  if(previous) await previewEquipment(browser,sample,previous);
+  else await exerciseMenu(browser,sample);
+} finally {
+  await browser?.close();
+  await rm(temp,{recursive:true,force:true});
+}
+
+async function exerciseMenu(browser,sample) {
   const fallback=await open(browser,new Map());
   try {
     await fallback.enter();
@@ -288,7 +374,4 @@ try {
   assert(!renamed.engine.loadV03Save(first));
   await exercise(browser,renamed);
   console.log('Main menu, fixed packs, both authorizations, refresh, carry and renamed cases passed');
-} finally {
-  await browser?.close();
-  await rm(temp,{recursive:true,force:true});
 }
