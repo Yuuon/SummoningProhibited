@@ -108,9 +108,8 @@ export function createRoomEngine(config,packs,bindings=null) {
     const item=s.bag.find(i=>i.instanceId===id);
     if(!item||!positive(item.usesLeft)) return {reason:{code:'spent',text:'没有剩余次数。'}};
     const index=s.index+1;
-    const args=[s.plan,index,category,[...s.progressFlags,...s.flags],s.departureFlags];
-    if(!commit) return {reason:planner.replacementReason(...args)};
-    const replacement=planner.replaceNext(...args);
+    if(!commit) return {reason:planner.replacementReason(s.plan,index,category)};
+    const replacement=planner.replaceNext(s.plan,index,category,[...s.progressFlags,...s.flags],s.departureFlags);
     if(!replacement.ok) return {reason:replacement.reason};
     const bag=s.bag.map(i=>i===item?{...i,usesLeft:i.usesLeft-1}:i);
     // This is arrival itself. Do not enterNext and roll chaos after a successful use.

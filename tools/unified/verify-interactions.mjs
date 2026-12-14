@@ -290,7 +290,7 @@ async function player() {
       assert(await button(id).isEnabled(),id);
       await button(id).click();
       const modal=await control('#confirm').isVisible();
-      if(cancel||action.requiresConfirmation) assert(modal,id);
+      assert.equal(modal,!!(cancel||action.fieldReturn||action.fieldConfirmation||action.type==='discard'),id);
       if(modal) {
         await page.evaluate(()=>{
           window.dialogClosed=new Promise(done=>document.querySelector('#confirm').addEventListener('close',()=>done(),{once:true}));

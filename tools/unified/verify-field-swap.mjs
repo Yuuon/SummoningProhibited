@@ -220,10 +220,12 @@ async function roomPriority() {
   }
   const make=async challenge=>{
     for(const {round} of data) round.routing.challenge=challenge;
-    const cfg=await fieldRoundConfig(data,defaults);
+    const cfg=await fieldRoundConfig(structuredClone(data),defaults);
     return [createRoomEngine(cfg,testPacks,testBindings),compileItinerary(cfg.itinerary,new Set(testPacks.keys()),cfg.cases)];
   };
   const [normal]=await make(false),[challenge,roller]=await make(true);
+  for(const {round} of data) round.routing.replacements[0].flags=['other'];
+  const [unmatched]=await make(false);
   let seed;
   for(let i=0;i<4096;i++) {
     const plan=roller.generate(i);
@@ -242,8 +244,22 @@ async function roomPriority() {
   assert.deepEqual(open.flags,[]);
   assert.deepEqual(forced.flags,['ready']);
   const free=rows.find(r=>!open.plan.stages.some(s=>s.caseRef===r.id));
-  assert(normal.v03View(forced).run.swap.choices.every(c=>c.reason.code==='storyRequired'));
-  refuse(forced,use(forced,free.round.category),'storyRequired',normal);
+  // Only the private condition differs. Both public views must offer the
+  // same swap, even after resupply. A refusal must leave the whole save intact.
+  let blocked=forced,allowed=checkpoint(unmatched);
+  for(const phase of ['between','supply']) {
+    if(phase==='supply') {
+      blocked=play(blocked,command(blocked,'resupply'),normal);
+      allowed=play(allowed,command(allowed,'resupply'),unmatched);
+    }
+    assert.equal(blocked.phase,phase);
+    assert.deepEqual(normal.v03View(blocked),unmatched.v03View(allowed));
+    assert(normal.v03View(blocked).run.swap.choices.some(c=>c.category===free.round.category&&!c.reason));
+    refuse(blocked,use(blocked,free.round.category),'storyRequired',normal);
+    cold(blocked,normal);
+    const swapped=play(allowed,use(allowed,free.round.category),unmatched);
+    assert.equal(swapped.field.caseId,free.id);
+  }
   const ending=play(forced,command(forced,'advance'),normal);
   assert.equal(ending.field.caseId,story.binding.caseId);
   assert.equal(ending.plan.cursor,plus(open.plan.cursor,2));

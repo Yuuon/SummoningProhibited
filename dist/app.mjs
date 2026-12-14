@@ -1,4 +1,4 @@
-import {archiveOptions,createFieldHistory,fieldCategory,fieldChoiceKey,fieldOptions} from './field-actions.mjs';
+import {archiveOptions,createFieldHistory,fieldCategory,fieldChoiceKey,fieldOptions,needsFieldConfirmation} from './field-actions.mjs';
 import {actionListLayout,drawActionList,drawActionRing} from './field-action-ui.mjs';
 import {prototypeSourceKey} from './v1-field-data.mjs';
 import {entriesFor,entrySaveKey,entryURL,resolveEntry,roomEntry,poolTrialEntryFor,loadRegisteredEntry,boundPreview,fieldRoundFor} from './runtime-entries.mjs';
@@ -659,7 +659,7 @@ function selectFieldAction(target, action, returnRadial=null, returnDialog=null,
     showJournal({selectedIdentifyId:live.id,sourceMeta:snapMeta});
     return;
   }
-  if(live.fieldReturn || live.fieldConfirmation) {
+  if(needsFieldConfirmation(live)) {
     openConfirm(target,live,{returnRadial,returnDialog,sourceMeta:snapMeta});
     return;
   }

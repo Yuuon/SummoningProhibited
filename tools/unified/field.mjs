@@ -1,4 +1,4 @@
-import {fieldOptions} from '../../dist/field-actions.mjs';
+import {fieldOptions,needsFieldConfirmation} from '../../dist/field-actions.mjs';
 import {SAFE_SCENE,SCENE} from '../../dist/hud-gl.mjs';
 import {drawScene,pointInHotspot} from '../../dist/scene-gl.mjs';
 import {buildV03Command,reasonText,resolveActionConfirmText} from '../../dist/v03-adapter.mjs';
@@ -67,7 +67,8 @@ export function fieldView({confirm,execute}) {
           return;
         }
         const command = buildV03Command(raw,choice);
-        if ((choice.requiresConfirmation || raw.actions.find(action => action.id === choice.id)?.requiresConfirmation) &&
+        const live = raw.actions.find(action => action.id === choice.id);
+        if (needsFieldConfirmation(live) &&
             !await confirm(choice.label,resolveActionConfirmText(choice,{target:point,evidence:model.evidence}))) return;
         await execute(command);
       });

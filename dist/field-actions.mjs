@@ -29,6 +29,9 @@ export function describeFieldChoice(rule, variant, presentation, order) {
   };
 }
 
+// The legacy requiresConfirmation bit is retained for pack compatibility only.
+export const needsFieldConfirmation = action => !!(action?.fieldReturn || action?.fieldConfirmation);
+
 export const fieldChoiceKey = action => JSON.stringify([action.id,action.fieldChoice?.node ?? null]);
 export function fieldCategory(action) {
   const group = action.fieldChoice?.category ?? action.group;

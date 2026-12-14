@@ -3,13 +3,22 @@ import assert from 'node:assert/strict';
 import {createSystemExploration} from '../dist/system-exploration.mjs';
 import {loadRegisteredEntry, resolveEntry} from '../dist/runtime-entries.mjs';
 import {adaptRuntimeView} from '../dist/v04-route.mjs';
-import {fieldOptions} from '../dist/field-actions.mjs';
+import {fieldOptions,needsFieldConfirmation} from '../dist/field-actions.mjs';
 import royal from '../dist/cases/royal-mandate-r05-exploration.json' with {type:'json'};
 import ferry from '../dist/cases/timed-evacuation-exploration.json' with {type:'json'};
 
 const resident='hs_lodge_resident';
 const route=(host,id)=>resolveEntry(new URL('http://'+host+'/?case='+id)).entry;
 const find=(engine,state,id)=>engine.v03View(state).actions.find(a=>a.id===id);
+test('ordinary field actions ignore legacy confirmation bits',async()=>{
+  const {session:{engine}}=await loadRegisteredEntry(route('127.0.0.1','timed-evacuation'));
+  const action=find(engine,engine.createV03Run(),'read-arrival-stub');
+  assert.equal(action.requiresConfirmation,true);
+  assert.equal(needsFieldConfirmation(action),false);
+  for(const key of ['fieldReturn','fieldConfirmation'])
+    assert.equal(needsFieldConfirmation({...action,requiresConfirmation:false,[key]:true}),true);
+});
+
 function run(engine,state,...ids) {
   for(const id of ids) {
     const choice=find(engine,state,id);
