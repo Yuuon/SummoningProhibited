@@ -2911,14 +2911,15 @@ window.addEventListener('blur',()=>{
   hover=null;
   canvas.style.cursor='default';
 });
-// The play surface and bubble are one pointer action. Keep only the bubble focusable.
-function pointerActionId(hit) {
-  return hit?.id==='scene-play:backdrop' ? 'scene-play:advance' : hit?.id;
+const dialogueAdvanceId='scene-play:advance';
+// Dialogue uses canvas CSS coordinates even in the letterbox. Other gestures use the hit projection.
+function pointerGesturePoint(e) {
+  return dialog?.kind==='v04-scene' ? r.toViewport(e) : toActivePoint(e);
 }
 canvas.addEventListener('pointerdown',e=>{
   if(!inputAllowed()||isMobilePortraitGuardActive()||!(e.button===0||e.pointerType==='touch')) return;
-  const pt=toActivePoint(e);
-  const h=pick(pt);
+  const pt=pointerGesturePoint(e);
+  const hitId=dialog?.kind==='v04-scene' && pt ? dialogueAdvanceId : pick(pt)?.id;
   const blocked=recentlyClosedDialogue && performance.now()<recentlyClosedDialogue.until &&
     Math.hypot(e.clientX-recentlyClosedDialogue.x,e.clientY-recentlyClosedDialogue.y)<20;
   let zone=null;
@@ -2928,10 +2929,10 @@ canvas.addEventListener('pointerdown',e=>{
     else if(pointInBox(pt,lastNarrowBoardLayout.detailViewport)&&lastNarrowBoardLayout.detailMaxScroll>0) zone='detail';
   }
   const res=handleNarrowBoardPointerDown(narrowPointerState,{
-    pointerId:e.pointerId,pt,hitId:blocked?null:pointerActionId(h),zone,isPrimary:e.isPrimary!==false,
+    pointerId:e.pointerId,pt,hitId:blocked?null:hitId,zone,isPrimary:e.isPrimary!==false,
   });
   // A tap that starts while typing can only reveal, even if the page fills before release.
-  if(res.started&&narrowPointerState.gesture.startHitId==='scene-play:advance') {
+  if(res.started&&narrowPointerState.gesture.startHitId===dialogueAdvanceId) {
     const snap=getSceneBeatSnapshot(dialog,performance.now(),scenePlaybackOptions(dialog));
     narrowPointerState.gesture.revealOnly=!snap.pageFullyRevealed;
   }
@@ -2942,7 +2943,7 @@ canvas.addEventListener('pointermove',e=>{
   if(e.pointerType==='mouse'&&(e.buttons&1)===0&&narrowPointerState.gesture?.pointerId===e.pointerId) {
     handleNarrowBoardPointerCancel(narrowPointerState,{pointerId:e.pointerId});
   }
-  const pt=toActivePoint(e);
+  const pt=pointerGesturePoint(e);
   const res=handleNarrowBoardPointerMove(narrowPointerState,{pointerId:e.pointerId,pt});
   if(res.handled) {
     if(res.scrolled) {
@@ -2953,7 +2954,8 @@ canvas.addEventListener('pointermove',e=>{
     canvas.style.cursor='default';
     return;
   }
-  const h=pick(pt);
+  // Hover still refers to the drawn bubble, in the renderer's hit coordinates.
+  const h=pick(dialog?.kind==='v04-scene'?toActivePoint(e):pt);
   hover=h?.hidden?null:h?.id??null;
   canvas.style.cursor=!hover?'default':h?.disabled?'not-allowed':'pointer';
 });
@@ -2970,15 +2972,15 @@ canvas.addEventListener('pointerup',e=>{
     handleNarrowBoardPointerCancel(narrowPointerState,{pointerId:e.pointerId});
     return;
   }
-  const pt=toActivePoint(e);
-  const endHit=pick(pt);
+  const wasDialogue=dialog?.kind==='v04-scene';
+  const pt=pointerGesturePoint(e);
+  const endHit=wasDialogue ? null : pick(pt);
   const revealOnly=narrowPointerState.gesture?.revealOnly;
-  const endActionId=pointerActionId(endHit);
+  const endActionId=wasDialogue && pt ? dialogueAdvanceId : endHit?.id;
   const res=handleNarrowBoardPointerUp(narrowPointerState,{pointerId:e.pointerId,pt,endHitId:endActionId});
   if(!res.allowClick) return;
   canvas.focus({preventScroll:true});
-  const wasDialogue=dialog?.kind==='v04-scene';
-  if(wasDialogue&&endActionId==='scene-play:advance') handleSceneAdvance(dialog,revealOnly?'reveal':'step','pointer');
+  if(wasDialogue) handleSceneAdvance(dialog,revealOnly?'reveal':'step','pointer');
   else fire(endHit);
   if(wasDialogue&&dialog?.kind!=='v04-scene') {
     recentlyClosedDialogue={x:e.clientX,y:e.clientY,until:performance.now()+320};
