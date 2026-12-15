@@ -48,6 +48,10 @@ const publishedBundles=new Map([
    '24a1667e85b87f55ba81a7e06be810e5fd9ec25defedd2668cd416168a5173e5'],
   ['0152514fef7cd6783afa4f187bbb8d22d4b48759a487d7566d966a8bd553125f',
    '3ab37d0ea59091b0a5631e8e14889ee3463cbd1d6b37bcbaed3249e40e31b252'],
+  ['a5faa5e733d54996ddcdb9534b91366659e660ed2e454e778e235885769a234e',
+   '0b6969daa74b88aa4a856875c214287c41f1ade563f375a053a5483cc26d6b47'],
+  ['f545be88d4f4b44f14a8d712a5bf4184d505dfacb61dbc39f656130673a47f8e',
+   'c05f3eac7a786fd30bfdf7885cd26237a6d7c9eaeb3a280cd9cd4e5bfb56ed8a'],
 ]);
 
 // Each version names a replay contract. An incompatible reader needs its own version.
@@ -63,6 +67,7 @@ const hotspotHandoffReaderVersion = 'unified-11';
 const separateHandoffReaderVersion = 'unified-13';
 const releaseHandoffReaderVersion = 'unified-14';
 export const reviewedHandoffReaderVersion = 'unified-19';
+export const fieldTrialReaderVersion = 'unified-20';
 const escortedReviewReaderVersion = 'unified-27';
 const contactHandoffReaderVersion = 'unified-32';
 export const isHotspotReader = v => [hotspotHandoffReaderVersion,separateHandoffReaderVersion,
@@ -73,8 +78,10 @@ export const isDisclosureReader = v => v===publicDisclosureReaderVersion||v===fi
 
 export const supportsReaderVersion = v => isHandoffReader(v)||isDisclosureReader(v)||
   [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,
-    requiredOfferActionReaderVersion,scenePassageReaderVersion].includes(v);
+    requiredOfferActionReaderVersion,scenePassageReaderVersion,fieldTrialReaderVersion].includes(v);
 export function readerVersionForPack({world}) {
+  if(Object.hasOwn(world,'fieldTrial'))
+    return ['return-preview','reversible-comparison'].includes(world.fieldTrial?.operation)?fieldTrialReaderVersion:undefined;
   if(Object.hasOwn(world,'publicDisclosure')) {
     const method=world.publicDisclosure?.method;
     if(world.accountability!==undefined) return undefined;
@@ -157,6 +164,7 @@ export function createFixedPackLoader({manifest,readPack,sha256}) {
     const path = paths.get(key);
     if (path === undefined) fail('pack-not-registered',`Fixed case binding is missing from the manifest: ${key}.`);
     const scene=binding.readerVersion===scenePassageReaderVersion?'passage':
+      binding.readerVersion===fieldTrialReaderVersion?'field trial':
       isHandoffReader(binding.readerVersion)?'handoff':
       isDisclosureReader(binding.readerVersion)?'disclosure':
       binding.readerVersion===publicCorrectionReaderVersion?'correction':

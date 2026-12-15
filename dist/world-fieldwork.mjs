@@ -185,8 +185,8 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
       if(m.escort) event.outcome='escorted';
     }
   }
-  const origins=new Map([...topics.values()].map(({kind,target,id,at,records,requiresIdentity,requiresOpened})=>
-    [[kind,target,id].join(':'),{kind,target,at,variant:id,facts:records,requiresIdentity,requiresOpened}]));
+  const origins=new Map([...topics.values()].map(({kind,target,id,at,records,requires,hideWith,requiresIdentity,requiresOpened})=>
+    [[kind,target,id].join(':'),{kind,target,at,variant:id,facts:records,requires,hideWith,requiresIdentity,requiresOpened}]));
   function relocate(next,event,learn) {
     next.actorPositions={...next.actorPositions,...Object.fromEntries(move.actors.map(id=>[id,move.to]))};
     Object.assign(event,{type:'relocated',variant:move.id,from:move.at,to:move.to,actors:[...move.actors]});
