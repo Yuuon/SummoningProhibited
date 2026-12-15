@@ -10,11 +10,13 @@ import {createFieldProtocol} from './world-field-protocols.mjs';
 import {createFieldHandoff} from './world-field-handoff.mjs';
 import {createFieldRecords} from './world-field-records.mjs';
 import {createFieldTrial} from './world-field-trial.mjs';
+import {createMaterialComparison} from './world-witnessed-check.mjs';
 import {createFieldService} from './world-field-service.mjs';
 import {createFieldResolution,validateEntityEvidence} from './world-field-resolution.mjs';
 import {createReturnChannel} from './world-return-channel.mjs';
 import {createQuotedTransfer} from './world-quoted-transfer.mjs';
 import {verifiedFixedPack,scenePassageReaderVersion,isHotspotReader,isReviewedReader,isDisclosureReader,
+  witnessedCheckReaderVersion,preventionReaderVersion,
   crossSiteHandoffReaderVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,fieldTrialReaderVersion} from './fixed-pack.mjs';
 
 const verbs = {
@@ -125,7 +127,9 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const fieldRecords=correction||source||disclosure;
   const trial=world.fieldTrial!==undefined;
   requireWorld(trial===(fixedBinding?.readerVersion===fieldTrialReaderVersion));
-  const fixedScene=scenePassage||fixedHandoff||fieldRecords||trial;
+  const comparisonKind=fixedBinding?.readerVersion===witnessedCheckReaderVersion?'witness':
+    fixedBinding?.readerVersion===preventionReaderVersion?'prevention':undefined;
+  const fixedScene=scenePassage||fixedHandoff||fieldRecords||trial||!!comparisonKind;
   if(fixedScene) requireWorld(verifiedFixedPack(definition,fixedBinding));
   const quoted=transfer?.immediate===true;
   requireWorld(channel===(world.deviceTests!==undefined)&&quoted===(fixedBinding?.supplies!==undefined));
@@ -140,7 +144,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   // A declared release input binds the obligation to this handoff's evidence chain.
   const protocols=[localPassage,undertaking,localHandoff,releaseHandoff?undefined:obligations,transfer,relief,
     handoff,procedures,carriedReturn,localPublication,world.returnChannel,world.publicCorrection,
-    world.summoningSource,world.publicDisclosure,world.fieldTrial].filter(value=>value!==undefined);
+    world.summoningSource,world.publicDisclosure,world.fieldTrial,comparisonKind].filter(value=>value!==undefined);
   const hasProtocol=protocols.length>0;
   const entityEvidence=!hasProtocol&&world.fieldwork===undefined&&Array.isArray(world.entities)&&
     world.entities.some(e=>e?.records!==undefined||e?.testimony!==undefined);
@@ -219,7 +223,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     (negotiation.opening===undefined||facts.has(negotiation.opening))&&
     (negotiation.openingCost===undefined||positive(negotiation.openingCost))&&
     (handoff||quoted||offers.size>0)&&[...offers.values()].every(o=>only(o,['id','requires','visibleWith','excludes','requiredActions','consent',
-      ...(trial?['fieldTrial']:correction?['publicCorrection']:source?['summoningSource']:
+      ...(comparisonKind?[comparisonKind==='witness'?'witnessedCheck':'prevention']:
+        trial?['fieldTrial']:correction?['publicCorrection']:source?['summoningSource']:
         disclosure?['publicDisclosure',...(filed?['disclosureResolution']:[])]:
         releaseHandoff?['localHandoff','obligation']:localPassage?['passage']:undertaking?['undertaking']:localHandoff?['localHandoff']:obligations?['obligation']:
         channel?['channel']:transfer?['transfer']:relief?['relief']:procedures?['procedure']:carriedReturn||localPublication?['fieldEffect']:moving?['present']:[])])&&
@@ -296,7 +301,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const direct=new Set([...boundResults,...topicResults]);
   const agreementFacts=[negotiation.opening,...negotiation.offers.map(o=>o.consent)];
   requireWorld(Array.isArray(materialRules)&&materialRules.every(rule=>
-    only(rule,['at','target','materials','requires','excludes','requiresOpened','resultFact','cost'])&&
+    only(rule,['at','target','materials','requires','excludes','requiresOpened','resultFact','cost',
+      ...(comparisonKind?[comparisonKind]:[])])&&
     rule.target===subject&&rule.at===negotiationPlace&&rule.requiresOpened===true&&positive(rule.cost)&&
     records(rule.materials)&&rule.materials.length>0&&independent(rule.materials)===rule.materials.length&&
     records(rule.requires)&&records(rule.excludes)&&!rule.requires.includes(rule.resultFact)&&
@@ -305,11 +311,15 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     facts.get(rule.resultFact).source===subject&&!facts.get(rule.resultFact).identifies));
   const materialChecks=new Map(materialRules.map(rule=>[rule.resultFact,rule]));
   const createProtocol=channel?createReturnChannel:quoted?createQuotedTransfer:resolution?createFieldResolution:service?createFieldService:
-    localHandoff||obligations?createFieldHandoff:fieldRecords?createFieldRecords:trial?createFieldTrial:createFieldProtocol;
+    localHandoff||obligations?createFieldHandoff:fieldRecords?createFieldRecords:trial?createFieldTrial:
+    comparisonKind?createMaterialComparison:createFieldProtocol;
   const protocol=hasProtocol?createProtocol(world,{assert:requireWorld,only,key,positive,records,facts,entities,
     subject,at:negotiationPlace,origins:fieldwork.origins,checks:materialChecks,independent,present,openedBySubject,
     comparisonRecords,refusals,places,links,sites,items,index,canAttend,text:isText,story,start:pack.start,binding:fixedBinding}):null;
-  const choiceOrder=protocol?.choiceOrder??Object.keys(verbs);
+  // These readers share the original order of live and replay choices.
+  const choiceOrder=trial||comparisonKind?
+    ['move','focus','verify','return','compare','negotiate','offer','raise','read','runTrial','recoverTrial','closeInquiry']:
+    protocol?.choiceOrder??Object.keys(verbs);
   // Outside a protocol, the only indirect proof is the subject's in-person
   // answer to a required comparison. Visibility is not proof.
   function comparisonAnswer(id) {
@@ -494,9 +504,9 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   // Fold receipts in acquisition order. A result in evidence alone cannot
   // authorize the next comparison, an offer, or a return.
   function comparisonRecords(s) {
-    const recorded=new Set();
+    const recorded=new Set(),revisions=new Map();
     let identified=false,opened=false;
-    for(const {id,args,event} of s.history) {
+    for(const [index,{id,args,event}] of s.history.entries()) {
       if(args?.targetId!==event.target) continue;
       if(event.type==='identified'&&event.target===subject&&id==='verify:'+subject&&event.outcome==='confirmed') {
         const proof=identityProof.filter(ref=>recorded.has(ref));
@@ -508,7 +518,10 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         const rule=materialChecks.get(event.variant);
         if(opened&&rule&&id==='compare:'+subject+':'+rule.resultFact&&event.target===subject&&event.at===rule.at&&
           sameJSON(args,{targetId:subject,materialIds:rule.materials})&&sameJSON(event.facts,[rule.resultFact])&&
-          materialsReady(recorded,rule)&&s.evidence.includes(rule.resultFact)) recorded.add(rule.resultFact);
+          materialsReady(recorded,rule)&&s.evidence.includes(rule.resultFact)) {
+          recorded.add(rule.resultFact);
+          revisions.set(rule.resultFact,index+1);
+        }
         continue;
       }
       for(const ref of event.facts??[]) {
@@ -521,7 +534,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
           id==='use:'+source+':'+reading.instanceId&&Object.hasOwn(s.inventory,reading.instanceId)) recorded.add(ref);
       }
     }
-    return {opened,recorded};
+    return {opened,recorded,revisions};
   }
   const offerReady=(s,offer,receipts)=>localConditions(s,offer)&&hasFacts(s,offer.requires)&&
     (!protocol||protocol.current(s,offer))&&
@@ -570,7 +583,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       if(gate&&!interactions.holds(s,gate.visibleWhen)) return;
       if(gate&&!interactions.holds(s,gate.requires)) blocked??='须先核查相关材料。';
       if(!completed&&!blocked&&id===protocol?.review?.actionId&&!protocol.review.canReview(s))
-        blocked='须先核实两份独立材料。';
+        blocked=comparisonKind?'须先核查相关材料。':'须先核实两份独立材料。';
       const tooLate=mustFinishBeforeLimit&&s.elapsed+cost>=pack.timeLimit;
       // A target-specific label or hint can disclose the answer before submission.
       const copy=verb==='verify'||verb==='compare'&&!parameters&&blocked?null:Object.hasOwn(labels,id)?labels[id]:null;
@@ -655,7 +668,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
 
   function refusalChoices(s,id,add) {
     for(const topic of refusals.values()) if(topic.target===id&&(topic.at===undefined||topic.at===s.position)&&
-      localConditions(s,topic)&&
+      (protocol?.canRefuse?protocol.canRefuse(s,topic):localConditions(s,topic))&&
       (!topic.afterIdentity||s.verified===id)&&(!topic.requiresOpened||openedBySubject(s))) {
       add('raise',id,{topic,completed:s.evidence.includes(topic.claim),
         blocked:hasFacts(s,topic.requires)?null:'尚缺提出此说法所需的材料。'});
@@ -680,8 +693,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     protocol?.negotiationCandidates?.(s,add);
     if(receipts?.opened) for(const rule of materialChecks.values()) if(localConditions(s,rule)) {
       add('compare',id,{variant:rule.resultFact,cost:rule.cost,completed:s.evidence.includes(rule.resultFact),
-        parameters:trial?{materialIds:[...rule.materials]}:undefined,
-        blocked:materialsReady(receipts.recorded,rule)?null:'尚缺现场核对所需的材料或依据。'});
+        parameters:trial||comparisonKind?{materialIds:[...rule.materials]}:undefined,
+        blocked:materialsReady(receipts.recorded,rule)&&(!comparisonKind||protocol.ready(s))?null:'尚缺现场核对所需的材料或依据。'});
     }
     for(const offer of offers.values()) if(localConditions(s,offer)&&hasFacts(s,offer.visibleWith??offer.requires)) {
       add('offer',id,{offer,blocked:offerReady(s,offer,receipts)?null:'尚缺本人核阅所需的事实或有效签收。'});
@@ -838,6 +851,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         if(args.materialId) message=learn([(entity.comparisons??entity.checks).find(c=>c.material===args.materialId).result]);
         else {
           Object.assign(event,{variant:choice.variant,at:s.position});
+          if(comparisonKind) protocol.apply(s,next,event);
           message=learn([choice.variant]);
         }
         break;
