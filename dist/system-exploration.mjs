@@ -13,6 +13,8 @@ import {createFieldRecords} from './world-field-records.mjs';
 import {createFieldArrangement} from './world-field-arrangement.mjs';
 import {createFieldContinuity} from './world-field-continuity.mjs';
 import {createFieldTrial} from './world-field-trial.mjs';
+import {createProtectedReview} from './world-protected-review.mjs';
+import {createSubjectTestimony} from './world-subject-testimony.mjs';
 import {createPrivateReview} from './world-private-review.mjs';
 import {createWitnessProtection} from './world-witness-protection.mjs';
 import {createMaterialComparison} from './world-witnessed-check.mjs';
@@ -23,6 +25,7 @@ import {createQuotedTransfer} from './world-quoted-transfer.mjs';
 import {verifiedFixedPack,scenePassageReaderVersion,offerBasisReaderVersion,isHotspotReader,isReviewedReader,isDisclosureReader,
   contractSettlementReaderVersion,initialAssociationReaderVersion,conditionalSignatureReaderVersion,linkedSignatureReaderVersion,
   witnessedCheckReaderVersion,preventionReaderVersion,stagedPreventionReaderVersion,continuityReaderVersion,custodyReaderVersion,
+  protectedReviewReaderVersion,subjectTestimonyReaderVersion,
   arrangementReaderVersion,accountabilityReaderVersion,verifiedReliefReaderVersion,privateReviewReaderVersion,independentReviewReaderVersion,
   crossSiteHandoffReaderVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,fieldTrialReaderVersion} from './fixed-pack.mjs';
 
@@ -99,6 +102,10 @@ const verbs = {
   destroyReviewRecord:{label:'毁弃查验纸条',category:'talk'},
   protectWitness:{label:'安置',category:'inspect'},
   settleObligation:{label:'与本人办理合同结清',category:'talk'},
+  liftDetention:{label:'解除扣押',category:'talk'},
+  confirmEvacuation:{label:'确认安全撤离',category:'talk'},
+  confrontOrder:{label:'当面对质',category:'talk'},
+  giveTestimony:{label:'请本人出庭陈述',category:'talk'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -130,7 +137,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     'identityProof','refusals','fieldwork','localPassage','undertaking','localHandoff','obligations','transfer','relief',
     'handoff','procedures','carriedReturn','localPublication','deviceTests','returnChannel',
     'publicCorrection','summoningSource','publicDisclosure','accountability','fieldTrial','continuityCheck','witnessedCustody',
-    'privateReview','witnessProtection'])&&Array.isArray(world.returnSites));
+    'privateReview','witnessProtection','protectedReview','subjectTestimony'])&&Array.isArray(world.returnSites));
   const {localPassage,undertaking,localHandoff,obligations,transfer,relief,handoff,procedures,carriedReturn,localPublication}=world;
   const channel=world.returnChannel!==undefined;
   const scenePassage=localPassage?.completionTarget!==undefined;
@@ -168,7 +175,10 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   requireWorld(continuity===(fixedBinding?.readerVersion===continuityReaderVersion));
   requireWorld(custody===(fixedBinding?.readerVersion===custodyReaderVersion));
   const privateReview=world.privateReview!==undefined,protection=world.witnessProtection!==undefined;
-  const materialReview=privateReview||protection;
+  const protectedReview=world.protectedReview!==undefined,testimony=world.subjectTestimony!==undefined;
+  const materialReview=privateReview||protection||protectedReview||testimony;
+  requireWorld(protectedReview===(fixedBinding?.readerVersion===protectedReviewReaderVersion));
+  requireWorld(testimony===(fixedBinding?.readerVersion===subjectTestimonyReaderVersion));
   requireWorld(privateReview===(fixedBinding?.readerVersion===privateReviewReaderVersion));
   requireWorld(protection===(fixedBinding?.readerVersion===independentReviewReaderVersion));
   const comparisonKind=fixedBinding?.readerVersion===witnessedCheckReaderVersion?'witness':
@@ -201,7 +211,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const protocols=[localPassage,custody?undefined:undertaking,localHandoff,releaseHandoff?undefined:obligations,transfer,relief,
     handoff,procedures,carriedReturn,localPublication,world.returnChannel,world.publicCorrection,
     world.summoningSource,world.publicDisclosure,world.fieldTrial,world.continuityCheck,world.witnessedCustody,
-    world.privateReview,world.witnessProtection,comparisonKind].filter(value=>value!==undefined);
+    world.privateReview,world.witnessProtection,world.protectedReview,world.subjectTestimony,comparisonKind].filter(value=>value!==undefined);
   const hasProtocol=protocols.length>0;
   const entityEvidence=!hasProtocol&&world.fieldwork===undefined&&Array.isArray(world.entities)&&
     world.entities.some(e=>e?.records!==undefined||e?.testimony!==undefined);
@@ -212,7 +222,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const witness=undertaking!==undefined&&undertaking?.kind===undefined;
   const legacy=witness&&!fieldSignature||service&&!quoted;
   const entityRecords=legacy||handoff||entityEvidence;
-  const namedExits=linked||legacy||procedures||entityEvidence||channel||quoted||correction&&world.links.some(l=>l.hotspot!==undefined);
+  const namedExits=protectedReview||linked||legacy||procedures||entityEvidence||channel||quoted||correction&&world.links.some(l=>l.hotspot!==undefined);
   if(guarded) requireWorld((fixedScene||fixedBinding?.readerVersion==='unified-1')&&pack.interactions===undefined);
   if(hasProtocol) requireWorld((!moving||conditional)&&protocols.length===1&&protocols[0]);
   requireWorld(only(negotiation,['identity','offers','opening','openingCost','openingOnIdentity','materialChecks'])&&
@@ -313,10 +323,10 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         quoted&&fieldRule.photos.some(p=>p.result===f.id)&&Array.isArray(f.capabilities)&&
           f.capabilities.every(isText)&&isText(f.limitationText))&&
       isText(f.label)&&isText(f.text)&&(entityEvidence?isText(f.source)&&/^[a-z][a-z0-9_-]*$/i.test(f.source):
-        legacy||linked||moving||comparisons||channel||quoted||correction?key(f.source):entities.has(f.source))&&['fact','claim'].includes(f.kind)&&
+        protectedReview||legacy||linked||moving||comparisons||channel||quoted||correction?key(f.source):entities.has(f.source))&&['fact','claim'].includes(f.kind)&&
       (f.identifies===undefined||f.kind==='fact'&&identityProof.includes(f.id)))&&
     [...entities.values()].every(e=>only(e,['id','label','confirmedLabel','kind','at','u','v','portraitKind','visualKind','reading','summoned',
-      ...(entityRecords?['testimony','records']:[]),...(legacy||fieldSignature?['evidenceSource']:[]),
+      ...(entityRecords?['testimony','records']:[]),...(protectedReview||legacy||fieldSignature?['evidenceSource']:[]),
       ...(comparisons?['comparisons']:[]),...(transfer&&!quoted||entityComparisons?['checks']:[])])&&
       ['person','object'].includes(e.kind)&&places.has(e.at)&&!places.get(e.at).terminal&&isText(e.label)&&point(e.u)&&point(e.v)&&
       (e.summoned===undefined||person(e)&&typeof e.summoned==='boolean')&&
@@ -381,6 +391,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const createProtocol=channel?createReturnChannel:quoted?createQuotedTransfer:resolution?createFieldResolution:service?createFieldService:
     obligationOutcome||accountability?createFieldArrangement:localHandoff||obligations?createFieldHandoff:
     fieldRecords?createFieldRecords:trial?createFieldTrial:
+    protectedReview?createProtectedReview:testimony?createSubjectTestimony:
     privateReview?createPrivateReview:protection?createWitnessProtection:
     linked?createLinkedSignatures:continuity||custody?createFieldContinuity:comparisonKind?createMaterialComparison:createFieldProtocol;
   const protocol=hasProtocol?createProtocol(world,{assert:requireWorld,only,key,positive,records,facts,entities,
@@ -392,6 +403,9 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     ['move','focus','verify','return','negotiate','offer','sign','raise','read','ask','relocate','closeInquiry']:
     relocationBasis?
     ['move','focus','verify','return','compare','negotiate','offer','raise','read','ask','relocate','closeInquiry']:
+    protectedReview||testimony?
+    ['move','focus','verify','return','compare','negotiate','offer','raise','read','ask',
+      'liftDetention','confirmEvacuation','confrontOrder','giveTestimony','closeInquiry']:
     trial||comparisonKind||materialReview?
     ['move','focus','verify','return','compare','negotiate','offer','raise','read','runTrial','recoverTrial','closeInquiry',
       'destroyReviewRecord','protectWitness']:
@@ -477,7 +491,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const receiptCopy=copy=>only(copy,['summary','steps'])&&isText(copy.summary)&&
     Array.isArray(copy.steps)&&copy.steps.every(isText);
   const exitIds=new Set(namedExits?world.links.map(link=>link.hotspot.id):[]);
-  if(legacy||linked||channel||correction&&namedExits) requireWorld(exitIds.size===links.size);
+  if(protectedReview||legacy||linked||channel||correction&&namedExits) requireWorld(exitIds.size===links.size);
   if(quoted) for(const l of links.values()) requireWorld(world.links.every(other=>
     other.from!==l.from||other.hotspot.id!==l.hotspot.id||
       sameJSON(l.hotspot,other.hotspot)&&l.u===other.u&&l.v===other.v));
@@ -928,6 +942,10 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       case 'verifySummoningSource':
       case 'issueDisclosurePermit':
       case 'signWitnessContract':
+      case 'liftDetention':
+      case 'confirmEvacuation':
+      case 'confrontOrder':
+      case 'giveTestimony':
       case 'destroyReviewRecord':
       case 'protectWitness':
       case 'preventAtSite':
