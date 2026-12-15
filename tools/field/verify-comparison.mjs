@@ -204,8 +204,22 @@ for(const [row,mapping,pin] of [
 }
 
 for(const [row,mapping] of [['lost.r11',witnessedChecks],['pursuit.r11',preventionChecks],
-  ['war.r10',instanceAndRecovery],['royal-mandate.r11',instanceAndRecovery]]) {
+  ['war.r10',instanceAndRecovery]]) {
   const {pack,binding}=await original(row,mapping);
   assert.throws(()=>createSystemExploration(pack,{fixedBinding:binding}),TypeError);
+}
+
+{
+  const {pack,binding,sourceMap}=await original('royal-mandate.r11',instanceAndRecovery);
+  assert.equal(binding.bundleSha256,'00114b9ee59e0b12ef9c873662a752edc5e26c0a9f66399b227823b0d035c9de');
+  assert.doesNotThrow(()=>createSystemExploration(pack,{fixedBinding:binding}));
+
+  // Consent still requires the subject's reply, but the reply no longer requires comparison.
+  const bad=structuredClone(pack);
+  const reply=bad.world.fieldwork.topics.find(t=>t.id==='release');
+  assert.deepEqual(reply.requires,['reason']);
+  reply.requires=[];
+  const fixedBinding=bind(bad,sourceMap);
+  assert.throws(()=>createSystemExploration(bad,{fixedBinding}),TypeError);
 }
 console.log('Comparison receipts, replay and unsupported extensions checked');

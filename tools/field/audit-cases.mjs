@@ -222,7 +222,7 @@ function inspect(ctx,row) {
   return {row,binding,bytes,pack,map,route,candidate,sourceBytes};
 }
 
-// These observations explain rejections. Only the real gates decide admission.
+// Describe pack features on both success and rejection. Only the real gates decide admission.
 function diagnose({binding,pack:{world:w}}) {
   const fields=[],missing=[];
   const allowed=['entities','facts','links','inventory','identitySources','returnSites','negotiation',
@@ -233,9 +233,9 @@ function diagnose({binding,pack:{world:w}}) {
     if(!['topics','pickups'].includes(key)&&list.length) fields.push('world.fieldwork.'+key);
   const topics=w.fieldwork?.topics??[];
   for(const t of topics) {
-    if(t.present) fields.push('topics.'+t.id+'.present');
+    if(t.present) fields.push('topics.'+t.id+'.present='+JSON.stringify(t.present)+'，地点 '+t.at);
     if(t.requiresIdentity&&!w.entities.find(e=>e.id===t.target)?.summoned)
-      fields.push('topics.'+t.id+'.requiresIdentity 仅支持本人目标，实际为 '+t.target);
+      fields.push('topics.'+t.id+'.requiresIdentity='+t.requiresIdentity+'，目标 '+t.target);
   }
   const checks=w.negotiation?.materialChecks??[];
   for(const c of checks) for(const key of ['witness','prevention'])
@@ -244,8 +244,8 @@ function diagnose({binding,pack:{world:w}}) {
     for(const key of ['cost','basisAction','present']) if(Object.hasOwn(offer,key)) fields.push('offers.'+offer.id+'.'+key);
     if(checks.length&&!checks.some(c=>offer.requires.includes(c.resultFact))) {
       const via=topics.filter(t=>t.records.some(id=>offer.requires.includes(id)));
-      fields.push('offers.'+offer.id+'.requires 未直接引用 materialChecks 结果 '+checks.map(c=>c.resultFact)+
-        '，实际依赖 '+offer.requires+(via.length?'，话题前置 '+via.flatMap(t=>t.requires??[]):''));
+      fields.push('offers.'+offer.id+'.requires='+JSON.stringify(offer.requires)+'，materialChecks 结果 '+checks.map(c=>c.resultFact)+
+        via.map(t=>'，topics.'+t.id+'.requires='+JSON.stringify(t.requires??[])).join(''));
     }
   }
   for(const i of w.inventory) if(!i.source&&(i.itemId!==undefined||i.uses!==null))
@@ -410,6 +410,21 @@ async function attempt(target,peer) {
   return result;
 }
 
+function directCounts(table) {
+  const full=table.filter(r=>r.scope==='full');
+  const count=test=>full.filter(r=>r.direct&&test(r.direct)).length;
+  const labels=['opening','middle','complete','settlement','home'];
+  return {
+    sourceProduction:full.filter(r=>r.sourceVerified===true&&r.production?.verified===true).length,
+    build:count(r=>r.strict.build===true),
+    registerForAdmission:count(r=>r.strict.registerForAdmission===true),
+    first:count(r=>r.first&&r.first===r.caseId&&r.failure?.stage!=='launch'),
+    completion:count(r=>r.completion),
+    cold:Object.fromEntries(labels.map(label=>[label,count(r=>r.cold[label])])),
+    settled:count(r=>r.settled===true),
+  };
+}
+
 async function audit() {
   const ctx=await inputs(),cases=new Map(),variants=new Map();
   for(const row of ctx.table) {
@@ -470,6 +485,7 @@ async function audit() {
     }
     console.log(JSON.stringify(row));
   }
+  summary.direct=directCounts(ctx.table);
   console.error(JSON.stringify(summary));
   if(errors.length||summary.passed!==106||summary.variantsPassed!==2) process.exitCode=1;
 }

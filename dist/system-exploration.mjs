@@ -74,11 +74,11 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const offers=index(negotiation.offers);
   const canAttend=(id,at)=>entities.get(id)?.at===at;
   const present=atPlace;
-  const fieldwork=createWorldFieldwork(world.fieldwork,{assert:requireWorld,only,index,records,facts,places,entities,
-    subject,openedBySubject,items,shared:!!inventory});
-  const offerKnown=id=>offers.has(id);
   const participants=ids=>ids===undefined||Array.isArray(ids)&&ids.length>0&&new Set(ids).size===ids.length&&
     ids.every(id=>person(entities.get(id)??{}));
+  const fieldwork=createWorldFieldwork(world.fieldwork,{assert:requireWorld,only,index,records,facts,places,entities,
+    subject,openedBySubject,participants,present,items,shared:!!inventory});
+  const offerKnown=id=>offers.has(id);
   const identitySite=negotiation?.identity;
   requireWorld(identitySite===undefined||only(identitySite,['at','visibleWith','present','cost'])&&canAttend(subject,identitySite.at)&&
     records(identitySite.visibleWith)&&participants(identitySite.present)&&(identitySite.cost===undefined||nonnegative(identitySite.cost)));
@@ -166,10 +166,23 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     !direct.has(rule.resultFact)&&!agreementFacts.includes(rule.resultFact)&&facts.get(rule.resultFact)?.kind==='fact'&&
     facts.get(rule.resultFact).source===subject&&!facts.get(rule.resultFact).identifies));
   const materialChecks=new Map(materialRules.map(rule=>[rule.resultFact,rule]));
+  // The only indirect proof is a single fact issued exclusively by the
+  // subject's in-person answer to a required comparison. Visibility is not proof.
+  function comparisonAnswer(id) {
+    const fact=facts.get(id);
+    if(fact.source!==subject||fact.identifies||agreementFacts.includes(id)) return false;
+    const producers=world.fieldwork.topics.filter(t=>t.records.includes(id));
+    const [topic]=producers;
+    const check=materialChecks.get(topic?.requires?.[0]);
+    return producers.length===1&&topic.records.length===1&&topic.kind==='ask'&&
+      topic.target===subject&&topic.at===negotiationPlace&&topic.requiresIdentity&&topic.requiresOpened&&
+      topic.requires?.length===1&&check&&!check.materials.includes(id)&&!check.requires.includes(id);
+  }
   if(materialChecks.size) requireWorld(materialChecks.size===materialRules.length&&
     !boundResults.some(id=>topicResults.has(id))&&
     materialRules.every(rule=>rule.requires.every(id=>direct.has(id)||materialChecks.has(id)))&&
-    negotiation.offers.every(offer=>offer.requires.some(id=>materialChecks.has(id))));
+    negotiation.offers.every(offer=>offer.requires.some(id=>materialChecks.has(id)||comparisonAnswer(id))));
+  const guardHistory=fieldwork.guardedReads||world.fieldwork.topics.some(t=>t.requires?.some(id=>materialChecks.has(id)));
   const interactions=createFieldInteractions(pack.interactions,{assert:requireWorld,only,key,entities,places,facts,
     topics:world.fieldwork?.topics??[],items:inventory??items,canAttend});
 
@@ -609,8 +622,22 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     rotation:item.rotation??0,rotatable:item.rotatable??false,origin:item.origin,
     ...(item.useUnit?{useUnit:item.useUnit,useLabel:item.useLabel}:{})});
 
-  function v03View(s) {
-    const choices=candidates(s);
+  // Only object reads can require people at the same site. Reserve space
+  // from static anchors so losing a person's actions won't move the read point.
+  const readPointV=new Map();
+  const clearance=.25; // Clears both sprites and labels in scene-gl's normalized scene.
+  for(const {target,present:actors} of world.fieldwork.topics) {
+    if(!actors||readPointV.has(target)) continue;
+    const {at,u,v}=entities.get(target);
+    if(!actors.some(id=>entities.get(id).u===u&&entities.get(id).v===v)) continue;
+    const nearby=[...world.entities,...world.links].filter(p=>(p.at??p.from)===at&&Math.abs(p.u-u)<clearance)
+      .map(p=>readPointV.get(p.id)??p.v);
+    const row=[v-clearance,v+clearance].find(y=>y>=.2&&y<=.85&&
+      nearby.every(other=>y<=other-clearance||y>=other+clearance));
+    if(row!==undefined) readPointV.set(target,row);
+  }
+
+  function v03View(s,choices=candidates(s)) {
     const visible=s.phase==='complete' ? new Set([pack.settlement]) :
       new Set([...s.visited,...[...links.values()].filter(link=>s.visited.includes(link.from)&&placeOpen(s,places.get(link.to)))
         .map(link=>link.to)]);
@@ -619,7 +646,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     const appearance=(entity,label)=>({id:entity.id,label,kind:entity.visualKind??entity.portraitKind??(person(entity)?'person':'object'),
       ...(entity.portraitKind?{portraitKind:entity.portraitKind}:{}),
       ...(person(entity)?{dialogue:true}:{}),
-      u:entity.u,v:entity.v,mode:'visible'});
+      u:entity.u,v:readPointV.get(entity.id)??entity.v,mode:'visible'});
     const exits=[];
     for(const link of localLinks) {
       const choice=choices.find(choice=>choice.target===link.id);
@@ -682,10 +709,10 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     return associateEvidenceDialogue(scene,event.facts??[],undefined,{includeThoughts});
   }
 
-  function dispatch(s,command,recordField) {
-    const reject=(code,text)=>({ok:false,state:s,view:v03View(s),reason:{code,text}});
+  function dispatch(s,command,recordField,choices=candidates(s)) {
+    const reject=(code,text)=>({ok:false,state:s,view:v03View(s,choices),reason:{code,text}});
     if(command?.revision!==s.revision) return reject('staleRevision','请刷新当前操作。');
-    const choice=candidates(s).find(a=>command.actionId===a.id);
+    const choice=choices.find(a=>command.actionId===a.id);
     if(!choice||choice.type!==command.type||!sameJSON(choice.args,command.args)) return reject('unavailable','现场没有这项可用操作。');
     if(!choice.enabled) return reject(choice.disabledReason.code,choice.disabledReason.text);
     const result=reduce(s,choice);
@@ -702,17 +729,34 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
 
   // Each person can receive at most one zero-cost verification (including a revisit).
   const maxChecks=[...entities.values()].filter(person).length;
-  function replay(raw,revision) {
+  function replay(raw,revision,live=false) {
     const checked=typeof raw==='string'?parseSnapshot(raw):{ok:true,value:raw};
     if(!checked.ok) return null;
     const input=checked.value;
     if(input?.version!==pack.version||input?.configId!==pack.configId||
       !nonnegative(input.seed)||!Array.isArray(input.history)||input.history.length>pack.timeLimit+maxChecks) return null;
     let state=createV03Run(input.seed), scene=null;
+    // The room owns entry supplies. Undo only this field's successful uses
+    // to recover a carried tool's starting balance. Replay checks every use
+    // below and must still earn all local pickups.
+    if(live&&inventory) for(const [id,uses] of Object.entries(input.inventory)) {
+      const item=items.get(id);
+      if(!item) state.inventory[id]=uses;
+      else if(item.origin==='bureau'&&item.uses!==null) {
+        const spent=input.history.filter(h=>h?.event?.type==='used'&&h.args?.instanceId===id).length;
+        if(!nonnegative(uses)||uses+spent>item.uses) return null;
+        state.inventory[id]=uses+spent;
+      }
+    }
     const fieldHistory=revision==='field'?createFieldHistory():null;
     for(const entry of input.history) {
       const option=candidates(state).find(a=>a.id===entry?.id);
       if(!option) return null;
+      if(live) {
+        if(!option.enabled||!sameJSON(option.args,entry.args)) return null;
+        state=reduce(state,option).state;
+        continue;
+      }
       const result=dispatch(state,{revision:state.revision,actionId:entry.id,args:entry.args,type:option.type},
         !!fieldHistory);
       if(!result.ok) return null;
@@ -726,7 +770,14 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     return sameJSON(input,state)?{state,scene,fieldHistory}:null;
   }
 
-  return {createV03Run,v03View,v03Dispatch:(s,command,{recordField=false}={})=>dispatch(s,command,recordField),
+  // Validate caller-supplied prefixes at the public boundary only. Replay
+  // generates its own states, so each gate sees exactly the earlier receipts.
+  function liveChoices(s) {
+    if(guardHistory&&!replay(s,undefined,true)) return [];
+    return candidates(s);
+  }
+  return {createV03Run,v03View:s=>v03View(s,liveChoices(s)),
+    v03Dispatch:(s,command,{recordField=false}={})=>dispatch(s,command,recordField,liveChoices(s)),
     loadV03Save:raw=>replay(raw)?.state??null,
     review:(s,revision)=>replay(s,revision)?.scene??null,
     reviewField:s=>replay(s,'field')?.fieldHistory??createFieldHistory()};
