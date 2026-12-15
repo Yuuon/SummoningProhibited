@@ -16,7 +16,7 @@ import {createFieldService} from './world-field-service.mjs';
 import {createFieldResolution,validateEntityEvidence} from './world-field-resolution.mjs';
 import {createReturnChannel} from './world-return-channel.mjs';
 import {createQuotedTransfer} from './world-quoted-transfer.mjs';
-import {verifiedFixedPack,scenePassageReaderVersion,isHotspotReader,isReviewedReader,isDisclosureReader,
+import {verifiedFixedPack,scenePassageReaderVersion,offerBasisReaderVersion,isHotspotReader,isReviewedReader,isDisclosureReader,
   witnessedCheckReaderVersion,preventionReaderVersion,continuityReaderVersion,custodyReaderVersion,
   crossSiteHandoffReaderVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,fieldTrialReaderVersion} from './fixed-pack.mjs';
 
@@ -139,7 +139,9 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   requireWorld(custody===(fixedBinding?.readerVersion===custodyReaderVersion));
   const comparisonKind=fixedBinding?.readerVersion===witnessedCheckReaderVersion?'witness':
     fixedBinding?.readerVersion===preventionReaderVersion?'prevention':undefined;
-  const fixedScene=scenePassage||fixedHandoff||fieldRecords||trial||continuity||custody||!!comparisonKind;
+  const relocationBasis=world.negotiation?.offers?.some(o=>o.basisAction!==undefined)??false;
+  requireWorld(relocationBasis===(fixedBinding?.readerVersion===offerBasisReaderVersion));
+  const fixedScene=scenePassage||fixedHandoff||fieldRecords||trial||continuity||custody||!!comparisonKind||relocationBasis;
   if(fixedScene) requireWorld(verifiedFixedPack(definition,fixedBinding));
   const quoted=transfer?.immediate===true;
   requireWorld(channel===(world.deviceTests!==undefined)&&quoted===(fixedBinding?.supplies!==undefined));
@@ -151,6 +153,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const negotiation=handoff?{offers:[]}:world.negotiation;
   const service=transfer!==undefined||relief!==undefined;
   const moving=!!world.fieldwork?.relocations?.length;
+  if(relocationBasis) requireWorld(moving);
   // A declared release input binds the obligation to this handoff's evidence chain.
   const protocols=[localPassage,custody?undefined:undertaking,localHandoff,releaseHandoff?undefined:obligations,transfer,relief,
     handoff,procedures,carriedReturn,localPublication,world.returnChannel,world.publicCorrection,
@@ -191,7 +194,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     ids.every(id=>person(entities.get(id)??{}));
   const fieldRule=entityRecords&&world.fieldwork===undefined?{topics:[]}:world.fieldwork;
   const fieldwork=createWorldFieldwork(fieldRule,{assert:requireWorld,only,index,records,facts,places,entities,
-    subject,openedBySubject,participants,atPlace,items,shared:!!inventory,world,moving,point,key,links,quoted,channel,timeLimit:pack.timeLimit});
+    subject,openedBySubject,participants,atPlace,items,shared:!!inventory,world,moving,relocationBasis,point,key,links,quoted,channel,timeLimit:pack.timeLimit});
   const {present,canAttend}=fieldwork;
   const offerKnown=id=>offers.has(id)||quoted&&transfer.quotes.some(q=>q.id===id);
   const identitySite=negotiation?.identity;
@@ -233,7 +236,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     (negotiation.opening===undefined||facts.has(negotiation.opening))&&
     (negotiation.openingCost===undefined||positive(negotiation.openingCost))&&
     (handoff||quoted||offers.size>0)&&[...offers.values()].every(o=>only(o,['id','requires','visibleWith','excludes','requiredActions','consent',
-      ...(comparisonKind?[comparisonKind==='witness'?'witnessedCheck':'prevention']:
+      ...(relocationBasis?['basisAction','present']:comparisonKind?[comparisonKind==='witness'?'witnessedCheck':'prevention']:
         continuity?['continuityCheck']:custody?['witnessedCustody',...(undertaking?['undertaking']:[])]:
         trial?['fieldTrial']:correction?['publicCorrection']:source?['summoningSource']:
         disclosure?['publicDisclosure',...(filed?['disclosureResolution']:[])]:
@@ -328,7 +331,9 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     subject,at:negotiationPlace,origins:fieldwork.origins,checks:materialChecks,independent,present,openedBySubject,
     comparisonRecords,refusals,places,links,sites,items,index,canAttend,text:isText,story,start:pack.start,binding:fixedBinding}):null;
   // These readers share the original order of live and replay choices.
-  const choiceOrder=trial||comparisonKind?
+  const choiceOrder=relocationBasis?
+    ['move','focus','verify','return','compare','negotiate','offer','raise','read','ask','relocate','closeInquiry']:
+    trial||comparisonKind?
     ['move','focus','verify','return','compare','negotiate','offer','raise','read','runTrial','recoverTrial','closeInquiry']:
     protocol?.choiceOrder??Object.keys(verbs);
   // Outside a protocol, the only indirect proof is the subject's in-person
@@ -345,7 +350,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   }
   if(materialChecks.size) requireWorld(materialChecks.size===materialRules.length&&
     !boundResults.some(id=>topicResults.has(id))&&
-    materialRules.every(rule=>rule.requires.every(id=>direct.has(id)||materialChecks.has(id)))&&
+    materialRules.every(rule=>rule.requires.every(id=>direct.has(id)||materialChecks.has(id)||
+      relocationBasis&&id===fieldwork.move.resultFact))&&
     (protocol||negotiation.offers.every(offer=>offer.requires.some(id=>materialChecks.has(id)||comparisonAnswer(id)))));
   const guardHistory=guarded||fieldwork.guardedReads||fieldRule.topics.some(t=>t.requires?.some(id=>materialChecks.has(id)));
   const interactions=createFieldInteractions(pack.interactions,{assert:requireWorld,only,key,entities,places,facts,
@@ -516,8 +522,10 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   // authorize the next comparison, an offer, or a return.
   function comparisonRecords(s) {
     const recorded=new Set(),revisions=new Map();
+    const moved=relocationBasis&&fieldwork.basisRevision(s);
     let identified=false,opened=false;
     for(const [index,{id,args,event}] of s.history.entries()) {
+      if(index+1===moved) recorded.add(fieldwork.move.resultFact);
       if(args?.targetId!==event.target) continue;
       if(event.type==='identified'&&event.target===subject&&id==='verify:'+subject&&event.outcome==='confirmed') {
         const proof=identityProof.filter(ref=>recorded.has(ref));
@@ -548,6 +556,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     return {opened,recorded,revisions};
   }
   const offerReady=(s,offer,receipts)=>localConditions(s,offer)&&hasFacts(s,offer.requires)&&
+    (!offer.basisAction||fieldwork.basisRevision(s)>0)&&
     (!protocol||protocol.current(s,offer))&&
     (!receipts||offer.requires.every(id=>!materialChecks.has(id)||receipts.recorded.has(id)))&&
     (!offer.requiredActions||!!consentActionBasis(s,offer));
@@ -567,6 +576,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       ((guarded||materialChecks.size)&&(receipt.revision!==s.revision||receipt.elapsed!==s.elapsed||s.people[subject]!=='consented'||
         entry.id!=='offer:'+subject+':'+offer.id||!sameJSON(entry.args,{targetId:subject,offerId:offer.id})||
         !offerReady(s,offer,materialChecks.size?comparisonRecords(s):null)))||
+      (offer.basisAction&&!(receipt.basisRevision>0&&receipt.basisRevision<receipt.revision&&
+        receipt.basisRevision===event.basisRevision&&receipt.basisRevision===fieldwork.basisRevision(s)))||
       (offer.requiredActions&&!actionBasedConsent(s,offer,receipt,event))) return '尚未取得有效的本人同意。';
     return null;
   }
@@ -704,7 +715,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     protocol?.negotiationCandidates?.(s,add);
     if(receipts?.opened) for(const rule of materialChecks.values()) if(localConditions(s,rule)) {
       add('compare',id,{variant:rule.resultFact,cost:rule.cost,completed:s.evidence.includes(rule.resultFact),
-        parameters:trial||comparisonKind?{materialIds:[...rule.materials]}:undefined,
+        parameters:trial||comparisonKind||relocationBasis?{materialIds:[...rule.materials]}:undefined,
         blocked:materialsReady(receipts.recorded,rule)&&(!comparisonKind||protocol.ready(s))?null:'尚缺现场核对所需的材料或依据。'});
     }
     for(const offer of offers.values()) if(localConditions(s,offer)&&hasFacts(s,offer.visibleWith??offer.requires)) {
@@ -880,6 +891,10 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         next.consentReceipt={recipientId:target,consent:true,offerId:event.offer,elapsed:next.elapsed,revision:next.revision,
           ...(choice.offer.consent===undefined?{}:{evidenceId:choice.offer.consent})};
         protocol?.consent(s,next.consentReceipt,event);
+        if(choice.offer.basisAction) {
+          event.basisRevision=fieldwork.basisRevision(s);
+          next.consentReceipt.basisRevision=event.basisRevision;
+        }
         if(choice.offer.requiredActions) {
           const basis={at:s.position,actionBasis:consentActionBasis(s,choice.offer)};
           Object.assign(event,basis);

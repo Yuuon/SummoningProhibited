@@ -2,12 +2,12 @@ import {derivedEvidenceSource} from './evidence-origin.mjs';
 import {sameJSON} from './v03-engine.mjs';
 
 export function createWorldFieldwork(rule,{assert,only,index,records,facts,places,entities,subject,openedBySubject,
-  participants,atPlace,items,shared,world,moving,point,key,links,quoted,channel,timeLimit}) {
+  participants,atPlace,items,shared,world,moving,relocationBasis,point,key,links,quoted,channel,timeLimit}) {
   const basis=world.localHandoff?.reviewBasis,escort=basis?.escort;
   assert(only(rule,['topics','actors','anchors','relocations','routes',...(quoted?['gear','photos']:shared?['pickups']:[])])&&
-    (rule.routes===undefined||Array.isArray(rule.routes)&&(!rule.routes.length||world.procedures||quoted||escort)));
+    (rule.routes===undefined||Array.isArray(rule.routes)&&(!rule.routes.length||world.procedures||quoted||escort||relocationBasis)));
   const routes=index(rule.routes??[]);
-  if(!quoted&&!escort) for(const row of routes.values()) assert(only(row,['id','entrance','moves'])&&links.has(row.id)&&
+  if(!quoted&&!escort&&!relocationBasis) for(const row of routes.values()) assert(only(row,['id','entrance','moves'])&&links.has(row.id)&&
     key(row.entrance)&&Array.isArray(row.moves)&&!row.moves.length);
   const topics=index(rule.topics);
   const {actors:people=[],anchors:groups=[],relocations:moves=[]}=rule;
@@ -15,7 +15,14 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
   const [move]=moves;
   const has=(s,list=[])=>list.every(id=>s.evidence.includes(id));
   const layout=(id,at)=>actors.get(id)?.layouts.find(row=>row.at===at);
-  const canAttend=(id,at)=>entities.has(id)&&(entities.get(id).at===at||actors.has(id)&&(quoted?layout(id,at):move?.to===at));
+  function canAttend(id,at) {
+    if(!entities.has(id)) return false;
+    if(entities.get(id).at===at) return true;
+    if(!actors.has(id)) return false;
+    if(quoted) return !!layout(id,at);
+    if(move?.to===at&&move.actors.includes(id)) return true;
+    return relocationBasis&&rule.routes.some(r=>r.moves.some(m=>m.actor===id&&m.to===at));
+  }
   const present=(s,id)=>atPlace(s,id)&&has(s,actors.get(id)?.visibleWith)&&
     (anchors.get(id)?.actors??[]).every(actor=>present(s,actor));
   const independent=(s,id)=>id!==escort?.actor&&!groups.some(g=>atPlace(s,g.id)&&g.actors.includes(id))&&
@@ -62,16 +69,21 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
     }
   } else if(!moving) assert(!actors.size&&!anchors.size&&!relocations.size);
   else {
-    // One explicit group departure. Travel never moves a person implicitly.
-    const {negotiation:n,refusals,identityProof}=world;
-    const party=ids=>Array.isArray(ids)&&participants(ids)&&ids.length===actors.size&&ids.every(id=>actors.has(id));
     assert(moves.length===1&&only(move,['id','at','target','actors','to','requires','excludes','resultFact','cost'])&&
-      party(move.actors)&&actors.has(subject)&&entities.get(move.target)?.kind==='object'&&
-      entities.get(move.target).at===move.at&&places.has(move.to)&&!places.get(move.to).terminal&&move.to!==move.at&&
-      records(move.requires)&&move.requires.length&&records(move.excludes)&&
+      Array.isArray(move.actors)&&participants(move.actors)&&move.actors.every(id=>actors.has(id)&&entities.get(id).at===move.at)&&
+      entities.get(move.target)?.at===move.at&&places.has(move.to)&&!places.get(move.to).terminal&&move.to!==move.at&&
+      records(move.requires)&&records(move.excludes)&&
       ![...move.requires,...move.excludes].includes(move.resultFact)&&facts.get(move.resultFact)?.kind==='fact'&&
       facts.get(move.resultFact).source===move.target&&!facts.get(move.resultFact).identifies&&
       Number.isSafeInteger(move.cost)&&move.cost>0);
+    if(relocationBasis) validateBasis();
+    else validateGroup();
+  }
+  function validateGroup() {
+    // One explicit group departure. Travel never moves a person implicitly.
+    const {negotiation:n,refusals,identityProof}=world;
+    const party=ids=>Array.isArray(ids)&&participants(ids)&&ids.length===actors.size&&ids.every(id=>actors.has(id));
+    assert(party(move.actors)&&actors.has(subject)&&entities.get(move.target).kind==='object'&&move.requires.length);
     for(const a of people) assert(only(a,['id','visibleWith','layouts'])&&entities.get(a.id).at===move.at&&
       (a.visibleWith===undefined||records(a.visibleWith))&&Array.isArray(a.layouts)&&
       new Set(a.layouts.map(x=>x.at)).size===a.layouts.length&&a.layouts.every(x=>
@@ -91,6 +103,58 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
         !r.afterIdentity&&!r.requiresOpened&&move.excludes.includes(r.claim)&&offer.excludes.includes(r.claim)&&
         r.excludes?.includes(move.resultFact)));
   }
+  function validateBasis() {
+    const {negotiation:n,refusals,identityProof}=world;
+    assert(!items.size&&rule.pickups===undefined&&world.identitySources===2&&identityProof.length===2&&
+      only(n,['identity','offers','materialChecks'])&&n.identity&&n.offers.length===1&&refusals?.length===1);
+    const [offer]=n.offers,[refusal]=refusals,checks=n.materialChecks??[];
+    const {target,at,to,resultFact:fact,actors:party}=move;
+    const destination=n.identity.at,transfer=party.includes(subject);
+    const [answer]=offer.requires;
+    const issued=[...rule.topics.flatMap(t=>t.records),fact,...checks.map(c=>c.resultFact),refusal.claim];
+    assert(only(offer,['id','requires','present','visibleWith','excludes','basisAction'])&&
+      sameJSON(offer.basisAction,{actionId:['relocate',target,move.id].join(':'),target,at,fact})&&
+      sameJSON(offer.requires,[answer,fact])&&sameJSON(offer.visibleWith,[])&&
+      records(issued)&&issued.length===facts.size&&new Set(issued).size===facts.size&&
+      people.every(a=>sameJSON(a,{id:a.id,layouts:[]})&&entities.get(a.id)?.kind==='person')&&
+      rule.topics.every(t=>t.records.length===1&&facts.get(t.records[0]).kind==='fact'&&
+        facts.get(t.records[0]).source===t.target&&t.at===entities.get(t.target).at)&&
+      [...identityProof,...move.requires].every(id=>rule.topics.some(t=>t.kind==='read'&&t.records.includes(id))));
+
+    // Either a handler sends the subject ahead, or bystanders leave the
+    // interview site. Only the latter destination is outside the travel graph.
+    assert(sameJSON(n.identity,{at:destination,visibleWith:transfer?[fact]:[]})&&
+      refusal.at===at&&refusal.target===(transfer?target:subject)&&
+      refusal.afterIdentity===!transfer&&refusal.requiresOpened===(transfer?undefined:true)&&
+      sameJSON(refusal.requires,[])&&sameJSON(refusal.excludes,transfer?[fact]:[answer,refusal.claim,fact])&&
+      sameJSON(move.excludes,[refusal.claim])&&sameJSON(offer.excludes,move.excludes));
+    if(transfer) assert(party.length===1&&target!==subject&&entities.get(target).kind==='person'&&
+      !anchors.size&&to===destination&&move.requires.length&&world.links.some(l=>l.to===to));
+    else assert(at===destination&&entities.get(subject).at===at&&!world.links.some(l=>l.from===to||l.to===to)&&
+      (party.length===1?party[0]===target&&!anchors.size:
+        entities.get(target).kind==='object'&&sameJSON(groups,[{id:target,actors:party}])));
+
+    if(checks.length) {
+      const [check]=checks;
+      assert(checks.length===1&&check.resultFact===answer&&sameJSON(check.requires,[fact])&&
+        check.materials.length===(transfer?3:2)&&identityProof.every(id=>check.materials.includes(id)===transfer)&&
+        sameJSON(check.excludes,move.excludes)&&offer.present===undefined&&!routes.size&&actors.size===party.length&&
+        rule.topics.every(t=>t.kind==='read'&&!t.present));
+      return;
+    }
+    // The escort joins only after the invitation and follows actual player travel.
+    const meeting=rule.topics.find(t=>t.records.includes(answer));
+    assert(!transfer&&meeting?.kind==='ask'&&offer.present?.length===1);
+    const [actor]=offer.present,[invite]=meeting.requires,invitation=rule.topics.find(t=>t.records.includes(invite));
+    assert(actors.size===party.length+1&&actors.has(actor)&&!party.includes(actor)&&actor!==subject&&
+      sameJSON(offer.present,[actor])&&sameJSON(meeting.present,offer.present)&&meeting.target===subject&&
+      meeting.requiresIdentity&&meeting.requiresOpened&&sameJSON(meeting.hideWith,move.excludes)&&
+      sameJSON(meeting.requires,[invite,fact])&&invitation?.target===actor&&invitation.requires.length===1&&
+      rule.topics.some(t=>t.target===actor&&t.records.includes(invitation.requires[0])&&!t.requires.length)&&
+      rule.topics.every(t=>t===meeting||t.kind==='read'&&!t.present)&&routes.size===links.size);
+    for(const {id,from,to} of links.values())
+      assert(sameJSON(routes.get(id),{id,moves:[{actor,from,to,escort:true,requires:[invite]}]}));
+  }
   // A world item is never issued on entry, even when it is story material.
   const pickups=index(rule.pickups===undefined?[]:rule.pickups);
   const claimed=new Set();
@@ -109,7 +173,8 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
       'independent','requiresOpened','requiresIdentity','present','cost',...(quoted?['holding','repeat','additional']:[])])&&places.has(row.at)&&canAttend(row.target,row.at)&&
       ['read','ask'].includes(row.kind)&&records(row.records)&&row.records.length>0&&
       records(row.requires??[])&&records(row.visibleWith??[])&&records(row.hideWith??[])&&
-      (row.present===undefined||objectRead&&participants(row.present)&&row.present.every(id=>canAttend(id,row.at)))&&
+      (row.present===undefined||(objectRead||relocationBasis&&row.kind==='ask'&&row.target===subject)&&
+        participants(row.present)&&row.present.every(id=>canAttend(id,row.at)))&&
       (row.requiresOpened===undefined||row.requiresOpened===true&&row.requiresIdentity===true)&&
       (row.requiresIdentity===undefined||row.requiresIdentity===true&&(row.target===subject||objectRead&&!row.requiresOpened))&&
       (row.cost===undefined||Number.isSafeInteger(row.cost)&&row.cost>0));
@@ -192,5 +257,12 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
     Object.assign(event,{type:'relocated',variant:move.id,from:move.at,to:move.to,actors:[...move.actors]});
     return learn([move.resultFact]);
   }
-  return {origins,candidates,travel,travelBlock,gear,guardedReads,present,canAttend,layout,anchors,independent,relocate,move};
+  function basisRevision(s) {
+    const {actionId,target,at,fact}=world.negotiation.offers[0].basisAction;
+    if(!s.evidence.includes(fact)||!move.actors.every(actor=>s.actorPositions[actor]===move.to)) return 0;
+    return 1+s.history.findIndex(({id,args,event})=>id===actionId&&args.targetId===target&&args.relocationId===move.id&&
+      event.type==='relocated'&&event.target===target&&event.variant===move.id&&event.from===at&&event.to===move.to&&
+      sameJSON(event.actors,move.actors)&&sameJSON(event.facts,[fact]));
+  }
+  return {origins,candidates,travel,travelBlock,gear,guardedReads,present,canAttend,layout,anchors,independent,relocate,move,basisRevision};
 }
