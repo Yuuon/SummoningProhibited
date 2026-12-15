@@ -59,9 +59,13 @@ node tools/field/browser-capacity.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE" "$PLAY
 node tools/field/browser-capacity.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE" "$PLAYWRIGHT_MODULE" "$CHROME" --baseline
 ```
 
-执行 `node tools/field/verify-guards.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE"`，核对新档双证、与／或条件、可选及不可达证据和真实 2×2 冲突。必得条件由数据判定，其余仅采信单案引擎在内存中执行送还并进入 `complete` 后的证据。只尝试直达移动和话题依赖链，未证实的组合不据此拒绝登记。
+执行 `node tools/field/verify-guards.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE"`，核对新档双证、与／或条件、可选及不可达证据、剧情优先级和真实 2×2 冲突。按顺序区分必真、必假和未知。高优先级已命中时，低优先级未知不影响决议。重演没有结果时，不能据此判定高优先级条件为假或下层剧情可达。
 
 执行 `node tools/field/browser-guards.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE" "$PLAYWRIGHT_MODULE" "$CHROME"`。仅在已复制 `browser-guards.mjs` 和 `capacity-guards.mjs` 的 fe237208 导出目录追加 `--baseline`，复现王道 R10 双证条件误拒。修订版默认自然抽取王道 R10 和其他首关，分别结案进入轻装、重装剧情。真实 2×2 冲突须显示重试，无出征按钮且不建档。
+
+在 790f3d 导出目录复制上述两个脚本后，给同一命令追加 `--priority-baseline`。从空白档主菜单自然抽王道 R12，首抽不符就关闭上下文重试。核对使用 `stone` 取得 `id-b`，结案后同时持有 `heavy` 和 `lower`。直行与回局补给各试不寄存、只存 `prior`、只存 `stone` 和双选，八次均须因容量被拒，取消和冷读后原档字节不变。
+
+默认模式要求同一重装优先配置在 Chrome 装载时即被拦截，不建档。轻装优先时沿用同一条 R12 路线取得两旗，直行进入轻装剧情，核对冷读、结案与归局。
 
 三关新档首关用相机后寄存，二关结案后跨页取回原相机并寄存 `new-0`，核对直行剩 4 次、冷读与通关归局。第三关抽到混沌时关闭该临时上下文重试。
 

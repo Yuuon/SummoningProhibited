@@ -90,12 +90,13 @@ export function fieldEvents(row,world,challenge) {
 // accepted offer. Only the consent record can be added after its exclusions.
 // Use the field engine for unresolved flags. An unproved branch
 // cannot justify rejecting a registration. Departure still checks the actual bag.
-function completionFlags(world,engine,events,rules) {
+function completionFlags({world,interactions},engine,events,rules) {
   const {negotiation,identityProof,identitySources}=world;
   const {identity,opening}=negotiation;
   const emits=facts=>new Set(events.filter(e=>(e.evidence??[]).every(id=>facts.has(id))).map(e=>e.flag));
-  const fixed=emits(new Set());
-  if(events.every(e=>fixed.has(e.flag))) return [fixed];
+  const known=emits(new Set());
+  const exactFlags=known=>({known,unknown:new Set()});
+  if(events.every(e=>known.has(e.flag))) return [exactFlags(known)];
   const records=new Map(world.facts.map(f=>[f.id,f]));
   const subject=world.entities.find(e=>e.summoned);
   const alternatives=[];
@@ -118,20 +119,34 @@ function completionFlags(world,engine,events,rules) {
     if(offer.consent!==undefined) must.add(offer.consent);
     alternatives.push({offer,required,proofs,flags:emits(must)});
   }
-  // Intersect flags, not facts: distinct offers may emit the same flag
-  // through different evidence conjunctions. Most cases end here.
-  if(alternatives.length&&alternatives.every(a=>events.every(e=>a.flags.has(e.flag))))
-    return [alternatives[0].flags];
+  // Intersect flags, not facts: distinct offers may emit the same flag.
+  // Only exclusions that survive consent can rule an event out. Failure
+  // to reconstruct a completion says nothing about its optional evidence.
+  const unknown=new Set();
+  for(const {flag,evidence=[]} of events) {
+    if(known.has(flag)) continue;
+    if(alternatives.length&&alternatives.every(a=>a.flags.has(flag))) known.add(flag);
+    else if(!alternatives.length||alternatives.some(({offer})=>
+      evidence.every(id=>id===offer.consent||!offer.excludes?.includes(id)))) unknown.add(flag);
+  }
+  const summary={known,unknown};
+  if(!unknown.size) return [summary];
 
-  // Suggest direct moves and topic dependencies only. The isolated field
-  // decides which actions can run and what evidence survives a full return.
+  // Follow declared positive dependencies only. A topic that sets a local
+  // flag is a suggestion, never proof that the action or flag is available.
+  const topics=world.fieldwork.topics;
+  const gates=new Map(interactions?.topics?.map(g=>[g.id,g]));
+  const setters=new Map();
+  for(const topic of topics) for(const flag of gates.get(topic.id)?.set??[])
+    if(!setters.has(flag)) setters.set(flag,topic);
+  const entities=new Map(world.entities.map(e=>[e.id,e]));
   function witness(offer,proof,wanted) {
     let state=engine.createV03Run(0),view=engine.v03View(state);
     const action=id=>view.actions.find(a=>a.id===id);
-    function step(actionId) {
-      const a=action(actionId);
+    const step=id=>dispatch(action(id));
+    function dispatch(a) {
       if(!a?.enabled) return false;
-      const result=engine.v03Dispatch(state,{actionId,type:a.type,args:a.args,revision:state.revision});
+      const result=engine.v03Dispatch(state,{actionId:a.id,type:a.type,args:a.args,revision:state.revision});
       if(!result.ok||result.state.phase==='failed') return false;
       ({state,view}=result);
       return true;
@@ -142,13 +157,27 @@ function completionFlags(world,engine,events,rules) {
       return link&&step('move:'+link.id);
     }
     const pending=new Set();
+    function prerequisites(guard) {
+      return (guard?.facts??[]).every(learn)&&(guard?.flags??[]).every(flag=>
+        state.flags?.includes(flag)||setters.has(flag)&&learn(setters.get(flag).records[0]));
+    }
     function learn(id) {
       if(state.evidence.includes(id)) return true;
       if(pending.has(id)) return false;
       pending.add(id);
-      const topic=world.fieldwork.topics.find(t=>t.records.includes(id));
-      return topic&&(topic.visibleWith??[]).every(learn)&&(topic.requires??[]).every(learn)&&
-        reach(topic.at)&&step([topic.kind,topic.target,topic.id].join(':'));
+      const topic=topics.find(t=>t.records.includes(id));
+      if(topic) {
+        const gate=gates.get(topic.id);
+        return (topic.visibleWith??[]).every(learn)&&(topic.requires??[]).every(learn)&&
+          prerequisites(gate?.visibleWhen)&&prerequisites(gate?.requires)&&
+          reach(topic.at)&&step([topic.kind,topic.target,topic.id].join(':'));
+      }
+      // Only the current action list can authorize a reading. Dispatch
+      // consumes any charge and enforces exclusions, location and time.
+      const source=entities.get(records.get(id).source),reading=source.reading;
+      return reading?.records.includes(id)&&reading.requires.every(learn)&&reach(source.at)&&
+        dispatch(view.actions.find(a=>a.type==='use'&&a.args.targetId===source.id&&
+          a.args.instanceId===reading.instanceId))&&state.evidence.includes(id);
     }
     if(!proof.every(learn)||!(identity?.visibleWith??[]).every(learn)||!reach(subject.at)||
        !step('verify:'+subject.id)) return;
@@ -178,14 +207,14 @@ function completionFlags(world,engine,events,rules) {
       const facts=witness(offer,[...sources.values()],wanted);
       if(facts) {
         const flags=emits(facts);
-        outcomes.set(JSON.stringify([...flags].sort()),flags);
+        outcomes.set(JSON.stringify([...flags].sort()),exactFlags(flags));
       }
     }
     for(const goal of goals) check(goal,ids);
     // A fallback may need a different subset of independent sources.
     if(ids.length>identitySources) for(const id of ids) check([],ids.filter(other=>other!==id));
   }
-  return [...outcomes.values()];
+  return [summary,...outcomes.values()];
 }
 
 // Check declared prefixes only. No seed, reservation or player choice is
@@ -199,12 +228,20 @@ export function checkStoryCapacity(itinerary,engines,events) {
   if(last===1) return;
   const relevant=new Set(replacements.filter(r=>r.stage<=last).flatMap(r=>r.flags));
   const visited=new Set(),outcomes=new Map();
-  function visit(stage,completed,flags,issued,afterChaos) {
+  function visit(stage,completed,known,unknown,issued,afterChaos) {
     // With static kits, the completed set also determines all prior supplies.
-    const key=JSON.stringify([stage,[...completed].sort(),[...flags].sort(),afterChaos]);
+    const key=JSON.stringify([stage,[...completed].sort(),[...known].sort(),[...unknown].sort(),afterChaos]);
     if(visited.has(key)) return;
     visited.add(key);
-    const rule=replacements.find(r=>r.stage===stage&&r.flags.every(f=>flags.has(f)));
+    // A false conjunct rules out the whole row. An unresolved row
+    // proves neither its destination nor any lower-priority fallback.
+    let rule;
+    for(const candidate of replacements) {
+      if(candidate.stage!==stage||candidate.flags.some(f=>!known.has(f)&&!unknown.has(f))) continue;
+      if(candidate.flags.some(f=>unknown.has(f))) return;
+      rule=candidate;
+      break;
+    }
     if(!rule&&stage===last) return;
     const canRoll=chaosChances[stage-1]&&!(afterChaos&&avoidConsecutiveChaos);
     const pool=rule?.pool??(canRoll?[...regular,...chaos]:regular);
@@ -222,11 +259,14 @@ export function checkStoryCapacity(itinerary,engines,events) {
         const local=events.get(ref).filter(e=>relevant.has(e.flag));
         outcomes.set(ref,target.completionFlags(local,replacements));
       }
-      for(const emitted of outcomes.get(ref))
-        visit(stage+1,next,new Set([...flags,...emitted]),items,isChaos);
+      for(const emitted of outcomes.get(ref)) {
+        const truth=new Set([...known,...emitted.known]);
+        const pending=new Set([...unknown,...emitted.unknown].filter(f=>!truth.has(f)));
+        visit(stage+1,next,truth,pending,items,isChaos);
+      }
     }
   }
-  visit(1,new Set(),new Set(),{},false);
+  visit(1,new Set(),new Set(),new Set(),{},false);
 }
 
 export function prepareFieldCase(pack,binding,inventory) {
@@ -276,7 +316,7 @@ export function prepareFieldCase(pack,binding,inventory) {
   const protectedCarry=inventory?[...required].filter(id=>!Object.hasOwn(starters,id)):[];
   return {
     ...engine,v03View,v03Dispatch,enter,starters,protectedCarry,
-    completionFlags:(events,rules)=>completionFlags(pack.world,engine,events,rules),
+    completionFlags:(events,rules)=>completionFlags(pack,engine,events,rules),
     fitsMinimum(issued) {
       const extra=protectedCarry.filter(id=>Object.hasOwn(issued,id));
       if(!extra.length) return true;

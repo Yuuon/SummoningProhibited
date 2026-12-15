@@ -4,6 +4,7 @@ import {paths} from './paths.mjs';
 import {bind} from './build.mjs';
 import {json} from './producer.mjs';
 import {afterDraws,pass} from './swap-sample.mjs';
+import {campaignDefinition} from '../../dist/v04-campaign-data.mjs';
 
 // Real five-stage follow-up (outside capacity): check each fresh opener
 // against a next case whose only identity action needs a never-issued item.
@@ -11,13 +12,13 @@ import {afterDraws,pass} from './swap-sample.mjs';
 const make=await samples(...process.argv.slice(2));
 const incompatible={name:'TypeError',message:'现场调度配置不兼容，必要支给无法装入手提箱。'};
 const light='local-check-2',heavy='local-check-3';
-function play({engine,config,routes},seed,destination,path) {
+function play({engine,config,routes},seed,destination,path,transfer=[]) {
   const view=s=>engine.v03View(s);
-  function send(s,actionId) {
+  function send(s,actionId,args={}) {
     const before=JSON.stringify(s);
     const action=view(s).actions?.find(a=>a.id===actionId);
     if(action) assert(action.enabled,actionId);
-    const command={actionId,type:action?.type??'run',args:action?.args??{},revision:s.revision};
+    const command={actionId,type:action?.type??'run',args:action?.args??args,revision:s.revision};
     const result=engine.v03Dispatch(s,command);
     assert(result.ok,JSON.stringify([command,result.reason]));
     assert.equal(JSON.stringify(s),before);
@@ -43,8 +44,10 @@ function play({engine,config,routes},seed,destination,path) {
     args:{id:pass.id,category:choice.category}});
   assert.equal(blocked.reason.code,'storyRequired');
   assert.equal(JSON.stringify(blocked.state),before);
-  for(const s of [closed,send(closed,'resupply')]) {
-    const next=send(s,'advance');
+  for(const departure of ['advance','resupply']) {
+    const committed=send(closed,departure,transfer.length?{transfer}:{});
+    const next=departure==='advance'?committed:send(committed,'advance');
+    assert.deepEqual((next.bureauHold??[]).map(i=>i.instanceId).sort(),transfer.slice().sort());
     assert.equal(next.plan.cursor,afterDraws(closed,2));
     assert.equal(next.field.caseId,destination);
     assert.equal(config.cases[destination].category,'story');
@@ -56,6 +59,105 @@ function play({engine,config,routes},seed,destination,path) {
   assert.equal(JSON.stringify(closed),before);
   return {closed,projection};
 }
+
+function editPack(row,files,edit) {
+  if(!edit) return;
+  const pack=JSON.parse(files.get('/'+row.binding.path));
+  edit(pack);
+  row.binding=bind(pack,{parent:row.binding.bundleSha256});
+  files.set('/'+row.binding.path,Buffer.from(json(pack)));
+}
+function priorityCase(priority,{edit,configure}={}) {
+  return make({priority,mutate(rows,files) {
+    const row=rows[1];
+    configure?.(row.round.events,row.round.routing.replacements,rows);
+    editPack(row,files,edit);
+  }});
+}
+const priorityLight=await make({priority:'light'});
+for(const route of paths['royal-mandate.r12']) for(const transfer of [[],['prior'],['stone'],['stone','prior']]) {
+  const {closed,projection}=play(priorityLight,0,light,route.split(' '),transfer);
+  assert.equal(closed.field.caseId,priorityLight.rows[1].id);
+  assert.deepEqual(projection.run.capacity.map(i=>i.instanceId).sort(),['prior','stone']);
+  assert.deepEqual(closed.flags,['heavy','lower']);
+}
+let heavyData;
+await assert.rejects(make({priority:'heavy',onData:data=>{heavyData=data}}),incompatible);
+const heavyConfig=JSON.parse(heavyData.get('/run-config.json'));
+assert.deepEqual(heavyConfig.itinerary.replacements,priorityLight.config.itinerary.replacements.slice().reverse());
+assert.deepEqual(heavyConfig.cases,priorityLight.config.cases);
+await assert.rejects(priorityCase('heavy',{configure(events){events[1].evidence=['id-b']}}),incompatible);
+console.log('R12 both routes and flags, ordered heavy refusal, light settlement with all four transfers per departure passed');
+
+// A real player can detour via the start. Direct moves in the witness
+// builder cannot reach the second proof on the first visit.
+function detour(pack) {
+  const link=pack.world.links.find(l=>l.id==='go-1-2');
+  link.requiresVisit=link.to;
+}
+const around=paths['royal-mandate.r12'][0].replace('move:go-1-2','move:go-1-0 move:go-0-2').split(' ');
+const uncertain=await priorityCase('light',{edit:detour});
+assert.deepEqual(play(uncertain,0,light,around).closed.flags,['heavy','lower']);
+await assert.rejects(priorityCase('heavy',{edit:detour}),incompatible);
+await assert.rejects(priorityCase('heavy',{edit:detour,configure(events) {
+  events[0].evidence=['id-b'];
+}}),incompatible);
+await assert.rejects(priorityCase('light',{edit:detour,configure(events,rules,rows) {
+  rows[0].round.events.push({flag:'elsewhere'});
+  rules[0].flags.push('elsewhere');
+}}),incompatible);
+await assert.rejects(priorityCase('light',{edit(pack) {
+  detour(pack);
+  pack.world.negotiation.offers[0].excludes.push('refusal0');
+},configure(events) {
+  events[1].evidence.push('refusal0');
+}}),incompatible);
+console.log('Unreplayed completion preserves priority, unknown blocks fallback, false wins in AND');
+
+// Neither rule is statically proved here. Only a full return using
+// the issued instrument and the gated topics can establish the conflict.
+const conditional=events=>{events[0].evidence=['front']};
+await priorityCase('heavy',{edit:detour,configure:conditional});
+await assert.rejects(priorityCase('heavy',{configure:conditional}),incompatible);
+// Either order of the two ordinary cases must preserve an established
+// flag when another case has only an unresolved source of the same flag.
+await assert.rejects(priorityCase('heavy',{edit:detour,configure(events,rules,rows) {
+  conditional(events);
+  rows[0].round.events.push({flag:'heavy'});
+  rows[0].round.routing.chaosChances.push(0);
+  for(const rule of rules) rule.stage=3;
+}}),incompatible);
+console.log('Conditional conflict requires a completed item reading and topic chain');
+
+// An optional chain of readings uses the same registered finite tool.
+// The final record beyond its charge limit cannot trigger a replacement.
+const camera=campaignDefinition.stages.expedition.items.find(i=>i.maxUses>0);
+const scan=i=>'scan-'+i;
+function scans(pack) {
+  const {world,story}=pack,{instanceId,origin,itemId,label,width,height,rotatable,maxUses}=camera;
+  const medium='photo';
+  world.inventory.push({id:instanceId,source:'expedition',origin,itemId,label,width,height,rotatable,
+    medium,visual:itemId,uses:maxUses});
+  const cards=story.investigation.investigationCards;
+  const target=world.entities.find(e=>e.reading);
+  for(let i=1;i<=maxUses+1;i++) {
+    const id=scan(i);
+    world.entities.push({...target,id,reading:{instanceId,medium,once:true,cost:1,
+      records:[id],requires:[i===1?'abandon':scan(i-1)],excludes:[]}});
+    world.facts.push({id,kind:'fact',source:id,label:id,text:id});
+    cards[id]=cards.front;
+  }
+}
+const scanCase=count=>priorityCase('heavy',{edit:scans,configure(events){events[0].evidence=[scan(count)]}});
+await assert.rejects(scanCase(camera.maxUses),incompatible);
+const exhausted=await scanCase(camera.maxUses+1);
+const sequence=paths['royal-mandate.r12'][0].split(' ');
+sequence.splice(-2,0,...Array.from({length:camera.maxUses},(_,i)=>'use:'+scan(i+1)+':'+camera.instanceId));
+const scanned=play(exhausted,0,light,sequence).closed;
+assert.equal(scanned.field.inventory[camera.instanceId],0);
+assert(scanned.field.evidence.includes(scan(camera.maxUses)));
+assert.deepEqual(scanned.flags,['lower']);
+console.log('Optional item evidence at the last charge, exhausted tool and actual light fallback passed');
 
 const sample=await make(),openers=new Set();
 const alternate=paths['royal-mandate.r10'][1].split(' ');
@@ -80,12 +182,7 @@ function variant(events,{reverse=false,edit,flags=['light']}={}) {
     first.round.events=events;
     rules[0].flags=flags;
     if(reverse) [rules[0].pool,rules[1].pool]=[rules[1].pool,rules[0].pool];
-    if(edit) {
-      const pack=JSON.parse(files.get('/'+first.binding.path));
-      edit(pack);
-      first.binding=bind(pack,{parent:first.binding.bundleSha256});
-      files.set('/'+first.binding.path,Buffer.from(json(pack)));
-    }
+    editPack(first,files,edit);
   }});
 }
 const both=await variant([event('truth','safe'),event('fake','safe')]);

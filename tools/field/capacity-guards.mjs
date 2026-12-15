@@ -6,20 +6,28 @@ import {json} from './producer.mjs';
 // The optional outcome reads the prior kit without requiring it for closure.
 export async function samples(source,reference) {
   const room=await swapSamples(source,reference);
-  return function make({conflict=false,onData,mutate}={}) {
+  return function make({conflict=false,priority,onData,mutate}={}) {
+    if(priority!==undefined&&!['heavy','light'].includes(priority)) throw new TypeError('Invalid priority');
     let data;
     return room({stages:2,story:'light',chaos:true,mutate(rows,files) {
       const [first,second,,,light,heavy]=rows;
       const read=row=>JSON.parse(files.get('/'+row.binding.path));
       const template=read(second).world.inventory[0];
       for(const row of rows) row.round.events=[];
-      if(!conflict) first.round.events=[{flag:'light',evidence:['id-a','id-b']}];
-      else second.round.events=[{flag:'light'}]; // Keep the priority flag registered.
       heavy.round.category='story';
-      light.round.routing.replacements.push({stage:2,flags:[],pool:[{caseRef:heavy.id,weight:1}]});
-      for(const row of [first,heavy]) {
+      const rules=light.round.routing.replacements;
+      rules.push({stage:2,flags:[],pool:[{caseRef:heavy.id,weight:1}]});
+      if(priority) {
+        second.round.events=[{flag:'heavy'},{flag:'lower',evidence:['front']}];
+        rules[0].flags=['lower'];
+        rules[1].flags=['heavy'];
+        if(priority==='heavy') rules.reverse();
+      } else if(!conflict) first.round.events=[{flag:'light',evidence:['id-a','id-b']}];
+      else second.round.events=[{flag:'light'}]; // Keep the priority flag registered.
+      const source=priority?second:first;
+      for(const row of [source,heavy]) {
         const pack=read(row);
-        pack.world.inventory.push({...template,id:row===first?'prior':'starter',width:2,height:2});
+        pack.world.inventory.push({...template,id:row===source?'prior':'starter',width:2,height:2});
         if(row===heavy) pack.interactions={flags:[],actions:[{
           id:'observe',verb:'survey',target:'sample-0',at:pack.start,
           outcomes:[{id:'seen',cost:1,when:{items:['prior']}},{id:'other',cost:1}],

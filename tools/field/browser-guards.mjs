@@ -7,19 +7,29 @@ import {open} from './local-room.mjs';
 
 const [source,reference,pw,chrome,...options]=process.argv.slice(2);
 const baseline=options[0]==='--baseline';
-assert.deepEqual(options,baseline?['--baseline']:[]);
+const priorityBaseline=options[0]==='--priority-baseline';
+assert.deepEqual(options,baseline?['--baseline']:priorityBaseline?['--priority-baseline']:[]);
 const make=await samples(source,reference);
 const raw=page=>page.evaluate(()=>localStorage.getItem('summoning-prohibited:single-run:1'));
 const item=(s,id)=>s.bag.find(i=>i.instanceId===id);
 const inventory=items=>Object.fromEntries(items.map(i=>[i.instanceId,i.usesLeft]));
 const camera='camera-1', incoming='new-0';
 
-async function rejected(browser,conflict) {
+function priorityRule(config,priority) {
+  const opening=Object.values(config.cases).find(row=>row.scriptId==='royal-mandate.r12');
+  assert.deepEqual(opening.events,[{flag:'heavy'},{flag:'lower',evidence:['front']}]);
+  const [high,low]=config.itinerary.replacements;
+  assert.deepEqual([high.flags,low.flags],priority==='heavy'?[['heavy'],['lower']]:[['lower'],['heavy']]);
+  return high;
+}
+
+async function rejected(browser,options={}) {
   // register fills this Map before engine creation. Serve those same bytes
   // so the browser independently loads the catalog, bindings and packs.
   let data;
   const capacity=/必要支给无法装入手提箱/;
-  await assert.rejects(make({conflict,onData:files=>{data=files}}),capacity);
+  await assert.rejects(make({...options,onData:files=>{data=files}}),capacity);
+  if(options.priority) priorityRule(JSON.parse(data.get('/run-config.json')),options.priority);
   const {page,enter,debug,close}=await open(browser,data);
   try {
     await enter();
@@ -28,7 +38,7 @@ async function rejected(browser,conflict) {
     assert(hits.some(h=>h.id==='entry-retry'));
     assert(!hits.some(h=>h.id==='run-launch'));
     assert.equal(await raw(page),null);
-    console.log(conflict?'Chrome rejected conflict':'Chrome reproduced false rejection',dialogError);
+    console.log('Chrome rejected',options.priority?'R12 priority heavy':options.conflict?'conflict':'R10 dual evidence',dialogError);
   } finally {await close()}
 }
 
@@ -73,6 +83,35 @@ async function play(browser,{data,engine,config,routes},exercise) {
     assert.equal(s.reports.length,s.index+1);
     assert.equal(s.phase,s.reports.length===s.plan.stages.length?'settlement':'between');
     return read(true);
+  }
+  async function blockedDepartures(closed) {
+    const bytes=await raw(page);
+    const actions=['run-advance','run-resupply'];
+    const supplies=['prior','stone'];
+    assert.deepEqual(engine.v03View(closed).run.capacity.map(i=>i.instanceId).sort(),supplies);
+    for(const action of actions) for(const transfer of [[],['prior'],['stone'],supplies]) {
+      await click(action);
+      const panel=transfer.length?'run-capacity':action;
+      if(transfer.length) {
+        await click(panel);
+        for(const id of transfer) await click('run-capacity-item:'+id);
+        for(const id of supplies) {
+          const option=await hit('run-capacity-item:'+id);
+          assert.equal(option.label.startsWith('✓ 寄存'),transfer.includes(id),id);
+        }
+      }
+      assert.equal((await debug()).dialogError,null);
+      assert.equal(await raw(page),bytes);
+      await click(panel+'-ok');
+      assert.match((await debug()).dialogError,/调整寄存或取回/);
+      assert.equal(await raw(page),bytes);
+      await click(panel+'-cancel');
+      for(const id of actions) assert(await hit(id),id);
+      assert.equal((await debug()).dialogError,null);
+      assert.equal(await raw(page),bytes);
+      assert.deepEqual(await read(true),closed);
+      console.log('Chrome refused',action,transfer,'unchanged after cancel and reload');
+    }
   }
   async function advance(s,...transfer) {
     const bytes=await raw(page);
@@ -126,8 +165,36 @@ async function play(browser,{data,engine,config,routes},exercise) {
     const first=config.cases[start.field.caseId];
     assert(['standard','abnormal'].includes(first.category));
     console.log('Natural launch',first.scriptId);
-    return await exercise({start,first,config,finish,advance,home});
+    return await exercise({start,first,config,finish,advance,home,blockedDepartures});
   } finally {await close()}
+}
+
+async function priorityRun(browser,priority) {
+  const sample=await make({priority});
+  const high=priorityRule(sample.config,priority);
+  async function exercise({start,first,finish,blockedDepartures,advance,home}) {
+    if(first.scriptId!=='royal-mandate.r12') return false;
+    const closed=await finish(start);
+    assert.equal(closed.phase,'between');
+    const proof=closed.field.history.find(step=>step.event.facts?.includes('id-b'));
+    assert.equal(proof?.event.type,'used');
+    assert.equal(proof.args.instanceId,'stone');
+    for(const id of ['id-b','front']) assert(closed.field.evidence.includes(id));
+    assert.deepEqual([...closed.flags].sort(),['heavy','lower']);
+    console.log('Chrome R12 acquired id-b via',proof.id,'closed with',closed.flags);
+    if(priority==='heavy') await blockedDepartures(closed);
+    else {
+      const next=await advance(closed);
+      assert.equal(next.plan.stages[1].replacement,true);
+      assert.equal(next.field.caseId,high.pool[0].caseRef);
+      assert(item(next,'prior'));
+      assert(!item(next,'starter'));
+      await home(await finish(next));
+      console.log('Chrome settled R12 and priority light',next.field.caseId);
+    }
+    return true;
+  }
+  while(!await play(browser,sample,exercise)) continue;
 }
 
 async function branches(browser) {
@@ -186,8 +253,12 @@ const {chromium}=await import(pathToFileURL(resolve(pw)));
 const browser=await chromium.launch({executablePath:chrome,headless:true,timeout:0,
   args:['--enable-unsafe-swiftshader','--disable-background-networking']});
 try {
-  await rejected(browser,!baseline);
-  if(!baseline) {
+  if(priorityBaseline) await priorityRun(browser,'heavy');
+  else if(baseline) await rejected(browser);
+  else {
+    await rejected(browser,{priority:'heavy'});
+    await priorityRun(browser,'light');
+    await rejected(browser,{conflict:true});
     await branches(browser);
     const capacity=await capacitySamples(source,reference);
     const sample=await capacity({stages:3,stage:2,spend:true});
