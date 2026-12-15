@@ -51,7 +51,7 @@ export function createMaterialTrace(check,{conclusion,inputs},{assert,only,origi
     return records?{subject,at,resultFact:check.resultFact,revision,...dialogue,
       ...(basis?{conclusion:basis}:{}),inputs:records}:null;
   }
-  return {originActions,validate,reading,upstream,provenance};
+  return {originActions,validate,reading,upstream,opening,provenance};
 }
 
 // These readings may precede identification and opening. Preserve their

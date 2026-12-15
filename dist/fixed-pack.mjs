@@ -112,6 +112,12 @@ const publishedBundles=new Map([
    '632c320264fb6a5d0aabb69fc22111c0187ec8e02395ef4500875ee158de6bb6'],
   ['cd5fe42733346fa7e2a2356f5f27617d75d9588fb1c7ae0e527bb8b07647a2e3',
    '5576f7a3b0ea96d724f6c8164f56bc7469486a3597d241d053ada716fcc03112'],
+  ['e5cdbf17f0395737f075c2a95750c911a461591454e9c5e5ba48c4595ef9241b',
+   'd01f7d94907c042ff74361128367be442391d053d949189b55d73bba2f1e3509'],
+  ['c48c540dd56b281a1d70a7ac64c573d0488113de3f41ffefcdb0b655bcca4624',
+   '74c7920745f81d7c6561c4b1ec00f6b1786af11f3bca0a39ab83ff6c202fca3a'],
+  ['59e71b106f389964c169940a3612d95053c9a411bd1e8b61f3654d1ba7c2b5f1',
+   'd9fd0418685dfa4263e7121958a18f53599059e93a63f5d7ce08208f4d8c1362'],
 ]);
 
 // Each version names a replay contract. An incompatible reader needs its own version.
@@ -149,6 +155,9 @@ export const subjectTestimonyReaderVersion = 'unified-31';
 const contactHandoffReaderVersion = 'unified-32';
 const witnessedStatementReaderVersion = 'unified-33';
 export const independentReviewReaderVersion = 'unified-35';
+export const pledgedReturnReaderVersion = 'unified-37';
+export const siteReturnReaderVersion = 'unified-39';
+export const allocationReturnReaderVersion = 'unified-42';
 export const isHotspotReader = v => [hotspotHandoffReaderVersion,separateHandoffReaderVersion,
   releaseHandoffReaderVersion,contactHandoffReaderVersion].includes(v);
 export const isReviewedReader = v => v===reviewedHandoffReaderVersion||v===escortedReviewReaderVersion;
@@ -163,9 +172,17 @@ export const supportsReaderVersion = v => isHandoffReader(v)||isDisclosureReader
     preventionReaderVersion,stagedPreventionReaderVersion,fieldTrialReaderVersion,arrangementReaderVersion,continuityReaderVersion,
     custodyReaderVersion,conditionalSignatureReaderVersion,verifiedReliefReaderVersion,accountabilityReaderVersion,
     linkedSignatureReaderVersion,privateReviewReaderVersion,protectedReviewReaderVersion,subjectTestimonyReaderVersion,
-    independentReviewReaderVersion].includes(v);
+    independentReviewReaderVersion,pledgedReturnReaderVersion,siteReturnReaderVersion,allocationReturnReaderVersion].includes(v);
 export function readerVersionForPack({world}) {
   const offers=world.negotiation?.offers,moves=world.fieldwork?.relocations;
+  // These protocols also had inspection-only builds. Never fall through
+  // to a generic undertaking, comparison or ordinary field reader.
+  if(world.allocation!==undefined)
+    return world.allocation?.delivery?.returnRule?.actionId?allocationReturnReaderVersion:undefined;
+  if(world.fieldTrial?.operation==='site-return-preview')
+    return world.fieldTrial.settlement?.agreement&&world.fieldTrial.settlement.departure?siteReturnReaderVersion:undefined;
+  if(world.carriedReturn?.mode==='pledged')
+    return world.carriedReturn.completion?.offer&&world.carriedReturn.completion.departure?pledgedReturnReaderVersion:undefined;
   const rule=world.undertaking;
   if(rule?.priorSignature!==undefined) {
     return rule.kind===undefined&&rule.readings?.length===2&&!moves?.length&&
@@ -330,6 +347,9 @@ export function createFixedPackLoader({manifest,readPack,sha256}) {
       binding.readerVersion===subjectTestimonyReaderVersion?'subject testimony':
       binding.readerVersion===privateReviewReaderVersion?'private review':
       binding.readerVersion===independentReviewReaderVersion?'independent review':
+      binding.readerVersion===pledgedReturnReaderVersion?'pledged return':
+      binding.readerVersion===siteReturnReaderVersion?'site return':
+      binding.readerVersion===allocationReturnReaderVersion?'allocation return':
       binding.readerVersion===fieldTrialReaderVersion?'field trial':
       binding.readerVersion===stagedPreventionReaderVersion?'staged prevention':
       [witnessedCheckReaderVersion,preventionReaderVersion].includes(binding.readerVersion)?'material comparison':

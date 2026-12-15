@@ -1,4 +1,5 @@
 import {sameJSON} from './v03-engine.mjs';
+import {createSiteTrial,siteTrialStages} from './world-site-trial.mjs';
 import {createMaterialTrace,validateComparisonField} from './world-witnessed-check.mjs';
 
 // Only a reversible trial has an object. Its identity lasts for this run of
@@ -58,15 +59,17 @@ function comparisonBasis(rule,context) {
     validOffer:offer=>offer.fieldTrial===id&&sameJSON(offer.requires,[outputs.at(-1)])&&sameJSON(offer.excludes,check.excludes)};
 }
 
-// The unified-20 actions run during the subject's open negotiation. The
-// comparison, refusal, consent and final return use the shared field reducer.
+// Site checks may precede identification. Only the trial itself needs
+// the subject's open negotiation, just like a comparison-based trial.
 export function createFieldTrial(world,context) {
   const {assert,subject,at}=context;
   const {fieldTrial:rule,negotiation}=world;
   const {id,action,operation,recovery}=rule;
   const reversible=operation==='reversible-comparison';
-  const {trialRecord,originActions,outputs,available,validOffer}=comparisonBasis(rule,context);
-  validateComparisonField(world,context,'fieldTrial',[rule.comparison,...outputs]);
+  const site=operation==='site-return-preview';
+  const basis=site?createSiteTrial(rule,context):comparisonBasis(rule,context);
+  const {trialRecord,originActions,outputs,available,validOffer}=basis;
+  if(!site) validateComparisonField(world,context,'fieldTrial',[rule.comparison,...outputs]);
   assert(validOffer(negotiation.offers[0]));
   const parameters=trial=>({trialId:id,...(trial?{trialRevision:trial.revision}:{})});
   const recoveryRecord=(trial,revision)=>({trialId:id,sourceAction:recovery.sourceAction,at,subject,
@@ -90,7 +93,7 @@ export function createFieldTrial(world,context) {
     const {recovery:restored}=s.fieldTrialState;
     const trial=priorTrial(s);
     if(!trial) return null;
-    const result={trialRevision:trial.revision};
+    const result=site?basis.consentBasis(trial):{trialRevision:trial.revision};
     if(!reversible) return restored===null?result:null;
     return restored&&restored.revision>trial.revision&&restored.revision<=s.revision&&
       sameJSON(restored,recoveryRecord(trial,restored.revision))&&recorded(s,restored,trial)?
@@ -109,6 +112,7 @@ export function createFieldTrial(world,context) {
     }
   }
   function apply(s,next,event,learn,{verb}) {
+    if(site&&verb!=='runTrial') return basis.applyEnvironment(s,next,verb,event,learn);
     const returning=verb==='recoverTrial';
     const trial=returning?priorTrial(s):trialRecord(s,next.revision);
     assert(trial);
@@ -120,17 +124,19 @@ export function createFieldTrial(world,context) {
   function authorized(s,receipt,event) {
     const result=completed(s);
     return !!result&&receipt.revision>(result.recoveryRevision??result.trialRevision)&&
-      [receipt,event].every(r=>r?.trialRevision===result.trialRevision&&r.recoveryRevision===result.recoveryRevision);
+      [receipt,event].every(r=>r?.trialRevision===result.trialRevision&&r.recoveryRevision===result.recoveryRevision)&&
+      (!site||basis.accepted(s,receipt,event,result));
   }
   return {
-    initial:()=>({fieldTrialState:{status:'untried',trial:null,recovery:null}}),
-    events:reversible?['field-trial','trial-recovered']:['field-trial'],
-    negotiationCandidates:candidates,originActions,apply,current:completed,authorized,
+    initial:()=>({fieldTrialState:{status:'untried',trial:null,recovery:null,...(site?{environment:basis.initial()}:{})}}),
+    candidates:basis.environmentCandidates,
+    events:site?[...siteTrialStages.map(step=>step.type),'field-trial']:reversible?['field-trial','trial-recovered']:['field-trial'],
+    negotiationCandidates:candidates,originActions,outputs,apply,current:completed,authorized,
     consent(s,receipt,event) {
       const revisions=completed(s);
       Object.assign(receipt,revisions);
       Object.assign(event,revisions);
     },
-    view:()=>({}),
+    view:s=>site?{fieldTrialState:structuredClone(s.fieldTrialState)}:{},
   };
 }

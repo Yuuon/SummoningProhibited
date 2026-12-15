@@ -206,7 +206,7 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
         assert(key(fact.source)&&!entities.has(fact.source)&&
           (!sourceByActor.has(row.target)||sourceByActor.get(row.target)===fact.source));
         sourceByActor.set(row.target,fact.source);
-      } else if(world.protectedReview||world.undertaking?.priorSignature||world.relief?.verification||world.procedures||world.publicCorrection&&fact.source!==row.target) {
+      } else if(world.allocation||world.protectedReview||world.undertaking?.priorSignature||world.relief?.verification||world.procedures||world.publicCorrection&&fact.source!==row.target) {
         // These records name their documentary source separately from the person or object.
         assert(key(fact.source)&&!entities.has(fact.source)&&peers.length===1);
       } else assert(peers.some(t=>t.target===fact.source));

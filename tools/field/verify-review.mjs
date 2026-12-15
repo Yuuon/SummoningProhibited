@@ -27,10 +27,24 @@ const loadEscort=createFixedPackLoader({manifest:[escort.binding],readPack:()=>e
 assert.deepEqual(await loadEscort(escort.binding),{pack:escort.pack,path:escort.binding.path});
 const totals={steps:0,cold:0,denied:0,tampered:0,invalid:0,renamed:0,roomCold:0};
 for(const [rowId,version] of [['lost.r05','unified-37'],['desire.r10','unified-39']]) {
-  const {binding,bytes}=refs.find(c=>c.rowId===rowId);
-  assert.equal(binding.readerVersion,version);
-  assert(!supportsReaderVersion(binding.readerVersion));
+  const {binding,bytes,pack,map}=refs.find(c=>c.rowId===rowId);
+  assert.deepEqual([binding.readerVersion,readerVersionForPack(pack),bind(pack,map)],[version,version,binding]);
+  assert(supportsReaderVersion(version));
   const load=createFixedPackLoader({manifest:[binding],readPack:()=>bytes,sha256});
+  assert.deepEqual(await load(binding),{pack,path:binding.path});
+}
+// Actual partial bindings from 349f641 tools/unified/build.mjs. Neither
+// historical prefix includes the agreement and departure actions.
+for(const [caseId,readerVersion,packSha256,bundleSha256] of [
+  ['lost-r05-pledge-witness','unified-36','98d1fd2e0c3ba4c9426943b69379fac1be8f579259643636fb4f93b972d30ea8',
+    '4aeaa13517ba5da46d3a800e6ea0c56b890670456485944efd7df87801398790'],
+  ['desire-r10-site-trial','unified-38','3f4e386c7de72286d1d24714c60fb6229352cc63bd3983ebe650878976694a3b',
+    '69a1b34dea2319e0e045afc05d87cedfa1191d5425769d481b055e777922e725'],
+]) {
+  const binding={contract:'system-exploration',caseId,configId:caseId,packVersion:caseId+'-1',
+    path:'partial/cases/'+caseId+'.json',readerVersion,packSha256,bundleSha256};
+  assert(!supportsReaderVersion(readerVersion));
+  const load=createFixedPackLoader({manifest:[binding],readPack:()=>assert.fail('Unsupported reader read the pack'),sha256});
   await assert.rejects(load(binding),{code:'unsupported-reader'});
   totals.invalid++;
 }

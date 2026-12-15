@@ -131,15 +131,16 @@ async function playRound(context,{rows,data,engine,routes},name,checks=departure
     assert(a?.enabled,id);
     const bytes=await raw();
     await select(view,id);
-    if(a.fieldReturn) {
-      assert.equal((await debug()).confirmMode,'field-return');
+    if(a.fieldReturn||a.fieldConfirmation) {
+      const mode=a.fieldReturn?'field-return':'field-action';
+      assert.equal((await debug()).confirmMode,mode);
       assert.equal(await raw(),bytes);
       await click('confirm-cancel');
       assert.equal(await raw(),bytes);
       const option=(await debug()).hits.find(h=>h.actionId===id);
       assert(option&&!option.disabled);
       await click(option.id);
-      assert.equal((await debug()).confirmMode,'field-return');
+      assert.equal((await debug()).confirmMode,mode);
       assert.equal(await raw(),bytes);
       await click('confirm-ok');
     }
@@ -165,11 +166,12 @@ async function playRound(context,{rows,data,engine,routes},name,checks=departure
       assert.deepEqual([s.phase,s.index,s.reports.length,f.revision,f.history,f.evidence],['field',i,i,0,[],[]]);
       assert(!f.verified&&!f.consentReceipt);
       checks.initial(f);
-      for(const id of route[name]) s=await step(s,id);
-      assert.equal(proof(s.field),route[name+'Hash']);
+      const path=route.name??name;
+      for(const id of route[path]) s=await step(s,id);
+      assert.equal(proof(s.field),route[path+'Hash']);
       assert.equal(s.phase,i?'settlement':'between');
       assert.deepEqual(s.reports[i].outcome,s.field.report.outcome);
-      console.log(name,f.caseId,s.field.revision,s.field.report.score);
+      console.log(path,f.caseId,s.field.revision,s.field.report.score);
     }
     const home=await room(s,'home');
     assert.deepEqual([home.phase,home.field,home.lastSettlement.finished,home.lastSettlement.reports],['room',null,true,s.reports]);
