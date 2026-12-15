@@ -1,6 +1,6 @@
 import {sameJSON} from './v03-engine.mjs';
 
-// Static cooperation, hotspot handoff or release. These rules issue records only.
+// Static cooperation, on-site handoff or release. These rules issue records only.
 // An item transfer, a moving participant or a second settlement needs its own contract.
 export function createFieldHandoff(world,{assert,only,key,positive,records,facts,entities,subject,at,
   checks,present,openedBySubject,comparisonRecords,origins,independent,story}) {
@@ -9,7 +9,8 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
     negotiation.opening===undefined&&negotiation.openingOnIdentity===undefined&&refusals.length&&
     (h||Array.isArray(obligations)&&obligations.length===1));
   const [offer]=negotiation.offers, rule=h??obligations[0];
-  const {ready,complete,hotspot,collaborator,evidenceInputs}=rule;
+  const {ready,complete,hotspot,collaborator,reviewBasis:basis}=rule;
+  const reviewed=h?.reviewBasis!==undefined;
   const onsite=h?.kind==='hotspot', completionAt=h?.completionAt??at;
   const id=h?h.id:rule.relationId, result=h?complete.fact:rule.resultFact;
   const claims=refusals.map(r=>r.claim);
@@ -30,29 +31,58 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
   for(const t of fieldwork.topics) {
     const [fact]=t.records;
     assert(t.records.length===1&&!topics.has(fact)&&facts.get(fact).source===t.target&&
-      facts.get(fact).kind==='fact'&&(t.kind==='read'?entities.get(t.target).kind==='object':
+      (facts.get(fact).kind==='fact'||reviewed&&refusals.some(r=>r.requires.includes(fact)))&&
+      (t.kind==='read'?entities.get(t.target).kind==='object':
         t.target===subject&&t.requiresIdentity&&t.requiresOpened));
     topics.set(fact,t);
   }
-  const produced=[...topics.keys(),...checks.keys(),...claims,result,...(h&&!onsite?[ready.fact]:[])];
+  const produced=[...topics.keys(),...checks.keys(),...claims,result,...(h&&!onsite&&!reviewed?[ready.fact]:[])];
   const direct=f=>topics.has(f)&&!facts.get(f).identifies;
   assert(list(produced)&&produced.length===facts.size&&identityProof.length===world.identitySources&&
     identityProof.every(f=>topics.get(f)?.kind==='read')&&refusals.every(r=>r.requires.every(direct)));
-  if(onsite) {
-    assert(only(h,['kind','id','subject','at','completionAt','hotspot','complete','evidenceInputs'])&&
+  if(onsite||reviewed) {
+    assert(only(h,reviewed?['kind','id','subject','at','hotspot','complete','reviewBasis']:
+      ['kind','id','subject','at','completionAt','hotspot','complete','evidenceInputs'])&&
       h.subject===subject&&(h.completionAt===undefined||key(h.completionAt)&&completionAt!==at)&&
-      entities.get(hotspot)?.kind==='object'&&entities.get(hotspot).at===completionAt&&
+      (onsite?entities.get(hotspot)?.kind==='object'&&entities.get(hotspot).at===completionAt:
+        h.kind==='subject'&&hotspot===subject)&&
       only(complete,['cost','requires','excludes','fact'])&&complete.cost===1&&output(result,hotspot)&&
-      excludes(complete.excludes)&&list(complete.requires)&&complete.requires.length===2&&
-      Array.isArray(evidenceInputs)&&evidenceInputs.length===2&&evidenceInputs.every((input,i)=>{
+      excludes(complete.excludes)&&list(complete.requires)&&
+      complete.requires.length===(reviewed?1:2));
+    if(reviewed) {
+      assert(only(basis,['inputs','conclusion','completion'])&&Array.isArray(basis.inputs)&&basis.inputs.length===2&&
+        sameJSON(offer.excludes,complete.excludes));
+      const {inputs,conclusion,completion}=basis;
+      assert(only(completion,['actionId','sourceAction','target','at','resultFact'])&&key(completion.sourceAction)&&
+        completion.actionId===['completeHandoff',hotspot,id].join(':')&&completion.target===hotspot&&
+        completion.at===at&&completion.resultFact===result&&sameJSON(complete.requires,[conclusion.fact]));
+      const requires=inputs.map(r=>r.fact);
+      assert(list(requires)&&independent(requires)===2&&!requires.includes(conclusion.fact));
+      for(const row of [...inputs,conclusion]) {
+        const t=topics.get(row.fact);
+        assert(only(row,['actionId','fact','source','at'])&&direct(row.fact)&&output(row.fact,row.source)&&
+          row.actionId===['read',t.target,t.id].join(':')&&row.source===t.target&&row.at===t.at&&
+          sameJSON(t.requires,row===conclusion?requires:[])&&sameJSON(t.hideWith,complete.excludes)&&
+          story.choices?.[row.actionId]&&story.nodes?.filter(n=>
+            sameJSON(n.when,{event:'researched',target:t.target,variant:t.id})).length===1);
+      }
+      assert(refusals.every(r=>r.requires.every(f=>facts.get(f).kind==='claim'&&!topics.get(f).requires.length)));
+    } else {
+      const {evidenceInputs}=h;
+      assert(Array.isArray(evidenceInputs)&&evidenceInputs.length===2&&evidenceInputs.every((input,i)=>{
         const origin=origins.get(input?.actionId);
         return only(input,['actionId','fact'])&&input.fact===complete.requires[i]&&direct(input.fact)&&
           origin?.kind==='read'&&sameJSON(origin.facts,[input.fact])&&origin.at===entities.get(origin.target).at;
       }));
+    }
+    // Only the conclusion can reuse one of its inputs' objects. It still
+    // needs its own action, card and prerequisites.
+    const shared=reviewed&&basis.inputs.some(r=>r.source===basis.conclusion.source);
+    const sources=[...topics.keys()].filter(f=>!shared||f!==basis.conclusion.fact);
     assert(only(negotiation,['identity','offers'])&&only(negotiation.identity,['at','visibleWith'])&&
       sameJSON(negotiation.identity.visibleWith,[])&&sameJSON(offer.visibleWith,[])&&
       identityProof.length>=2&&fieldwork.pickups===undefined&&world.entities.every(e=>e.kind==='object'||e.id===subject)&&
-      independent([...topics.keys()])===topics.size&&refusals.every(r=>list(r.requires))&&
+      independent(sources)===sources.length&&refusals.every(r=>list(r.requires))&&
       story.receipts?.[offer.id]?.steps?.length&&story.choices?.[['completeHandoff',hotspot,id].join(':')]&&
       story.nodes?.filter(n=>sameJSON(n.when,{event:'local-handoff-completed',target:hotspot,variant:id})).length===1);
     // Identity and field records are disjoint. Check the entire upstream
@@ -94,29 +124,40 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
     }
   }
 
-  const initial=()=>h?{localHandoffState:onsite?{complete:null}:{ready:null,complete:null}}:{obligations:{[id]:'active'}};
+  function initial() {
+    if(!h) return {obligations:{[id]:'active'}};
+    return {localHandoffState:reviewed?{review:null,complete:null}:onsite?{complete:null}:{ready:null,complete:null}};
+  }
   const opened=s=>present(s,subject)&&s.verified===subject&&openedBySubject(s);
   const allowed=(s,site=at)=>s.position===site&&!claims.some(f=>s.evidence.includes(f));
-  // Only the two named readings carry locations. Rebuild in rule order,
-  // even when the player visited the sources in the opposite order.
+  // Rebuild in rule order even when the player visited the sources in reverse.
+  const readings=reviewed?basis.inputs:rule.evidenceInputs;
   function inputs(s) {
     const rows=[];
-    for(const {actionId,fact} of evidenceInputs) {
+    for(const row of readings) {
+      const {actionId,fact}=row;
       const {target,at,variant}=origins.get(actionId);
       const revision=1+s.history.findIndex(entry=>entry.id===actionId&&entry.args.targetId===target&&
         entry.event.type==='researched'&&entry.event.target===target&&entry.event.at===at&&
         entry.event.variant===variant&&sameJSON(entry.event.facts,[fact]));
       if(!revision||!s.evidence.includes(fact)) return null;
-      rows.push({actionId,fact,at,target,revision});
+      rows.push(reviewed?{...row,revision}:{actionId,fact,at,target,revision});
     }
     return rows;
   }
+  const review=reviewed?{actionId:basis.conclusion.actionId,inputs,record(s,next,event) {
+    const record={ruleId:id,...basis.conclusion,inputs:inputs(s),revision:next.revision};
+    event.review=record;
+    next.localHandoffState={...s.localHandoffState,review:record};
+  }}:null;
   function candidates(s,target,add) {
     if(!allowed(s,completionAt)) return;
-    if(onsite) {
+    if(onsite||reviewed) {
+      if(!onsite&&!opened(s)) return;
       if(target===hotspot&&present(s,hotspot)) add('completeHandoff',target,{variant:id,cost:complete.cost,
-        parameters:{handoffId:id},category:'inspect',completed:!!s.localHandoffState.complete,
-        blocked:inputs(s)?null:'尚缺现场接续所需的调查记录。'});
+        parameters:{handoffId:id,...(reviewed?{materialIds:[...complete.requires]}:{})},
+        category:onsite?'inspect':'talk',completed:!!s.localHandoffState.complete,
+        blocked:(reviewed?s.localHandoffState.review:inputs(s))?null:'尚缺现场接续所需的调查记录。'});
     } else if(h) {
       const preparing=target===hotspot;
       if(!present(s,hotspot)||!preparing&&(target!==subject||!opened(s))) return;
@@ -142,8 +183,13 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
       return learn([result]);
     }
     const state=next.localHandoffState={...s.localHandoffState};
-    if(onsite) {
-      state.complete={ruleId:id,hotspotId:hotspot,at:completionAt,revision,sourceFact:result,inputs:inputs(s)};
+    if(onsite||reviewed) {
+      const proof=reviewed?{kind:h.kind,sourceAction:basis.completion.sourceAction,reviewRevision:state.review.revision,
+        ...(!onsite?{
+          identityRevision:1+s.history.findIndex(e=>e.id==='verify:'+subject&&e.event.outcome==='confirmed'),
+          openedRevision:1+s.history.findIndex(e=>e.id==='negotiate:'+subject&&e.event.type==='opened'),
+        }:{})}:{inputs:inputs(s)};
+      state.complete={ruleId:id,hotspotId:hotspot,at:completionAt,revision,sourceFact:result,...proof};
       Object.assign(event,{type:'local-handoff-completed',variant:id,at:completionAt,handoff:state.complete});
       return learn([result]);
     }
@@ -168,13 +214,18 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
       event.relationId===id&&event.target===rule.target&&event.facts.includes(result))?.event;
   }
   function consent(s,receipt,event) {
-    if(h) receipt.handoffRevision=event.handoffRevision=current(s).revision;
+    if(!h) return;
+    const record=current(s);
+    receipt.handoffRevision=event.handoffRevision=record.revision;
+    if(reviewed) receipt.reviewRevision=event.reviewRevision=record.reviewRevision;
   }
   function authorized(s,receipt,event) {
     const proof=current(s);
     return proof&&proof.revision<receipt.revision&&
-      (!h||receipt.handoffRevision===proof.revision&&event.handoffRevision===proof.revision);
+      (!h||receipt.handoffRevision===proof.revision&&event.handoffRevision===proof.revision)&&
+      (!reviewed||receipt.reviewRevision===proof.reviewRevision&&event.reviewRevision===proof.reviewRevision);
   }
-  return {initial,candidates,apply,current,consent,authorized,view:()=>({}),
-    originActions:onsite?new Set(evidenceInputs.map(input=>input.actionId)):undefined};
+  return {initial,candidates,apply,current,consent,authorized,review,view:()=>({}),
+    originActions:reviewed?new Set([...readings,basis.conclusion].map(r=>r.actionId)):
+      onsite?new Set(readings.map(r=>r.actionId)):undefined};
 }

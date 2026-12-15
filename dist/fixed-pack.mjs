@@ -20,6 +20,10 @@ const publishedBundles=new Map([
    '4879c0187a26ab2a8a09cd8b515b62fc6d77c632b456252da726b8b97084cac7'],
   ['e76a3d9cb7c125ebf54b5bd0fd557b83e913a6cdbdafbc783dc583871ac94e53',
    '13781b60e963c91c7af5a16d6ac78c0ab8ef0364f5e59ca3cb9b02ff0b53c4b1'],
+  ['eec41fa8067093629489b9c221a5362e9bdc7dbbbd66534aabdba51b9ca09a79',
+   'e210a76c156022ea9e70d0d95adc26f57b6e5ae8dc789b6719096aa33851f3fb'],
+  ['b12a72a334059b1469c7e8290a05076c8718dd13df8c37cc6d53788b7cdbf347',
+   'a0cf9ab18cb8530d3638e9e8be9a71ade31ab02bac143fa0da6aba88a701bb43'],
 ]);
 
 // Each version names a replay contract. An incompatible reader needs its own version.
@@ -28,10 +32,15 @@ const requiredOfferActionReaderVersion = 'unified-6';
 export const scenePassageReaderVersion = 'unified-10';
 const hotspotHandoffReaderVersion = 'unified-11';
 const separateHandoffReaderVersion = 'unified-13';
+export const reviewedHandoffReaderVersion = 'unified-19';
 export const isHotspotReader = v => v===hotspotHandoffReaderVersion||v===separateHandoffReaderVersion;
 
-export const supportsReaderVersion = v => isHotspotReader(v)||[readerVersion,requiredOfferActionReaderVersion,scenePassageReaderVersion].includes(v);
+export const supportsReaderVersion = v => isHotspotReader(v)||
+  [readerVersion,requiredOfferActionReaderVersion,scenePassageReaderVersion,reviewedHandoffReaderVersion].includes(v);
 export function readerVersionForPack({world}) {
+  // Preserve the escort contract's label without enabling its reader.
+  if(world.localHandoff?.reviewBasis?.escort!==undefined) return 'unified-27';
+  if(world.localHandoff?.reviewBasis!==undefined) return reviewedHandoffReaderVersion;
   if(world.localHandoff?.kind==='hotspot')
     return world.localHandoff.completionAt===undefined?hotspotHandoffReaderVersion:separateHandoffReaderVersion;
   if(world.localPassage?.completionTarget!==undefined) return scenePassageReaderVersion;
@@ -99,7 +108,8 @@ export function createFixedPackLoader({manifest,readPack,sha256}) {
     const key = fixedBindingKey(binding);
     const path = paths.get(key);
     if (path === undefined) fail('pack-not-registered',`Fixed case binding is missing from the manifest: ${key}.`);
-    const scene=binding.readerVersion===scenePassageReaderVersion?'passage':isHotspotReader(binding.readerVersion)?'handoff':null;
+    const scene=binding.readerVersion===scenePassageReaderVersion?'passage':
+      isHotspotReader(binding.readerVersion)||binding.readerVersion===reviewedHandoffReaderVersion?'handoff':null;
     if(scene&&reference.path!==undefined&&reference.path!==path)
       fail('invalid-binding',`Fixed ${scene} path does not match the manifest.`);
     let bytes;
