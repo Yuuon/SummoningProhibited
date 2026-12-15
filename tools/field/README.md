@@ -117,3 +117,13 @@ node tools/field/verify-supply.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE"
 Node 从同一次出征分别直行、换关后补给换回，两路合查六案。Chrome 在临时回环地址从空白上下文经主菜单自然抽一轮，点击画布核对换关、补给、送还、冷读、五份报告与归局入账。
 `verify-comparison` 另查材料对照回执、篡改拒绝与重放。`verify-supply` 用夹具复现缺件受阻，核对严格准入拒绝及配发、拾取和替代取证路径。
 五关排除王道 R05、征战 R07、混沌及集团。仅供本机开发，不改正式入口或池、手工剧情、价格、平衡及真实存档。
+
+### 本机逐案审计
+
+在根目录用 Node 24 执行。沿用上面的两个只读目录，保留候选目录的同级来源说明及参考树的 Git 历史。`SOURCE_BUILD` 指向该参考树用 `c50b6732` 的 `dist`、`docs`、`test/fixtures/trace-camera.json` 无开关复建的输出根目录。
+
+```sh
+node tools/field/audit-cases.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE" "$SOURCE_BUILD"
+```
+
+stdout 每个原表行一条 JSON，stderr 给汇总或输入错误。130 行中暂停 2、局部 2、未映射 20 只核来源。106 个原包按原绑定严格尝试，两份互动变体另列。每次用不同剧本配成共享背包两关，固定抽样输入为 7，核对目标首抽、主路线、本人同意、手动送还、归局及冷读。失败步从 1 起，准入前后尚未行动记 0。拒绝时仅诊断，未验证无损转换的包不计通过。输入异常或任一验收失败均返回非零。
