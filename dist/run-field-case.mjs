@@ -257,15 +257,119 @@ function completionFlags({world,interactions},engine,events,rules) {
   return [summary,...outcomes.values()];
 }
 
+// Trace positive prerequisites only. A missing item matters if it cuts off
+// every source combination or every offer. This is not a playthrough proof:
+// ignore timing, spent charges, reversible flags and mutually exclusive visits.
+function supplyCheck({world,interactions,start,nodes},starters,carry) {
+  const {identityProof,identitySources,fieldwork,negotiation}=world;
+  const gates=new Map(interactions?.topics?.map(g=>[g.id,g]));
+  const sources=new Map(world.facts.map(f=>[f.id,f.source]));
+  const places=new Map(nodes.map(n=>[n.id,n]));
+  const site=world.returnSites[0].at;
+  function possible(available,offer) {
+    const items=new Set(available),facts=new Set(),flags=new Set(),actions=new Set(),visited=new Set([start]);
+    const all=ids=>!ids||ids.every(id=>facts.has(id));
+    const any=ids=>!ids||ids.some(id=>facts.has(id));
+    let verified=false;
+    // Only authored flags depend on the interaction table. System attempts
+    // can set their own flags without any authored item condition.
+    const holds=g=>!g||((!g.verified||verified)&&all(g.facts)&&any(g.anyFacts)&&
+      (g.items??[]).every(id=>items.has(id))&&(g.flags??[]).every(id=>
+        flags.has(id)||!interactions.flags.includes(id)));
+    const learn=ids=>{for(const id of ids) if(!offer.excludes?.includes(id)) facts.add(id)};
+    const set=row=>{for(const id of row?.set??[]) flags.add(id)};
+    const size=()=>items.size+facts.size+flags.size+actions.size+visited.size+Number(verified);
+    let before;
+    do {
+      before=size();
+      for(const edge of world.links) {
+        const to=places.get(edge.to);
+        if(visited.has(edge.from)&&(!edge.requiresVisit||visited.has(edge.requiresVisit))&&
+           any(edge.requiresAny)&&all(to.requires)&&any(to.requiresAny)) visited.add(edge.to);
+      }
+      for(const pickup of fieldwork.pickups??[])
+        if(visited.has(pickup.at)&&all(pickup.requires)) items.add(pickup.item);
+      for(const {at,reading} of world.entities)
+        if(reading&&visited.has(at)&&items.has(reading.instanceId)&&all(reading.requires)) learn(reading.records);
+      for(const t of fieldwork.topics) {
+        const g=gates.get(t.id);
+        if(!visited.has(t.at)||t.requiresIdentity&&!verified||!all(t.visibleWith)||!all(t.requires)||
+           !holds(g?.visibleWhen)||!holds(g?.requires)||t.records.some(id=>offer.excludes?.includes(id))) continue;
+        learn(t.records);
+        actions.add([t.kind,t.target,t.id].join(':'));
+        set(g);
+      }
+      for(const a of interactions?.actions??[])
+        if(visited.has(a.at)&&holds(a.visibleWhen)&&holds(a.requires))
+          for(const outcome of a.outcomes) if(holds(outcome.when)) set(outcome);
+      for(const r of world.refusals??[])
+        if((!r.afterIdentity||verified)&&all(r.requires)) learn([r.claim]);
+      if(visited.has(site)&&all(negotiation.identity?.visibleWith)&&
+         new Set(identityProof.filter(id=>facts.has(id)).map(id=>sources.get(id))).size>=identitySources) {
+        verified=true;
+        if(negotiation.opening!==undefined) learn([negotiation.opening]);
+        for(const check of negotiation.materialChecks??[])
+          if(all(check.materials)&&all(check.requires)) learn([check.resultFact]);
+        if(all(offer.requires)&&all(offer.visibleWith)&&
+           (offer.requiredActions??[]).every(r=>actions.has(r.actionId))) return true;
+      }
+    } while(before!==size());
+    return false;
+  }
+  const cache=new Map();
+  return issued=>{
+    const missing=carry.filter(id=>!Object.hasOwn(issued,id));
+    if(!missing.length) return;
+    const key=JSON.stringify(missing);
+    if(!cache.has(key)) {
+      const available=new Set([...Object.keys(starters),...Object.keys(issued)]);
+      const enough=()=>negotiation.offers.some(offer=>possible(available,offer));
+      let issue;
+      if(!enough()) {
+        for(const id of missing) available.add(id);
+        // If even the full kit cannot establish the prerequisites, do not
+        // claim a specific item would fix them or silently admit the case.
+        if(!enough()) issue={missing,review:true};
+        else {
+          // Report one minimal set of missing instances, without unrelated
+          // feedback items. Alternative sets need not be enumerated.
+          for(const id of missing) {
+            available.delete(id);
+            if(!enough()) available.add(id);
+          }
+          issue={missing:missing.filter(id=>available.has(id))};
+        }
+      }
+      cache.set(key,issue);
+    }
+    return cache.get(key);
+  };
+}
+
+export function checkStoryCapacity(itinerary,engines,events,{requireCapacityProof=false}={}) {
+  const {challenge,replacements,regular,chaosChances}=itinerary;
+  const rules=challenge?[]:replacements;
+  const lastStory=depends=>rules.reduce((n,r)=>r.stage>n&&r.pool.some(depends)?r.stage:n,0);
+  const last=lastStory(row=>engines.get(row.caseRef).protectedCarry.length);
+  if(last>1) checkPrefixes(itinerary,engines,events,{last,strict:requireCapacityProof});
+  // Only strict registration checks issuance. Keep the packing threshold,
+  // its diagnostics and the isolated runtime independent of this pass.
+  if(requireCapacityProof) {
+    // An unrestricted opener tests the weakest possible ordinary kit.
+    // A forced opener can supply later ordinary draws, so follow its prefixes.
+    const opening=rules.some(r=>r.stage===1&&!r.flags.length);
+    const needsPrior=row=>engines.get(row.caseRef).missingSupply({});
+    const ordinaryEnd=regular.some(needsPrior)?(opening?chaosChances.length:1):0;
+    const end=Math.max(lastStory(needsPrior),ordinaryEnd);
+    if(end) checkPrefixes(itinerary,engines,events,{last:end,strict:true,supply:true});
+  }
+}
+
 // Check declared prefixes only. No seed, reservation or player choice is
 // consumed here. Different branches must never pool their issued instances.
-export function checkStoryCapacity(itinerary,engines,events,{requireCapacityProof=false}={}) {
-  const {challenge,replacements,regular,chaos,chaosChances,avoidConsecutiveChaos}=itinerary;
-  if(challenge) return;
-  let last=1;
-  for(const {stage,pool} of replacements)
-    if(stage>last&&pool.some(row=>engines.get(row.caseRef).protectedCarry.length)) last=stage;
-  if(last===1) return;
+function checkPrefixes(itinerary,engines,events,{last,strict,supply=false}) {
+  const {regular,chaos,chaosChances,avoidConsecutiveChaos}=itinerary;
+  const replacements=itinerary.challenge?[]:itinerary.replacements;
   const relevant=new Set(replacements.filter(r=>r.stage<=last).flatMap(r=>r.flags));
   const visited=new Set(),outcomes=new Map();
   let firstReview;
@@ -277,11 +381,15 @@ export function checkStoryCapacity(itinerary,engines,events,{requireCapacityProo
     visited.add(key);
     // A possible match leaves both its pool and the remaining choices
     // uncertain. A definite match masks all lower rows, even on such a path.
+    const missed=[];
     for(const candidate of replacements) {
       if(candidate.stage!==stage||candidate.flags.some(f=>!known.has(f)&&!unknown.has(f))) continue;
       const unresolved=candidate.flags.filter(f=>unknown.has(f));
+      // Even an uncertain higher rule shadows any lower rule requiring
+      // all of the same unresolved flags in this slot.
+      if(supply&&missed.some(group=>group.every(f=>unresolved.includes(f)))) continue;
       if(!unresolved.length) return follow(candidate);
-      if(!requireCapacityProof||firstReview) return;
+      if(!strict||firstReview) return;
       uncertain=true;
       follow(candidate);
       // On a miss with just one unresolved conjunct, it must be false
@@ -289,21 +397,34 @@ export function checkStoryCapacity(itinerary,engines,events,{requireCapacityProo
       if(unresolved.length===1) {
         unknown=new Set(unknown);
         unknown.delete(unresolved[0]);
-      }
+      } else if(supply) missed.push(unresolved);
     }
-    if(stage<last) follow(null);
+    // Across all pre-draws every unplayed ordinary script may be reserved.
+    // Swaps can only substitute another member of that same set.
+    if(stage<last||supply) follow(null);
 
     function follow(rule) {
-      const canRoll=chaosChances[stage-1]&&!(afterChaos&&avoidConsecutiveChaos);
+      const canRoll=!supply&&chaosChances[stage-1]&&!(afterChaos&&avoidConsecutiveChaos);
       const pool=rule?.pool??(canRoll?[...regular,...chaos]:regular);
       for(const row of pool) {
         const ref=row.caseRef,isChaos=chaos.includes(row);
         if(!isChaos&&completed.has(ref)) continue;
         const target=engines.get(ref);
         if(!target.fitsMinimum(issued)) {
+          if(supply) continue;
           if(rule&&!uncertain) throw new TypeError('现场调度配置不兼容，必要支给无法装入手提箱。');
           if(rule) firstReview??={stage,caseRef:ref,completed:[...completed].sort()};
           continue; // An impossible arrival cannot supply a later slot.
+        }
+        if(supply) {
+          const issue=target.missingSupply(issued);
+          if(issue) {
+            const {missing,review}=issue;
+            const cause={stage,caseRef:ref,completed:[...completed].sort(),missing};
+            if(!uncertain&&!review) throw new TypeError('现场必要物品未配发：'+missing.join('、'),{cause});
+            firstReview??=cause;
+            continue;
+          }
         }
         if(stage===last) continue;
         const next=new Set(completed).add(ref),items={...issued,...target.starters};
@@ -323,7 +444,8 @@ export function checkStoryCapacity(itinerary,engines,events,{requireCapacityProo
   visit(1,new Set(),new Set(),new Set(),{},false,false);
   // A complete witness proves that outcome only. Never clear an unresolved
   // risk on another branch, or hide a later proven conflict behind a review.
-  if(firstReview) throw new TypeError('现场调度容量安全性尚未证实，入池前须复核。',{cause:firstReview});
+  if(firstReview) throw new TypeError(supply?'现场必要物品供给尚未证实，入池前须复核。':
+    '现场调度容量安全性尚未证实，入池前须复核。',{cause:firstReview});
 }
 
 export function prepareFieldCase(pack,binding,inventory) {
@@ -373,6 +495,7 @@ export function prepareFieldCase(pack,binding,inventory) {
   const protectedCarry=inventory?[...required].filter(id=>!Object.hasOwn(starters,id)):[];
   return {
     ...engine,v03View,v03Dispatch,enter,starters,protectedCarry,
+    missingSupply:protectedCarry.length?supplyCheck(pack,starters,protectedCarry):()=>undefined,
     completionFlags:(events,rules)=>completionFlags(pack,engine,events,rules),
     fitsMinimum(issued) {
       const extra=protectedCarry.filter(id=>Object.hasOwn(issued,id));

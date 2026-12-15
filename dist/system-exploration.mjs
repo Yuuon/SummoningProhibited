@@ -23,6 +23,7 @@ const verbs = {
   attempt:{label:'尝试核实身份',category:'identify'},
   closeInquiry:{label:'结束本案调查',category:'action',cost:0},
   pickup:{type:'pickup',category:'pickup'},
+  compare:{label:'当面比对材料',category:'talk'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -53,7 +54,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','negotiation',
     'identityProof','refusals','fieldwork'])&&Array.isArray(world.returnSites));
   const {negotiation,identityProof}=world;
-  requireWorld(only(negotiation,['identity','offers','opening','openingCost','openingOnIdentity'])&&
+  requireWorld(only(negotiation,['identity','offers','opening','openingCost','openingOnIdentity','materialChecks'])&&
     (negotiation.openingOnIdentity===undefined||negotiation.openingOnIdentity===true&&
       negotiation.opening===undefined&&negotiation.openingCost===undefined));
   const places=index(pack.nodes), entities=index(world.entities), facts=index(world.facts);
@@ -152,6 +153,23 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       fact.kind==='fact'&&derivedEvidenceSource(fact)===null&&fact.source===id&&
       (!fact.identifies||identityProof.includes(record)&&fact.identifies===subject);
   }));
+  const {materialChecks:materialRules=[]}=negotiation;
+  const topicResults=new Set(world.fieldwork.topics.flatMap(topic=>topic.records));
+  const direct=new Set([...boundResults,...topicResults]);
+  const agreementFacts=[negotiation.opening,...negotiation.offers.map(o=>o.consent)];
+  requireWorld(Array.isArray(materialRules)&&materialRules.every(rule=>
+    only(rule,['at','target','materials','requires','excludes','requiresOpened','resultFact','cost'])&&
+    rule.target===subject&&rule.at===negotiationPlace&&rule.requiresOpened===true&&positive(rule.cost)&&
+    records(rule.materials)&&rule.materials.length>0&&independent(rule.materials)===rule.materials.length&&
+    records(rule.requires)&&records(rule.excludes)&&!rule.requires.includes(rule.resultFact)&&
+    rule.materials.every(id=>direct.has(id)&&facts.get(id).kind==='fact'&&!rule.requires.includes(id))&&
+    !direct.has(rule.resultFact)&&!agreementFacts.includes(rule.resultFact)&&facts.get(rule.resultFact)?.kind==='fact'&&
+    facts.get(rule.resultFact).source===subject&&!facts.get(rule.resultFact).identifies));
+  const materialChecks=new Map(materialRules.map(rule=>[rule.resultFact,rule]));
+  if(materialChecks.size) requireWorld(materialChecks.size===materialRules.length&&
+    !boundResults.some(id=>topicResults.has(id))&&
+    materialRules.every(rule=>rule.requires.every(id=>direct.has(id)||materialChecks.has(id)))&&
+    negotiation.offers.every(offer=>offer.requires.some(id=>materialChecks.has(id))));
   const interactions=createFieldInteractions(pack.interactions,{assert:requireWorld,only,key,entities,places,facts,
     topics:world.fieldwork?.topics??[],items:inventory??items,canAttend});
 
@@ -175,6 +193,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       (w.seen===undefined||s.history.some(entry=>entry.id===w.seen&&entry.event.type!=='exhausted'));
   }
   const outcomes=[...Object.values(eventTypes),'moved','focused','identified','used','opened','agreed','returned','refused','researched'];
+  if(materialChecks.size) outcomes.push('compared');
   const validWhen=when=>only(when,['event','target','outcome','basis','facts','acquired','offer','variant','before','state'])&&
     outcomes.includes(when.event)&&(when.target===undefined||entities.has(when.target)||when.event==='moved'&&links.has(when.target))&&
     records(when.facts??[])&&(when.variant===undefined||key(when.variant))&&
@@ -269,13 +288,50 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       basis.every(record=>record.revision<receipt.revision)&&
       sameJSON(receipt.actionBasis,basis)&&sameJSON(event.actionBasis,basis);
   }
-  const offerReady=(s,offer)=>localConditions(s,offer)&&hasFacts(s,offer.requires)&&
+  const materialsReady=(recorded,rule)=>rule.materials.every(id=>recorded.has(id))&&rule.requires.every(id=>recorded.has(id));
+  // Fold receipts in acquisition order. A result in evidence alone cannot
+  // authorize the next comparison, an offer, or a return.
+  function comparisonRecords(s) {
+    const recorded=new Set();
+    let identified=false,opened=false;
+    for(const {id,args,event} of s.history) {
+      if(args?.targetId!==event.target) continue;
+      if(event.type==='identified'&&event.target===subject&&id==='verify:'+subject&&event.outcome==='confirmed') {
+        const proof=identityProof.filter(ref=>recorded.has(ref));
+        identified=independent(proof)>=world.identitySources&&sameJSON(args.evidenceIds,proof);
+        opened=identified&&negotiation.openingOnIdentity&&event.opened===true;
+      }
+      if(identified&&event.type==='opened'&&event.target===subject&&id==='negotiate:'+subject) opened=true;
+      if(event.type==='compared') {
+        const rule=materialChecks.get(event.variant);
+        if(opened&&rule&&id==='compare:'+subject+':'+rule.resultFact&&event.target===subject&&event.at===rule.at&&
+          sameJSON(args,{targetId:subject,materialIds:rule.materials})&&sameJSON(event.facts,[rule.resultFact])&&
+          materialsReady(recorded,rule)&&s.evidence.includes(rule.resultFact)) recorded.add(rule.resultFact);
+        continue;
+      }
+      for(const ref of event.facts??[]) {
+        const source=facts.get(ref)?.source;
+        if(source!==event.target||!s.evidence.includes(ref)) continue;
+        const origin=fieldwork.origins.get(id),reading=entities.get(source)?.reading;
+        if(event.type==='researched'&&origin?.target===source&&origin.variant===event.variant&&origin.facts.includes(ref))
+          recorded.add(ref);
+        if(event.type==='used'&&reading?.records.includes(ref)&&args.instanceId===reading.instanceId&&
+          id==='use:'+source+':'+reading.instanceId&&Object.hasOwn(s.inventory,reading.instanceId)) recorded.add(ref);
+      }
+    }
+    return {opened,recorded};
+  }
+  const offerReady=(s,offer,receipts)=>localConditions(s,offer)&&hasFacts(s,offer.requires)&&
+    (!receipts||offer.requires.every(id=>!materialChecks.has(id)||receipts.recorded.has(id)))&&
     (!offer.requiredActions||!!consentActionBasis(s,offer));
   function returnBlock(s,entity) {
     const receipt=s.consentReceipt, offer=offers.get(receipt.offerId);
-    const event=s.history[receipt.revision-1]?.event;
+    const entry=s.history[receipt.revision-1],event=entry?.event;
     if(!sites.has(s.position)||s.verified!==entity.id||!receipt.consent||receipt.recipientId!==entity.id||
       !offer||event?.type!=='agreed'||event.offer!==offer.id||event.target!==entity.id||
+      (materialChecks.size&&(receipt.revision!==s.revision||receipt.elapsed!==s.elapsed||s.people[subject]!=='consented'||
+        entry.id!=='offer:'+subject+':'+offer.id||!sameJSON(entry.args,{targetId:subject,offerId:offer.id})||
+        !offerReady(s,offer,comparisonRecords(s))))||
       (offer.requiredActions&&!actionBasedConsent(s,offer,receipt,event))) return '尚未取得有效的本人同意。';
     return null;
   }
@@ -295,12 +351,13 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       if(proof) args.evidenceIds=proof;
       if(offer) args.offerId=offer.id;
       if(topic) args.topicId=topic.id;
+      if(verb==='compare'&&!blocked) args.materialIds=[...materialChecks.get(variant).materials];
       const gate=(verb==='ask'||verb==='read')&&interactions.gates.get(variant);
       if(gate&&!interactions.holds(s,gate.visibleWhen)) return;
       if(gate&&!interactions.holds(s,gate.requires)) blocked??='须先核查相关材料。';
       const tooLate=mustFinishBeforeLimit&&s.elapsed+cost>=pack.timeLimit;
       // A target-specific label or hint can disclose the answer before submission.
-      const copy=verb==='verify'?null:Object.hasOwn(labels,id)?labels[id]:null;
+      const copy=verb==='verify'||verb==='compare'&&blocked?null:Object.hasOwn(labels,id)?labels[id]:null;
       const presentation=copy?.variants?.find(row=>context(s,row.when))??copy;
       picks.push({verb,id,type:spec.type??'interact',target,args,offer,topic,variant,discovery,interaction,
         cost:completed?0:cost??link?.cost??spec.cost,
@@ -385,8 +442,13 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       add('negotiate',id,{cost:negotiation.openingCost});
       return;
     }
+    const receipts=materialChecks.size?comparisonRecords(s):null;
+    if(receipts?.opened) for(const rule of materialChecks.values()) if(localConditions(s,rule)) {
+      add('compare',id,{variant:rule.resultFact,cost:rule.cost,completed:s.evidence.includes(rule.resultFact),
+        blocked:materialsReady(receipts.recorded,rule)?null:'尚缺现场核对所需的材料或依据。'});
+    }
     for(const offer of offers.values()) if(localConditions(s,offer)&&hasFacts(s,offer.visibleWith??offer.requires)) {
-      add('offer',id,{offer,blocked:offerReady(s,offer)?null:'尚缺本人核阅所需的事实或有效签收。'});
+      add('offer',id,{offer,blocked:offerReady(s,offer,receipts)?null:'尚缺本人核阅所需的事实或有效签收。'});
     }
   }
 
@@ -482,6 +544,10 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       case 'negotiate':
         event.type='opened';
         message=negotiation.opening===undefined?'已听取本人的条件。':learn([negotiation.opening]);
+        break;
+      case 'compare':
+        Object.assign(event,{type:'compared',variant:choice.variant,at:s.position});
+        message=learn([choice.variant]);
         break;
       case 'offer':
         event.type='agreed';
@@ -612,7 +678,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
           speakerId:speaker?.id??'investigator',speakerLabel:speaker?(entityLabel(before,speaker)):'调查员',
           ...(speaker&&atPlace(before,speaker.id)?{anchorId:speaker.id}:{}),text:line.text};
       })};
-    const includeThoughts=Boolean(choice.topic?.requiresOpened);
+    const includeThoughts=choice.verb==='compare'||Boolean(choice.topic?.requiresOpened);
     return associateEvidenceDialogue(scene,event.facts??[],undefined,{includeThoughts});
   }
 

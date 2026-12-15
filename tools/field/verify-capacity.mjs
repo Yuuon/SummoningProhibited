@@ -73,8 +73,25 @@ if(args.includes('--baseline')) process.exit(0);
 const incompatible={name:'TypeError',message:'现场调度配置不兼容，必要支给无法装入手提箱。'};
 await assert.rejects(make({incoming:7}),incompatible);
 await assert.rejects(make({incoming:7,story:'public'}),incompatible);
-for(const options of [{challenge:true},{stage:1,story:'public'},{story:'other'}])
+for(const options of [{challenge:true},{story:'other'}])
   await make({incoming:7,...options});
+
+// On the first draw there is no earlier kit. Change only the topic requirement.
+const opener={incoming:7,stage:1,story:'public'};
+await assert.rejects(make(opener),{
+  name:'TypeError',message:'现场必要物品未配发：held-1',
+  cause:{stage:1,caseRef:'local-check-2',completed:[],missing:['held-1']},
+});
+const issued=driver(await make({...opener,topicItem:'new-0'}));
+const opening=issued.launch();
+assert.equal(issued.config.cases[opening.field.caseId].category,'story');
+assert.deepEqual(opening.bag.map(i=>i.instanceId).sort(),
+  [pass.id,'stone',...Array.from({length:7},(_,i)=>'new-'+i)].sort());
+assert(Object.hasOwn(opening.field.inventory,'new-0'));
+const closed=issued.finish(opening);
+assert.equal(closed.field.phase,'complete');
+assert.equal(closed.phase,'between');
+console.log('Stage 1 refused missing held-1 and closed with issued new-0 in a full box.');
 
 const limit=driver(await make({incoming:6}));
 const start=limit.finish(limit.launch(7));

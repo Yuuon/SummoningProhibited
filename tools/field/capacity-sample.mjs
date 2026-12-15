@@ -8,7 +8,7 @@ import {campaignDefinition} from '../../dist/v04-campaign-data.mjs';
 export async function samples(source,reference) {
   const room=await swapSamples(source,reference);
   return async function make({held=6,incoming=1,stages=2,stage=stages,story='ready',spend=false,
-    challenge=false,wide=false,material=false}={}) {
+    challenge=false,wide=false,material=false,topicItem='held-1'}={}) {
     const uses=new Map();
     const result=await room({stages,story,challenge,chaos:true,mutate(rows,files) {
       rows[0].round.routing.replacements[0].stage=stage;
@@ -24,7 +24,7 @@ export async function samples(source,reference) {
         const pack=read(row),{world}=pack;
         if(row.round.category==='story') {
           world.inventory.push(stone,...supplies('new-',incoming));
-          pack.interactions={flags:[],actions:[],topics:[{id:'sample-0',requires:{items:['held-1']}}]};
+          pack.interactions={flags:[],actions:[],topics:[{id:'sample-0',requires:{items:[topicItem]}}]};
         } else {
           if(!world.inventory.length) world.inventory.push(stone);
           world.inventory.push(camera,...supplies('held-',held));

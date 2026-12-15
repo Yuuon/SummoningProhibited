@@ -94,3 +94,26 @@ node tools/field/browser-guards.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE" "$PLAYWR
 仅本机开发工具可显式调用 `registerIsolatedPreview(rows,data)` 复演待补证组合。每行都须满足 `localPreview === true && roundOnly === true`，已证实的冲突仍拒绝。预览使用独立的内存 Map，不新增正式目录入口。`capacity-guards.mjs` 的夹具默认严格准入，只有本机测试显式调用 `samples(source,reference,{isolatedPreview:true})` 且每行均满足上述双标时，才允许隔离预览及通过 `onData` 导出 Chrome 负控的临时配置和目录。
 
 `verify-guards.mjs` 另测王道 R12 重装绕路，在 `go-0-2` 增加 `requiresAny: ['front']`。普通构建和登记均须拒绝第 2 关 `local-check-3` 并提示复核。隔离预览从新档先读 `front` 再绕路取证结案，核对八种出发组合均受阻。安全分支和可装箱的 2×1 支给仍可通过普通构建。
+
+### 本机六案选五关复验
+
+在本机隔离树根目录（基线 `b91185858269d0ce9cc3eaab2f157fc622890877`）执行。两个外部目录只读，`REFERENCE_TREE` 的 HEAD 固定为 `349f64174051bdd04a3b2cc57083fa6608c671bf`。`27f7ec5` 旧产物仅供核对身份，不计验收。
+先将 `PLAYWRIGHT_MODULE` 设为本机 Playwright 模块入口文件路径，`CHROME` 设为 Chrome 可执行文件路径。
+
+```sh
+CANDIDATE_DATA=../SummoningProhibited-story-completion/docs/story-drafts/candidate-data
+REFERENCE_TREE=../SummoningProhibited-unified-1212-desktop
+node tools/field/verify-five.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE"
+node tools/field/browser-five.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE" "$PLAYWRIGHT_MODULE" "$CHROME"
+node tools/field/verify-comparison.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE"
+node tools/field/verify-supply.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE"
+```
+
+`five-sample.mjs` 按原生产器重建，核对台账、来源映射、包摘要及剧情一致性。原表 `scriptId` 按 `ledgerCategory` 读取实际类别。
+- `standard` 为 `royal-mandate.r10`、`royal-mandate.r12`、`outsider.r09`。
+- `abnormal` 为 `lost.r10`、`trend.r06`、`fall.r10`。
+
+六案等权，共享背包，预抽五案留一案。内存登记经 `build({rows,data})` 严格检查容量与供给，不走隔离预览。主路线仅供专项操作。
+Node 从同一次出征分别直行、换关后补给换回，两路合查六案。Chrome 在临时回环地址从空白上下文经主菜单自然抽一轮，点击画布核对换关、补给、送还、冷读、五份报告与归局入账。
+`verify-comparison` 另查材料对照回执、篡改拒绝与重放。`verify-supply` 用夹具复现缺件受阻，核对严格准入拒绝及配发、拾取和替代取证路径。
+五关排除王道 R05、征战 R07、混沌及集团。仅供本机开发，不改正式入口或池、手工剧情、价格、平衡及真实存档。

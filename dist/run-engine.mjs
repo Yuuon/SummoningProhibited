@@ -78,7 +78,7 @@ export function createRoomEngine(config,packs,bindings=null,options) {
       throw new TypeError('无效的关卡事件声明：'+ref);
     progressEvents.set(ref,events);
   }
-  if(tool) checkStoryCapacity(config.itinerary,engines,progressEvents,options);
+  if(shared) checkStoryCapacity(config.itinerary,engines,progressEvents,options);
   const gear = new Map(config.equipment.map(row=>[row.item.instanceId,row]));
   if (!config.version || gear.size!==config.equipment.length || !natural(config.costLimit) ||
       !positive(config.scorePerCurrency) || !positive(config.scorePerSupplyPoint) ||
