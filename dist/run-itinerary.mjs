@@ -74,13 +74,13 @@ function compileScriptPool({regular,chaos,chaosChances,replacements = [],avoidCo
       throw new TypeError('混沌剧本与普通池或剧情关次共用标识：'+id);
   }
 
-  // Public availability depends only on the category and occupied scripts.
+  // Public availability uses category, script reservations and arrival capacity.
   // The unentered suffix reserves each pending script until its slot is replaced.
-  function replacement(plan,category) {
+  function replacement(plan,category,eligible) {
     const refuse = (code,text) => ({ok:false,plan,reason:{code,text}});
     if (!ordinaryCategories.includes(category)) return refuse('invalidCategory','无法指定此关卡类别。');
     const occupied = new Set(plan.stages.filter(stage=>!stage.isChaos).map(stage=>scriptId(stage.caseRef)));
-    const pool = ordinary.filter(row=>row.category === category && !occupied.has(row.scriptId));
+    const pool = ordinary.filter(row=>row.category === category && !occupied.has(row.scriptId) && (!eligible||eligible(row.caseRef)));
     if (!pool.length) return refuse('noEligibleScript','本轮没有可替换的该类别剧本。');
     return {ok:true,pool};
   }
@@ -112,18 +112,18 @@ function compileScriptPool({regular,chaos,chaosChances,replacements = [],avoidCo
       if (sample(rng) >= chance) return {...plan,cursor:rng.value};
       return replaceStage(plan,index,{...draw(chaos,rng),isChaos:true},rng);
     },
-    replacementReason(plan,index,category) {
+    replacementReason(plan,index,category,eligible) {
       checkNext(plan,index);
-      return replacement(plan,category).reason??null;
+      return replacement(plan,category,eligible).reason??null;
     },
     // index is the next unentered slot. The caller owns item use and arrival as one transaction.
     // The old reservation stays occupied until a different script is selected.
-    replaceNext(plan,index,category,flags,departureFlags=[]) {
+    replaceNext(plan,index,category,flags,departureFlags=[],eligible) {
       checkNext(plan,index);
       // Evaluate hidden rules only on submission, before sampling or spending.
       if (storyRule(index,flags,departureFlags))
         return {ok:false,plan,reason:{code:'storyRequired',text:'本次无法换关，道具未消耗。'}};
-      const choice=replacement(plan,category);
+      const choice=replacement(plan,category,eligible);
       if(!choice.ok) return choice;
       const {pool}=choice;
       const rng = {value:plan.cursor};

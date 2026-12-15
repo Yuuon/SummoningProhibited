@@ -50,12 +50,12 @@ export function catalogEntriesFor(rows) {
 export function localRoomRows(config) {
   if (typeof location==='undefined' || location.protocol!=='http:' || !isLocalPreview(new URL(location.href)))
     throw new TypeError('现场房间配置仅限本机。');
-  return config.itinerary.regular.map(({caseRef:id})=>{
+  return Object.keys(config.cases).map(id=>{
     const matches=catalog.filter(row=>row?.id===id);
     const row=matches[0];
     if (matches.length!==1 || row.localPreview!==true || row.roundOnly!==true ||
         row.binding?.caseId!==id || row.binding.path!=='cases/'+id+'.json' ||
-        !row.round || row.round.scriptId!==config.cases[id]?.scriptId)
+        !row.round || row.round.enabled===false || row.round.scriptId!==config.cases[id]?.scriptId)
       throw new TypeError('现场房间案包未登记。');
     return row;
   });

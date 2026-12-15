@@ -9,7 +9,7 @@ const physical=({itemId,label,origin,width=1,height=1,rotatable=false,maxUses,st
 
 // Only the physical definition travels. A reading protocol, its targeting
 // and counter captions belong exclusively to the currently loaded world.
-export function fieldInventory(packs,exchangePoints) {
+export function fieldInventory(packs,exchangePoints,tool) {
   if(!sameJSON(exchangePoints,fieldExchangePoints())) throw new TypeError('现场兑换表与既有规则不符。');
   const known=new Map(),definitions=new Map();
   for(const {world} of packs.values()) for(const item of world.inventory) {
@@ -36,6 +36,19 @@ export function fieldInventory(packs,exchangePoints) {
     if(known.has(instanceId)&&(shape.origin!=='bureau'||!sameJSON(known.get(instanceId),row)))
       throw new TypeError('跨关物品实例冲突。');
     known.set(instanceId,row);
+  }
+  // The room-issued supply is its own pinned definition. It cannot alias a
+  // local tool, a campaign definition or a world pickup, even if labels match.
+  if(tool!==undefined) {
+    if(!tool||Object.keys(tool).some(k=>!['id','label','visual','uses'].includes(k))||
+       ![tool.id,tool.label,tool.visual].every(v=>typeof v==='string'&&v.trim()&&v===v.trim())||
+       !/^[a-z][a-z0-9_-]*$/.test(tool.id)||!Number.isSafeInteger(tool.uses)||tool.uses<1||
+       known.has(tool.id)||definitions.has(tool.id)||Object.values(campaignDefinition.stages)
+         .some(stage=>stage.items.some(i=>i.itemId===tool.id||i.instanceId===tool.id)))
+      throw new TypeError('换关支给登记无效。');
+    const {id,label,visual,uses:maxUses}=tool;
+    known.set(id,{instanceId:id,itemId:id,label,visual,origin:'bureau',story:false,
+      maxUses,width:1,height:1,rotation:0,rotatable:false});
   }
   validateExchangeItems([...known.values()],exchangePoints);
 
@@ -83,5 +96,6 @@ export function fieldInventory(packs,exchangePoints) {
     }
     return v;
   }
-  return {bag,view,has:id=>known.has(id)};
+  const initial=()=>tool?bag({inventory:{[tool.id]:tool.uses}}):[];
+  return {bag,initial,view,has:id=>known.has(id)&&id!==tool?.id};
 }

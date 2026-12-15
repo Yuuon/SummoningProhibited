@@ -3,8 +3,8 @@ import { collectEvidenceDialogue, forgetRemovedEvidenceDialogue, withSceneContex
 import {createV03Engine,sameJSON} from './v03-engine.mjs';
 import {packings,validPlacements} from './v03-packing.mjs';
 import {inventoryManifest,transferInventory,validateExchangeItems} from './v03-campaign.mjs';
-import {compileItinerary} from './run-itinerary.mjs';
-import {fieldInventory,isFieldRoundVersion,prepareFieldCase} from './run-field-case.mjs';
+import {compileItinerary,ordinaryCategories} from './run-itinerary.mjs';
+import {fieldEvents,fieldInventory,isFieldRoundVersion,prepareFieldCase} from './run-field-case.mjs';
 
 const emptyBox = {items:[],tools:[],targets:[],endpoints:[],initial:[],discardable:[]};
 const levelOf = (s,id) => Object.hasOwn(s.levels,id) ? s.levels[id] : 0;
@@ -48,24 +48,25 @@ function prepareCase(pack,config) {
 export function createRoomEngine(config,packs,bindings=null) {
   const fieldRound=bindings!==null;
   const shared=fieldRound && config.inventoryMode==='shared-field';
-  if ((Object.hasOwn(config,'inventoryMode') && !shared) || Object.hasOwn(config,'swapTool') ||
+  const tool=config.swapTool;
+  if ((Object.hasOwn(config,'inventoryMode') && !shared) || (Object.hasOwn(config,'swapTool')&&(!shared||!tool)) ||
       fieldRound!==isFieldRoundVersion(config.version))
     throw new TypeError('不支持的房间配置。');
   if (fieldRound && (bindings.size!==packs.size || Object.keys(config.cases).length!==packs.size ||
       config.equipment.length || (!shared && !sameJSON(config.exchangePoints,{})) || config.itinerary.mode!=='script-pool' ||
-      !sameJSON(config.itinerary.chaosChances,[0,0]) || config.itinerary.chaos.length || config.itinerary.replacements.length))
-    throw new TypeError('现场房间只支持已登记的两关调查。');
-  const inventory=shared?fieldInventory(packs,config.exchangePoints):null;
+      (!tool&&(!sameJSON(config.itinerary.chaosChances,[0,0])||config.itinerary.chaos.length||config.itinerary.replacements.length))))
+    throw new TypeError('现场房间配置与登记不符。');
+  const inventory=shared?fieldInventory(packs,config.exchangePoints,tool):null;
   const planner = compileItinerary(config.itinerary,new Set(packs.keys()),config.cases);
   const engines = new Map();
   const progressEvents = new Map();
   for (const [ref,pack] of packs) {
     if (fieldRound) {
       const row=config.cases[ref];
-      if (row.catalog!==ref || pack.id!==ref || Object.hasOwn(row,'events'))
+      if (row.catalog!==ref || pack.id!==ref || (!tool&&Object.hasOwn(row,'events')))
         throw new TypeError('现场关卡与登记不符。');
       engines.set(ref,prepareFieldCase(pack,bindings.get(ref),inventory));
-      progressEvents.set(ref,[]);
+      progressEvents.set(ref,tool?fieldEvents(row,pack.world,config.itinerary.challenge):[]);
       continue;
     }
     engines.set(ref,prepareCase(pack,config));
@@ -112,6 +113,27 @@ export function createRoomEngine(config,packs,bindings=null) {
     const next=upcoming(s);
     return localEngine(next).fits(next.plan.stages[next.index].seed,bag);
   }
+  function swap(s,id,category,commit=false) {
+    if(!tool||id!==tool.id||!['between','supply'].includes(s.phase)) return null;
+    const item=s.bag.find(i=>i.instanceId===id);
+    const index=s.index+1;
+    // Only an explicitly public, unconditional story slot can affect the UI.
+    // Private flags are consulted by replaceNext after a real submission.
+    if(!config.itinerary.challenge&&config.itinerary.replacements.some(r=>
+       r.public===true&&r.stage===index+1&&!r.flags.length&&!r.atDeparture?.length))
+      return {reason:{code:'fixedStage',text:'下一关已指定，不能换关。'}};
+    if(!item||!positive(item.usesLeft)) return {reason:{code:'spent',text:'没有剩余次数。'}};
+    // Starting kits are static. Check the held layout without rolling a seed.
+    const fits=ref=>engines.get(ref).fits(0,s.bag);
+    const reason=planner.replacementReason(s.plan,index,category,fits);
+    if(reason||!commit) return {reason};
+    const result=planner.replaceNext(s.plan,index,category,[...s.progressFlags,...s.flags],s.departureFlags,fits);
+    if(!result.ok) return {reason:result.reason};
+    const bag=s.bag.map(i=>i===item?{...i,usesLeft:i.usesLeft-1}:i);
+    // One accepted command replaces the reservation, spends the instance and
+    // lands in the new field. Do not run the ordinary chaos roll afterwards.
+    return nextField({...s,index,plan:result.plan,bag});
+  }
   function equipment(s) {
     const rows=[...gear].map(([id,g])=>({id,label:g.item.label,cost:g.cost,points:g.points,selected:s.selected.includes(id),
       remaining:issued(s,id).maxUses,unit:g.item.useUnit,level:levelOf(s,id),nextPrice:g.upgrades[levelOf(s,id)]?.price??null}));
@@ -130,6 +152,10 @@ export function createRoomEngine(config,packs,bindings=null) {
       wallet:s.wallet,points:s.points,round:s.round,loadoutCost:s.selected.reduce((v,id)=>v+gear.get(id).cost,0),
       limit:config.costLimit,equipment:equipment(s),reports:s.reports,lastSettlement:s.lastSettlement,
       earned:fee(s.reports,config.scorePerCurrency),failed:s.field?.phase==='failed',bag:s.bag};
+    if (tool&&['between','supply'].includes(s.phase)) {
+      controls.swap={id:tool.id,label:tool.label,usesLeft:s.bag.find(i=>i.instanceId===tool.id)?.usesLeft??0,
+        choices:ordinaryCategories.map(category=>({category,reason:swap(s,tool.id,category).reason}))};
+    }
     if (shared) {
       controls.sharedInventory=true;
       if (s.phase==='between' || s.phase==='supply') controls.reportPoints=fee(s.reports.slice(-1),config.scorePerSupplyPoint);
@@ -189,9 +215,10 @@ export function createRoomEngine(config,packs,bindings=null) {
     const params=c.args??{};
     const oldLaunch=!fieldRound && replaying && c.actionId==='launch' && s.pendingSeed===undefined && c.draw===undefined;
     if (!params || typeof params!=='object' || Array.isArray(params) ||
-        !sameJSON(Object.keys(params).sort(), ['select','upgrade','exchange','refund','store','retrieve'].includes(c.actionId)?['id']:
+        !sameJSON(Object.keys(params).sort(), tool&&c.actionId==='swap'?['category','id']:['select','upgrade','exchange','refund','store','retrieve'].includes(c.actionId)?['id']:
           oldLaunch?['seed']:[])) return null;
     const id = params.id;
+    if(tool&&c.actionId==='swap') return swap(s,id,params.category,true);
     const g = gear.get(id);
     const level=levelOf(s,id);
     const ok = state => ({state});
@@ -211,7 +238,7 @@ export function createRoomEngine(config,packs,bindings=null) {
       if (c.actionId==='launch') {
         const seed=s.pendingSeed??c.draw??(oldLaunch?params.seed:undefined);
         if (!natural(seed) || seed>0xffffffff) return null;
-        const bag = packBox(s.selected.map(key=>issued(s,key)));
+        const bag = tool?inventory.initial():packBox(s.selected.map(key=>issued(s,key)));
         const {pendingSeed,...departing}=s;
         const entry=nextField({...departing,round:s.round+1,plan:planner.generate(seed,s.progressFlags),index:0,bag,health:null,departureFlags:[...s.progressFlags],flags:[],reports:[],points:0});
         // A previously saved room may have a loadout but no draw yet. Pin that
@@ -275,7 +302,7 @@ export function createRoomEngine(config,packs,bindings=null) {
     const reject=reason=>({ok:false,state:s,reason:reason??{code:'unavailable',text:'当前不能执行这项操作。'}});
     // Shared rooms have no loadout arguments. Validate before drawing, and
     // only accept a recorded draw when replaying the corresponding command.
-    if (shared && c?.type==='run' && c.args!==undefined && !sameJSON(c.args,{})) return reject();
+    if (shared && c?.type==='run' && !(tool&&c.actionId==='swap') && c.args!==undefined && !sameJSON(c.args,{})) return reject();
     const draw=needsDraw(s,c);
     if (shared && ledger===null && c?.draw!==undefined) return reject();
     if (ledger===null && draw) c={...c,draw:crypto.getRandomValues(new Uint32Array(1))[0]};

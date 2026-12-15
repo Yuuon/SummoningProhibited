@@ -16,7 +16,7 @@ const pins=[
   ['r12','7cbdfd8a5a18947f0bb833252396712606a45d756bb16ec27ca4fc75feefdb46','593da8beac6f8a65f70ddf7d9c7b86122f3518d3e661b6ead20ac51bc9b64053'],
 ];
 const fixture=async file=>JSON.parse(await readFile(new URL('fixtures/'+file+'.json',import.meta.url)));
-function bind(pack,map) {
+export function bind(pack,map) {
   const packSha256=digest(pack);
   return {contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
     packSha256,readerVersion:readerVersionForPack(pack),bundleSha256:digest({packSha256,sourceMap:map}),
@@ -47,6 +47,7 @@ export async function register(rows,data) {
   data.set('/run-config.json',JSON.stringify(config));
   data.set('/cases/catalog.json',JSON.stringify([...catalog,...rows]));
   const load=createFixedPackLoader({manifest:rows.map(r=>r.binding),sha256,readPack:path=>data.get('/'+path)});
+  rows=rows.filter(r=>Object.hasOwn(config.cases,r.id));
   for(const {id,binding} of rows) packs.set(id,(await load(binding)).pack);
   const engine=createRoomEngine(config,packs,new Map(rows.map(r=>[r.id,r.binding])));
   return {config,data,rows,packs,engine};
