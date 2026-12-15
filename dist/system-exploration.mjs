@@ -12,7 +12,7 @@ import {createFieldService} from './world-field-service.mjs';
 import {createFieldResolution,validateEntityEvidence} from './world-field-resolution.mjs';
 import {createReturnChannel} from './world-return-channel.mjs';
 import {createQuotedTransfer} from './world-quoted-transfer.mjs';
-import {verifiedFixedPack,scenePassageReaderVersion} from './fixed-pack.mjs';
+import {verifiedFixedPack,scenePassageReaderVersion,isHotspotReader} from './fixed-pack.mjs';
 
 const verbs = {
   move:{type:'travel',category:'navigate',cost:1},
@@ -91,8 +91,10 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const {localPassage,undertaking,localHandoff,obligations,transfer,relief,handoff,procedures,carriedReturn,localPublication}=world;
   const channel=world.returnChannel!==undefined;
   const scenePassage=localPassage?.completionTarget!==undefined;
+  const hotspotHandoff=localHandoff?.kind==='hotspot';
   requireWorld(scenePassage===(fixedBinding?.readerVersion===scenePassageReaderVersion));
-  if(scenePassage) requireWorld(verifiedFixedPack(definition,fixedBinding));
+  requireWorld(hotspotHandoff===isHotspotReader(fixedBinding?.readerVersion));
+  if(scenePassage||hotspotHandoff) requireWorld(verifiedFixedPack(definition,fixedBinding));
   const quoted=transfer?.immediate===true;
   requireWorld(channel===(world.deviceTests!==undefined)&&quoted===(fixedBinding?.supplies!==undefined));
   if(channel||quoted) {
@@ -116,7 +118,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const legacy=witness||service&&!quoted;
   const entityRecords=legacy||handoff||entityEvidence;
   const namedExits=legacy||procedures||entityEvidence||channel||quoted;
-  if(guarded) requireWorld((scenePassage||fixedBinding?.readerVersion==='unified-1')&&pack.interactions===undefined);
+  if(guarded) requireWorld((scenePassage||hotspotHandoff||fixedBinding?.readerVersion==='unified-1')&&pack.interactions===undefined);
   if(hasProtocol) requireWorld(!moving&&protocols.length===1&&protocols[0]);
   requireWorld(only(negotiation,['identity','offers','opening','openingCost','openingOnIdentity','materialChecks'])&&
     (negotiation.openingOnIdentity===undefined||negotiation.openingOnIdentity===true&&
@@ -329,7 +331,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   if(localPassage) outcomes.push('passage-cleared');
   if(localPassage?.departure) outcomes.push('passage-departed');
   if(localPassage?.cooperation) outcomes.push('passage-cooperated');
-  if(localHandoff) outcomes.push('collaborator-ready','local-handoff-completed');
+  if(localHandoff&&!hotspotHandoff) outcomes.push('collaborator-ready');
+  if(localHandoff) outcomes.push('local-handoff-completed');
   if(obligations) outcomes.push('obligation-released');
   const validWhen=when=>only(when,['event','target','outcome','basis','facts','acquired','offer','variant','before','state'])&&
     outcomes.includes(when.event)&&(when.target===undefined||entities.has(when.target)||when.event==='moved'&&links.has(when.target))&&
@@ -386,7 +389,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     subject,identityProof,story,places});
   if(quoted) requireWorld(evaluation.best&&transfer.quotes.every(q=>endings.some(e=>
     e.when.offer===q.id&&e.when.basis==='voluntary'&&e.when.target===subject)));
-  if(resolution||entityEvidence||channel||scenePassage) {
+  if(resolution||entityEvidence||channel||scenePassage||hotspotHandoff) {
     const agrees=handoff?[undefined]:[...offers.keys()];
     requireWorld(evaluation.best&&endings.length===agrees.length&&agrees.every(id=>endings.some(e=>
       sameJSON(e.when,{event:'returned',basis:'voluntary',target:subject,...(handoff?{}:{offer:id})}))));
@@ -729,7 +732,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         event.type=verb==='photograph'?'photographed':'researched';
         if(choice.variant) event.variant=choice.variant;
         if(verb==='photograph') next.inventory={...s.inventory,[args.instanceId]:s.inventory[args.instanceId]-1};
-        if(requiredActionIds.has(choice.id)) event.at=s.position;
+        if(requiredActionIds.has(choice.id)||protocol?.originActions?.has(choice.id)) event.at=s.position;
         message=learn(choice.discovery)??'现场材料与已有记录相符。';
         if(verb!=='photograph') interactions.apply(next,interactions.gates.get(choice.variant));
         break;

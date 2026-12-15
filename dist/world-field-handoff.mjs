@@ -1,15 +1,16 @@
 import {sameJSON} from './v03-engine.mjs';
 
-// Static, single-site cooperation or release. These rules issue records only.
+// Static cooperation, hotspot handoff or release. These rules issue records only.
 // An item transfer, a moving participant or a second settlement needs its own contract.
 export function createFieldHandoff(world,{assert,only,key,positive,records,facts,entities,subject,at,
-  checks,present,openedBySubject,comparisonRecords}) {
+  checks,present,openedBySubject,comparisonRecords,origins,independent,story}) {
   const {localHandoff:h,obligations,negotiation,refusals=[],identityProof,fieldwork}=world;
   assert(!world.inventory.length&&negotiation.offers.length===1&&negotiation.identity?.at===at&&
     negotiation.opening===undefined&&negotiation.openingOnIdentity===undefined&&refusals.length&&
     (h||Array.isArray(obligations)&&obligations.length===1));
   const [offer]=negotiation.offers, rule=h??obligations[0];
-  const {ready,complete,hotspot,collaborator}=rule;
+  const {ready,complete,hotspot,collaborator,evidenceInputs}=rule;
+  const onsite=h?.kind==='hotspot', completionAt=h?.completionAt??at;
   const id=h?h.id:rule.relationId, result=h?complete.fact:rule.resultFact;
   const claims=refusals.map(r=>r.claim);
   const list=ids=>records(ids)&&new Set(ids).size===ids.length;
@@ -33,11 +34,42 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
         t.target===subject&&t.requiresIdentity&&t.requiresOpened));
     topics.set(fact,t);
   }
-  const produced=[...topics.keys(),...checks.keys(),...claims,result,...(h?[ready.fact]:[])];
+  const produced=[...topics.keys(),...checks.keys(),...claims,result,...(h&&!onsite?[ready.fact]:[])];
   const direct=f=>topics.has(f)&&!facts.get(f).identifies;
   assert(list(produced)&&produced.length===facts.size&&identityProof.length===world.identitySources&&
     identityProof.every(f=>topics.get(f)?.kind==='read')&&refusals.every(r=>r.requires.every(direct)));
-  if(h) {
+  if(onsite) {
+    assert(only(h,['kind','id','subject','at','completionAt','hotspot','complete','evidenceInputs'])&&
+      h.subject===subject&&(h.completionAt===undefined||key(h.completionAt)&&completionAt!==at)&&
+      entities.get(hotspot)?.kind==='object'&&entities.get(hotspot).at===completionAt&&
+      only(complete,['cost','requires','excludes','fact'])&&complete.cost===1&&output(result,hotspot)&&
+      excludes(complete.excludes)&&list(complete.requires)&&complete.requires.length===2&&
+      Array.isArray(evidenceInputs)&&evidenceInputs.length===2&&evidenceInputs.every((input,i)=>{
+        const origin=origins.get(input?.actionId);
+        return only(input,['actionId','fact'])&&input.fact===complete.requires[i]&&direct(input.fact)&&
+          origin?.kind==='read'&&sameJSON(origin.facts,[input.fact])&&origin.at===entities.get(origin.target).at;
+      }));
+    assert(only(negotiation,['identity','offers'])&&only(negotiation.identity,['at','visibleWith'])&&
+      sameJSON(negotiation.identity.visibleWith,[])&&sameJSON(offer.visibleWith,[])&&
+      identityProof.length>=2&&fieldwork.pickups===undefined&&world.entities.every(e=>e.kind==='object'||e.id===subject)&&
+      independent([...topics.keys()])===topics.size&&refusals.every(r=>list(r.requires))&&
+      story.receipts?.[offer.id]?.steps?.length&&story.choices?.[['completeHandoff',hotspot,id].join(':')]&&
+      story.nodes?.filter(n=>sameJSON(n.when,{event:'local-handoff-completed',target:hotspot,variant:id})).length===1);
+    // Identity and field records are disjoint. Check the entire upstream
+    // graph so a missing prerequisite cannot be replaced by the result itself.
+    const pending=new Set(topics.keys()),checked=new Set();
+    function visit(fact) {
+      if(checked.has(fact)) return;
+      const t=topics.get(fact);
+      assert(pending.delete(fact)&&only(t,['id','at','target','kind','records','requires','hideWith','cost'])&&
+        t.kind==='read'&&list(t.requires)&&
+        (direct(fact)?excludes(t.hideWith)&&t.requires.every(direct):!t.hideWith&&!t.requires.length));
+      t.requires.forEach(visit);
+      checked.add(fact);
+    }
+    [...identityProof,...complete.requires,...refusals.flatMap(r=>r.requires)].forEach(visit);
+    assert(!pending.size);
+  } else if(h) {
     const stage=(r,target)=>only(r,['cost','requires','excludes','fact'])&&positive(r.cost)&&
       excludes(r.excludes)&&list(r.requires)&&output(r.fact,target);
     assert(only(h,['id','subject','at','hotspot','collaborator','ready','complete'])&&!checks.size&&
@@ -62,12 +94,30 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
     }
   }
 
-  const initial=()=>h?{localHandoffState:{ready:null,complete:null}}:{obligations:{[id]:'active'}};
+  const initial=()=>h?{localHandoffState:onsite?{complete:null}:{ready:null,complete:null}}:{obligations:{[id]:'active'}};
   const opened=s=>present(s,subject)&&s.verified===subject&&openedBySubject(s);
-  const allowed=s=>s.position===at&&!claims.some(f=>s.evidence.includes(f));
+  const allowed=(s,site=at)=>s.position===site&&!claims.some(f=>s.evidence.includes(f));
+  // Only the two named readings carry locations. Rebuild in rule order,
+  // even when the player visited the sources in the opposite order.
+  function inputs(s) {
+    const rows=[];
+    for(const {actionId,fact} of evidenceInputs) {
+      const {target,at,variant}=origins.get(actionId);
+      const revision=1+s.history.findIndex(entry=>entry.id===actionId&&entry.args.targetId===target&&
+        entry.event.type==='researched'&&entry.event.target===target&&entry.event.at===at&&
+        entry.event.variant===variant&&sameJSON(entry.event.facts,[fact]));
+      if(!revision||!s.evidence.includes(fact)) return null;
+      rows.push({actionId,fact,at,target,revision});
+    }
+    return rows;
+  }
   function candidates(s,target,add) {
-    if(!allowed(s)) return;
-    if(h) {
+    if(!allowed(s,completionAt)) return;
+    if(onsite) {
+      if(target===hotspot&&present(s,hotspot)) add('completeHandoff',target,{variant:id,cost:complete.cost,
+        parameters:{handoffId:id},category:'inspect',completed:!!s.localHandoffState.complete,
+        blocked:inputs(s)?null:'尚缺现场接续所需的调查记录。'});
+    } else if(h) {
       const preparing=target===hotspot;
       if(!present(s,hotspot)||!preparing&&(target!==subject||!opened(s))) return;
       const stage=preparing?ready:complete;
@@ -92,6 +142,11 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
       return learn([result]);
     }
     const state=next.localHandoffState={...s.localHandoffState};
+    if(onsite) {
+      state.complete={ruleId:id,hotspotId:hotspot,at:completionAt,revision,sourceFact:result,inputs:inputs(s)};
+      Object.assign(event,{type:'local-handoff-completed',variant:id,at:completionAt,handoff:state.complete});
+      return learn([result]);
+    }
     const record={ruleId:id,collaboratorId:collaborator,at,revision};
     Object.assign(event,{variant:id,at});
     if(event.target===hotspot) {
@@ -104,11 +159,11 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
       readyRevision:state.ready.revision,sourceFact:result};
     return learn([result]);
   }
-  // Simple release uses the event itself. Only a staffed handoff adds a
-  // revision to the subject's separate acceptance and consent receipt.
+  // Consent is always given at the subject's site. Only a staffed handoff
+  // needs its hotspot to be present there as well.
   function current(s) {
     if(!allowed(s)||!opened(s)||!s.evidence.includes(result)) return null;
-    if(h) return present(s,hotspot)&&s.localHandoffState.complete;
+    if(h) return (onsite||present(s,hotspot))&&s.localHandoffState.complete;
     return s.obligations[id]==='released'&&s.history.find(({event})=>event.type==='obligation-released'&&
       event.relationId===id&&event.target===rule.target&&event.facts.includes(result))?.event;
   }
@@ -120,5 +175,6 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
     return proof&&proof.revision<receipt.revision&&
       (!h||receipt.handoffRevision===proof.revision&&event.handoffRevision===proof.revision);
   }
-  return {initial,candidates,apply,current,consent,authorized,view:()=>({})};
+  return {initial,candidates,apply,current,consent,authorized,view:()=>({}),
+    originActions:onsite?new Set(evidenceInputs.map(input=>input.actionId)):undefined};
 }

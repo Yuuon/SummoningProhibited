@@ -23,7 +23,7 @@ export const expected={
 };
 export const proof=({history,consentReceipt:receipt,report})=>digest({history,receipt,report});
 
-export async function sample(source,audit) {
+export function readSample(source,audit,references) {
   const pinned=(file,hash)=>{
     const bytes=readFileSync(join(source,'unified',file));
     assert.equal(sha256(bytes),hash,file);
@@ -34,13 +34,13 @@ export async function sample(source,audit) {
   assert.equal(digest(table.map(r=>[r.rowId,r.scope,r.category,r.cells,r.routeSha256])),
     '40b2cd08f3b5b915075188955eef6565ed36eef55509b6e01792ab1c708f6e3d');
   const rows=[],data=new Map(),routes=new Map();
-  for(const [scriptId,ref] of Object.entries(expected)) {
+  for(const [scriptId,ref] of Object.entries(references)) {
     const r=table.find(row=>row.rowId===scriptId),{category,direct:d}=r;
     const {binding,producer,sourceMap,sourceMapSha256,source:origin,cells}=catalog.find(c=>c.rowId===scriptId);
     const bytes=pinned(binding.path,binding.packSha256),pack=JSON.parse(bytes);
     const map=JSON.parse(pinned(sourceMap,sourceMapSha256));
     assert(r.scope==='full'&&r.candidateVerified&&r.categoryVerified&&r.sourceVerified&&r.conversion==='unchanged'&&
-      d.passed&&d.settled&&!d.failure&&!r.failure&&binding.readerVersion==='unified-10');
+      d.passed&&d.settled&&!d.failure&&!r.failure&&binding.readerVersion===ref.readerVersion);
     assert.deepEqual(d.strict,{build:true,registerForAdmission:true});
     assert.deepEqual(r.production,{binding,producer,sourceMap,sourceMapSha256,bundle:'pack-and-map',verified:true});
     assert.deepEqual([r.cells,d.first,d.caseId,r.source],[cells,pack.id,pack.id,{kind:'isolated-candidate',...origin}]);
@@ -56,10 +56,26 @@ export async function sample(source,audit) {
     rows.push({id:pack.id,binding,localPreview:true,roundOnly:true,round:{scriptId,category,weight:1,inventoryMode:'shared-field'}});
     data.set('/'+binding.path,bytes);
   }
+  return {rows,data,routes};
+}
+
+export async function sample(source,audit) {
+  const references=Object.fromEntries(Object.entries(expected).map(([id,ref])=>[id,{...ref,readerVersion:'unified-10'}]));
+  const {rows,data,routes}=readSample(source,audit,references);
   return {...await build({rows,data}),routes};
 }
 
-async function play(context,{rows,data,engine,routes},name) {
+const departureChecks={
+  initial(f) {
+    assert(!f.localPassageState.departure&&!f.localPassageState.clearance);
+  },
+  step(f,last) {
+    if(last.event.type==='passage-cleared') assert(!f.consentReceipt&&f.localPassageState.clearance.revision===f.revision);
+    if(last.event.type==='agreed') assert.equal(f.consentReceipt.passageRevision,f.localPassageState.clearance.revision);
+  },
+};
+
+async function playRound(context,{rows,data,engine,routes},name,checks=departureChecks) {
   const {root,page,enter,click,debug,idle,select,dismiss,seen,close}=await open(context,data);
   const raw=()=>page.evaluate(()=>localStorage.getItem('summoning-prohibited:single-run:1'));
   const owner='summoning-prototype-runtime:room';
@@ -132,8 +148,7 @@ async function play(context,{rows,data,engine,routes},name) {
     assert.deepEqual([last.id,last.args,f.elapsed,f.revision],[id,a.args,s.field.elapsed+a.cost,s.field.revision+1]);
     assert.deepEqual(f.evidence,[...s.field.evidence,...(last.event.facts??[])]);
     assert.deepEqual(next.bag,s.bag);
-    if(last.event.type==='passage-cleared') assert(!f.consentReceipt&&f.localPassageState.clearance.revision===f.revision);
-    if(last.event.type==='agreed') assert.equal(f.consentReceipt.passageRevision,f.localPassageState.clearance.revision);
+    checks.step(f,last,s.field);
     return next;
   }
   try {
@@ -148,7 +163,8 @@ async function play(context,{rows,data,engine,routes},name) {
       if(i) s=await room(s,'advance');
       const f=s.field,route=routes.get(f.caseId);
       assert.deepEqual([s.phase,s.index,s.reports.length,f.revision,f.history,f.evidence],['field',i,i,0,[],[]]);
-      assert(!f.verified&&!f.consentReceipt&&!f.localPassageState.departure&&!f.localPassageState.clearance);
+      assert(!f.verified&&!f.consentReceipt);
+      checks.initial(f);
       for(const id of route[name]) s=await step(s,id);
       assert.equal(proof(s.field),route[name+'Hash']);
       assert.equal(s.phase,i?'settlement':'between');
@@ -161,18 +177,22 @@ async function play(context,{rows,data,engine,routes},name) {
   } finally {await close()}
 }
 
-if(import.meta.main) {
-  const [source,audit,pw,chrome]=process.argv.slice(2);
-  assert(source&&audit&&pw&&chrome,'Expected SOURCE_BUILD AUDIT.jsonl PLAYWRIGHT_MODULE CHROME');
-  const round=await sample(source,audit);
+export async function playRounds(pw,chrome,rounds) {
   const {chromium}=await import(pathToFileURL(resolve(pw)));
   const browser=await chromium.launch({executablePath:chrome,headless:true,timeout:0,
     args:['--enable-unsafe-swiftshader','--disable-background-networking','--disable-quic','--no-proxy-server',
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   try {
-    for(const name of ['primary','alternate']) {
+    for(const {name,round,checks} of rounds) {
       const context=await browser.newContext({viewport:{width:1440,height:810},serviceWorkers:'block'});
-      try {await play(context,round,name)} finally {await context.close()}
+      try {await playRound(context,round,name,checks)} finally {await context.close()}
     }
   } finally {await browser.close()}
+}
+
+if(import.meta.main) {
+  const [source,audit,pw,chrome]=process.argv.slice(2);
+  assert(source&&audit&&pw&&chrome,'Expected SOURCE_BUILD AUDIT.jsonl PLAYWRIGHT_MODULE CHROME');
+  const round=await sample(source,audit);
+  await playRounds(pw,chrome,['primary','alternate'].map(name=>({name,round})));
 }

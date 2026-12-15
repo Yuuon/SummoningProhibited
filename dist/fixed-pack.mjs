@@ -14,17 +14,29 @@ const publishedBundles=new Map([
    '5cc74a756f8d2062d2aa1bc1f5af3d27b2fbbf05ab8d0fb5ebd3ed494350fb29'],
   ['27a922986a7fadd9e72e3bd6531c7eb3340eb3658bcf145f721f86ca9e56db83',
    'f9694b8b0a11eb16999647cf96ebdd513462f1c3c82b1162b42d0030d718736b'],
+  ['8180e3d065e35280475326a9d15fd6537a435f62c63738601da0fa27b6a27e8d',
+   '98a2e327d6811eb48db89131d3a3688b53802d99ece835e1437c30354e8d2e55'],
+  ['364d5fadbaca332a98e3ed163e5998c058e90dcbfbf8fecfc8cc4109747eda94',
+   '4879c0187a26ab2a8a09cd8b515b62fc6d77c632b456252da726b8b97084cac7'],
+  ['e76a3d9cb7c125ebf54b5bd0fd557b83e913a6cdbdafbc783dc583871ac94e53',
+   '13781b60e963c91c7af5a16d6ac78c0ab8ef0364f5e59ca3cb9b02ff0b53c4b1'],
 ]);
 
 // Each version names a replay contract. An incompatible reader needs its own version.
 export const readerVersion = 'unified-1';
 const requiredOfferActionReaderVersion = 'unified-6';
 export const scenePassageReaderVersion = 'unified-10';
+const hotspotHandoffReaderVersion = 'unified-11';
+const separateHandoffReaderVersion = 'unified-13';
+export const isHotspotReader = v => v===hotspotHandoffReaderVersion||v===separateHandoffReaderVersion;
 
-export const supportsReaderVersion = v => [readerVersion,requiredOfferActionReaderVersion,scenePassageReaderVersion].includes(v);
-export const readerVersionForPack = ({world}) => world.localPassage?.completionTarget!==undefined
-  ? scenePassageReaderVersion : world.negotiation?.offers?.some(o=>o.requiredActions!==undefined)
-  ? requiredOfferActionReaderVersion : readerVersion;
+export const supportsReaderVersion = v => isHotspotReader(v)||[readerVersion,requiredOfferActionReaderVersion,scenePassageReaderVersion].includes(v);
+export function readerVersionForPack({world}) {
+  if(world.localHandoff?.kind==='hotspot')
+    return world.localHandoff.completionAt===undefined?hotspotHandoffReaderVersion:separateHandoffReaderVersion;
+  if(world.localPassage?.completionTarget!==undefined) return scenePassageReaderVersion;
+  return world.negotiation?.offers?.some(o=>o.requiredActions!==undefined)?requiredOfferActionReaderVersion:readerVersion;
+}
 
 export function fail(code,message,cause) {
   throw Object.assign(new Error(message,{cause}),{code});
@@ -87,8 +99,9 @@ export function createFixedPackLoader({manifest,readPack,sha256}) {
     const key = fixedBindingKey(binding);
     const path = paths.get(key);
     if (path === undefined) fail('pack-not-registered',`Fixed case binding is missing from the manifest: ${key}.`);
-    if(binding.readerVersion===scenePassageReaderVersion&&reference.path!==undefined&&reference.path!==path)
-      fail('invalid-binding','Fixed passage path does not match the manifest.');
+    const scene=binding.readerVersion===scenePassageReaderVersion?'passage':isHotspotReader(binding.readerVersion)?'handoff':null;
+    if(scene&&reference.path!==undefined&&reference.path!==path)
+      fail('invalid-binding',`Fixed ${scene} path does not match the manifest.`);
     let bytes;
     try {
       bytes = await readPack(path);
@@ -118,9 +131,8 @@ export function createFixedPackLoader({manifest,readPack,sha256}) {
          gear?.item!==binding.supplies[0].instanceId)
         fail('invalid-binding','Fixed supply does not match the equipment protocol.');
     }
-    const scene=binding.readerVersion===scenePassageReaderVersion;
     if(binding.supplies||offlineChannel(world)||scene) {
-      if(path!=='cases/'+pack.id+'.json') fail('invalid-manifest',scene?'Fixed passage pack path is invalid.':'Fixed equipment pack path is invalid.');
+      if(path!=='cases/'+pack.id+'.json') fail('invalid-manifest',`Fixed ${scene??'equipment'} pack path is invalid.`);
       checkedPacks.set(pack,{key,path,contents:JSON.stringify(pack)});
     }
     return {pack,path};
