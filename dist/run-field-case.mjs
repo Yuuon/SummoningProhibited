@@ -175,7 +175,7 @@ function completionFlags({world,interactions},engine,events,rules) {
 
   // Follow declared positive dependencies only. A topic that sets a local
   // flag is a suggestion, never proof that the action or flag is available.
-  const topics=world.fieldwork.topics;
+  const topics=world.fieldwork?.topics??[];
   const gates=new Map(interactions?.topics?.map(g=>[g.id,g]));
   const setters=new Map();
   for(const topic of topics) for(const flag of gates.get(topic.id)?.set??[])
@@ -211,7 +211,7 @@ function completionFlags({world,interactions},engine,events,rules) {
       }
       // Only the current action list can authorize a reading. Dispatch
       // consumes any charge and enforces exclusions, location and time.
-      const source=entities.get(records.get(id).source),reading=source.reading;
+      const source=entities.get(records.get(id).source),reading=source?.reading;
       return reading?.records.includes(id)&&reading.requires.every(learn)&&reach(source.at)&&
         dispatch(view.actions.find(a=>a.type==='use'&&a.args.targetId===source.id&&
           a.args.instanceId===reading.instanceId))&&state.evidence.includes(id);

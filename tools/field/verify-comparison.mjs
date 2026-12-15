@@ -203,10 +203,24 @@ for(const [row,mapping,pin] of [
   console.log(row,checks.map(compare),s.elapsed,s.phase);
 }
 
-for(const [row,mapping] of [['lost.r11',witnessedChecks],['pursuit.r11',preventionChecks],
-  ['war.r10',instanceAndRecovery]]) {
+for(const [row,mapping] of [['lost.r11',witnessedChecks],['pursuit.r11',preventionChecks]]) {
   const {pack,binding}=await original(row,mapping);
   assert.throws(()=>createSystemExploration(pack,{fixedBinding:binding}),TypeError);
+}
+
+{
+  const {pack,binding,sourceMap}=await original('war.r10',instanceAndRecovery);
+  assert.equal(binding.bundleSha256,'48c04846b33d7e2114b842993d4792960968227465f21625e024fea07cd21303');
+  assert.doesNotThrow(()=>createSystemExploration(pack,{fixedBinding:binding}));
+
+  // A comparison input cannot stand in for the comparison receipt.
+  const bad=structuredClone(pack);
+  const {localPassage,negotiation}=bad.world;
+  const [check]=negotiation.materialChecks;
+  assert.equal(localPassage.compared,check.resultFact);
+  localPassage.compared=check.materials[0];
+  const fixedBinding=bind(bad,sourceMap);
+  assert.throws(()=>createSystemExploration(bad,{fixedBinding}),TypeError);
 }
 
 {

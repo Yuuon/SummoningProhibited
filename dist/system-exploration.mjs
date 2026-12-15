@@ -6,6 +6,7 @@ import {associateEvidenceDialogue,collectEvidenceDialogue,projectInvestigation} 
 import {createFieldInteractions,eventTypes} from './field-interactions.mjs';
 import {derivedEvidenceSource} from './evidence-origin.mjs';
 import {createWorldFieldwork} from './world-fieldwork.mjs';
+import {createFieldProtocol} from './world-field-protocols.mjs';
 
 const verbs = {
   move:{type:'travel',category:'navigate',cost:1},
@@ -24,6 +25,11 @@ const verbs = {
   closeInquiry:{label:'结束本案调查',category:'action',cost:0},
   pickup:{type:'pickup',category:'pickup'},
   compare:{label:'当面比对材料',category:'talk'},
+  observe:{label:'查看现场',category:'inspect',cost:1},
+  talk:{label:'当面询问',category:'talk',cost:1},
+  sign:{label:'现场办理签收',category:'talk'},
+  clearPassage:{label:'与本人协力通过现场阻碍',category:'talk'},
+  divertPassage:{label:'按现场协作处理干扰',category:'inspect'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -52,8 +58,12 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   requireWorld(only(pack,['id','configId','version','title','publicTitle','profile','regionId','start','settlement',
     'timeLimit','nodes','world','evaluation','story','interactions'])&&[pack.id,pack.configId,pack.version,pack.title].every(isText));
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','negotiation',
-    'identityProof','refusals','fieldwork'])&&Array.isArray(world.returnSites));
-  const {negotiation,identityProof}=world;
+    'identityProof','refusals','fieldwork','localPassage','undertaking'])&&Array.isArray(world.returnSites));
+  const {negotiation,identityProof,localPassage,undertaking}=world;
+  const hasProtocol=localPassage!==undefined||undertaking!==undefined;
+  const witness=undertaking!==undefined&&undertaking?.kind===undefined;
+  if(hasProtocol) requireWorld((localPassage===undefined)!==(undertaking===undefined)&&
+    (localPassage||undertaking)&&fixedBinding?.readerVersion==='unified-1'&&pack.interactions===undefined);
   requireWorld(only(negotiation,['identity','offers','opening','openingCost','openingOnIdentity','materialChecks'])&&
     (negotiation.openingOnIdentity===undefined||negotiation.openingOnIdentity===true&&
       negotiation.opening===undefined&&negotiation.openingCost===undefined));
@@ -76,7 +86,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const present=atPlace;
   const participants=ids=>ids===undefined||Array.isArray(ids)&&ids.length>0&&new Set(ids).size===ids.length&&
     ids.every(id=>person(entities.get(id)??{}));
-  const fieldwork=createWorldFieldwork(world.fieldwork,{assert:requireWorld,only,index,records,facts,places,entities,
+  const fieldRule=witness&&world.fieldwork===undefined?{topics:[]}:world.fieldwork;
+  const fieldwork=createWorldFieldwork(fieldRule,{assert:requireWorld,only,index,records,facts,places,entities,
     subject,openedBySubject,participants,present,items,shared:!!inventory});
   const offerKnown=id=>offers.has(id);
   const identitySite=negotiation?.identity;
@@ -87,7 +98,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const negotiationPlace=identitySite?.at??entities.get(subject)?.at;
   const requiredActionIds=new Set([...offers.values()].flatMap(offer=>
     Array.isArray(offer.requiredActions)?offer.requiredActions.map(rule=>rule?.actionId):[]));
-  if(requiredActionIds.size) requireWorld(fixedBinding?.contract==='system-exploration'&&
+  if(hasProtocol||requiredActionIds.size) requireWorld(fixedBinding?.contract==='system-exploration'&&
     fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
   function validRequiredActions(offer) {
     const rules=offer.requiredActions;
@@ -113,22 +124,26 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     world.returnSites.every(site=>only(site,['at','policy'])&&site.policy==='voluntary')&&
     (negotiation.opening===undefined||facts.has(negotiation.opening))&&
     (negotiation.openingCost===undefined||positive(negotiation.openingCost))&&
-    offers.size>0&&[...offers.values()].every(o=>only(o,['id','requires','visibleWith','excludes','requiredActions','consent'])&&
+    offers.size>0&&[...offers.values()].every(o=>only(o,['id','requires','visibleWith','excludes','requiredActions','consent',
+      ...(localPassage?['passage']:undertaking?['undertaking']:[])])&&
       records(o.requires)&&o.requires.every(id=>facts.get(id).kind==='fact')&&records(o.visibleWith??[])&&
       records(o.excludes??[])&&validRequiredActions(o)&&(o.consent===undefined||facts.has(o.consent)))&&
     [...refusals.values()].every(r=>only(r,['id','target','at','requires','claim','afterIdentity','requiresOpened','excludes'])&&
-      canAttend(r.target,r.at)&&facts.get(r.claim)?.kind==='claim'&&records(r.requires)&&records(r.excludes??[])&&
+      (witness&&r.at===undefined||canAttend(r.target,r.at))&&facts.get(r.claim)?.kind==='claim'&&records(r.requires)&&records(r.excludes??[])&&
       [r.afterIdentity,r.requiresOpened].every(v=>v===undefined||typeof v==='boolean')));
   requireWorld([...places.values()].every(p=>only(p,['id','label','shortLabel','image','x','y','terminal','description','reportDescription','requires','requiresAny'])&&
     isText(p.label)&&point(p.x)&&point(p.y)&&records(p.requires??[])&&records(p.requiresAny??[]))&&
-    [...links.values()].every(link=>only(link,['id','from','to','u','v','cost','requiresVisit','requiresAny'])&&
+    [...links.values()].every(link=>only(link,['id','from','to','u','v','cost','requiresVisit','requiresAny',...(witness?['hotspot']:[])])&&
+      (!witness||only(link.hotspot,['id','label'])&&key(link.hotspot.id)&&isText(link.hotspot.label)&&
+        !entities.has(link.hotspot.id)&&!links.has(link.hotspot.id))&&
       !entities.has(link.id)&&places.has(link.from)&&places.has(link.to)&&link.from!==link.to&&
       !places.get(link.from).terminal&&!places.get(link.to).terminal&&positive(link.cost)&&point(link.u)&&point(link.v)&&
       records(link.requiresAny??[])&&(link.requiresVisit===undefined||places.has(link.requiresVisit)))&&
     [...facts.values()].every(f=>only(f,['id','kind','label','text','source','sourceLabel','identifies'])&&
-      isText(f.label)&&isText(f.text)&&entities.has(f.source)&&['fact','claim'].includes(f.kind)&&
+      isText(f.label)&&isText(f.text)&&(witness?key(f.source):entities.has(f.source))&&['fact','claim'].includes(f.kind)&&
       (f.identifies===undefined||f.kind==='fact'&&identityProof.includes(f.id)))&&
-    [...entities.values()].every(e=>only(e,['id','label','confirmedLabel','kind','at','u','v','portraitKind','visualKind','reading','summoned'])&&
+    [...entities.values()].every(e=>only(e,['id','label','confirmedLabel','kind','at','u','v','portraitKind','visualKind','reading','summoned',
+      ...(witness?['testimony','records','evidenceSource']:[])])&&
       ['person','object'].includes(e.kind)&&places.has(e.at)&&!places.get(e.at).terminal&&isText(e.label)&&point(e.u)&&point(e.v)&&
       (e.summoned===undefined||person(e)&&typeof e.summoned==='boolean')&&
       (e.reading===undefined||key(e.reading.instanceId)&&records(e.reading.records)))&&
@@ -154,7 +169,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       (!fact.identifies||identityProof.includes(record)&&fact.identifies===subject);
   }));
   const {materialChecks:materialRules=[]}=negotiation;
-  const topicResults=new Set(world.fieldwork.topics.flatMap(topic=>topic.records));
+  const topicResults=new Set(fieldRule.topics.flatMap(topic=>topic.records));
   const direct=new Set([...boundResults,...topicResults]);
   const agreementFacts=[negotiation.opening,...negotiation.offers.map(o=>o.consent)];
   requireWorld(Array.isArray(materialRules)&&materialRules.every(rule=>
@@ -166,12 +181,14 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     !direct.has(rule.resultFact)&&!agreementFacts.includes(rule.resultFact)&&facts.get(rule.resultFact)?.kind==='fact'&&
     facts.get(rule.resultFact).source===subject&&!facts.get(rule.resultFact).identifies));
   const materialChecks=new Map(materialRules.map(rule=>[rule.resultFact,rule]));
-  // The only indirect proof is a single fact issued exclusively by the
-  // subject's in-person answer to a required comparison. Visibility is not proof.
+  const protocol=hasProtocol?createFieldProtocol(world,{assert:requireWorld,only,key,positive,records,facts,entities,
+    subject,at:negotiationPlace,origins:fieldwork.origins,checks:materialChecks,independent,present,openedBySubject}):null;
+  // Outside a protocol, the only indirect proof is the subject's in-person
+  // answer to a required comparison. Visibility is not proof.
   function comparisonAnswer(id) {
     const fact=facts.get(id);
     if(fact.source!==subject||fact.identifies||agreementFacts.includes(id)) return false;
-    const producers=world.fieldwork.topics.filter(t=>t.records.includes(id));
+    const producers=fieldRule.topics.filter(t=>t.records.includes(id));
     const [topic]=producers;
     const check=materialChecks.get(topic?.requires?.[0]);
     return producers.length===1&&topic.records.length===1&&topic.kind==='ask'&&
@@ -181,10 +198,10 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   if(materialChecks.size) requireWorld(materialChecks.size===materialRules.length&&
     !boundResults.some(id=>topicResults.has(id))&&
     materialRules.every(rule=>rule.requires.every(id=>direct.has(id)||materialChecks.has(id)))&&
-    negotiation.offers.every(offer=>offer.requires.some(id=>materialChecks.has(id)||comparisonAnswer(id))));
-  const guardHistory=fieldwork.guardedReads||world.fieldwork.topics.some(t=>t.requires?.some(id=>materialChecks.has(id)));
+    (protocol||negotiation.offers.every(offer=>offer.requires.some(id=>materialChecks.has(id)||comparisonAnswer(id)))));
+  const guardHistory=hasProtocol||fieldwork.guardedReads||fieldRule.topics.some(t=>t.requires?.some(id=>materialChecks.has(id)));
   const interactions=createFieldInteractions(pack.interactions,{assert:requireWorld,only,key,entities,places,facts,
-    topics:world.fieldwork?.topics??[],items:inventory??items,canAttend});
+    topics:fieldRule.topics,items:inventory??items,canAttend});
 
   // Story nodes can select feedback but cannot issue commands or write facts.
   const nodes=story.nodes??[], endings=story.endings??[];
@@ -207,6 +224,10 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   }
   const outcomes=[...Object.values(eventTypes),'moved','focused','identified','used','opened','agreed','returned','refused','researched'];
   if(materialChecks.size) outcomes.push('compared');
+  if(undertaking) outcomes.push('signed');
+  if(witness) outcomes.push('observed','talked');
+  if(localPassage) outcomes.push('passage-cleared');
+  if(localPassage?.cooperation) outcomes.push('passage-cooperated');
   const validWhen=when=>only(when,['event','target','outcome','basis','facts','acquired','offer','variant','before','state'])&&
     outcomes.includes(when.event)&&(when.target===undefined||entities.has(when.target)||when.event==='moved'&&links.has(when.target))&&
     records(when.facts??[])&&(when.variant===undefined||key(when.variant))&&
@@ -218,9 +239,11 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const validNotices=list=>Array.isArray(list)&&list.every(n=>only(n,['when','text'])&&validWhen(n.when)&&isText(n.text));
   const receiptCopy=copy=>only(copy,['summary','steps'])&&isText(copy.summary)&&
     Array.isArray(copy.steps)&&copy.steps.every(isText);
+  const exitIds=new Set(witness?world.links.map(link=>link.hotspot.id):[]);
+  if(witness) requireWorld(exitIds.size===links.size);
   const validBackdrop=backdrop=>only(backdrop,['description','image','hotspots'])&&isText(backdrop.description)&&
     (backdrop.image===undefined||isText(backdrop.image))&&Array.isArray(backdrop.hotspots)&&backdrop.hotspots.every(point=>
-      entities.has(point?.id)||links.has(point?.id));
+      entities.has(point?.id)||links.has(point?.id)||exitIds.has(point?.id));
   const validChoice=row=>only(row,['label','detail','variants','evidenceRequired'])&&isText(row.label)&&
     (row.evidenceRequired===undefined||isText(row.evidenceRequired))&&
     (row.detail===undefined||isText(row.detail))&&(row.variants===undefined||Array.isArray(row.variants)&&row.variants.every(v=>
@@ -269,8 +292,10 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     return {caseId:pack.id,configId:pack.configId,version:pack.version,profile:pack.profile,
       seed:Number.isFinite(seed)?seed>>>0:0,revision:0,phase:'explore',elapsed:0,position:pack.start,
       visited:[pack.start],selected:null,verified:null,evidence:[],people:{},passages:{},
-      consentReceipt:null,actorPositions:Object.fromEntries([...entities.values()].filter(person).map(e=>[e.id,e.at])),
-      firstEntrance:null,inventory:Object.fromEntries([...items].filter(([,item])=>item.origin==='bureau').map(([id,item])=>[id,item.uses])),history:[],report:null};
+      ...protocol?.initial(),
+      consentReceipt:null,...(world.fieldwork?{
+        actorPositions:Object.fromEntries([...entities.values()].filter(person).map(e=>[e.id,e.at])),firstEntrance:null}:{}),
+      inventory:Object.fromEntries([...items].filter(([,item])=>item.origin==='bureau').map(([id,item])=>[id,item.uses])),history:[],report:null};
   }
 
   function identitySources(s,id) {
@@ -335,6 +360,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     return {opened,recorded};
   }
   const offerReady=(s,offer,receipts)=>localConditions(s,offer)&&hasFacts(s,offer.requires)&&
+    (!protocol||protocol.current(s))&&
     (!receipts||offer.requires.every(id=>!materialChecks.has(id)||receipts.recorded.has(id)))&&
     (!offer.requiredActions||!!consentActionBasis(s,offer));
   function returnBlock(s,entity) {
@@ -342,9 +368,10 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     const entry=s.history[receipt.revision-1],event=entry?.event;
     if(!sites.has(s.position)||s.verified!==entity.id||!receipt.consent||receipt.recipientId!==entity.id||
       !offer||event?.type!=='agreed'||event.offer!==offer.id||event.target!==entity.id||
-      (materialChecks.size&&(receipt.revision!==s.revision||receipt.elapsed!==s.elapsed||s.people[subject]!=='consented'||
+      (protocol&&!protocol.authorized(s,receipt,event))||
+      ((protocol||materialChecks.size)&&(receipt.revision!==s.revision||receipt.elapsed!==s.elapsed||s.people[subject]!=='consented'||
         entry.id!=='offer:'+subject+':'+offer.id||!sameJSON(entry.args,{targetId:subject,offerId:offer.id})||
-        !offerReady(s,offer,comparisonRecords(s))))||
+        !offerReady(s,offer,materialChecks.size?comparisonRecords(s):null)))||
       (offer.requiredActions&&!actionBasedConsent(s,offer,receipt,event))) return '尚未取得有效的本人同意。';
     return null;
   }
@@ -364,6 +391,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       if(proof) args.evidenceIds=proof;
       if(offer) args.offerId=offer.id;
       if(topic) args.topicId=topic.id;
+      if(verb==='sign') args.undertakingId=undertaking.id;
+      if(verb==='clearPassage'||verb==='divertPassage') args.passageId=localPassage.id;
       if(verb==='compare'&&!blocked) args.materialIds=[...materialChecks.get(variant).materials];
       const gate=(verb==='ask'||verb==='read')&&interactions.gates.get(variant);
       if(gate&&!interactions.holds(s,gate.visibleWhen)) return;
@@ -410,6 +439,9 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
           blocked:hasFacts(s,reading.requires)?null:'尚缺工具检验的前置记录。'});
       }
       fieldwork?.candidates(s,id,add);
+      if(entity.records) add('observe',id,{completed:hasFacts(s,entity.records)});
+      if(entity.testimony) add('talk',id,{completed:hasFacts(s,entity.testimony)});
+      protocol?.candidates(s,id,add);
       if(!person(entity)) interactions.candidates(s,entity,add);
       if(person(entity)) {
         negotiationChoices(s,entity,add);
@@ -554,6 +586,16 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         message=learn(choice.discovery)??'现场材料与已有记录相符。';
         interactions.apply(next,interactions.gates.get(choice.variant));
         break;
+      case 'observe':
+      case 'talk':
+        event.type=verb==='observe'?'observed':'talked';
+        message=learn(entity.records??entity.testimony);
+        break;
+      case 'sign':
+      case 'clearPassage':
+      case 'divertPassage':
+        message=protocol.apply(s,next,event,learn);
+        break;
       case 'negotiate':
         event.type='opened';
         message=negotiation.opening===undefined?'已听取本人的条件。':learn([negotiation.opening]);
@@ -569,6 +611,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         next.people={...s.people,[target]:'consented'};
         next.consentReceipt={recipientId:target,consent:true,offerId:event.offer,elapsed:next.elapsed,revision:next.revision,
           ...(choice.offer.consent===undefined?{}:{evidenceId:choice.offer.consent})};
+        protocol?.consent(s,next.consentReceipt,event);
         if(choice.offer.requiredActions) {
           const basis={at:s.position,actionBasis:consentActionBasis(s,choice.offer)};
           Object.assign(event,basis);
@@ -626,7 +669,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   // from static anchors so losing a person's actions won't move the read point.
   const readPointV=new Map();
   const clearance=.25; // Clears both sprites and labels in scene-gl's normalized scene.
-  for(const {target,present:actors} of world.fieldwork.topics) {
+  for(const {target,present:actors} of fieldRule.topics) {
     if(!actors||readPointV.has(target)) continue;
     const {at,u,v}=entities.get(target);
     if(!actors.some(id=>entities.get(id).u===u&&entities.get(id).v===v)) continue;
@@ -638,6 +681,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   }
 
   function v03View(s,choices=candidates(s)) {
+    // A rejected protocol prefix cannot supply identity, story or receipt data.
+    if(choices===null) return v03View(createV03Run(),[]);
     const visible=s.phase==='complete' ? new Set([pack.settlement]) :
       new Set([...s.visited,...[...links.values()].filter(link=>s.visited.includes(link.from)&&placeOpen(s,places.get(link.to)))
         .map(link=>link.to)]);
@@ -650,7 +695,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     const exits=[];
     for(const link of localLinks) {
       const choice=choices.find(choice=>choice.target===link.id);
-      if(choice) exits.push({...appearance(link,places.get(link.to).label),kind:'exit',actions:[choice.id]});
+      if(choice) exits.push({...appearance(link,places.get(link.to).label),...link.hotspot,kind:'exit',actions:[choice.id]});
     }
     const hotspots=[
       ...local.map(entity=>({...appearance(entity,entityLabel(s,entity)),
@@ -682,6 +727,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       investigation:projectInvestigation({...s,confirmed:!!s.verified},evidence,investigation.conditions?{
         ...investigation,investigationConditions:()=>investigation.conditions.filter(row=>context(s,row.when)).map(row=>row.key),
       }:investigation),
+      ...protocol?.view(s),
       consentReceipt:s.consentReceipt?{...structuredClone(story.receipts?.[s.consentReceipt.offerId]),...s.consentReceipt}:null,
       resultOnly:true,report:s.report?structuredClone(s.report):null};
   }
@@ -705,12 +751,13 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
           speakerId:speaker?.id??'investigator',speakerLabel:speaker?(entityLabel(before,speaker)):'调查员',
           ...(speaker&&atPlace(before,speaker.id)?{anchorId:speaker.id}:{}),text:line.text};
       })};
-    const includeThoughts=choice.verb==='compare'||Boolean(choice.topic?.requiresOpened);
+    const includeThoughts=['compare','sign','clearPassage','divertPassage'].includes(choice.verb)||Boolean(choice.topic?.requiresOpened);
     return associateEvidenceDialogue(scene,event.facts??[],undefined,{includeThoughts});
   }
 
   function dispatch(s,command,recordField,choices=candidates(s)) {
     const reject=(code,text)=>({ok:false,state:s,view:v03View(s,choices),reason:{code,text}});
+    if(choices===null) return reject('unavailable','现场记录无效。');
     if(command?.revision!==s.revision) return reject('staleRevision','请刷新当前操作。');
     const choice=choices.find(a=>command.actionId===a.id);
     if(!choice||choice.type!==command.type||!sameJSON(choice.args,command.args)) return reject('unavailable','现场没有这项可用操作。');
@@ -773,7 +820,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   // Validate caller-supplied prefixes at the public boundary only. Replay
   // generates its own states, so each gate sees exactly the earlier receipts.
   function liveChoices(s) {
-    if(guardHistory&&!replay(s,undefined,true)) return [];
+    if(guardHistory&&!replay(s,undefined,true)) return hasProtocol?null:[];
     return candidates(s);
   }
   return {createV03Run,v03View:s=>v03View(s,liveChoices(s)),
