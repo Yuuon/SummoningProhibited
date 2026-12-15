@@ -37,12 +37,28 @@ export function catalogEntriesFor(rows) {
     if (seen.has(row?.id)) duplicates.add(row?.id);
     seen.add(row?.id);
   }
-  return rows.filter(row => typeof row?.id === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row.id) &&
+  return rows.filter(row => !row?.roundOnly && !row?.binding && !row?.localPreview &&
+    typeof row?.id === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row.id) &&
     !duplicates.has(row.id) && typeof row.label === 'string' && row.label.trim())
     .map(({id,label,aliases}) => Object.freeze({
       id,label,selector:'case='+id,saveKey:catalogSaveKey(id),
       aliases:Object.freeze(catalogAliases(aliases)),
     }));
+}
+
+// Room-only bindings never become single-case selectors, aliases or save owners.
+export function localRoomRows(config) {
+  if (typeof location==='undefined' || location.protocol!=='http:' || !isLocalPreview(new URL(location.href)))
+    throw new TypeError('现场房间配置仅限本机。');
+  return config.itinerary.regular.map(({caseRef:id})=>{
+    const matches=catalog.filter(row=>row?.id===id);
+    const row=matches[0];
+    if (matches.length!==1 || row.localPreview!==true || row.roundOnly!==true ||
+        row.binding?.caseId!==id || row.binding.path!=='cases/'+id+'.json' ||
+        !row.round || row.round.scriptId!==config.cases[id]?.scriptId)
+      throw new TypeError('现场房间案包未登记。');
+    return row;
+  });
 }
 
 export async function readCatalogPack(id) {
@@ -56,7 +72,8 @@ export async function loadRegisteredEntry(item) {
   if (!item || item.session) return item;
   if (item.room) {
     const {roomSession} = await import('./run-session.mjs');
-    return {...item,session:await roomSession({preview:item.poolPreview,saveKey:item.saveKey})};
+    const session=await roomSession({preview:item.poolPreview,saveKey:item.saveKey});
+    return {...item,session,...(session.fieldRound?{fieldRound:true}:{})};
   }
   const pack=await readCatalogPack(item.id);
   return {...item,session:catalogSession(pack)};

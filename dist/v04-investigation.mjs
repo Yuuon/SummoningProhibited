@@ -51,14 +51,14 @@ const dialogueSources = new WeakMap();
 
 // Cuts are authored, zero-based, end-exclusive beat ranges. Without cuts the
 // verified acquiring event can establish only a shared source for its new cards.
-export function associateEvidenceDialogue(scene, acquired, cuts) {
+export function associateEvidenceDialogue(scene, acquired, cuts, {includeThoughts=false}={}) {
   if (!scene || !acquired.length) return scene;
   const evidenceDialogue = [...new Set(acquired)].flatMap(id => {
     const range = cuts ? Object.hasOwn(cuts,id) && cuts[id] : [0,scene.beats.length];
     if (!Array.isArray(range) || range.length !== 2) return [];
     const [start,end] = range;
     if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > scene.beats.length) return [];
-    if (!scene.beats.slice(start,end).some(beat => beat.mode === 'speech')) return [];
+    if (!includeThoughts && !scene.beats.slice(start,end).some(beat => beat.mode === 'speech')) return [];
     return [{id,start,end}];
   });
   if (evidenceDialogue.length) dialogueSources.set(scene,evidenceDialogue);

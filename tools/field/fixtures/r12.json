@@ -1,0 +1,700 @@
+{
+  "configId": "royal-mandate-r12-comparison",
+  "evaluation": {
+    "best": {
+      "basis": "voluntary",
+      "offer": "agree",
+      "timeWeight": 2
+    },
+    "optimal": 90,
+    "ordinary": 70,
+    "parTime": 16,
+    "timeWeight": 2
+  },
+  "id": "royal-mandate-r12-comparison",
+  "nodes": [
+    {
+      "description": "城下区盛传勇者私吞军资，巷市有一名掩饰面貌的旅人。",
+      "id": "site0",
+      "image": "plaza.svg",
+      "label": "城下区",
+      "shortLabel": "城下区",
+      "x": 0.18,
+      "y": 0.7
+    },
+    {
+      "description": "军资领用档、前线记录、王室档案。",
+      "id": "site1",
+      "image": "records.svg",
+      "label": "王室档案处",
+      "shortLabel": "王室档案处",
+      "x": 0.72,
+      "y": 0.55
+    },
+    {
+      "description": "勇者、可疑旅人。",
+      "id": "site2",
+      "image": "ferry.svg",
+      "label": "巷市",
+      "shortLabel": "巷市",
+      "x": 0.46,
+      "y": 0.22
+    },
+    {
+      "description": "勇者放弃倒戈。勇者同意送还。勇者已送还。",
+      "id": "end",
+      "image": "ferry.svg",
+      "label": "送还归档",
+      "shortLabel": "归档",
+      "terminal": true,
+      "x": 0.91,
+      "y": 0.28
+    }
+  ],
+  "profile": "r12",
+  "regionId": "royal-capital",
+  "settlement": "end",
+  "start": "site0",
+  "story": {
+    "choices": {
+      "ask:subject:abandon": {
+        "label": "当面核问投奔魔王的打算"
+      },
+      "ask:subject:fake": {
+        "label": "以夺地隐情为底编造证言"
+      },
+      "move:go-0-1": {
+        "label": "前往王室档案处"
+      },
+      "move:go-0-2": {
+        "label": "前往巷市"
+      },
+      "move:go-1-0": {
+        "label": "前往城下区"
+      },
+      "move:go-1-2": {
+        "label": "前往巷市"
+      },
+      "move:go-2-0": {
+        "label": "前往城下区"
+      },
+      "move:go-2-1": {
+        "label": "前往王室档案处"
+      },
+      "negotiate:subject": {
+        "label": "询问本人意愿"
+      },
+      "offer:subject:agree": {
+        "label": "请本人决定去留"
+      },
+      "raise:subject:refusal0": {
+        "label": "只凭口舌劝离"
+      },
+      "read:point-site1-2:id-a": {
+        "label": "核查军资领用档"
+      },
+      "read:point-site1-3:front": {
+        "label": "查实王国战线"
+      },
+      "read:point-site1-4:truth": {
+        "label": "核实王国隐情"
+      },
+      "return:subject": {
+        "label": "当场送还"
+      },
+      "use:point-site2-3:stone": {
+        "label": "核查可疑旅人"
+      },
+      "verify:subject": {
+        "label": "当面确认身份"
+      }
+    },
+    "endings": [
+      {
+        "handoverSteps": [
+          "军资领用档、可疑旅人相互印证。",
+          "勇者放弃倒戈。勇者同意送还。",
+          "在巷市向勇者执行当场送还。"
+        ],
+        "label": "请本人决定去留",
+        "quote": "两边原来穿一条裤子……行吧，这烂摊子我不掺和了，送我回去。",
+        "result": "勇者放弃倒戈。勇者同意送还。勇者已送还。",
+        "speaker": "勇者",
+        "when": {
+          "basis": "voluntary",
+          "event": "returned",
+          "offer": "agree",
+          "target": "subject"
+        }
+      }
+    ],
+    "intro": "城下区盛传勇者私吞军资，巷市有一名掩饰面貌的旅人。",
+    "investigation": {
+      "investigationCards": {
+        "abandon": {
+          "keywords": [
+            "勇者确信魔族也不可靠"
+          ],
+          "lane": "case",
+          "summary": "勇者确信魔族也不可靠，放弃带资叛逃。",
+          "title": "勇者确信魔族也不可靠"
+        },
+        "fake": {
+          "keywords": [
+            "编造的两方密约说法"
+          ],
+          "lane": "case",
+          "summary": "已编造魔族与王室暗通款曲、正等叛逃者入套的证言。",
+          "title": "编造的两方密约说法"
+        },
+        "front": {
+          "keywords": [
+            "战线并不紧张"
+          ],
+          "lane": "case",
+          "summary": "战线并不紧张。",
+          "title": "战线并不紧张"
+        },
+        "id-a": {
+          "keywords": [
+            "军资领用档"
+          ],
+          "lane": "identity",
+          "summary": "军资与边境通行证领用记录相符。",
+          "title": "军资领用档"
+        },
+        "id-b": {
+          "keywords": [
+            "可疑旅人"
+          ],
+          "lane": "identity",
+          "summary": "契约共鸣石识破伪装，核实勇者魔力印记。",
+          "title": "可疑旅人"
+        },
+        "refusal0": {
+          "keywords": [
+            "只凭口舌劝离"
+          ],
+          "lane": "case",
+          "summary": "勇者仍坚持带资投奔魔王。",
+          "title": "只凭口舌劝离"
+        },
+        "truth": {
+          "keywords": [
+            "王国借召唤夺地"
+          ],
+          "lane": "case",
+          "summary": "王国借召唤夺地。",
+          "title": "王国借召唤夺地"
+        }
+      },
+      "investigationLanes": [
+        {
+          "id": "identity",
+          "label": "身份核验"
+        },
+        {
+          "id": "case",
+          "label": "巷市旅人"
+        }
+      ],
+      "investigationLeads": [],
+      "investigationLinks": [
+        {
+          "from": {
+            "cardId": "front",
+            "keyword": "战线并不紧张"
+          },
+          "id": "link-front-truth",
+          "label": "核实王国隐情",
+          "requires": [],
+          "to": {
+            "cardId": "truth",
+            "keyword": "王国借召唤夺地"
+          }
+        },
+        {
+          "from": {
+            "cardId": "truth",
+            "keyword": "王国借召唤夺地"
+          },
+          "id": "link-truth-fake",
+          "label": "以夺地隐情为底编造证言",
+          "requires": [],
+          "to": {
+            "cardId": "fake",
+            "keyword": "编造的两方密约说法"
+          }
+        },
+        {
+          "from": {
+            "cardId": "fake",
+            "keyword": "编造的两方密约说法"
+          },
+          "id": "link-fake-abandon",
+          "label": "当面核问投奔魔王的打算",
+          "requires": [],
+          "to": {
+            "cardId": "abandon",
+            "keyword": "勇者确信魔族也不可靠"
+          }
+        },
+        {
+          "from": {
+            "cardId": "id-a",
+            "keyword": "军资领用档"
+          },
+          "id": "link-id-a-id-b",
+          "label": "身份互证",
+          "requires": [],
+          "to": {
+            "cardId": "id-b",
+            "keyword": "可疑旅人"
+          }
+        }
+      ]
+    },
+    "nodes": [
+      {
+        "lines": [
+          {
+            "speaker": "subject",
+            "text": "王室拿我当工具，我就去对面拆他们的台。"
+          }
+        ],
+        "when": {
+          "event": "opened",
+          "target": "subject"
+        }
+      },
+      {
+        "lines": [
+          {
+            "speaker": "me",
+            "text": "军资与边境通行证领用记录相符。"
+          }
+        ],
+        "when": {
+          "event": "researched",
+          "target": "point-site1-2",
+          "variant": "id-a"
+        }
+      },
+      {
+        "lines": [
+          {
+            "speaker": "me",
+            "text": "契约共鸣石识破伪装，核实勇者魔力印记。"
+          }
+        ],
+        "when": {
+          "acquired": "id-b",
+          "event": "used",
+          "target": "point-site2-3"
+        }
+      },
+      {
+        "lines": [
+          {
+            "speaker": "me",
+            "text": "战线并不紧张。"
+          }
+        ],
+        "when": {
+          "event": "researched",
+          "target": "point-site1-3",
+          "variant": "front"
+        }
+      },
+      {
+        "lines": [
+          {
+            "speaker": "me",
+            "text": "王国借召唤夺地。"
+          }
+        ],
+        "when": {
+          "event": "researched",
+          "target": "point-site1-4",
+          "variant": "truth"
+        }
+      },
+      {
+        "lines": [
+          {
+            "speaker": "me",
+            "text": "已编造魔族与王室暗通款曲、正等叛逃者入套的证言。"
+          }
+        ],
+        "when": {
+          "event": "researched",
+          "target": "subject",
+          "variant": "fake"
+        }
+      },
+      {
+        "lines": [
+          {
+            "speaker": "me",
+            "text": "勇者确信魔族也不可靠，放弃带资叛逃。"
+          }
+        ],
+        "when": {
+          "event": "researched",
+          "target": "subject",
+          "variant": "abandon"
+        }
+      },
+      {
+        "lines": [
+          {
+            "speaker": "me",
+            "text": "勇者仍坚持带资投奔魔王。"
+          }
+        ],
+        "when": {
+          "acquired": "refusal0",
+          "event": "refused",
+          "target": "subject"
+        }
+      },
+      {
+        "lines": [
+          {
+            "speaker": "subject",
+            "text": "两边原来穿一条裤子……行吧，这烂摊子我不掺和了，送我回去。"
+          },
+          {
+            "speaker": "me",
+            "text": "勇者放弃倒戈。勇者同意送还。"
+          }
+        ],
+        "when": {
+          "event": "agreed",
+          "offer": "agree",
+          "target": "subject"
+        }
+      }
+    ],
+    "receipts": {
+      "agree": {
+        "steps": [
+          "军资领用档、可疑旅人相互印证。",
+          "勇者放弃倒戈。勇者同意送还。"
+        ],
+        "summary": "勇者放弃倒戈。勇者同意送还。"
+      }
+    },
+    "speakers": {
+      "me": {
+        "label": "调查员",
+        "mode": "thought",
+        "role": "player"
+      },
+      "subject": {
+        "anchorId": "subject",
+        "label": "勇者",
+        "mode": "speech",
+        "role": "field"
+      }
+    }
+  },
+  "timeLimit": 32,
+  "title": "王道 · 巷市旅人",
+  "version": "royal-mandate-r12-comparison-2",
+  "world": {
+    "entities": [
+      {
+        "at": "site1",
+        "id": "point-site1-2",
+        "kind": "object",
+        "label": "军资领用档",
+        "u": 0.12,
+        "v": 0.65,
+        "visualKind": "ledger"
+      },
+      {
+        "at": "site1",
+        "id": "point-site1-3",
+        "kind": "object",
+        "label": "前线记录",
+        "u": 0.31,
+        "v": 0.49,
+        "visualKind": "ledger"
+      },
+      {
+        "at": "site1",
+        "id": "point-site1-4",
+        "kind": "object",
+        "label": "王室档案",
+        "u": 0.5,
+        "v": 0.65,
+        "visualKind": "ledger"
+      },
+      {
+        "at": "site2",
+        "id": "subject",
+        "kind": "person",
+        "label": "勇者",
+        "portraitKind": "traveller",
+        "summoned": true,
+        "u": 0.12,
+        "v": 0.65,
+        "visualKind": "traveller"
+      },
+      {
+        "at": "site2",
+        "id": "point-site2-3",
+        "kind": "object",
+        "label": "可疑旅人",
+        "reading": {
+          "cost": 1,
+          "excludes": [],
+          "instanceId": "stone",
+          "medium": "verify",
+          "once": true,
+          "records": [
+            "id-b"
+          ],
+          "requires": []
+        },
+        "u": 0.373,
+        "v": 0.49,
+        "visualKind": "ledger"
+      }
+    ],
+    "facts": [
+      {
+        "id": "id-a",
+        "identifies": "subject",
+        "kind": "fact",
+        "label": "军资领用档",
+        "source": "point-site1-2",
+        "sourceLabel": "军资领用档",
+        "text": "军资与边境通行证领用记录相符。"
+      },
+      {
+        "id": "id-b",
+        "identifies": "subject",
+        "kind": "fact",
+        "label": "可疑旅人",
+        "source": "point-site2-3",
+        "sourceLabel": "可疑旅人",
+        "text": "契约共鸣石识破伪装，核实勇者魔力印记。"
+      },
+      {
+        "id": "front",
+        "kind": "fact",
+        "label": "战线并不紧张",
+        "source": "point-site1-3",
+        "sourceLabel": "前线记录",
+        "text": "战线并不紧张。"
+      },
+      {
+        "id": "truth",
+        "kind": "fact",
+        "label": "王国借召唤夺地",
+        "source": "point-site1-4",
+        "sourceLabel": "王室档案",
+        "text": "王国借召唤夺地。"
+      },
+      {
+        "id": "fake",
+        "kind": "claim",
+        "label": "编造的两方密约说法",
+        "source": "subject",
+        "sourceLabel": "勇者",
+        "text": "已编造魔族与王室暗通款曲、正等叛逃者入套的证言。"
+      },
+      {
+        "id": "abandon",
+        "kind": "fact",
+        "label": "勇者确信魔族也不可靠",
+        "source": "subject",
+        "sourceLabel": "勇者",
+        "text": "勇者确信魔族也不可靠，放弃带资叛逃。"
+      },
+      {
+        "id": "refusal0",
+        "kind": "claim",
+        "label": "只凭口舌劝离",
+        "source": "subject",
+        "sourceLabel": "勇者",
+        "text": "勇者仍坚持带资投奔魔王。"
+      }
+    ],
+    "fieldwork": {
+      "actors": [],
+      "anchors": [],
+      "relocations": [],
+      "routes": [],
+      "topics": [
+        {
+          "at": "site1",
+          "id": "id-a",
+          "kind": "read",
+          "records": [
+            "id-a"
+          ],
+          "requires": [],
+          "target": "point-site1-2"
+        },
+        {
+          "at": "site1",
+          "id": "front",
+          "kind": "read",
+          "records": [
+            "front"
+          ],
+          "requires": [],
+          "target": "point-site1-3"
+        },
+        {
+          "at": "site1",
+          "id": "truth",
+          "kind": "read",
+          "records": [
+            "truth"
+          ],
+          "requires": [
+            "front"
+          ],
+          "target": "point-site1-4"
+        },
+        {
+          "at": "site2",
+          "id": "fake",
+          "kind": "ask",
+          "records": [
+            "fake"
+          ],
+          "requires": [
+            "truth"
+          ],
+          "requiresIdentity": true,
+          "requiresOpened": true,
+          "target": "subject"
+        },
+        {
+          "at": "site2",
+          "id": "abandon",
+          "kind": "ask",
+          "records": [
+            "abandon"
+          ],
+          "requires": [
+            "fake"
+          ],
+          "requiresIdentity": true,
+          "requiresOpened": true,
+          "target": "subject"
+        }
+      ]
+    },
+    "identityProof": [
+      "id-a",
+      "id-b"
+    ],
+    "identitySources": 2,
+    "inventory": [
+      {
+        "id": "stone",
+        "label": "契约共鸣石",
+        "medium": "verify",
+        "origin": "bureau",
+        "uses": null,
+        "visual": "stone",
+        "x": 0,
+        "y": 0
+      }
+    ],
+    "links": [
+      {
+        "cost": 1,
+        "from": "site0",
+        "id": "go-0-1",
+        "to": "site1",
+        "u": 0.12,
+        "v": 0.65
+      },
+      {
+        "cost": 1,
+        "from": "site0",
+        "id": "go-0-2",
+        "to": "site2",
+        "u": 0.88,
+        "v": 0.49
+      },
+      {
+        "cost": 1,
+        "from": "site1",
+        "id": "go-1-0",
+        "to": "site0",
+        "u": 0.69,
+        "v": 0.49
+      },
+      {
+        "cost": 1,
+        "from": "site1",
+        "id": "go-1-2",
+        "to": "site2",
+        "u": 0.88,
+        "v": 0.65
+      },
+      {
+        "cost": 1,
+        "from": "site2",
+        "id": "go-2-0",
+        "to": "site0",
+        "u": 0.627,
+        "v": 0.65
+      },
+      {
+        "cost": 1,
+        "from": "site2",
+        "id": "go-2-1",
+        "to": "site1",
+        "u": 0.88,
+        "v": 0.49
+      }
+    ],
+    "negotiation": {
+      "identity": {
+        "at": "site2",
+        "visibleWith": []
+      },
+      "offers": [
+        {
+          "excludes": [],
+          "id": "agree",
+          "requires": [
+            "abandon"
+          ],
+          "visibleWith": []
+        }
+      ]
+    },
+    "refusals": [
+      {
+        "afterIdentity": true,
+        "at": "site2",
+        "claim": "refusal0",
+        "excludes": [
+          "abandon",
+          "refusal0",
+          "fake"
+        ],
+        "id": "refusal0",
+        "requires": [],
+        "requiresOpened": true,
+        "target": "subject"
+      }
+    ],
+    "returnSites": [
+      {
+        "at": "site2",
+        "policy": "voluntary"
+      }
+    ]
+  }
+}

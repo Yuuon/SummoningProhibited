@@ -4,6 +4,7 @@ import {createV03Engine,sameJSON} from './v03-engine.mjs';
 import {packings,validPlacements} from './v03-packing.mjs';
 import {inventoryManifest,transferInventory,validateExchangeItems} from './v03-campaign.mjs';
 import {compileItinerary} from './run-itinerary.mjs';
+import {isFieldRoundVersion,prepareFieldCase} from './run-field-case.mjs';
 
 const emptyBox = {items:[],tools:[],targets:[],endpoints:[],initial:[],discardable:[]};
 const levelOf = (s,id) => Object.hasOwn(s.levels,id) ? s.levels[id] : 0;
@@ -16,9 +17,9 @@ function packBox(items) {
   return items.map(i => ({...i,...places.find(p=>p.instanceId===i.instanceId)}));
 }
 
-// Only this adapter knows the child engine's state shape. Current actions are
-// still decided by createV03Engine using the selected case's rules.
+// Published cases use the room's transferable inventory.
 function prepareCase(pack,config) {
+  if (pack.world) throw new TypeError('现场案包需要固定绑定。');
   const data = pack.inventory ?? emptyBox;
   validateExchangeItems(data.items,config.exchangePoints);
   const engine = createV03Engine({...pack,inventory:data});
@@ -28,6 +29,8 @@ function prepareCase(pack,config) {
   }
   return {
     ...engine,
+    carry:(field,previous)=>({bag:field.items,health:field.encounter?.health??previous.health}),
+    report:field=>field.report,
     fits:(seed,carry)=>!!arrivalBox(engine.createV03Run(seed),carry),
     enter(seed,carry,health,stored) {
       const state = engine.createV03Run(seed);
@@ -42,11 +45,28 @@ function prepareCase(pack,config) {
     },
   };
 }
-export function createRoomEngine(config,packs) {
+export function createRoomEngine(config,packs,bindings=null) {
+  const fieldRound=bindings!==null;
+  if (Object.hasOwn(config,'inventoryMode') || Object.hasOwn(config,'swapTool') ||
+      fieldRound!==isFieldRoundVersion(config.version))
+    throw new TypeError('不支持的房间配置。');
+  if (fieldRound && (bindings.size!==packs.size || Object.keys(config.cases).length!==packs.size ||
+      config.equipment.length || !sameJSON(config.exchangePoints,{}) || config.itinerary.mode!=='script-pool' ||
+      !sameJSON(config.itinerary.chaosChances,[0,0]) || config.itinerary.chaos.length || config.itinerary.replacements.length))
+    throw new TypeError('现场房间只支持两关独立调查。');
   const planner = compileItinerary(config.itinerary,new Set(packs.keys()),config.cases);
-  const engines = new Map([...packs].map(([ref,pack])=>[ref,prepareCase(pack,config)]));
+  const engines = new Map();
   const progressEvents = new Map();
   for (const [ref,pack] of packs) {
+    if (fieldRound) {
+      const row=config.cases[ref];
+      if (row.catalog!==ref || pack.id!==ref || Object.hasOwn(row,'events'))
+        throw new TypeError('现场关卡与登记不符。');
+      engines.set(ref,prepareFieldCase(pack,bindings.get(ref)));
+      progressEvents.set(ref,[]);
+      continue;
+    }
+    engines.set(ref,prepareCase(pack,config));
     const events=config.cases[ref].events??[];
     if (!Array.isArray(events) || events.some(e=>!e || typeof e.flag!=='string' || !e.flag ||
         !['complete','action'].includes(e.on??'complete') || !['run','persistent'].includes(e.scope??'run') ||
@@ -133,7 +153,7 @@ export function createRoomEngine(config,packs) {
       const result = localEngine(s).v03Dispatch(s.field,{...c,revision:s.field.revision},{recordField});
       if (!result.ok) return {reason:result.reason};
       const field = result.state;
-      let next = {...s,field,bag:field.items,health:field.encounter?.health??s.health};
+      let next = {...s,field,...localEngine(s).carry(field,s)};
       if (field.phase!=='failed') {
         for (const event of progressEvents.get(caseRef(s))) {
           if ((event.on!=='action' && field.phase!=='complete') || (event.action && event.action!==c.actionId) ||
@@ -143,13 +163,13 @@ export function createRoomEngine(config,packs) {
         }
       }
       if (field.phase==='complete') {
-        next = {...next,reports:[...s.reports,field.report],
+        next = {...next,reports:[...s.reports,localEngine(s).report(field)],
           phase:s.index+1===s.plan.stages.length?'settlement':'between'};
       } else if (field.phase==='failed') next.phase='settlement';
       return {state:next,scene:result.scene,fieldRecord:result.fieldRecord,message:result.message};
     }
     const params=c.args??{};
-    const oldLaunch=replaying && c.actionId==='launch' && s.pendingSeed===undefined && c.draw===undefined;
+    const oldLaunch=!fieldRound && replaying && c.actionId==='launch' && s.pendingSeed===undefined && c.draw===undefined;
     if (!params || typeof params!=='object' || Array.isArray(params) ||
         !sameJSON(Object.keys(params).sort(), ['select','upgrade','exchange','refund','store','retrieve'].includes(c.actionId)?['id']:
           oldLaunch?['seed']:[])) return null;
@@ -183,7 +203,7 @@ export function createRoomEngine(config,packs) {
         return entry;
       }
     }
-    if (s.phase==='between' && c.actionId==='resupply') {
+    if (!fieldRound && s.phase==='between' && c.actionId==='resupply') {
       const manifest = inventoryManifest(s.bag,'resupply',config.exchangePoints);
       return ok({...s,phase:'supply',health:null,bag:transferInventory(s.bag,manifest),
         points:s.points+manifest.supplyPoints+fee(s.reports.slice(-1),config.scorePerSupplyPoint)});
@@ -249,8 +269,9 @@ export function createRoomEngine(config,packs) {
       const result=apply(state,command,ledger,!!fieldHistory);
       if (!result.ok) return null;
       state=result.state;
-      if (until===state.revision) scene=result.scene??null;
-      if (fieldHistory && state.round===saved.round && state.index===saved.index) {
+      const currentStage=state.round===saved.round && state.index===saved.index;
+      if (until===state.revision && (!fieldRound || (currentStage && saved.field))) scene=result.scene??null;
+      if (fieldHistory && currentStage) {
         forgetRemovedEvidenceDialogue(fieldHistory.evidence,before.field?.evidence,state.field?.evidence);
         collectEvidenceDialogue(fieldHistory.evidence,result.scene);
         collectFieldRecord(fieldHistory,result.fieldRecord);
