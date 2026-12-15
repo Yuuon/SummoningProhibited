@@ -86,10 +86,51 @@ export function fieldEvents(row,world,challenge) {
   return challenge?[]:events;
 }
 
+// Search only travel actions offered by the engine. During a walk only
+// requiresVisit can distinguish arrivals at the same place with equal time.
+// Keep the cheapest pending move per such state and dispatch it on removal.
+function witnessActions(engine,links) {
+  const destinations=new Map(links.map(l=>[l.id,l.to]));
+  const gates=[...new Set(links.map(l=>l.requiresVisit).filter(Boolean))];
+  const key=(at,visited)=>gates.length?JSON.stringify([at,...gates.filter(id=>id===at||visited.includes(id))]):at;
+  function take(state,action) {
+    if(!action?.enabled) return;
+    const {id:actionId,type,args}=action;
+    const result=engine.v03Dispatch(state,{actionId,type,args,revision:state.revision});
+    if(result.ok&&result.state.phase!=='failed') return result;
+  }
+  function walk(state,view,to) {
+    const settled=new Set(),pending=new Map();
+    while(state.position!==to) {
+      settled.add(key(state.position,state.visited));
+      for(const action of view.actions) {
+        if(action.type!=='travel'||!action.enabled) continue;
+        const elapsed=state.elapsed+action.cost;
+        if(elapsed>=view.timeLimit) continue;
+        const at=destinations.get(action.args.edgeId),id=key(at,state.visited);
+        if(settled.has(id)||pending.get(id)?.elapsed<=elapsed) continue;
+        pending.set(id,{id,at,elapsed,state,action});
+      }
+      let result;
+      while(!result) {
+        let next;
+        for(const edge of pending.values())
+          if(!next||edge.elapsed<next.elapsed||edge.elapsed===next.elapsed&&edge.at===to) next=edge;
+        if(!next) return;
+        pending.delete(next.id);
+        result=take(next.state,next.action);
+      }
+      ({state,view}=result);
+    }
+    return {state,view};
+  }
+  return {take,walk};
+}
+
 // A completed voluntary return always has an identity check and ONE
 // accepted offer. Only the consent record can be added after its exclusions.
-// Use the field engine for unresolved flags. An unproved branch
-// cannot justify rejecting a registration. Departure still checks the actual bag.
+// Use the field engine for unresolved flags. An unproved branch cannot
+// establish a conflict. Departure still checks the actual bag.
 function completionFlags({world,interactions},engine,events,rules) {
   const {negotiation,identityProof,identitySources}=world;
   const {identity,opening}=negotiation;
@@ -140,22 +181,18 @@ function completionFlags({world,interactions},engine,events,rules) {
   for(const topic of topics) for(const flag of gates.get(topic.id)?.set??[])
     if(!setters.has(flag)) setters.set(flag,topic);
   const entities=new Map(world.entities.map(e=>[e.id,e]));
+  const {take,walk}=witnessActions(engine,world.links);
   function witness(offer,proof,wanted) {
     let state=engine.createV03Run(0),view=engine.v03View(state);
     const action=id=>view.actions.find(a=>a.id===id);
-    const step=id=>dispatch(action(id));
-    function dispatch(a) {
-      if(!a?.enabled) return false;
-      const result=engine.v03Dispatch(state,{actionId:a.id,type:a.type,args:a.args,revision:state.revision});
-      if(!result.ok||result.state.phase==='failed') return false;
+    function accept(result) {
+      if(!result) return false;
       ({state,view}=result);
       return true;
     }
-    function reach(to) {
-      if(state.position===to) return true;
-      const link=world.links.find(l=>l.from===state.position&&l.to===to&&action('move:'+l.id)?.enabled);
-      return link&&step('move:'+link.id);
-    }
+    const dispatch=a=>accept(take(state,a));
+    const step=id=>dispatch(action(id));
+    const reach=to=>accept(walk(state,view,to));
     const pending=new Set();
     function prerequisites(guard) {
       return (guard?.facts??[]).every(learn)&&(guard?.flags??[]).every(flag=>
@@ -194,7 +231,7 @@ function completionFlags({world,interactions},engine,events,rules) {
     goals.push(events.filter(e=>flags.includes(e.flag)).flatMap(e=>e.evidence??[]));
   const outcomes=new Map();
   for(const {offer,required,proofs} of alternatives) {
-    const ids=[...proofs];
+    const ids=[...proofs],tried=new Set();
     function check(extra,available) {
       const sources=new Map();
       for(const id of [...extra,...required,...available]) {
@@ -204,7 +241,10 @@ function completionFlags({world,interactions},engine,events,rules) {
       }
       if(sources.size<identitySources) return;
       const wanted=[...required,...extra.filter(id=>id!==offer.consent)];
-      const facts=witness(offer,[...sources.values()],wanted);
+      const proof=[...sources.values()],plan=JSON.stringify([proof,wanted]);
+      if(tried.has(plan)) return;
+      tried.add(plan);
+      const facts=witness(offer,proof,wanted);
       if(facts) {
         const flags=emits(facts);
         outcomes.set(JSON.stringify([...flags].sort()),exactFlags(flags));
@@ -219,7 +259,7 @@ function completionFlags({world,interactions},engine,events,rules) {
 
 // Check declared prefixes only. No seed, reservation or player choice is
 // consumed here. Different branches must never pool their issued instances.
-export function checkStoryCapacity(itinerary,engines,events) {
+export function checkStoryCapacity(itinerary,engines,events,{requireCapacityProof=false}={}) {
   const {challenge,replacements,regular,chaos,chaosChances,avoidConsecutiveChaos}=itinerary;
   if(challenge) return;
   let last=1;
@@ -228,45 +268,62 @@ export function checkStoryCapacity(itinerary,engines,events) {
   if(last===1) return;
   const relevant=new Set(replacements.filter(r=>r.stage<=last).flatMap(r=>r.flags));
   const visited=new Set(),outcomes=new Map();
-  function visit(stage,completed,known,unknown,issued,afterChaos) {
+  let firstReview;
+  function visit(stage,completed,known,unknown,issued,afterChaos,uncertain) {
+    if(uncertain&&firstReview) return;
     // With static kits, the completed set also determines all prior supplies.
-    const key=JSON.stringify([stage,[...completed].sort(),[...known].sort(),[...unknown].sort(),afterChaos]);
+    const key=JSON.stringify([stage,[...completed].sort(),[...known].sort(),[...unknown].sort(),afterChaos,uncertain]);
     if(visited.has(key)) return;
     visited.add(key);
-    // A false conjunct rules out the whole row. An unresolved row
-    // proves neither its destination nor any lower-priority fallback.
-    let rule;
+    // A possible match leaves both its pool and the remaining choices
+    // uncertain. A definite match masks all lower rows, even on such a path.
     for(const candidate of replacements) {
       if(candidate.stage!==stage||candidate.flags.some(f=>!known.has(f)&&!unknown.has(f))) continue;
-      if(candidate.flags.some(f=>unknown.has(f))) return;
-      rule=candidate;
-      break;
+      const unresolved=candidate.flags.filter(f=>unknown.has(f));
+      if(!unresolved.length) return follow(candidate);
+      if(!requireCapacityProof||firstReview) return;
+      uncertain=true;
+      follow(candidate);
+      // On a miss with just one unresolved conjunct, it must be false
+      // until a later completion can emit it again.
+      if(unresolved.length===1) {
+        unknown=new Set(unknown);
+        unknown.delete(unresolved[0]);
+      }
     }
-    if(!rule&&stage===last) return;
-    const canRoll=chaosChances[stage-1]&&!(afterChaos&&avoidConsecutiveChaos);
-    const pool=rule?.pool??(canRoll?[...regular,...chaos]:regular);
-    for(const row of pool) {
-      const ref=row.caseRef,isChaos=chaos.includes(row);
-      if(!isChaos&&completed.has(ref)) continue;
-      const target=engines.get(ref);
-      if(!target.fitsMinimum(issued)) {
-        if(rule) throw new TypeError('现场调度配置不兼容，必要支给无法装入手提箱。');
-        continue; // An impossible ordinary arrival cannot supply a later slot.
-      }
-      if(stage===last) continue;
-      const next=new Set(completed).add(ref),items={...issued,...target.starters};
-      if(!outcomes.has(ref)) {
-        const local=events.get(ref).filter(e=>relevant.has(e.flag));
-        outcomes.set(ref,target.completionFlags(local,replacements));
-      }
-      for(const emitted of outcomes.get(ref)) {
-        const truth=new Set([...known,...emitted.known]);
-        const pending=new Set([...unknown,...emitted.unknown].filter(f=>!truth.has(f)));
-        visit(stage+1,next,truth,pending,items,isChaos);
+    if(stage<last) follow(null);
+
+    function follow(rule) {
+      const canRoll=chaosChances[stage-1]&&!(afterChaos&&avoidConsecutiveChaos);
+      const pool=rule?.pool??(canRoll?[...regular,...chaos]:regular);
+      for(const row of pool) {
+        const ref=row.caseRef,isChaos=chaos.includes(row);
+        if(!isChaos&&completed.has(ref)) continue;
+        const target=engines.get(ref);
+        if(!target.fitsMinimum(issued)) {
+          if(rule&&!uncertain) throw new TypeError('现场调度配置不兼容，必要支给无法装入手提箱。');
+          if(rule) firstReview??={stage,caseRef:ref,completed:[...completed].sort()};
+          continue; // An impossible arrival cannot supply a later slot.
+        }
+        if(stage===last) continue;
+        const next=new Set(completed).add(ref),items={...issued,...target.starters};
+        if(!outcomes.has(ref)) {
+          const local=events.get(ref).filter(e=>relevant.has(e.flag));
+          outcomes.set(ref,target.completionFlags(local,replacements));
+        }
+        for(const emitted of outcomes.get(ref)) {
+          // Even on a speculative match, its own flags hold on this branch.
+          const truth=new Set([...known,...(rule?.flags??[]),...emitted.known]);
+          const pending=new Set([...unknown,...emitted.unknown].filter(f=>!truth.has(f)));
+          visit(stage+1,next,truth,pending,items,isChaos,uncertain);
+        }
       }
     }
   }
-  visit(1,new Set(),new Set(),new Set(),{},false);
+  visit(1,new Set(),new Set(),new Set(),{},false,false);
+  // A complete witness proves that outcome only. Never clear an unresolved
+  // risk on another branch, or hide a later proven conflict behind a review.
+  if(firstReview) throw new TypeError('现场调度容量安全性尚未证实，入池前须复核。',{cause:firstReview});
 }
 
 export function prepareFieldCase(pack,binding,inventory) {

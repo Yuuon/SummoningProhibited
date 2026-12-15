@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {samples} from './capacity-guards.mjs';
 import {paths} from './paths.mjs';
-import {bind} from './build.mjs';
+import {bind,registerForAdmission} from './build.mjs';
 import {json} from './producer.mjs';
 import {afterDraws,pass} from './swap-sample.mjs';
 import {campaignDefinition} from '../../dist/v04-campaign-data.mjs';
@@ -11,7 +11,10 @@ import {campaignDefinition} from '../../dist/v04-campaign-data.mjs';
 // The optional outcome in this fixture deliberately leaves that action free.
 const make=await samples(...process.argv.slice(2));
 const incompatible={name:'TypeError',message:'现场调度配置不兼容，必要支给无法装入手提箱。'};
+const review={name:'TypeError',message:'现场调度容量安全性尚未证实，入池前须复核。'};
+const admit=({rows,data})=>registerForAdmission(rows,data);
 const light='local-check-2',heavy='local-check-3';
+const transfers=[[],['prior'],['stone'],['stone','prior']];
 function play({engine,config,routes},seed,destination,path,transfer=[]) {
   const view=s=>engine.v03View(s);
   function send(s,actionId,args={}) {
@@ -75,7 +78,7 @@ function priorityCase(priority,{edit,configure}={}) {
   }});
 }
 const priorityLight=await make({priority:'light'});
-for(const route of paths['royal-mandate.r12']) for(const transfer of [[],['prior'],['stone'],['stone','prior']]) {
+for(const route of paths['royal-mandate.r12']) for(const transfer of transfers) {
   const {closed,projection}=play(priorityLight,0,light,route.split(' '),transfer);
   assert.equal(closed.field.caseId,priorityLight.rows[1].id);
   assert.deepEqual(projection.run.capacity.map(i=>i.instanceId).sort(),['prior','stone']);
@@ -89,15 +92,18 @@ assert.deepEqual(heavyConfig.cases,priorityLight.config.cases);
 await assert.rejects(priorityCase('heavy',{configure(events){events[1].evidence=['id-b']}}),incompatible);
 console.log('R12 both routes and flags, ordered heavy refusal, light settlement with all four transfers per departure passed');
 
-// A real player can detour via the start. Direct moves in the witness
-// builder cannot reach the second proof on the first visit.
+// The second proof requires walking back through the start on the first visit.
 function detour(pack) {
   const link=pack.world.links.find(l=>l.id==='go-1-2');
   link.requiresVisit=link.to;
 }
 const around=paths['royal-mandate.r12'][0].replace('move:go-1-2','move:go-1-0 move:go-0-2').split(' ');
 const uncertain=await priorityCase('light',{edit:detour});
-assert.deepEqual(play(uncertain,0,light,around).closed.flags,['heavy','lower']);
+for(const transfer of transfers) {
+  const {closed}=play(uncertain,0,light,around,transfer);
+  assert.deepEqual(closed.flags,['heavy','lower']);
+  assert(closed.field.evidence.includes('id-b')&&closed.field.evidence.includes('front'));
+}
 await assert.rejects(priorityCase('heavy',{edit:detour}),incompatible);
 await assert.rejects(priorityCase('heavy',{edit:detour,configure(events) {
   events[0].evidence=['id-b'];
@@ -112,13 +118,46 @@ await assert.rejects(priorityCase('light',{edit(pack) {
 },configure(events) {
   events[1].evidence.push('refusal0');
 }}),incompatible);
-console.log('Unreplayed completion preserves priority, unknown blocks fallback, false wins in AND');
+console.log('R12 detour with stone and front, both departures, priority and false conjunct passed');
 
 // Neither rule is statically proved here. Only a full return using
 // the issued instrument and the gated topics can establish the conflict.
 const conditional=events=>{events[0].evidence=['front']};
-await priorityCase('heavy',{edit:detour,configure:conditional});
+await assert.rejects(priorityCase('heavy',{edit:detour,configure:conditional}),incompatible);
+function frontOnly(events,rules) {
+  events.splice(0,events.length,{flag:rules[0].flags[0],evidence:['front']});
+  rules[1].flags=[];
+}
+await assert.rejects(priorityCase('heavy',{edit:detour,configure:frontOnly}),incompatible);
+const lightOnly=await priorityCase('light',{edit:detour,configure:frontOnly});
+const paired=play(lightOnly,0,light,around);
+assert.deepEqual(paired.closed.flags,['lower']);
+assert.deepEqual(paired.projection,play(uncertain,0,light,around).projection);
 await assert.rejects(priorityCase('heavy',{configure:conditional}),incompatible);
+
+// An enabled direct edge can leave too little time for the reading.
+const edge=(pack,id)=>pack.world.links.find(l=>l.id===id);
+await assert.rejects(priorityCase('heavy',{configure:conditional,edit(pack) {
+  edge(pack,'go-1-2').cost=pack.timeLimit-3;
+}}),incompatible);
+// Revisit the start with a new access right before collecting id-a.
+await assert.rejects(priorityCase('heavy',{configure:conditional,edit(pack) {
+  edge(pack,'go-0-1').requiresVisit='site2';
+  edge(pack,'go-2-1').requiresAny=['id-b'];
+}}),incompatible);
+// The first three actions consume three units. Arriving on the limit
+// fails, and arriving one unit earlier cannot pay for the stone reading.
+for(const block of [
+  link=>{link.requiresAny=['id-b']},
+  (link,limit)=>{link.cost=limit-3},
+  (link,limit)=>{link.cost=limit-4},
+]) {
+  const unreachable=await priorityCase('heavy',{configure:conditional,edit(pack) {
+    detour(pack);
+    block(edge(pack,'go-0-2'),pack.timeLimit);
+  }});
+  await assert.rejects(admit(unreachable),review);
+}
 // Either order of the two ordinary cases must preserve an established
 // flag when another case has only an unresolved source of the same flag.
 await assert.rejects(priorityCase('heavy',{edit:detour,configure(events,rules,rows) {
@@ -128,6 +167,53 @@ await assert.rejects(priorityCase('heavy',{edit:detour,configure(events,rules,ro
   for(const rule of rules) rule.stage=3;
 }}),incompatible);
 console.log('Conditional conflict requires a completed item reading and topic chain');
+
+// A light completion does not prove that every completion takes the
+// upper row. Compare identical pack bytes before and after formal review.
+await assert.rejects(admit(lightOnly),{...review,cause:{stage:2,caseRef:heavy,completed:[lightOnly.rows[1].id]}});
+assert.deepEqual(play(lightOnly,0,light,around),paired);
+const masked=await priorityCase('light',{edit:detour,configure(events) {
+  events[1].evidence=['id-b'];
+  events[0].evidence=['front'];
+}});
+const approved=await admit(masked);
+assert.deepEqual(approved.config,masked.config);
+assert.deepEqual(play({...approved,routes:masked.routes},0,light,around).projection,paired.projection);
+// Same uncertain predicates. A 2x1 starter fits. For 2x2, the completed
+// witness must take precedence over the initial request for review.
+for(const height of [1,2]) {
+  let input;
+  const local=make({priority:'heavy',mutate(rows,data) {
+    conditional(rows[1].round.events);
+    editPack(rows[1],data,detour);
+    editPack(rows.find(r=>r.id===heavy),data,pack=>{pack.world.inventory[0].height=height});
+    input={rows,data};
+  }});
+  if(height===1) await admit(await local);
+  else {
+    await assert.rejects(local,incompatible);
+    await assert.rejects(admit(input),incompatible);
+  }
+}
+
+// An unproved stage-two match can issue a flag for a later forced kit.
+// Conversely, a miss can leave a regular case to issue that same flag.
+for(const fallback of [false,true]) {
+  const later=await priorityCase('light',{edit:detour,configure(events,rules,rows) {
+    const source=rows[1];
+    source.round.category='story';
+    source.round.routing.chaosChances.push(0);
+    rules.push({stage:1,flags:[],pool:[{caseRef:source.id,weight:1}]});
+    if(!fallback) events[1].evidence=['refusal0'];
+    const via=fallback?rows[0]:rows.find(r=>r.id===light);
+    via.round.events.push({flag:'via'});
+    rules[1].stage=3;
+    rules[1].flags=['via'];
+  }});
+  const completed=[later.rows[1].id,fallback?later.rows[0].id:light].sort();
+  await assert.rejects(admit(later),{...review,cause:{stage:3,caseRef:heavy,completed}});
+}
+console.log('Admission review for unknown match and fallback across stages, masking and packable kits passed');
 
 // An optional chain of readings uses the same registered finite tool.
 // The final record beyond its charge limit cannot trigger a replacement.
@@ -151,6 +237,7 @@ function scans(pack) {
 const scanCase=count=>priorityCase('heavy',{edit:scans,configure(events){events[0].evidence=[scan(count)]}});
 await assert.rejects(scanCase(camera.maxUses),incompatible);
 const exhausted=await scanCase(camera.maxUses+1);
+await assert.rejects(admit(exhausted),review);
 const sequence=paths['royal-mandate.r12'][0].split(' ');
 sequence.splice(-2,0,...Array.from({length:camera.maxUses},(_,i)=>'use:'+scan(i+1)+':'+camera.instanceId));
 const scanned=play(exhausted,0,light,sequence).closed;
@@ -160,6 +247,7 @@ assert.deepEqual(scanned.flags,['lower']);
 console.log('Optional item evidence at the last charge, exhausted tool and actual light fallback passed');
 
 const sample=await make(),openers=new Set();
+await admit(sample);
 const alternate=paths['royal-mandate.r10'][1].split(' ');
 for(const seed of [0,1,4,7]) {
   const {closed}=play(sample,seed,seed===7?light:heavy);

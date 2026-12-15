@@ -45,7 +45,7 @@ function prepareCase(pack,config) {
     },
   };
 }
-export function createRoomEngine(config,packs,bindings=null) {
+export function createRoomEngine(config,packs,bindings=null,options) {
   const fieldRound=bindings!==null;
   const shared=fieldRound && config.inventoryMode==='shared-field';
   const tool=config.swapTool;
@@ -78,7 +78,7 @@ export function createRoomEngine(config,packs,bindings=null) {
       throw new TypeError('无效的关卡事件声明：'+ref);
     progressEvents.set(ref,events);
   }
-  if(tool) checkStoryCapacity(config.itinerary,engines,progressEvents);
+  if(tool) checkStoryCapacity(config.itinerary,engines,progressEvents,options);
   const gear = new Map(config.equipment.map(row=>[row.item.instanceId,row]));
   if (!config.version || gear.size!==config.equipment.length || !natural(config.costLimit) ||
       !positive(config.scorePerCurrency) || !positive(config.scorePerSupplyPoint) ||

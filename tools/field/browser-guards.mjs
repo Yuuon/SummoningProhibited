@@ -3,23 +3,48 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {samples} from './capacity-guards.mjs';
 import {samples as capacitySamples} from './capacity-sample.mjs';
+import {bind} from './build.mjs';
+import {json} from './producer.mjs';
 import {open} from './local-room.mjs';
 
 const [source,reference,pw,chrome,...options]=process.argv.slice(2);
-const baseline=options[0]==='--baseline';
-const priorityBaseline=options[0]==='--priority-baseline';
-assert.deepEqual(options,baseline?['--baseline']:priorityBaseline?['--priority-baseline']:[]);
+const [mode]=options;
+assert(options.length===0||options.length===1&&['--baseline','--priority-baseline','--detour-baseline'].includes(mode));
 const make=await samples(source,reference);
 const raw=page=>page.evaluate(()=>localStorage.getItem('summoning-prohibited:single-run:1'));
 const item=(s,id)=>s.bag.find(i=>i.instanceId===id);
 const inventory=items=>Object.fromEntries(items.map(i=>[i.instanceId,i.usesLeft]));
 const camera='camera-1', incoming='new-0';
 
-function priorityRule(config,priority) {
+// Keep the old sample interface so this script alone can replay 3edd705.
+function makeSample({detour,...options}) {
+  if(!detour) return make(options);
+  assert(['both','fallback'].includes(detour));
+  return make({...options,mutate(rows,files) {
+    const row=rows[1],{events,routing}=row.round;
+    assert.equal(row.round.scriptId,'royal-mandate.r12');
+    events[0].evidence=['front'];
+    if(detour==='fallback') {
+      const [high,low]=routing.replacements;
+      row.round.events=events.filter(e=>high.flags.includes(e.flag));
+      low.flags=[];
+    }
+    const pack=JSON.parse(files.get('/'+row.binding.path));
+    const link=pack.world.links.find(l=>l.id==='go-1-2');
+    link.requiresVisit=link.to;
+    row.binding=bind(pack,{parent:row.binding.bundleSha256});
+    files.set('/'+row.binding.path,Buffer.from(json(pack)));
+  }});
+}
+
+function priorityRule(config,{priority,detour}) {
   const opening=Object.values(config.cases).find(row=>row.scriptId==='royal-mandate.r12');
-  assert.deepEqual(opening.events,[{flag:'heavy'},{flag:'lower',evidence:['front']}]);
+  const [first,second]=priority==='heavy'?['heavy','lower']:['lower','heavy'];
+  const front=flag=>({flag,evidence:['front']});
+  assert.deepEqual(opening.events,detour==='fallback'?[front(first)]:
+    [detour?front('heavy'):{flag:'heavy'},front('lower')]);
   const [high,low]=config.itinerary.replacements;
-  assert.deepEqual([high.flags,low.flags],priority==='heavy'?[['heavy'],['lower']]:[['lower'],['heavy']]);
+  assert.deepEqual([high.flags,low.flags],[[first],detour==='fallback'?[]:[second]]);
   return high;
 }
 
@@ -28,8 +53,8 @@ async function rejected(browser,options={}) {
   // so the browser independently loads the catalog, bindings and packs.
   let data;
   const capacity=/必要支给无法装入手提箱/;
-  await assert.rejects(make({...options,onData:files=>{data=files}}),capacity);
-  if(options.priority) priorityRule(JSON.parse(data.get('/run-config.json')),options.priority);
+  await assert.rejects(makeSample({...options,onData:files=>{data=files}}),capacity);
+  if(options.priority) priorityRule(JSON.parse(data.get('/run-config.json')),options);
   const {page,enter,debug,close}=await open(browser,data);
   try {
     await enter();
@@ -38,7 +63,9 @@ async function rejected(browser,options={}) {
     assert(hits.some(h=>h.id==='entry-retry'));
     assert(!hits.some(h=>h.id==='run-launch'));
     assert.equal(await raw(page),null);
-    console.log('Chrome rejected',options.priority?'R12 priority heavy':options.conflict?'conflict':'R10 dual evidence',dialogError);
+    const label=options.priority?'R12 priority heavy '+(options.detour??'direct'):
+      options.conflict?'conflict':'R10 dual evidence';
+    console.log('Chrome rejected',label,dialogError);
   } finally {await close()}
 }
 
@@ -69,8 +96,8 @@ async function play(browser,{data,engine,config,routes},exercise) {
     }
     return s;
   }
-  async function finish(s) {
-    for(const id of routes.get(s.field.caseId)) {
+  async function finish(s,route=routes.get(s.field.caseId)) {
+    for(const id of route) {
       await select(engine.v03View(s),id);
       if(id==='return:subject') await click('confirm-ok');
       await dismiss();
@@ -83,6 +110,27 @@ async function play(browser,{data,engine,config,routes},exercise) {
     assert.equal(s.reports.length,s.index+1);
     assert.equal(s.phase,s.reports.length===s.plan.stages.length?'settlement':'between');
     return read(true);
+  }
+  async function confirmRefusal(closed,bytes,panel,reason) {
+    assert.equal((await debug()).dialogError,null);
+    assert.equal(await raw(page),bytes);
+    await click(panel+'-ok');
+    assert.match((await debug()).dialogError,reason);
+    assert.equal(await raw(page),bytes);
+    await click(panel+'-cancel');
+    for(const id of ['run-advance','run-resupply']) assert(await hit(id),id);
+    assert.equal((await debug()).dialogError,null);
+    assert.equal(await raw(page),bytes);
+    assert.deepEqual(await read(true),closed);
+  }
+  async function blockedSwap(closed) {
+    const bytes=await raw(page);
+    const choice=engine.v03View(closed).run.swap.choices.find(c=>!c.reason);
+    assert(choice);
+    await click('run-swap');
+    await click('run-swap-'+choice.category);
+    await confirmRefusal(closed,bytes,'run-swap',/^本次无法换关，道具未消耗。$/);
+    console.log('Chrome refused hidden story swap',choice.category,'unchanged after cancel and reload');
   }
   async function blockedDepartures(closed) {
     const bytes=await raw(page);
@@ -100,16 +148,7 @@ async function play(browser,{data,engine,config,routes},exercise) {
           assert.equal(option.label.startsWith('✓ 寄存'),transfer.includes(id),id);
         }
       }
-      assert.equal((await debug()).dialogError,null);
-      assert.equal(await raw(page),bytes);
-      await click(panel+'-ok');
-      assert.match((await debug()).dialogError,/调整寄存或取回/);
-      assert.equal(await raw(page),bytes);
-      await click(panel+'-cancel');
-      for(const id of actions) assert(await hit(id),id);
-      assert.equal((await debug()).dialogError,null);
-      assert.equal(await raw(page),bytes);
-      assert.deepEqual(await read(true),closed);
+      await confirmRefusal(closed,bytes,panel,/调整寄存或取回/);
       console.log('Chrome refused',action,transfer,'unchanged after cancel and reload');
     }
   }
@@ -165,25 +204,36 @@ async function play(browser,{data,engine,config,routes},exercise) {
     const first=config.cases[start.field.caseId];
     assert(['standard','abnormal'].includes(first.category));
     console.log('Natural launch',first.scriptId);
-    return await exercise({start,first,config,finish,advance,home,blockedDepartures});
+    return await exercise({start,first,config,finish,advance,home,blockedDepartures,blockedSwap});
   } finally {await close()}
 }
 
-async function priorityRun(browser,priority) {
-  const sample=await make({priority});
-  const high=priorityRule(sample.config,priority);
-  async function exercise({start,first,finish,blockedDepartures,advance,home}) {
+async function priorityRun(browser,options) {
+  const {priority,detour}=options;
+  const sample=await makeSample(options);
+  const high=priorityRule(sample.config,options);
+  async function exercise({start,first,finish,blockedDepartures,blockedSwap,advance,home}) {
     if(first.scriptId!=='royal-mandate.r12') return false;
-    const closed=await finish(start);
+    const route=sample.routes.get(start.field.caseId).slice();
+    if(detour) {
+      // After the first visit to 2, the later 1 -> 2 is legal again.
+      const direct=route.indexOf('move:go-1-2');
+      assert(direct>=0);
+      route.splice(direct,1,'move:go-1-0','move:go-0-2');
+    }
+    const closed=await finish(start,route);
     assert.equal(closed.phase,'between');
     const proof=closed.field.history.find(step=>step.event.facts?.includes('id-b'));
     assert.equal(proof?.event.type,'used');
     assert.equal(proof.args.instanceId,'stone');
     for(const id of ['id-b','front']) assert(closed.field.evidence.includes(id));
-    assert.deepEqual([...closed.flags].sort(),['heavy','lower']);
-    console.log('Chrome R12 acquired id-b via',proof.id,'closed with',closed.flags);
+    const front=closed.field.history.find(step=>step.event.facts?.includes('front'));
+    assert.equal(front?.id,'read:point-site1-3:front');
+    assert.deepEqual([...closed.flags].sort(),detour==='fallback'?high.flags:['heavy','lower']);
+    console.log('Chrome R12',detour?'1 -> 0 -> 2':'direct',proof.id,front.id,'closed with',closed.flags);
     if(priority==='heavy') await blockedDepartures(closed);
-    else {
+    if(detour) await blockedSwap(closed);
+    if(priority==='light') {
       const next=await advance(closed);
       assert.equal(next.plan.stages[1].replacement,true);
       assert.equal(next.field.caseId,high.pool[0].caseRef);
@@ -253,11 +303,15 @@ const {chromium}=await import(pathToFileURL(resolve(pw)));
 const browser=await chromium.launch({executablePath:chrome,headless:true,timeout:0,
   args:['--enable-unsafe-swiftshader','--disable-background-networking']});
 try {
-  if(priorityBaseline) await priorityRun(browser,'heavy');
-  else if(baseline) await rejected(browser);
+  if(mode==='--detour-baseline') await priorityRun(browser,{priority:'heavy',detour:'both'});
+  else if(mode==='--priority-baseline') await priorityRun(browser,{priority:'heavy'});
+  else if(mode==='--baseline') await rejected(browser);
   else {
+    await rejected(browser,{priority:'heavy',detour:'both'});
+    await rejected(browser,{priority:'heavy',detour:'fallback'});
+    await priorityRun(browser,{priority:'light',detour:'fallback'});
     await rejected(browser,{priority:'heavy'});
-    await priorityRun(browser,'light');
+    await priorityRun(browser,{priority:'light'});
     await rejected(browser,{conflict:true});
     await branches(browser);
     const capacity=await capacitySamples(source,reference);

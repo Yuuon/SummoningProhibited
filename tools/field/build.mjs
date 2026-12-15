@@ -41,7 +41,13 @@ export async function build(source) {
   return register(rows,data);
 }
 
-export async function register(rows,data) {
+// Formal admission must use this entry point. Check the same pinned bytes
+// without changing the isolated registration or publishing a catalog.
+export function registerForAdmission(rows,data) {
+  return register(rows,new Map(data),{requireCapacityProof:true});
+}
+
+export async function register(rows,data,options) {
   const packs=new Map();
   const config=await fieldRoundConfig(rows,defaults);
   data.set('/run-config.json',JSON.stringify(config));
@@ -49,6 +55,6 @@ export async function register(rows,data) {
   const load=createFixedPackLoader({manifest:rows.map(r=>r.binding),sha256,readPack:path=>data.get('/'+path)});
   rows=rows.filter(r=>Object.hasOwn(config.cases,r.id));
   for(const {id,binding} of rows) packs.set(id,(await load(binding)).pack);
-  const engine=createRoomEngine(config,packs,new Map(rows.map(r=>[r.id,r.binding])));
+  const engine=createRoomEngine(config,packs,new Map(rows.map(r=>[r.id,r.binding])),options);
   return {config,data,rows,packs,engine};
 }
