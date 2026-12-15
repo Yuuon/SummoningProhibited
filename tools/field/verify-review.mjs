@@ -16,13 +16,24 @@ import {hotspots,pointInHotspot} from '../../dist/scene-gl.mjs';
 const refs=await references(process.argv.slice(2));
 const cases=refs.filter(c=>c.binding.readerVersion==='unified-19');
 assert.deepEqual(cases.map(c=>c.rowId).sort(),Object.keys(expected).sort());
+const reviews=refs.filter(c=>readerVersionForPack(c.pack)==='unified-19');
+assert.deepEqual(reviews.map(c=>c.rowId),cases.map(c=>c.rowId));
 const escort=refs.find(c=>c.rowId==='despair.r08');
 assert.equal(escort.binding.readerVersion,'unified-27');
 assert.equal(readerVersionForPack(escort.pack),escort.binding.readerVersion);
 assert.deepEqual(bind(escort.pack,escort.map),escort.binding);
-assert(!supportsReaderVersion(escort.binding.readerVersion));
+assert(supportsReaderVersion(escort.binding.readerVersion));
 const loadEscort=createFixedPackLoader({manifest:[escort.binding],readPack:()=>escort.bytes,sha256});
-await assert.rejects(loadEscort(escort.binding),{code:'unsupported-reader'});
+assert.deepEqual(await loadEscort(escort.binding),{pack:escort.pack,path:escort.binding.path});
+const totals={steps:0,cold:0,denied:0,tampered:0,invalid:0,renamed:0,roomCold:0};
+for(const rowId of ['fall.r11','pursuit.r11']) {
+  const {binding,bytes}=refs.find(c=>c.rowId===rowId);
+  assert.equal(binding.readerVersion,'unified-17');
+  assert(!supportsReaderVersion(binding.readerVersion));
+  const load=createFixedPackLoader({manifest:[binding],readPack:()=>bytes,sha256});
+  await assert.rejects(load(binding),{code:'unsupported-reader'});
+  totals.invalid++;
+}
 const rows=cases.map(({binding,rowId,category})=>({id:binding.caseId,binding,localPreview:true,roundOnly:true,
   round:{scriptId:rowId,category,weight:1,inventoryMode:'shared-field'}}));
 const data=new Map(cases.map(c=>['/'+c.binding.path,c.bytes]));
@@ -31,7 +42,6 @@ const routes=new Map(cases.map(c=>[c.pack.id,{...expected[c.rowId],primary:c.rou
 const samples=await rounds({rows,data:new Map(data),routes});
 const {packs,config}=samples[0].round;
 assert.deepEqual((await registerForAdmission(rows,data)).config,config);
-const totals={steps:0,cold:0,denied:0,tampered:0,invalid:0,renamed:0,roomCold:0};
 const start=c=>createSystemExploration(packs.get(c.pack.id),{fixedBinding:c.binding});
 const snapshot=s=>JSON.parse(s.raw).state;
 const find=(v,id)=>v.actions.find(a=>a.id===id);
@@ -323,12 +333,11 @@ for(const c of cases) {
   const twin=renamed(pack),twinMap=renamed(map);
   const escorted=structuredClone(twin);
   escorted.world.localHandoff.reviewBasis.escort={};
-  const unsupported=bind(escorted,twinMap),mislabeled={...unsupported,readerVersion:'unified-19'};
-  assert.equal(unsupported.readerVersion,'unified-27');
-  const loadTwin=createFixedPackLoader({manifest:[unsupported,mislabeled],readPack:()=>Buffer.from(json(escorted)),sha256});
-  await assert.rejects(loadTwin(unsupported),{code:'unsupported-reader'});
+  const escortedBinding=bind(escorted,twinMap),mislabeled={...escortedBinding,readerVersion:'unified-19'};
+  assert.equal(escortedBinding.readerVersion,'unified-27');
+  const loadTwin=createFixedPackLoader({manifest:[escortedBinding,mislabeled],readPack:()=>Buffer.from(json(escorted)),sha256});
   await assert.rejects(loadTwin(mislabeled),{code:'pack-reader-mismatch'});
-  totals.invalid+=2;
+  totals.invalid++;
 
   for(const edit of [
     c=>c.sourceAction='do-unrelated',
