@@ -87,13 +87,15 @@ export function validateComparisonField(world,{assert,only,subject,at,entities,f
   const {negotiation,fieldwork,identityProof,refusals}=world;
   assert(refusals?.length===1);
   const {offers,identity}=negotiation,[{claim}]=refusals;
+  const obligation=offerKey==='obligation'&&world.obligations[0];
+  const outcome=obligation&&(obligation.arrangement||obligation.initialBinding||obligation.contractSettlement);
   const issued=[...fieldwork.topics.flatMap(t=>t.records),...outputs,claim];
   assert(!world.inventory.length&&fieldwork.pickups===undefined&&world.identitySources===2&&identityProof.length===2&&
     only(negotiation,['identity','offers','materialChecks'])&&only(identity,['at','visibleWith'])&&
     identity.at===at&&entities.get(subject).at===at&&
-    offers.length===1&&only(offers[0],['id','requires','excludes','visibleWith',...(offerKey?[offerKey]:[]),
-      ...(offerKey==='obligation'&&world.obligations[0].arrangement?['obligationOutcome']:[]),
-      ...(offerKey==='witnessedCustody'&&world.undertaking?['undertaking']:[])])&&
+    offers.length===(obligation?.contractSettlement?2:1)&&offers.every(offer=>only(offer,
+      ['id','requires','excludes','visibleWith',...(offerKey?[offerKey]:[]),...(outcome?['obligationOutcome']:[]),
+        ...(offerKey==='witnessedCustody'&&world.undertaking?['undertaking']:[])]))&&
     facts.get(claim).source===subject&&
     issued.length===facts.size&&new Set(issued).size===facts.size&&
     fieldwork.topics.every(t=>t.kind==='read'&&t.records.length===1&&entities.get(t.target).kind==='object'&&

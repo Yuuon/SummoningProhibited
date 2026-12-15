@@ -100,6 +100,10 @@ const publishedBundles=new Map([
    'fb5a340fec10f3facb9b0e9b048af2f7c10a27d5f5689420da7ce632ff85ffeb'],
   ['3acec2f5659d263fe4ca73cf15c680c3adb0618e7ce922b9d5825a2b1b61cac8',
    'b0ff7b2dbe5a7b85a73240c9b13cfa97eb2c6be21721222468e22353a01881c5'],
+  ['8a5003e1dac4de6c723b45836e839540ea50b912f4505a0a1eb31170e103439a',
+   'ec742b7e283965de815ac43eef4a51a716acdaa1e5855b2ef33e5a2cf511f663'],
+  ['4a7966e5d1aae5c88625812c59aa48d42be197080a2898c3bb0d1a2f838819b1',
+   '2f3460560c26cde1964b84883f34d01277baa092a722971c19877fd7f8ff9ec0'],
 ]);
 
 // Each version names a replay contract. An incompatible reader needs its own version.
@@ -110,9 +114,11 @@ export const offerBasisReaderVersion = 'unified-4';
 const publicDisclosureReaderVersion = 'unified-5';
 const requiredOfferActionReaderVersion = 'unified-6';
 const filedDisclosureReaderVersion = 'unified-7';
+export const contractSettlementReaderVersion = 'unified-8';
 export const crossSiteHandoffReaderVersion = 'unified-9';
 export const scenePassageReaderVersion = 'unified-10';
 const hotspotHandoffReaderVersion = 'unified-11';
+export const initialAssociationReaderVersion = 'unified-12';
 const separateHandoffReaderVersion = 'unified-13';
 const releaseHandoffReaderVersion = 'unified-14';
 const subjectStatementReaderVersion = 'unified-15';
@@ -140,7 +146,8 @@ export const isDisclosureReader = v => [publicDisclosureReaderVersion,filedDiscl
 
 export const supportsReaderVersion = v => isHandoffReader(v)||isDisclosureReader(v)||
   [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,offerBasisReaderVersion,
-    requiredOfferActionReaderVersion,scenePassageReaderVersion,witnessedCheckReaderVersion,
+    requiredOfferActionReaderVersion,contractSettlementReaderVersion,initialAssociationReaderVersion,
+    scenePassageReaderVersion,witnessedCheckReaderVersion,
     preventionReaderVersion,stagedPreventionReaderVersion,fieldTrialReaderVersion,arrangementReaderVersion,continuityReaderVersion,
     custodyReaderVersion,verifiedReliefReaderVersion,accountabilityReaderVersion,privateReviewReaderVersion,
     independentReviewReaderVersion].includes(v);
@@ -177,6 +184,17 @@ export function readerVersionForPack({world}) {
   if(checks?.some(c=>c.prevention!==undefined))
     return checks.length===1&&checks[0].prevention?.conclusion&&world.localHandoff===undefined?preventionReaderVersion:undefined;
   if(checks?.some(c=>c.witness!==undefined)) return witnessedCheckReaderVersion;
+  if(world.obligations?.some(r=>r.contractSettlement!==undefined||r.initialBinding!==undefined)) {
+    const [rule]=world.obligations;
+    if(world.obligations.length!==1||h||world.accountability||rule.arrangement||
+      !offers?.every(o=>o.obligation===rule.relationId)) return undefined;
+    if(rule.contractSettlement) return rule.scope==='agreement'&&rule.initialBinding===undefined&&!checks&&
+      offers.length===2&&['settled','released'].every(mode=>offers.some(o=>o.obligationOutcome===mode))?
+      contractSettlementReaderVersion:undefined;
+    return rule.scope==='mistaken-association'&&rule.initialBinding===true&&checks?.length===1&&
+      checks[0].resultFact===rule.verifiedBy&&offers.length===1&&offers[0].obligationOutcome==='released'?
+      initialAssociationReaderVersion:undefined;
+  }
   if(world.accountability!==undefined) {
     const {mode}=world.accountability;
     if(mode==='endorsed-revocation') return world.publicDisclosure?.method==='materials'&&
@@ -273,6 +291,8 @@ export function createFixedPackLoader({manifest,readPack,sha256}) {
     const scene=binding.readerVersion===scenePassageReaderVersion?'passage':
       binding.readerVersion===offerBasisReaderVersion?'offer basis':
       binding.readerVersion===verifiedReliefReaderVersion?'verified relief':
+      binding.readerVersion===contractSettlementReaderVersion?'contract settlement':
+      binding.readerVersion===initialAssociationReaderVersion?'initial association':
       binding.readerVersion===arrangementReaderVersion?'arrangement':
       binding.readerVersion===accountabilityReaderVersion?'accountability':
       binding.readerVersion===continuityReaderVersion?'continuity':
