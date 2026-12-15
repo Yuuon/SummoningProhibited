@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {build,bind,register} from './build.mjs';
+import {build,bind,register,registerIsolatedPreview} from './build.mjs';
 import {json,sha256} from './producer.mjs';
 import {paths} from './paths.mjs';
 import {previewConfig} from '../../dist/run-pool-preview.mjs';
@@ -62,7 +62,7 @@ export async function samples(source,reference) {
     const {pack,route}=fixture(packs.get(rows[0].id),index+1);
     add(pack,{fixture:pack.id},pack.id,category,route);
   }
-  async function room({stages=3,story,challenge=false,chaos=false,reserve=true,mutate}={}) {
+  async function room({stages=3,story,challenge=false,chaos=false,reserve=true,mutate,isolatedPreview}={}) {
     const selected=structuredClone(rows.slice(0,reserve?4:3));
     const rules=[];
     if(story) {
@@ -78,7 +78,8 @@ export async function samples(source,reference) {
     for(const {round} of selected) Object.assign(round,{inventoryMode:'shared-field',routing});
     const files=new Map(selected.map(r=>['/'+r.binding.path,data.get('/'+r.binding.path)]));
     mutate?.(selected,files);
-    return {...await register(selected,files),routes};
+    const load=isolatedPreview===true?registerIsolatedPreview:register;
+    return {...await load(selected,files),routes};
   }
   return room;
 }

@@ -10,7 +10,7 @@ import {open} from './local-room.mjs';
 const [source,reference,pw,chrome,...options]=process.argv.slice(2);
 const [mode]=options;
 assert(options.length===0||options.length===1&&['--baseline','--priority-baseline','--detour-baseline'].includes(mode));
-const make=await samples(source,reference);
+const make=await samples(source,reference,{isolatedPreview:true});
 const raw=page=>page.evaluate(()=>localStorage.getItem('summoning-prohibited:single-run:1'));
 const item=(s,id)=>s.bag.find(i=>i.instanceId===id);
 const inventory=items=>Object.fromEntries(items.map(i=>[i.instanceId,i.usesLeft]));
@@ -49,8 +49,7 @@ function priorityRule(config,{priority,detour}) {
 }
 
 async function rejected(browser,options={}) {
-  // register fills this Map before engine creation. Serve those same bytes
-  // so the browser independently loads the catalog, bindings and packs.
+  // Serve the negative fixture's private Map for an independent browser load.
   let data;
   const capacity=/必要支给无法装入手提箱/;
   await assert.rejects(makeSample({...options,onData:files=>{data=files}}),capacity);

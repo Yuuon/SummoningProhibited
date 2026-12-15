@@ -85,4 +85,12 @@ node tools/field/browser-guards.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE" "$PLAYWR
 
 正式入池时，容量有风险且证明不完整的组合须单独标明并补足证明。未找到结案路线不能证明上层条件为假，也不能据此认定下层可达或容量安全。普通可安全装箱的组合沿用原准入条件。
 
-正式入池验证须调用 `tools/field/build.mjs` 的 `registerForAdmission(rows,data)`。一个待补证组合即可阻止入池，后续已证实的装箱冲突仍优先报错。仅复核错误的 `TypeError.cause` 记录首个组合的关次 `stage`、目标 `caseRef` 和此前已配发的关卡集合 `completed`（去重后按 ID 排序，不表示路线顺序）。该诊断不含隐藏旗标谓词，仅供准入工具使用，隔离加载、运行界面、公开按钮和存档均不暴露。
+### 默认构建与隔离预览
+
+`build(source)` 仍校验两份固定来源及产物摘要。已绑定的组合包可直接传给 `build({rows,data})`，其中 `data` 是按路径存放案包字节的 Map。两种构建都经 `register(rows,data)` 强制检查容量证明。预览标记和 `requireCapacityProof:false` 均不能放宽检查。全部通过后才向输入 Map 写入配置和目录。只想验证而保留原 Map 时可调用 `registerForAdmission(rows,data)`。
+
+一个待补证组合即可阻止入池，后续已证实的装箱冲突仍优先报错。仅复核错误的 `TypeError.cause` 记录首个组合的关次 `stage`、目标 `caseRef` 和此前已配发的关卡集合 `completed`（去重后按 ID 排序，不表示路线顺序）。该诊断不含隐藏旗标谓词，仅供准入工具使用，隔离加载、运行界面、公开按钮和存档均不暴露。
+
+仅本机开发工具可显式调用 `registerIsolatedPreview(rows,data)` 复演待补证组合。每行都须满足 `localPreview === true && roundOnly === true`，已证实的冲突仍拒绝。预览使用独立的内存 Map，不新增正式目录入口。`capacity-guards.mjs` 的夹具默认严格准入，只有本机测试显式调用 `samples(source,reference,{isolatedPreview:true})` 且每行均满足上述双标时，才允许隔离预览及通过 `onData` 导出 Chrome 负控的临时配置和目录。
+
+`verify-guards.mjs` 另测王道 R12 重装绕路，在 `go-0-2` 增加 `requiresAny: ['front']`。普通构建和登记均须拒绝第 2 关 `local-check-3` 并提示复核。隔离预览从新档先读 `front` 再绕路取证结案，核对八种出发组合均受阻。安全分支和可装箱的 2×1 支给仍可通过普通构建。

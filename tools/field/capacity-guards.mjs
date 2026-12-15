@@ -1,15 +1,18 @@
 import {samples as swapSamples} from './swap-sample.mjs';
 import {bind} from './build.mjs';
 import {json} from './producer.mjs';
+import {fieldRoundConfig} from '../../dist/run-field-case.mjs';
+import defaults from '../../dist/run-config.json' with {type:'json'};
+import catalog from '../../dist/cases/catalog.json' with {type:'json'};
 
 // Four regular draws, then two independent, single-site story destinations.
 // The optional outcome reads the prior kit without requiring it for closure.
-export async function samples(source,reference) {
+export async function samples(source,reference,{isolatedPreview=false}={}) {
   const room=await swapSamples(source,reference);
   return function make({conflict=false,priority,onData,mutate}={}) {
     if(priority!==undefined&&!['heavy','light'].includes(priority)) throw new TypeError('Invalid priority');
-    let data;
-    return room({stages:2,story:'light',chaos:true,mutate(rows,files) {
+    let input;
+    return room({stages:2,story:'light',chaos:true,isolatedPreview,mutate(rows,files) {
       const [first,second,,,light,heavy]=rows;
       const read=row=>JSON.parse(files.get('/'+row.binding.path));
       const template=read(second).world.inventory[0];
@@ -36,10 +39,15 @@ export async function samples(source,reference) {
         files.set('/'+row.binding.path,Buffer.from(json(pack)));
       }
       mutate?.(rows,files);
-      data=files;
-    }}).finally(()=>{
-      // register populated this exact Map before createRoomEngine could throw.
-      if(data) onData?.(data);
+      if(onData&&isolatedPreview===true&&rows.every(row=>row.localPreview===true&&row.roundOnly===true))
+        input={rows:structuredClone(rows),files};
+    }}).finally(async()=>{
+      // Chrome must independently load a rejected fixture on its temporary origin.
+      if(!input) return;
+      const {rows,files}=input,data=new Map(files);
+      data.set('/run-config.json',JSON.stringify(await fieldRoundConfig(rows,defaults)));
+      data.set('/cases/catalog.json',JSON.stringify([...catalog,...rows]));
+      onData(data);
     });
   };
 }

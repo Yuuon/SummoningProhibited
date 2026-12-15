@@ -1,21 +1,24 @@
 import assert from 'node:assert/strict';
 import {samples} from './capacity-guards.mjs';
 import {paths} from './paths.mjs';
-import {bind,registerForAdmission} from './build.mjs';
+import {bind,build,register,registerForAdmission,registerIsolatedPreview} from './build.mjs';
 import {json} from './producer.mjs';
 import {afterDraws,pass} from './swap-sample.mjs';
 import {campaignDefinition} from '../../dist/v04-campaign-data.mjs';
+import {catalogEntriesFor} from '../../dist/runtime-entries.mjs';
+import catalog from '../../dist/cases/catalog.json' with {type:'json'};
 
 // Real five-stage follow-up (outside capacity): check each fresh opener
 // against a next case whose only identity action needs a never-issued item.
 // The optional outcome in this fixture deliberately leaves that action free.
-const make=await samples(...process.argv.slice(2));
+const [source,reference]=process.argv.slice(2);
+const make=await samples(source,reference,{isolatedPreview:true});
 const incompatible={name:'TypeError',message:'现场调度配置不兼容，必要支给无法装入手提箱。'};
 const review={name:'TypeError',message:'现场调度容量安全性尚未证实，入池前须复核。'};
 const admit=({rows,data})=>registerForAdmission(rows,data);
 const light='local-check-2',heavy='local-check-3';
 const transfers=[[],['prior'],['stone'],['stone','prior']];
-function play({engine,config,routes},seed,destination,path,transfer=[]) {
+function opener({engine,routes},seed,path) {
   const view=s=>engine.v03View(s);
   function send(s,actionId,args={}) {
     const before=JSON.stringify(s);
@@ -47,6 +50,11 @@ function play({engine,config,routes},seed,destination,path,transfer=[]) {
     args:{id:pass.id,category:choice.category}});
   assert.equal(blocked.reason.code,'storyRequired');
   assert.equal(JSON.stringify(blocked.state),before);
+  return {closed,projection,before,send,finish};
+}
+function play(room,seed,destination,path,transfer=[]) {
+  const {config}=room;
+  const {closed,projection,before,send,finish}=opener(room,seed,path);
   for(const departure of ['advance','resupply']) {
     const committed=send(closed,departure,transfer.length?{transfer}:{});
     const next=departure==='advance'?committed:send(committed,'advance');
@@ -135,8 +143,73 @@ assert.deepEqual(paired.closed.flags,['lower']);
 assert.deepEqual(paired.projection,play(uncertain,0,light,around).projection);
 await assert.rejects(priorityCase('heavy',{configure:conditional}),incompatible);
 
-// An enabled direct edge can leave too little time for the reading.
 const edge=(pack,id)=>pack.world.links.find(l=>l.id===id);
+const withoutPreview=rows=>rows.map(({localPreview,roundOnly,...row})=>row);
+
+async function rejectOrdinary({rows,data},error) {
+  const before=new Map(data),options={requireCapacityProof:false};
+  for(const call of [
+    ()=>build({rows,data}),()=>register(rows,data),()=>registerForAdmission(rows,data),
+    ()=>build({rows,data,...options},options),()=>register(rows,data,options),
+  ]) {
+    await assert.rejects(call(),error);
+    assert.deepEqual(data,before);
+  }
+}
+
+// Only the isolated fixture may play this unproved route. The same bound
+// bytes must stop both ordinary entry points, with or without preview tags.
+function frontGate(rows,data) {
+  conditional(rows[1].round.events);
+  editPack(rows[1],data,pack=>{
+    detour(pack);
+    edge(pack,'go-0-2').requiresAny=['front'];
+  });
+}
+const ordinary=await samples(source,reference);
+const noExport=()=>assert.fail('Unexpected fixture export');
+let restricted,exported;
+const preview=await make({priority:'heavy',onData:files=>{exported=files},mutate(rows,data) {
+  frontGate(rows,data);
+  restricted={rows,data};
+}});
+const {rows,data}=restricted;
+const expected={...review,cause:{stage:2,caseRef:heavy,completed:[rows[1].id]}};
+await assert.rejects(ordinary({priority:'heavy',mutate:frontGate,onData:noExport}),expected);
+assert.deepEqual(exported,preview.data);
+const unmarked=withoutPreview(rows);
+assert.deepEqual([...data.keys()],rows.map(r=>'/'+r.binding.path));
+assert.notEqual(preview.data,data);
+assert.deepEqual(catalogEntriesFor(JSON.parse(preview.data.get('/cases/catalog.json'))),catalogEntriesFor(catalog));
+await rejectOrdinary(restricted,expected);
+await rejectOrdinary({rows:unmarked,data},expected);
+const invalidPreview=/隔离预览/;
+for(const key of ['localPreview','roundOnly']) {
+  await assert.rejects(make({priority:'heavy',onData:noExport,mutate(rows,data) {
+    frontGate(rows,data);
+    delete rows[1][key];
+  }}),invalidPreview);
+}
+await assert.rejects(registerIsolatedPreview(unmarked,data),invalidPreview);
+for(const key of ['localPreview','roundOnly']) for(const value of [undefined,false,'true',1]) {
+  const mixed=structuredClone(rows);
+  if(value===undefined) delete mixed[1][key];
+  else mixed[1][key]=value;
+  await assert.rejects(registerIsolatedPreview(mixed,data),invalidPreview);
+}
+const frontFirst=paths['royal-mandate.r12'][1].replace('move:go-1-2','move:go-1-0 move:go-0-2').split(' ');
+const trapped=opener(preview,0,frontFirst);
+assert.deepEqual(trapped.closed.flags,['heavy','lower']);
+for(const actionId of ['advance','resupply']) for(const transfer of transfers) {
+  const result=preview.engine.v03Dispatch(trapped.closed,{type:'run',actionId,revision:trapped.closed.revision,
+    args:transfer.length?{transfer}:{}});
+  assert(!result.ok);
+  assert.equal(result.reason.code,'arrivalBoxFull');
+  assert.equal(JSON.stringify(result.state),trapped.before);
+}
+console.log('R12 front-gated detour: ordinary build and register refuse, isolated preview alone reaches eight blocked departures');
+
+// An enabled direct edge can leave too little time for the reading.
 await assert.rejects(priorityCase('heavy',{configure:conditional,edit(pack) {
   edge(pack,'go-1-2').cost=pack.timeLimit-3;
 }}),incompatible);
@@ -189,10 +262,12 @@ for(const height of [1,2]) {
     editPack(rows.find(r=>r.id===heavy),data,pack=>{pack.world.inventory[0].height=height});
     input={rows,data};
   }});
-  if(height===1) await admit(await local);
-  else {
+  if(height===1) {
+    const safe=await admit(await local);
+    assert.deepEqual((await build(input)).config,safe.config);
+  } else {
     await assert.rejects(local,incompatible);
-    await assert.rejects(admit(input),incompatible);
+    await rejectOrdinary(input,incompatible);
   }
 }
 
@@ -248,6 +323,9 @@ console.log('Optional item evidence at the last charge, exhausted tool and actua
 
 const sample=await make(),openers=new Set();
 await admit(sample);
+const production=await build({rows:withoutPreview(sample.rows),data:new Map(sample.data)});
+assert.deepEqual(production.config,sample.config);
+assert.deepEqual(play({...production,routes:sample.routes},7,light),play(sample,7,light));
 const alternate=paths['royal-mandate.r10'][1].split(' ');
 for(const seed of [0,1,4,7]) {
   const {closed}=play(sample,seed,seed===7?light:heavy);

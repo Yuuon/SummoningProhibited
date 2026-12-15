@@ -23,8 +23,7 @@ export function bind(pack,map) {
     path:'cases/'+pack.id+'.json'};
 }
 
-export async function build(source) {
-  assert(source,'Pass the original candidate-data directory');
+async function compilePinned(source) {
   const rows=[],data=new Map();
   for(const [file,expected,compiled] of pins) {
     const base=await fixture(file),map=await fixture(file+'.map');
@@ -38,23 +37,42 @@ export async function build(source) {
     rows.push({id:pack.id,localPreview:true,roundOnly:true,binding,
       round:{scriptId:map.row,category:'standard',weight:1}});
   }
+  return {rows,data};
+}
+
+// A candidate directory and an already bound round share one admission gate.
+export async function build(source) {
+  assert(source,'Pass the original candidate-data directory or a bound round');
+  const {rows,data}=typeof source==='string'?await compilePinned(source):source;
   return register(rows,data);
 }
 
-// Formal admission must use this entry point. Check the same pinned bytes
-// without changing the isolated registration or publishing a catalog.
-export function registerForAdmission(rows,data) {
-  return register(rows,new Map(data),{requireCapacityProof:true});
+export function register(rows,data) {
+  return assemble(rows,data);
 }
 
-export async function register(rows,data,options) {
+// Check admission without replacing the caller's in-memory catalog.
+export function registerForAdmission(rows,data) {
+  return register(rows,new Map(data));
+}
+
+export async function registerIsolatedPreview(rows,data) {
+  if(!rows.every(row=>row.localPreview===true&&row.roundOnly===true))
+    throw new TypeError('隔离预览仅限全部标为本机整轮的登记。');
+  return assemble(rows,new Map(data),'isolated-preview');
+}
+
+async function assemble(rows,data,mode) {
   const packs=new Map();
   const config=await fieldRoundConfig(rows,defaults);
-  data.set('/run-config.json',JSON.stringify(config));
-  data.set('/cases/catalog.json',JSON.stringify([...catalog,...rows]));
   const load=createFixedPackLoader({manifest:rows.map(r=>r.binding),sha256,readPack:path=>data.get('/'+path)});
-  rows=rows.filter(r=>Object.hasOwn(config.cases,r.id));
-  for(const {id,binding} of rows) packs.set(id,(await load(binding)).pack);
-  const engine=createRoomEngine(config,packs,new Map(rows.map(r=>[r.id,r.binding])),options);
-  return {config,data,rows,packs,engine};
+  const active=rows.filter(r=>Object.hasOwn(config.cases,r.id));
+  for(const {id,binding} of active) packs.set(id,(await load(binding)).pack);
+  const engine=createRoomEngine(config,packs,new Map(active.map(r=>[r.id,r.binding])),{
+    requireCapacityProof:mode!=='isolated-preview',
+  });
+  const configFile=JSON.stringify(config),catalogFile=JSON.stringify([...catalog,...rows]);
+  data.set('/run-config.json',configFile);
+  data.set('/cases/catalog.json',catalogFile);
+  return {config,data,rows:active,packs,engine};
 }
