@@ -4,7 +4,7 @@
 
 ## 复测
 
-在仓库根目录执行。需要支持 JSON 模块和 Web Crypto 的 Node（实测 v23.11）、Playwright 模块与本机 Chrome。CANDIDATE_DATA 指向原项目只读的 docs/story-drafts/candidate-data。PREVIOUS_TREE 是基线 4b106c71 的独立检出目录，可省略，省略时跳过跨版本旧档对照。
+在仓库根目录执行。需要支持 JSON 模块和 Web Crypto 的 Node（实测 v23.11）、Playwright 模块与本机 Chrome。CANDIDATE_DATA 指向原项目只读的 docs/story-drafts/candidate-data。PREVIOUS_TREE 是PR #8 合并基线 44beb1f2 的独立检出目录，可省略，省略时跳过跨版本旧档对照。
 
 ```sh
 node tools/field/verify.mjs "$CANDIDATE_DATA"
@@ -18,4 +18,18 @@ node tools/field/browser.mjs "$CANDIDATE_DATA" "$PLAYWRIGHT_MODULE" "$CHROME" "$
 
 ## 范围
 
-本切片支持静态地点、可移动的玩家、调查与交互、身份核实、本人同意和送还。行动和确认由运行时决定。故事条件可读取行动前后状态，不能直接改变身份、同意和结案权限。两关间保留本轮报告和计划，各案独立配备。未纳入共享背包、主动换关、剧情强制替换或新正式入口。
+本切片支持静态地点、可移动的玩家、调查与交互、身份核实、本人同意和送还。行动和确认由运行时决定。故事条件可读取行动前后状态，不能直接改变身份、同意和结案权限。两关间保留本轮报告和计划。不指定物品模式时仍各案独立配备。未接入主动换关、剧情强制替换或新正式入口。
+
+## 本机共享背包
+
+两份本机登记都明确声明 `round.inventoryMode = "shared-field"` 才启用。版本摘要包含模式、兑换表和原包绑定。上面的 browser.mjs 在第二轮先使用 PR #8 资产，第一次冷读时切到当前资产，验证独立配备的旧档。
+
+```sh
+node tools/field/verify-bag.mjs "$CANDIDATE_DATA"
+node tools/field/browser-bag.mjs "$CANDIDATE_DATA" "$PLAYWRIGHT_MODULE" "$CHROME"
+```
+
+- shared-bag.mjs 在原两案编译完成后，只在内存加入取物、消耗和持物条件，重算临时绑定。手谕和相机取自既有 campaignDefinition。原两案没有这套物品组合。相机检验消耗次数，不授予身份材料。
+- 物品声明的 source 指向既有关卡物品表，itemId 定位定义，id 代表实持实例。支给物按关卡声明配发，同一实例继承已有次数，包括零次。旧包的不限次支给沿用原定义。异界物须有兑换登记和对应的现场拾取操作，剧情物归异界物。局部用途和显示单位不写入随行背包。
+- 直行不结算。中途确认补给时先校验下一关装箱，再交回异界物、补满有限支给、计入物品和该关成绩补给。通关确认归局只兑换仍在手提箱中的异界物，保留补满的支给和本轮收据。下一轮重新整备。失败与放弃沿用原退出规则。此模式没有关间采购或舍弃协议，装不下会拒绝，不能静默丢弃物品。
+- Node 固定首次抽选输入，复用一份自然操作产生的关间档分支。Chrome 从空白资料经主菜单进房间，使用真实抽选。若抽到没有拾取点的案在先，关闭该临时上下文重新出发。直行和中途补给分别完整操作一轮，后者同时替换持有实例 ID。两者均校验冷读、预览、取消和确认后在同位置再点一次。

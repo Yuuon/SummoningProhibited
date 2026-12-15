@@ -1,10 +1,21 @@
 import {derivedEvidenceSource} from './evidence-origin.mjs';
 
 // Static sites only. Movement protocols require their own validated capabilities.
-export function createWorldFieldwork(rule,{assert,only,index,records,facts,places,entities,subject,openedBySubject}) {
-  assert(only(rule,['topics','actors','anchors','relocations','routes'])&&
-    Object.entries(rule).every(([name,list])=>name==='topics'||Array.isArray(list)&&!list.length));
+export function createWorldFieldwork(rule,{assert,only,index,records,facts,places,entities,subject,openedBySubject,items,shared}) {
+  assert(only(rule,['topics','actors','anchors','relocations','routes',...(shared?['pickups']:[])])&&
+    Object.entries(rule).every(([name,list])=>name==='topics'||name==='pickups'||Array.isArray(list)&&!list.length));
   const topics=index(rule.topics);
+  // A world item is never issued on entry, even when it is story material.
+  const pickups=index(rule.pickups===undefined?[]:rule.pickups);
+  const claimed=new Set();
+  for(const row of pickups.values()) {
+    const item=items.get(row.item),target=entities.get(row.target);
+    assert(only(row,['id','item','target','at','requires','cost'])&&item&&item.origin!=='bureau'&&
+      !claimed.has(row.item)&&target?.kind==='object'&&row.at===target.at&&records(row.requires)&&
+      Number.isSafeInteger(row.cost)&&row.cost>0);
+    claimed.add(row.item);
+  }
+  if(shared) for(const item of items.values()) assert(item.origin==='bureau'||claimed.has(item.id));
   const has=(s,list=[])=>list.every(id=>s.evidence.includes(id));
   for(const row of topics.values()) {
     assert(only(row,['id','target','at','kind','records','requires','visibleWith','hideWith',
@@ -25,6 +36,11 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
   }
 
   function candidates(s,target,add) {
+    for(const row of pickups.values()) if(row.target===target&&row.at===s.position&&
+        !Object.hasOwn(s.inventory,row.item)&&has(s,row.requires)) {
+      const item=items.get(row.item);
+      add('pickup',target,{item,cost:row.cost,label:'拾取'+item.label});
+    }
     for(const topic of topics.values()) if(topic.target===target&&topic.at===s.position&&has(s,topic.visibleWith)&&
       (!topic.requiresIdentity||s.verified===subject)&&(!topic.requiresOpened||openedBySubject(s))&&
       !(topic.hideWith??[]).some(id=>s.evidence.includes(id))) {

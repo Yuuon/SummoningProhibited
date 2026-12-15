@@ -22,6 +22,7 @@ const verbs = {
   inquire:{label:'询问情况',category:'talk'},
   attempt:{label:'尝试核实身份',category:'identify'},
   closeInquiry:{label:'结束本案调查',category:'action',cost:0},
+  pickup:{type:'pickup',category:'pickup'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -44,7 +45,7 @@ function index(rows) {
 }
 
 // Only static field sites and voluntary return are registered in this slice.
-export function createSystemExploration(definition,{fixedBinding}={}) {
+export function createSystemExploration(definition,{fixedBinding,inventory}={}) {
   const pack=structuredClone(definition);
   const {world,evaluation,story={}}=pack;
   requireWorld(only(pack,['id','configId','version','title','publicTitle','profile','regionId','start','settlement',
@@ -73,7 +74,7 @@ export function createSystemExploration(definition,{fixedBinding}={}) {
   const canAttend=(id,at)=>entities.get(id)?.at===at;
   const present=atPlace;
   const fieldwork=createWorldFieldwork(world.fieldwork,{assert:requireWorld,only,index,records,facts,places,entities,
-    subject,openedBySubject});
+    subject,openedBySubject,items,shared:!!inventory});
   const offerKnown=id=>offers.has(id);
   const participants=ids=>ids===undefined||Array.isArray(ids)&&ids.length>0&&new Set(ids).size===ids.length&&
     ids.every(id=>person(entities.get(id)??{}));
@@ -130,21 +131,29 @@ export function createSystemExploration(definition,{fixedBinding}={}) {
       ['person','object'].includes(e.kind)&&places.has(e.at)&&!places.get(e.at).terminal&&isText(e.label)&&point(e.u)&&point(e.v)&&
       (e.summoned===undefined||person(e)&&typeof e.summoned==='boolean')&&
       (e.reading===undefined||key(e.reading.instanceId)&&records(e.reading.records)))&&
-    [...items.values()].every(item=>only(item,['id','label','visual','origin','medium','uses','x','y','width','height','rotation','rotatable'])&&
-      item.origin==='bureau'&&isText(item.label)&&isText(item.visual)&&key(item.medium)&&item.uses===null)&&validPlacements(shapes,shapes));
+    [...items.values()].every(item=>only(item,['id','label','visual','origin','medium','uses','x','y','width','height','rotation','rotatable',
+      ...(inventory?['itemId','source','story','useUnit','useLabel']:[])])&&
+      isText(item.label)&&isText(item.visual)&&key(item.medium)&&
+      (item.origin==='bureau'||inventory&&item.origin==='world'||inventory&&item.story===true&&item.origin===undefined)&&
+      (item.uses===null||inventory&&positive(item.uses))&&
+      (item.useUnit===undefined||item.uses!==null&&isText(item.useUnit))&&
+      (item.useLabel===undefined||isText(item.useLabel)&&isText(item.useUnit)))&&
+    (inventory||validPlacements(shapes,shapes)));
   const boundResults=boundReadings.flatMap(entity=>entity.reading.records);
   requireWorld(new Set(boundResults).size===boundResults.length&&boundReadings.every(({id,reading})=>{
     const item=items.get(reading.instanceId);
-    return only(reading,['instanceId','medium','records','requires','excludes','cost','once'])&&
-      item?.medium===reading.medium&&item.origin==='bureau'&&item.uses===null&&
-      reading.once===true&&positive(reading.cost)&&records(reading.requires)&&records(reading.excludes)&&
-      reading.records.length===1&&reading.records.every(id=>!reading.requires.includes(id)&&!reading.excludes.includes(id)&&
-        facts.get(id).kind==='fact'&&derivedEvidenceSource(facts.get(id))===null&&
-        (!facts.get(id).identifies||identityProof?.includes(id)&&facts.get(id).identifies===subject))&&
-      facts.get(reading.records[0]).source===id;
+    if(!only(reading,['instanceId','medium','records','requires','excludes','cost','once'])||
+       !item||item.medium!==reading.medium||item.origin!=='bureau'||reading.once!==true||
+       !positive(reading.cost)||!records(reading.requires)||!records(reading.excludes)) return false;
+    // A finite tool may consume a charge without manufacturing evidence.
+    if(!reading.records.length) return !!inventory&&positive(item.uses);
+    const [record]=reading.records,fact=facts.get(record);
+    return reading.records.length===1&&!reading.requires.includes(record)&&!reading.excludes.includes(record)&&
+      fact.kind==='fact'&&derivedEvidenceSource(fact)===null&&fact.source===id&&
+      (!fact.identifies||identityProof.includes(record)&&fact.identifies===subject);
   }));
   const interactions=createFieldInteractions(pack.interactions,{assert:requireWorld,only,key,entities,places,facts,
-    topics:world.fieldwork?.topics??[],items,canAttend});
+    topics:world.fieldwork?.topics??[],items:inventory??items,canAttend});
 
   // Story nodes can select feedback but cannot issue commands or write facts.
   const nodes=story.nodes??[], endings=story.endings??[];
@@ -229,7 +238,7 @@ export function createSystemExploration(definition,{fixedBinding}={}) {
       seed:Number.isFinite(seed)?seed>>>0:0,revision:0,phase:'explore',elapsed:0,position:pack.start,
       visited:[pack.start],selected:null,verified:null,evidence:[],people:{},passages:{},
       consentReceipt:null,actorPositions:Object.fromEntries([...entities.values()].filter(person).map(e=>[e.id,e.at])),
-      firstEntrance:null,inventory:Object.fromEntries([...items].map(([id,item])=>[id,item.uses])),history:[],report:null};
+      firstEntrance:null,inventory:Object.fromEntries([...items].filter(([,item])=>item.origin==='bureau').map(([id,item])=>[id,item.uses])),history:[],report:null};
   }
 
   function identitySources(s,id) {
@@ -282,7 +291,7 @@ export function createSystemExploration(definition,{fixedBinding}={}) {
     function add(verb,target,{label,link,item,blocked,proof,offer,topic,completed=false,
       cost,variant,confirm,discovery,repeatable,interaction,visit=null,mustFinishBeforeLimit=false}={}) {
       const spec=verbs[verb], id=[verb,target,item?.id??offer?.id??topic?.id??variant].filter(Boolean).join(':');
-      const args=link?{edgeId:link.id}:item?{targetId:target,instanceId:item.id}:{targetId:target};
+      const args=link?{edgeId:link.id}:verb==='pickup'?{instanceId:item.id}:item?{targetId:target,instanceId:item.id}:{targetId:target};
       if(proof) args.evidenceIds=proof;
       if(offer) args.offerId=offer.id;
       if(topic) args.topicId=topic.id;
@@ -304,7 +313,7 @@ export function createSystemExploration(definition,{fixedBinding}={}) {
           order:Object.keys(verbs).indexOf(verb),node:visit,repeatable:repeatable??false,publicBlocked:verb==='return'},
         ...(verb==='return'?{fieldReturn:true,requiresConfirmation:true}:{}),
         ...(confirm?{fieldConfirmation:true,requiresConfirmation:true}:{}),
-        ...(item?{itemId:item.id,toolName:item.label}:{}),
+        ...(verb==='use'?{itemId:item.id,toolName:item.label}:{}),
       });
     }
     if(s.consentReceipt) {
@@ -322,13 +331,13 @@ export function createSystemExploration(definition,{fixedBinding}={}) {
     for(const entity of entities.values()) if(present(s,entity.id)) {
       const {id}=entity;
       const reading=entity.reading;
-      for(const item of items.values()) if(reading&&reading.medium===item.medium&&
-        (s.inventory[item.id]===null||s.inventory[item.id]>0)&&
-        (reading.instanceId===undefined||reading.instanceId===item.id&&s.position===entity.at&&
-          !reading.excludes.some(fact=>s.evidence.includes(fact)))) {
-        add('use',id,{item,label:'使用'+item.label,cost:reading.cost,completed:reading.once&&hasFacts(s,reading.records),
-          mustFinishBeforeLimit:reading.instanceId!==undefined,
-          blocked:hasFacts(s,reading.requires??[])?null:'尚缺工具检验的前置记录。'});
+      const tool=reading&&items.get(reading.instanceId);
+      if(tool&&(s.inventory[tool.id]===null||s.inventory[tool.id]>0)&&s.position===entity.at&&
+          !reading.excludes.some(fact=>s.evidence.includes(fact))) {
+        const completed=reading.records.length?hasFacts(s,reading.records):
+          s.history.some(h=>h.event.type==='used'&&h.event.target===id&&h.args.instanceId===tool.id);
+        add('use',id,{item:tool,label:'使用'+tool.label,cost:reading.cost,completed,mustFinishBeforeLimit:true,
+          blocked:hasFacts(s,reading.requires)?null:'尚缺工具检验的前置记录。'});
       }
       fieldwork?.candidates(s,id,add);
       if(!person(entity)) interactions.candidates(s,entity,add);
@@ -450,6 +459,13 @@ export function createSystemExploration(definition,{fixedBinding}={}) {
         message=verified?'已用独立材料核实身份。':'现有材料无法确认此人的身份。';
         break;
       }
+      case 'pickup': {
+        const incoming=items.get(args.instanceId);
+        next.inventory={...s.inventory,[incoming.id]:incoming.uses};
+        event.type='pickedUp';
+        message='已收取'+incoming.label+'。';
+        break;
+      }
       case 'use':
         event.type='used';
         if(s.inventory[args.instanceId]!==null) next.inventory={...s.inventory,[args.instanceId]:s.inventory[args.instanceId]-1};
@@ -524,7 +540,8 @@ export function createSystemExploration(definition,{fixedBinding}={}) {
   };
   const boxItem=(item,uses)=>({instanceId:item.id,itemId:item.visual,name:item.label,label:item.label,
     x:item.x,y:item.y,width:item.width??1,height:item.height??1,usesLeft:uses,maxUses:item.uses,
-    rotation:item.rotation??0,rotatable:item.rotatable??false,origin:item.origin});
+    rotation:item.rotation??0,rotatable:item.rotatable??false,origin:item.origin,
+    ...(item.useUnit?{useUnit:item.useUnit,useLabel:item.useLabel}:{})});
 
   function v03View(s) {
     const choices=candidates(s);

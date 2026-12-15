@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {join,resolve,extname} from 'node:path';
+import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {createServer} from 'node:http';
 import {build} from './build.mjs';
 import {paths,early} from './paths.mjs';
-import {canvasDriver} from './canvas-driver.mjs';
+import {open} from './local-room.mjs';
 import defaults from '../../dist/run-config.json' with {type:'json'};
 import catalog from '../../dist/cases/catalog.json' with {type:'json'};
 
@@ -14,50 +13,9 @@ assert(pw&&chrome,'Usage: node tools/field/browser.mjs CANDIDATE_DATA PLAYWRIGHT
 const key='summoning-prohibited:single-run:1';
 const owner='summoning-prototype-runtime:room';
 
-// Only data varies. Serve the actual release assets unchanged on an ephemeral origin.
-async function open(browser,data,previousDist,hasTouch=false) {
-  const mime={'.html':'text/html','.json':'application/json','.mjs':'text/javascript','.css':'text/css',
-    '.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg'};
-  const server=createServer(async(req,res)=>{
-    try {
-      if(req.headers.host!=='127.0.0.1:'+server.address().port||req.method!=='GET') throw Error();
-      const path=new URL(req.url,'http://127.0.0.1').pathname;
-      const file=path==='/'?'/index.html':path;
-      const type=mime[extname(file)];
-      if(!type||file.includes('..')||!/^\/[a-z0-9_.\/-]+$/i.test(file)) throw Error();
-      const url=previousDist?join(previousDist,file):new URL('../../dist'+file,import.meta.url);
-      const body=data.get(file)??await readFile(url);
-      res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-store'}).end(body);
-    } catch {res.writeHead(404).end()}
-  });
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  const root='http://127.0.0.1:'+server.address().port+'/';
-  let page;
-  try {
-    page=await browser.newPage({hasTouch,viewport:{width:1440,height:810}});
-  } catch(error) {
-    server.close();
-    throw error;
-  }
-  const ui=canvasDriver(page);
-  const {debug,idle}=ui;
-  async function enter(preview=false) {
-    await page.goto(root+'#trials',{waitUntil:'networkidle'});
-    await idle();
-    const menu=(await debug()).hits;
-    assert(!menu.some(h=>h.id==='entry-trial=field-round'));
-    const id=preview?'entry-trial=script-pool':'entry-room';
-    const target=preview?root+'?runtime-preview=script-pool':root;
-    const {x,y,w,h}=menu.find(h=>h.id===id).cssRect;
-    await Promise.all([page.waitForURL(target,{waitUntil:'networkidle'}),page.mouse.click(x+w/2,y+h/2)]);
-    await idle();
-    assert.equal(page.url(),target);
-  }
-  const close=async()=>{try {await page.close()} finally {server.close()}};
-  return {...ui,root,page,enter,close,useCurrent:()=>{previousDist=null}};
-}
 async function exercise(browser,{data,engine,rows},reverse=false) {
-  const {page,debug,idle,enter,click,select,dismiss,seen,close}=await open(browser,data);
+  const old=reverse&&previous?resolve(previous,'dist'):null;
+  const {page,debug,idle,enter,click,select,dismiss,seen,close,useCurrent}=await open(browser,data,old);
   const raw=()=>page.evaluate(key=>localStorage.getItem(key),key);
   const state=async()=>{
     const db=JSON.parse(await raw());
@@ -76,7 +34,9 @@ async function exercise(browser,{data,engine,rows},reverse=false) {
     assert.deepEqual(initial.plan.stages.map(s=>s.caseRef).sort(),rows.map(r=>r.id).sort());
     assert(seen.includes('/fixed-pack.mjs'));
     for(const row of rows) assert(seen.includes('/'+row.binding.path));
+    // The reverse run starts on the PR #8 assets. Switch at its first cold read.
     async function resume() {
+      if(old) useCurrent();
       const snapshot=await raw();
       await page.reload({waitUntil:'networkidle'});
       await idle();

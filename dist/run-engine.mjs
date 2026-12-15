@@ -4,7 +4,7 @@ import {createV03Engine,sameJSON} from './v03-engine.mjs';
 import {packings,validPlacements} from './v03-packing.mjs';
 import {inventoryManifest,transferInventory,validateExchangeItems} from './v03-campaign.mjs';
 import {compileItinerary} from './run-itinerary.mjs';
-import {isFieldRoundVersion,prepareFieldCase} from './run-field-case.mjs';
+import {fieldInventory,isFieldRoundVersion,prepareFieldCase} from './run-field-case.mjs';
 
 const emptyBox = {items:[],tools:[],targets:[],endpoints:[],initial:[],discardable:[]};
 const levelOf = (s,id) => Object.hasOwn(s.levels,id) ? s.levels[id] : 0;
@@ -47,13 +47,15 @@ function prepareCase(pack,config) {
 }
 export function createRoomEngine(config,packs,bindings=null) {
   const fieldRound=bindings!==null;
-  if (Object.hasOwn(config,'inventoryMode') || Object.hasOwn(config,'swapTool') ||
+  const shared=fieldRound && config.inventoryMode==='shared-field';
+  if ((Object.hasOwn(config,'inventoryMode') && !shared) || Object.hasOwn(config,'swapTool') ||
       fieldRound!==isFieldRoundVersion(config.version))
     throw new TypeError('不支持的房间配置。');
   if (fieldRound && (bindings.size!==packs.size || Object.keys(config.cases).length!==packs.size ||
-      config.equipment.length || !sameJSON(config.exchangePoints,{}) || config.itinerary.mode!=='script-pool' ||
+      config.equipment.length || (!shared && !sameJSON(config.exchangePoints,{})) || config.itinerary.mode!=='script-pool' ||
       !sameJSON(config.itinerary.chaosChances,[0,0]) || config.itinerary.chaos.length || config.itinerary.replacements.length))
-    throw new TypeError('现场房间只支持两关独立调查。');
+    throw new TypeError('现场房间只支持已登记的两关调查。');
+  const inventory=shared?fieldInventory(packs,config.exchangePoints):null;
   const planner = compileItinerary(config.itinerary,new Set(packs.keys()),config.cases);
   const engines = new Map();
   const progressEvents = new Map();
@@ -62,7 +64,7 @@ export function createRoomEngine(config,packs,bindings=null) {
       const row=config.cases[ref];
       if (row.catalog!==ref || pack.id!==ref || Object.hasOwn(row,'events'))
         throw new TypeError('现场关卡与登记不符。');
-      engines.set(ref,prepareFieldCase(pack,bindings.get(ref)));
+      engines.set(ref,prepareFieldCase(pack,bindings.get(ref),inventory));
       progressEvents.set(ref,[]);
       continue;
     }
@@ -113,7 +115,7 @@ export function createRoomEngine(config,packs,bindings=null) {
   function equipment(s) {
     const rows=[...gear].map(([id,g])=>({id,label:g.item.label,cost:g.cost,points:g.points,selected:s.selected.includes(id),
       remaining:issued(s,id).maxUses,unit:g.item.useUnit,level:levelOf(s,id),nextPrice:g.upgrades[levelOf(s,id)]?.price??null}));
-    if (s.phase!=='supply') return rows;
+    if (shared || s.phase!=='supply') return rows;
     const stored=s.bureauHold??[];
     const fits=fitsDeparture(s,s.bag);
     for (const item of [...s.bag,...stored]) {
@@ -123,16 +125,30 @@ export function createRoomEngine(config,packs,bindings=null) {
       refundable:exchangedHere(s,row.id),canStore:!fits && s.bag.some(i=>i.instanceId===row.id && i.origin==='bureau')}));
   }
   function v03View(s) {
-    const child = s.field ? localEngine(s).v03View(s.field) : {};
+    const child = s.field ? localEngine(s).v03View(s.field,shared?s.bag:undefined) : {};
     const controls = {phase:s.phase,stage:s.index+1,count:config.itinerary.chaosChances.length,
       wallet:s.wallet,points:s.points,round:s.round,loadoutCost:s.selected.reduce((v,id)=>v+gear.get(id).cost,0),
       limit:config.costLimit,equipment:equipment(s),reports:s.reports,lastSettlement:s.lastSettlement,
       earned:fee(s.reports,config.scorePerCurrency),failed:s.field?.phase==='failed',bag:s.bag};
+    if (shared) {
+      controls.sharedInventory=true;
+      if (s.phase==='between' || s.phase==='supply') controls.reportPoints=fee(s.reports.slice(-1),config.scorePerSupplyPoint);
+      if (s.phase==='between' || (s.phase==='settlement' && !controls.failed))
+        controls.returnPreview=inventoryManifest(s.bag,s.phase==='between'?'resupply':'finalReturn',config.exchangePoints);
+      if (s.phase==='supply') controls.returnReceipt=s.returnReceipt;
+    }
     return {...child,revision:s.revision,run:controls};
   }
   function nextField(s) {
     const field=localEngine(s).enter(s.plan.stages[s.index].seed,s.bag,s.health,s.bureauHold??[]);
-    if (field) return {state:{...s,phase:'field',field}};
+    if (field) {
+      if (!shared) return {state:{...s,phase:'field',field}};
+      const carried=localEngine(s).carry(field,s);
+      if (!carried.bag) return packingRefusal('请先腾出空间。');
+      const {returnReceipt,...rest}=s;
+      return {state:{...rest,phase:'field',field,...carried}};
+    }
+    if (shared) return packingRefusal(s.phase==='between'?'可以回管理局补给。':'未进入现场。');
     const hint={room:'请调整携带的支给。',between:'可以回管理局整理。',supply:'请撤回兑换或暂存随行支给。'};
     return packingRefusal(hint[s.phase]);
   }
@@ -142,18 +158,20 @@ export function createRoomEngine(config,packs,bindings=null) {
   // The first explicit room operation and a confirmed return open a new draw.
   // Its entropy belongs to the persisted command, never to replay or the view.
   function needsDraw(s,c) {
-    return c?.type==='run' && c.revision===s.revision &&
-      ((s.phase==='room' && s.pendingSeed===undefined && ['select','upgrade','launch'].includes(c.actionId)) ||
-       (s.phase==='settlement' && c.actionId==='home'));
+    if (c?.type!=='run' || c.revision!==s.revision) return false;
+    if (s.phase==='room' && s.pendingSeed===undefined)
+      return c.actionId==='launch' || (!shared && ['select','upgrade'].includes(c.actionId));
+    return s.phase==='settlement' && c.actionId==='home';
   }
   function reduce(s,c,replaying,recordField) {
     if (c?.revision!==s.revision) return null;
     if (c.type!=='run') {
       if (s.phase!=='field') return null;
-      const result = localEngine(s).v03Dispatch(s.field,{...c,revision:s.field.revision},{recordField});
+      const result = localEngine(s).v03Dispatch(s.field,{...c,revision:s.field.revision},{recordField,held:s.bag});
       if (!result.ok) return {reason:result.reason};
       const field = result.state;
-      let next = {...s,field,...localEngine(s).carry(field,s)};
+      let next = {...s,field,...localEngine(s).carry(field,s,result.layout)};
+      if (shared && !next.bag) return packingRefusal('请先腾出空间。');
       if (field.phase!=='failed') {
         for (const event of progressEvents.get(caseRef(s))) {
           if ((event.on!=='action' && field.phase!=='complete') || (event.action && event.action!==c.actionId) ||
@@ -177,8 +195,8 @@ export function createRoomEngine(config,packs,bindings=null) {
     const g = gear.get(id);
     const level=levelOf(s,id);
     const ok = state => ({state});
-    if (c.actionId==='withdraw') {
-      const {pendingSeed,bureauHold,...roomState}=s;
+    if (c.actionId==='withdraw' && (!shared || s.phase!=='room')) {
+      const {pendingSeed,bureauHold,returnReceipt,...roomState}=s;
       return ok({...roomState,phase:'room',plan:null,field:null,index:0,bag:[],points:0,flags:[],
         departureFlags:[],reports:[],health:null});
     }
@@ -198,17 +216,20 @@ export function createRoomEngine(config,packs,bindings=null) {
         const entry=nextField({...departing,round:s.round+1,plan:planner.generate(seed,s.progressFlags),index:0,bag,health:null,departureFlags:[...s.progressFlags],flags:[],reports:[],points:0});
         // A previously saved room may have a loadout but no draw yet. Pin that
         // first rejected draw once without starting the round or spending anything.
-        if (c.draw!==undefined && entry.reason?.code==='arrivalBoxFull')
+        if (!shared && c.draw!==undefined && entry.reason?.code==='arrivalBoxFull')
           return {state:s,message:entry.reason.text};
         return entry;
       }
     }
-    if (!fieldRound && s.phase==='between' && c.actionId==='resupply') {
+    if ((!fieldRound || shared) && s.phase==='between' && c.actionId==='resupply') {
       const manifest = inventoryManifest(s.bag,'resupply',config.exchangePoints);
-      return ok({...s,phase:'supply',health:null,bag:transferInventory(s.bag,manifest),
+      const bag=transferInventory(s.bag,manifest);
+      if (shared && !fitsDeparture(s,bag)) return packingRefusal('补给未结算。');
+      return ok({...s,phase:'supply',health:null,bag,
+        ...(shared?{field:null,returnReceipt:manifest}:{}),
         points:s.points+manifest.supplyPoints+fee(s.reports.slice(-1),config.scorePerSupplyPoint)});
     }
-    if (s.phase==='supply') {
+    if (!shared && s.phase==='supply') {
       const owned=s.bag.find(i=>i.instanceId===id);
       const stored=s.bureauHold??[];
       const reserved=stored.find(i=>i.instanceId===id);
@@ -240,15 +261,28 @@ export function createRoomEngine(config,packs,bindings=null) {
     if (s.phase==='settlement' && c.actionId==='home') {
       const earned=fee(s.reports,config.scorePerCurrency);
       const {bureauHold,...roomState}=s;
-      return ok({...roomState,phase:'room',wallet:s.wallet+earned,plan:null,field:null,index:0,bag:[],points:0,flags:[],departureFlags:[],reports:[],
-        lastSettlement:{round:s.round,finished:s.field.phase==='complete',reports:s.reports,earned}});
+      const finished=s.field.phase==='complete';
+      const receipt=shared && finished ? inventoryManifest(s.bag,'finalReturn',config.exchangePoints) : null;
+      const points=receipt?s.points+receipt.supplyPoints:0;
+      return ok({...roomState,phase:'room',wallet:s.wallet+earned,plan:null,field:null,index:0,
+        bag:receipt?transferInventory(s.bag,receipt):[],points,flags:[],departureFlags:[],reports:[],
+        lastSettlement:{round:s.round,finished,reports:s.reports,earned,
+          ...(receipt?{returnReceipt:receipt,supplyPoints:points}:{})}});
     }
     return null;
   }
   function apply(s,c,ledger=null,recordField=false) {
-    const validDraw=c?.draw===undefined || (needsDraw(s,c) && natural(c.draw) && c.draw<=0xffffffff);
-    const result=validDraw ? reduce(s,c,ledger!==null,recordField) : null;
-    if (!result?.state) return {ok:false,state:s,reason:result?.reason??{code:'unavailable',text:'当前不能执行这项操作。'}};
+    const reject=reason=>({ok:false,state:s,reason:reason??{code:'unavailable',text:'当前不能执行这项操作。'}});
+    // Shared rooms have no loadout arguments. Validate before drawing, and
+    // only accept a recorded draw when replaying the corresponding command.
+    if (shared && c?.type==='run' && c.args!==undefined && !sameJSON(c.args,{})) return reject();
+    const draw=needsDraw(s,c);
+    if (shared && ledger===null && c?.draw!==undefined) return reject();
+    if (ledger===null && draw) c={...c,draw:crypto.getRandomValues(new Uint32Array(1))[0]};
+    if (shared && draw && c.draw===undefined) return reject();
+    if (c?.draw!==undefined && (!draw || !natural(c.draw) || c.draw>0xffffffff)) return reject();
+    const result=reduce(s,c,ledger!==null,recordField);
+    if (!result?.state) return reject(result?.reason);
     const revision=s.revision+1;
     const history=ledger??s.history.slice();
     history.push(ledger?c:structuredClone(c));
@@ -280,8 +314,7 @@ export function createRoomEngine(config,packs,bindings=null) {
     return sameJSON(saved,state)?{state,scene,fieldHistory}:null;
   }
   return {createV03Run,v03View,v03Dispatch(s,c) {
-    const command=needsDraw(s,c) ? {...c,draw:crypto.getRandomValues(new Uint32Array(1))[0]} : c;
-    const result=apply(s,command);
+    const result=apply(s,c);
     return {...result,view:v03View(result.state)};
   },loadV03Save(raw) {try{return replay(raw)?.state??null;}catch{return null;}},
     review(s,revision){return replay(s,revision)?.scene??null;},

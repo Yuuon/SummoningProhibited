@@ -25,7 +25,7 @@ function bind(pack,map) {
 
 export async function build(source) {
   assert(source,'Pass the original candidate-data directory');
-  const rows=[],data=new Map(),packs=new Map();
+  const rows=[],data=new Map();
   for(const [file,expected,compiled] of pins) {
     const base=await fixture(file),map=await fixture(file+'.map');
     const parent=bind(base,map);
@@ -38,6 +38,11 @@ export async function build(source) {
     rows.push({id:pack.id,localPreview:true,roundOnly:true,binding,
       round:{scriptId:map.row,category:'standard',weight:1}});
   }
+  return register(rows,data);
+}
+
+export async function register(rows,data) {
+  const packs=new Map();
   const config=await fieldRoundConfig(rows,defaults);
   data.set('/run-config.json',JSON.stringify(config));
   data.set('/cases/catalog.json',JSON.stringify([...catalog,...rows]));

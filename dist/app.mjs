@@ -3243,8 +3243,36 @@ function drawRunPanel(current) {
   const control=(id,label,left,top,act,disabled=false,width=265)=>
     button(RECT(x+left,y+top,width,46),label,'run-'+id,act,{disabled});
   const send=(id,args={})=>submitRun(id,args,current);
+  function drawReturn(manifest,top,preview) {
+    const {keep,exchange,refills,supplyPoints}=manifest;
+    const title=(room||settled?'通关归局':'中途补给')+(preview?'预览':'收据');
+    const bonus=run.reportPoints==null?'':'　结案补给 +'+run.reportPoints;
+    const total=preview?run.points+supplyPoints+(run.reportPoints??0):run.points;
+    const summary=title+'　物品兑换 +'+supplyPoints+bonus+'　本轮共 '+total+' 补给点';
+    const details=[
+      '交回异界物　'+(exchange.map(i=>i.label+' +'+i.points+' 点').join('、')||'无'),
+      '保留支给　'+(keep.map(i=>i.label).join('、')||'无'),
+      '补满次数　'+(refills.map(i=>i.label+' '+i.from+'→'+i.to).join('、')||'无'),
+    ].join('\n');
+    para(summary,x,y+top,w,18,COLORS.brass);
+    r.text(details,x,y+top+30,tOptions(17,COLORS.cream,500,{maxWidth:w,lineHeight:24,maxLines:3}));
+    control('return-details','查看完整清单',0,top+108,()=>change({kind:'recent-clue-full',title,
+      text:summary+'\n'+details,scrollY:0,returnDialog:current,returnLabel:'返回'}));
+    para('补给点仅限本轮，不计入局外货币。',x+285,y+top+118,w-285,17);
+  }
+  function returnControls(id,label) {
+    if(current.confirmReturn===id) {
+      control(id+'-ok','确认'+label,0,364,()=>send(id));
+      control(id+'-cancel','取消',285,364,()=>change({...current,confirmReturn:null,error:null}));
+    } else control(id,label,285,364,()=>change({...current,confirmReturn:id,error:null}));
+  }
   if(room||supply) {
-    if(entry.fieldRound) para(`本轮共 ${run.count} 关　　局外货币 ${run.wallet}。各案独立配备，物品不跨关。`,x,y,w);
+    if(run.sharedInventory) {
+      const receipt=supply?run.returnReceipt:run.lastSettlement?.round===run.round && run.lastSettlement.returnReceipt;
+      para(room?'本轮共 '+run.count+' 关　　局外货币 '+run.wallet:'补给完成　　补给点 '+run.points,x,y,w);
+      if(receipt) drawReturn(receipt,60,false);
+      else para('两关共用手提箱。直行保留物品和剩余次数，回局可交回异界物并补满支给。',x,y+62,w,18);
+    } else if(entry.fieldRound) para(`本轮共 ${run.count} 关　　局外货币 ${run.wallet}。各案独立配备，物品不跨关。`,x,y,w);
     else para(room?`局外货币 ${run.wallet}　　支给额度 ${run.loadoutCost} / ${run.limit}`:
       `补给点 ${run.points}　　随行物品：${run.bag.map(i=>i.label).join('、')||'无'}`,x,y,w);
     const page=current.page??0,rows=run.equipment.slice(page*3,page*3+3);
@@ -3266,7 +3294,9 @@ function drawRunPanel(current) {
     });
     if(page>0) control('prev','上一页',0,297,()=>change({...current,page:page-1}),false,160);
     if((page+1)*3<run.equipment.length) control('next','下一页',180,297,()=>change({...current,page:page+1}),false,160);
-    control(room?'launch':'advance',room?(entry.poolPreview?'出发':'开始新一轮'):'整备完毕，出发',0,364,
+    // Do not put departure under the just-committed return confirmation.
+    const departureLeft=run.sharedInventory&&(supply||run.lastSettlement?.returnReceipt)?285:0;
+    control(room?'launch':'advance',room?(entry.poolPreview?'出发':'开始新一轮'):'整备完毕，出发',departureLeft,364,
       ()=>send(room?'launch':'advance'));
     if(room && run.lastSettlement?.reports.length) control('last-report','查看上轮结案记录',0,280,()=>{
       const text=run.lastSettlement.reports.map((report,i)=>
@@ -3285,15 +3315,26 @@ function drawRunPanel(current) {
         `第 ${page*4+i+1} 关 · ${rep.breakdown?.solution??'已送还'} · ${rep.breakdown?.total??'—'} 分`,0,57+i*49,
         ()=>showReport(rep,page*4+i),false,620));
       if(reports.length>4) control('reports',page?'上一页':'下一页',0,272,()=>change({...current,page:page?0:1}));
-      control('home','确认并返回房间',0,364,()=>send('home'));
+      if(run.returnPreview) {
+        drawReturn(run.returnPreview,184,true);
+        returnControls('home','通关归局');
+      } else control('home','确认并返回房间',0,364,()=>send('home'));
     } else {
       control('report','查看本关成果',0,130,()=>showReport(report,reports.length-1));
       if(entry.fieldRound) {
-        para('进入下一关将开始独立调查，仅保留本轮结案记录。',x,y+68,w,19);
+        if(run.sharedInventory) {
+          const contents=run.bag.map(i=>i.label+(i.maxUses===null?'':' '+i.usesLeft+'/'+i.maxUses)).join('、')||'无';
+          r.text('直行保留物品和剩余次数，新关重新调查。随身物品　'+contents,x,y+48,
+            tOptions(17,COLORS.cream,500,{maxWidth:w,lineHeight:24,maxLines:3}));
+          if(!current.confirmAdvance) drawReturn(run.returnPreview,190,true);
+        } else para('进入下一关将开始独立调查，仅保留本轮结案记录。',x,y+68,w,19);
         if(current.confirmAdvance) {
           control('advance-ok','确认进入下一关',0,364,()=>send('advance'));
           control('advance-cancel','取消',285,364,()=>change({...current,confirmAdvance:false,error:null}));
-        } else control('advance','前往下一关',0,364,()=>change({...current,confirmAdvance:true}));
+        } else {
+          if(!current.confirmReturn) control('advance',run.sharedInventory?'带物直行':'前往下一关',0,364,()=>change({...current,confirmAdvance:true}));
+          if(run.sharedInventory) returnControls('resupply','回管理局补给');
+        }
       } else {
         para('直行保留随身物品；回局上交异界物品，补充支给。',x,y+68,w,19);
         control('advance','带物直行',0,364,()=>send('advance'));
