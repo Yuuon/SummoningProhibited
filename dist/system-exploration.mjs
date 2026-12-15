@@ -13,7 +13,7 @@ import {createFieldService} from './world-field-service.mjs';
 import {createFieldResolution,validateEntityEvidence} from './world-field-resolution.mjs';
 import {createReturnChannel} from './world-return-channel.mjs';
 import {createQuotedTransfer} from './world-quoted-transfer.mjs';
-import {verifiedFixedPack,scenePassageReaderVersion,isHotspotReader,isReviewedReader,
+import {verifiedFixedPack,scenePassageReaderVersion,isHotspotReader,isReviewedReader,isDisclosureReader,
   crossSiteHandoffReaderVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion} from './fixed-pack.mjs';
 
 const verbs = {
@@ -65,6 +65,12 @@ const verbs = {
   confirmSourceProtection:{label:'确认现场保护',category:'inspect'},
   cutSummoningSource:{label:'断开本局召唤源',category:'inspect'},
   verifySummoningSource:{label:'核验召唤源状态',category:'inspect'},
+  preparePublicDisclosure:{label:'核定公开材料',category:'inspect'},
+  publishDisclosure:{label:'提交公开材料',category:'inspect'},
+  followPublicDisclosure:{label:'核实公开后的结果',category:'inspect'},
+  fileDisclosureDossier:{label:'将现场材料入卷',category:'inspect'},
+  publishDossier:{label:'公开本次卷宗',category:'inspect'},
+  verifyDossierHearing:{label:'参加卷宗听证',category:'inspect'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -95,7 +101,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','negotiation',
     'identityProof','refusals','fieldwork','localPassage','undertaking','localHandoff','obligations','transfer','relief',
     'handoff','procedures','carriedReturn','localPublication','deviceTests','returnChannel',
-    'publicCorrection','summoningSource'])&&Array.isArray(world.returnSites));
+    'publicCorrection','summoningSource','publicDisclosure'])&&Array.isArray(world.returnSites));
   const {localPassage,undertaking,localHandoff,obligations,transfer,relief,handoff,procedures,carriedReturn,localPublication}=world;
   const channel=world.returnChannel!==undefined;
   const scenePassage=localPassage?.completionTarget!==undefined;
@@ -109,9 +115,12 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   requireWorld(crossSite===(fixedBinding?.readerVersion===crossSiteHandoffReaderVersion));
   requireWorld((onsite&&!reviewed)===isHotspotReader(fixedBinding?.readerVersion));
   const correction=world.publicCorrection!==undefined,source=world.summoningSource!==undefined;
+  const disclosure=world.publicDisclosure!==undefined,filed=world.publicDisclosure?.method==='filed';
+  requireWorld(disclosure===isDisclosureReader(fixedBinding?.readerVersion));
   requireWorld(correction===(fixedBinding?.readerVersion===publicCorrectionReaderVersion));
   requireWorld(source===(fixedBinding?.readerVersion===summoningSourceReaderVersion));
-  const fixedScene=scenePassage||fixedHandoff||correction||source;
+  const fieldRecords=correction||source||disclosure;
+  const fixedScene=scenePassage||fixedHandoff||fieldRecords;
   if(fixedScene) requireWorld(verifiedFixedPack(definition,fixedBinding));
   const quoted=transfer?.immediate===true;
   requireWorld(channel===(world.deviceTests!==undefined)&&quoted===(fixedBinding?.supplies!==undefined));
@@ -126,7 +135,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   // A declared release input binds the obligation to this handoff's evidence chain.
   const protocols=[localPassage,undertaking,localHandoff,releaseHandoff?undefined:obligations,transfer,relief,
     handoff,procedures,carriedReturn,localPublication,world.returnChannel,world.publicCorrection,
-    world.summoningSource].filter(value=>value!==undefined);
+    world.summoningSource,world.publicDisclosure].filter(value=>value!==undefined);
   const hasProtocol=protocols.length>0;
   const entityEvidence=!hasProtocol&&world.fieldwork===undefined&&Array.isArray(world.entities)&&
     world.entities.some(e=>e?.records!==undefined||e?.testimony!==undefined);
@@ -192,9 +201,12 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     only(evaluation,['ordinary','optimal','parTime','timeWeight','best'])&&
     positive(evaluation.ordinary)&&positive(evaluation.optimal)&&evaluation.optimal>evaluation.ordinary&&
     nonnegative(evaluation.parTime)&&nonnegative(evaluation.timeWeight)&&
-    (evaluation.best===undefined||only(evaluation.best,['basis',handoff?'facts':'offer','timeWeight'])&&
+    (evaluation.best===undefined||only(evaluation.best,['basis',handoff?'facts':filed?'offers':'offer','timeWeight'])&&
       evaluation.best.basis==='voluntary'&&nonnegative(evaluation.best.timeWeight??0)&&
-      (handoff?sameJSON(evaluation.best.facts,[handoff.consent]):offerKnown(evaluation.best.offer))));
+      (handoff?sameJSON(evaluation.best.facts,[handoff.consent]):filed?
+        Array.isArray(evaluation.best.offers)&&evaluation.best.offers.length===offers.size&&
+          new Set(evaluation.best.offers).size===offers.size&&evaluation.best.offers.every(offerKnown):
+        offerKnown(evaluation.best.offer))));
   requireWorld(travellers.length===1&&records(identityProof)&&positive(world.identitySources)&&
     identityProof.every(id=>facts.get(id).identifies===subject)&&independent(identityProof)>=world.identitySources&&
     sites.size===1&&sites.has(negotiationPlace)&&world.returnSites.length===1&&
@@ -203,6 +215,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     (negotiation.openingCost===undefined||positive(negotiation.openingCost))&&
     (handoff||quoted||offers.size>0)&&[...offers.values()].every(o=>only(o,['id','requires','visibleWith','excludes','requiredActions','consent',
       ...(correction?['publicCorrection']:source?['summoningSource']:
+        disclosure?['publicDisclosure',...(filed?['disclosureResolution']:[])]:
         releaseHandoff?['localHandoff','obligation']:localPassage?['passage']:undertaking?['undertaking']:localHandoff?['localHandoff']:obligations?['obligation']:
         channel?['channel']:transfer?['transfer']:relief?['relief']:procedures?['procedure']:carriedReturn||localPublication?['fieldEffect']:moving?['present']:[])])&&
       records(o.requires)&&o.requires.every(id=>facts.get(id).kind==='fact')&&records(o.visibleWith??[])&&
@@ -287,7 +300,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     facts.get(rule.resultFact).source===subject&&!facts.get(rule.resultFact).identifies));
   const materialChecks=new Map(materialRules.map(rule=>[rule.resultFact,rule]));
   const createProtocol=channel?createReturnChannel:quoted?createQuotedTransfer:resolution?createFieldResolution:service?createFieldService:
-    localHandoff||obligations?createFieldHandoff:correction||source?createFieldRecords:createFieldProtocol;
+    localHandoff||obligations?createFieldHandoff:fieldRecords?createFieldRecords:createFieldProtocol;
   const protocol=hasProtocol?createProtocol(world,{assert:requireWorld,only,key,positive,records,facts,entities,
     subject,at:negotiationPlace,origins:fieldwork.origins,checks:materialChecks,independent,present,openedBySubject,
     comparisonRecords,places,links,sites,items,index,canAttend,text:isText,story,start:pack.start,binding:fixedBinding}):null;
@@ -357,6 +370,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   if(obligations) outcomes.push('obligation-released');
   if(correction) outcomes.push('public-record-reconciled','public-record-corrected');
   if(source) outcomes.push('source-protection-confirmed','summoning-source-cut','summoning-source-verified');
+  if(disclosure) outcomes.push(...protocol.events);
   const validWhen=when=>only(when,['event','target','outcome','basis','facts','acquired','offer','variant','before','state'])&&
     outcomes.includes(when.event)&&(when.target===undefined||entities.has(when.target)||when.event==='moved'&&links.has(when.target))&&
     records(when.facts??[])&&(when.variant===undefined||key(when.variant))&&
@@ -797,6 +811,12 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       case 'confirmSourceProtection':
       case 'cutSummoningSource':
       case 'verifySummoningSource':
+      case 'preparePublicDisclosure':
+      case 'publishDisclosure':
+      case 'followPublicDisclosure':
+      case 'fileDisclosureDossier':
+      case 'publishDossier':
+      case 'verifyDossierHearing':
         message=protocol.apply(s,next,event,learn,choice);
         break;
       case 'negotiate':
@@ -838,7 +858,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         const ending=endings.find(r=>storyMatches(s,event,r.when));
         const ordinary=evaluation.ordinary+(evaluation.parTime-next.elapsed)*evaluation.timeWeight;
         const best=evaluation.best;
-        const optimal=best?.basis===event.basis&&(handoff?hasFacts(s,best.facts):best.offer===event.offer);
+        const optimal=best?.basis===event.basis&&(handoff?hasFacts(s,best.facts):
+          filed?best.offers.includes(event.offer):best.offer===event.offer);
         const score=optimal?evaluation.optimal+(evaluation.parTime-next.elapsed)*(best.timeWeight??0):
           Math.max(0,Math.min(evaluation.optimal-1,ordinary));
         next.report={score,...(handoff?{}:{endingId:event.offer}),
