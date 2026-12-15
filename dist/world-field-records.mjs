@@ -1,6 +1,7 @@
 import {createWorldPublicCorrection} from './world-public-correction.mjs';
 import {createWorldPublicDisclosure} from './world-public-disclosure.mjs';
 import {createWorldSummoningSource} from './world-summoning-source.mjs';
+import {withStagedPrevention} from './world-prevention.mjs';
 
 // Keep the fixed readers' distinct history formats behind the field protocol interface.
 export function createFieldRecords(world,context) {
@@ -36,7 +37,7 @@ export function createFieldRecords(world,context) {
   const stateKey=disclosure?'publicDisclosureState':correction?'publicCorrectionState':'summoningSourceState';
   const revisionKey=correction?'publicCorrectionRevision':'sourceCutRevision';
   const offerFor=receipt=>offers.find(o=>o.id===receipt.offerId);
-  return {
+  return withStagedPrevention({
     initial:()=>({[stateKey]:reader.initial(),...(accountability?{accountability:null}:{})}),
     candidates:reader.candidates,
     originActions:accountability?.originActions??reader.originActions,
@@ -50,5 +51,5 @@ export function createFieldRecords(world,context) {
       Object.assign(event,basis);
     },
     view:()=>({}),
-  };
+  },reader.prevention,world,context);
 }

@@ -92,6 +92,10 @@ const publishedBundles=new Map([
    '3bf58331515288e62c875b578606f5c04dfbc51af0299754f532861b18743195'],
   ['b13c0fc9c48093004c69a21b05591f3fa709259519e41486624d18d8d283db5f',
    'eeefa358a5b3533eecda8e7e4a382843f5d079eab1c239fd5b5876979bb51ac7'],
+  ['263690fb59c83d31536842cb5af15e32f094445cb231852334f2e5fc8a81bc23',
+   'a278ea18c1323f461817c2f141c7c5427c078dfaedaeea06c964018f6b8f67c7'],
+  ['fcda510832e8480e4e6df0ef72ace330c3caf14e3884d9a3b3cac1461eb055be',
+   '397e0e7e4b6ea28f206b31f6f51540b045e9d50783b487993fe2b9b6601c8cc6'],
 ]);
 
 // Each version names a replay contract. An incompatible reader needs its own version.
@@ -110,6 +114,7 @@ const releaseHandoffReaderVersion = 'unified-14';
 const subjectStatementReaderVersion = 'unified-15';
 export const witnessedCheckReaderVersion = 'unified-16';
 export const preventionReaderVersion = 'unified-17';
+export const stagedPreventionReaderVersion = 'unified-18';
 export const reviewedHandoffReaderVersion = 'unified-19';
 export const fieldTrialReaderVersion = 'unified-20';
 export const arrangementReaderVersion = 'unified-21';
@@ -130,7 +135,7 @@ export const isDisclosureReader = v => [publicDisclosureReaderVersion,filedDiscl
 export const supportsReaderVersion = v => isHandoffReader(v)||isDisclosureReader(v)||
   [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,offerBasisReaderVersion,
     requiredOfferActionReaderVersion,scenePassageReaderVersion,witnessedCheckReaderVersion,
-    preventionReaderVersion,fieldTrialReaderVersion,arrangementReaderVersion,continuityReaderVersion,
+    preventionReaderVersion,stagedPreventionReaderVersion,fieldTrialReaderVersion,arrangementReaderVersion,continuityReaderVersion,
     custodyReaderVersion,verifiedReliefReaderVersion,accountabilityReaderVersion].includes(v);
 export function readerVersionForPack({world}) {
   const offers=world.negotiation?.offers,moves=world.fieldwork?.relocations;
@@ -149,6 +154,14 @@ export function readerVersionForPack({world}) {
   if(Object.hasOwn(world,'fieldTrial'))
     return ['return-preview','reversible-comparison'].includes(world.fieldTrial?.operation)?fieldTrialReaderVersion:undefined;
   const checks=world.negotiation?.materialChecks;
+  const {localHandoff:h,publicDisclosure:d}=world;
+  if(d?.method==='independent-witness')
+    return d.prevention&&d.publish&&!h&&!checks?stagedPreventionReaderVersion:undefined;
+  if(h?.preventionInput!==undefined) {
+    const check=checks?.[0];
+    return !d&&h.kind==='hotspot'&&checks?.length===1&&check.resultFact===h.preventionInput&&
+      check.prevention?.completion&&check.prevention.completion===h.complete?.fact?stagedPreventionReaderVersion:undefined;
+  }
   if(checks?.some(c=>c.prevention!==undefined))
     return checks.length===1&&checks[0].prevention?.conclusion&&world.localHandoff===undefined?preventionReaderVersion:undefined;
   if(checks?.some(c=>c.witness!==undefined)) return witnessedCheckReaderVersion;
@@ -253,6 +266,7 @@ export function createFixedPackLoader({manifest,readPack,sha256}) {
       binding.readerVersion===continuityReaderVersion?'continuity':
       binding.readerVersion===custodyReaderVersion?'custody':
       binding.readerVersion===fieldTrialReaderVersion?'field trial':
+      binding.readerVersion===stagedPreventionReaderVersion?'staged prevention':
       [witnessedCheckReaderVersion,preventionReaderVersion].includes(binding.readerVersion)?'material comparison':
       isHandoffReader(binding.readerVersion)?'handoff':
       isDisclosureReader(binding.readerVersion)?'disclosure':

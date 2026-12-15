@@ -26,9 +26,9 @@ assert(supportsReaderVersion(escort.binding.readerVersion));
 const loadEscort=createFixedPackLoader({manifest:[escort.binding],readPack:()=>escort.bytes,sha256});
 assert.deepEqual(await loadEscort(escort.binding),{pack:escort.pack,path:escort.binding.path});
 const totals={steps:0,cold:0,denied:0,tampered:0,invalid:0,renamed:0,roomCold:0};
-for(const rowId of ['uprising.r11','trend.r04']) {
+for(const [rowId,version] of [['trend.r08','unified-29'],['outsider.r04','unified-30']]) {
   const {binding,bytes}=refs.find(c=>c.rowId===rowId);
-  assert.equal(binding.readerVersion,'unified-18');
+  assert.equal(binding.readerVersion,version);
   assert(!supportsReaderVersion(binding.readerVersion));
   const load=createFixedPackLoader({manifest:[binding],readPack:()=>bytes,sha256});
   await assert.rejects(load(binding),{code:'unsupported-reader'});

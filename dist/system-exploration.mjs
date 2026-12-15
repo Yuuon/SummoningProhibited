@@ -18,7 +18,7 @@ import {createFieldResolution,validateEntityEvidence} from './world-field-resolu
 import {createReturnChannel} from './world-return-channel.mjs';
 import {createQuotedTransfer} from './world-quoted-transfer.mjs';
 import {verifiedFixedPack,scenePassageReaderVersion,offerBasisReaderVersion,isHotspotReader,isReviewedReader,isDisclosureReader,
-  witnessedCheckReaderVersion,preventionReaderVersion,continuityReaderVersion,custodyReaderVersion,
+  witnessedCheckReaderVersion,preventionReaderVersion,stagedPreventionReaderVersion,continuityReaderVersion,custodyReaderVersion,
   arrangementReaderVersion,accountabilityReaderVersion,verifiedReliefReaderVersion,
   crossSiteHandoffReaderVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,fieldTrialReaderVersion} from './fixed-pack.mjs';
 
@@ -91,6 +91,7 @@ const verbs = {
   testScenario:{label:'现场检验',category:'inspect'},
   issueDisclosurePermit:{label:'取得公开准许',category:'inspect'},
   signWitnessContract:{label:'签订见证契',category:'inspect'},
+  preventAtSite:{label:'现场叫停',category:'inspect'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -133,13 +134,17 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   requireWorld(scenePassage===(fixedBinding?.readerVersion===scenePassageReaderVersion));
   requireWorld(reviewed===isReviewedReader(fixedBinding?.readerVersion));
   requireWorld(crossSite===(fixedBinding?.readerVersion===crossSiteHandoffReaderVersion));
-  requireWorld((onsite&&!reviewed)===isHotspotReader(fixedBinding?.readerVersion));
+  const handoffPrevention=localHandoff?.preventionInput!==undefined;
+  const independentDisclosure=world.publicDisclosure?.method==='independent-witness';
+  const staged=handoffPrevention||independentDisclosure;
+  requireWorld(staged===(fixedBinding?.readerVersion===stagedPreventionReaderVersion));
+  requireWorld((onsite&&!reviewed&&!handoffPrevention)===isHotspotReader(fixedBinding?.readerVersion));
   const correction=world.publicCorrection!==undefined,source=world.summoningSource!==undefined;
   const disclosure=world.publicDisclosure!==undefined,filed=world.publicDisclosure?.method==='filed';
   const arrangement=obligations?.[0]?.arrangement!==undefined,accountability=world.accountability!==undefined;
   requireWorld(arrangement===(fixedBinding?.readerVersion===arrangementReaderVersion));
   requireWorld(accountability===(fixedBinding?.readerVersion===accountabilityReaderVersion));
-  requireWorld(disclosure===(isDisclosureReader(fixedBinding?.readerVersion)||world.accountability?.mode==='endorsed-revocation'));
+  requireWorld(disclosure===(independentDisclosure||isDisclosureReader(fixedBinding?.readerVersion)||world.accountability?.mode==='endorsed-revocation'));
   requireWorld(correction===(fixedBinding?.readerVersion===publicCorrectionReaderVersion));
   requireWorld(source===(fixedBinding?.readerVersion===summoningSourceReaderVersion));
   const fieldRecords=correction||source||disclosure;
@@ -252,6 +257,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     (negotiation.opening===undefined||facts.has(negotiation.opening))&&
     (negotiation.openingCost===undefined||positive(negotiation.openingCost))&&
     (handoff||quoted||offers.size>0)&&[...offers.values()].every(o=>only(o,['id','requires','visibleWith','excludes','requiredActions','consent',
+      ...(staged?['prevention']:[]),
       ...(relocationBasis?['basisAction','present']:comparisonKind?[comparisonKind==='witness'?'witnessedCheck':'prevention']:
         continuity?['continuityCheck']:custody?['witnessedCustody',...(undertaking?['undertaking']:[])]:
         trial?['fieldTrial']:correction?['publicCorrection']:source?['summoningSource']:
@@ -339,7 +345,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const agreementFacts=[negotiation.opening,...negotiation.offers.map(o=>o.consent)];
   requireWorld(Array.isArray(materialRules)&&materialRules.every(rule=>
     only(rule,['at','target','materials','requires','excludes','requiresOpened','resultFact','cost',
-      ...(comparisonKind?[comparisonKind]:[])])&&
+      ...(handoffPrevention?['prevention']:comparisonKind?[comparisonKind]:[])])&&
     rule.target===subject&&rule.at===negotiationPlace&&rule.requiresOpened===true&&positive(rule.cost)&&
     records(rule.materials)&&rule.materials.length>0&&independent(rule.materials)===rule.materials.length&&
     records(rule.requires)&&records(rule.excludes)&&!rule.requires.includes(rule.resultFact)&&
@@ -745,8 +751,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     protocol?.negotiationCandidates?.(s,add);
     if(receipts?.opened) for(const rule of materialChecks.values()) if(localConditions(s,rule)) {
       add('compare',id,{variant:rule.resultFact,cost:rule.cost,completed:s.evidence.includes(rule.resultFact),
-        parameters:trial||comparisonKind||relocationBasis||arrangement||accountability?{materialIds:[...rule.materials]}:undefined,
-        blocked:materialsReady(receipts.recorded,rule)&&(!(comparisonKind||arrangement||accountability)||protocol.ready(s))?
+        parameters:trial||comparisonKind||handoffPrevention||relocationBasis||arrangement||accountability?{materialIds:[...rule.materials]}:undefined,
+        blocked:materialsReady(receipts.recorded,rule)&&(!(comparisonKind||handoffPrevention||arrangement||accountability)||protocol.ready(s))?
           null:'尚缺现场核对所需的材料或依据。'});
     }
     for(const offer of offers.values()) if(localConditions(s,offer)&&hasFacts(s,offer.visibleWith??offer.requires)) {
@@ -891,6 +897,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       case 'verifySummoningSource':
       case 'issueDisclosurePermit':
       case 'signWitnessContract':
+      case 'preventAtSite':
       case 'preparePublicDisclosure':
       case 'publishDisclosure':
       case 'followPublicDisclosure':
