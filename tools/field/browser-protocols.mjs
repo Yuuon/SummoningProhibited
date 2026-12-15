@@ -9,6 +9,12 @@ import {buildV03Command} from '../../dist/v03-adapter.mjs';
 
 const [source,audit,pw,chrome,...scripts]=process.argv.slice(2);
 let stage='输入';
+function entityKind(w) {
+  if(w.fieldwork||w.transfer||w.relief||w.undertaking||w.handoff||!w.negotiation||
+     !w.entities.some(e=>e.testimony||e.records)) return;
+  if(w.identityProof) return 'entityProof';
+  if(w.entities.some(e=>e.summoned&&e.comparisons)&&w.entities.some(e=>e.records&&e.checks)) return 'entityComparison';
+}
 export async function sample() {
   assert(source&&audit&&pw&&chrome&&scripts.length===2&&new Set(scripts).size===2,
     'Usage: node tools/field/browser-protocols.mjs SOURCE_BUILD AUDIT.jsonl PLAYWRIGHT_MODULE CHROME ROW ROW');
@@ -38,10 +44,11 @@ export async function sample() {
       bundle:map.original?'file-manifest':'pack-and-map',verified:true});
     assert.deepEqual([r.cells,d.first,d.caseId],[cells,binding.caseId,binding.caseId]);
     assert.deepEqual([map.row??map.rowId??map.original?.row,map.cells??map.original?.cells,map.source],[scriptId,cells,origin]);
+    const entities=entityKind(pack.world);
     if(r.ledgerStatus==='running-reference') {
       const {revision,profile,selector='campaign='+profile,files=map.references}=origin;
       assert(revision&&files[origin.path??origin.file]===origin.sha256&&!r.candidate&&
-        (pack.world.handoff||pack.world.procedures));
+        (pack.world.handoff||pack.world.procedures||entities==='entityComparison'&&map.original));
       assert.deepEqual(r.source,{kind:r.ledgerStatus,revision,selector,files});
       if(map.original) {
         assert.equal(map.target.selector,'case='+pack.id);
@@ -50,6 +57,7 @@ export async function sample() {
           'comparison-entry.json':digest(entry)}));
       } else assert.deepEqual(bind(pack,map),binding);
     } else {
+      if(entities) assert.equal(entities,'entityProof');
       assert.equal(r.candidateVerified,true);
       assert.deepEqual(r.source,{kind:r.ledgerStatus,...origin});
       for(const k of ['id','file','version','sha256']) assert.equal(r.candidate[k],origin[k],k);
@@ -59,6 +67,7 @@ export async function sample() {
     const protocols=['localPassage','undertaking','localHandoff','obligations','transfer','relief',
       'handoff','procedures','carriedReturn','localPublication'].filter(k=>pack.world[k]);
     if(pack.world.fieldwork?.relocations?.length) protocols.push('relocate');
+    if(entities) protocols.push(entities);
     assert.equal(protocols.length,1,'缺少唯一现场协议');
     kinds.add(protocols[0]);
     assert.equal(digest(d.actions),r.routeSha256,'主路线不符');
@@ -79,6 +88,7 @@ export async function sample() {
   }
   stage='两关严格准入';
   assert(kinds.has('localPassage')&&kinds.has('undertaking')||kinds.has('localHandoff')&&kinds.has('obligations')||
+    kinds.has('entityProof')&&kinds.has('entityComparison')||
     kinds.has('handoff')&&kinds.has('procedures')||kinds.has('carriedReturn')&&kinds.has('localPublication')||
     kinds.size===2&&[...kinds].every(k=>['relocate','transfer','relief'].includes(k)),
     '现场协议配对不符');
@@ -100,6 +110,54 @@ function acquired(f,fact,id) {
 }
 
 const resolution=w=>w.handoff||w.procedures||w.carriedReturn||w.localPublication;
+function entityEvent(w,f,a,view,verb,subject) {
+  const {target,args}=a,entity=w.entities.find(e=>e.id===target);
+  if(verb==='move') {
+    const link=w.links.find(l=>l.id===target);
+    assert.deepEqual([link.from,a.cost,args],[f.position,link.cost,{edgeId:target}]);
+    const points=view.hotspots.filter(p=>p.id===link.hotspot.id);
+    assert.equal(points.length,1);
+    const roads=w.links.filter(l=>l.from===f.position&&l.hotspot.id===points[0].id&&action(view,'move:'+l.id));
+    assert.deepEqual(points[0].actions,roads.map(l=>'move:'+l.id));
+    return {type:'moved',target};
+  }
+  assert.deepEqual([entity.at,args.targetId],[f.position,target]);
+  if(verb==='talk'||verb==='observe') return verb==='talk'?{type:'talked',target,facts:entity.testimony}:
+    {type:'observed',target,facts:entity.records};
+  if(verb==='compare') {
+    const personal=target===subject;
+    const pair=(personal?entity.comparisons:entity.checks).find(c=>c.material===args.materialId);
+    const source=personal?w.entities.find(e=>e.testimony?.includes(pair.material)):entity;
+    acquired(f,pair.material,(personal?'talk:':'observe:')+source.id);
+    assert.deepEqual(args,{targetId:target,materialId:pair.material});
+    return {type:'compared',target,facts:[pair.result]};
+  }
+  assert.equal(target,subject);
+  if(verb==='verify') {
+    const proof=w.identityProof??entity.comparisons.map(p=>p.result);
+    assert.deepEqual(args.evidenceIds,proof);
+    for(const id of proof) {
+      const pair=entity.comparisons?.find(p=>p.result===id);
+      acquired(f,id,pair?'compare:'+target+':'+pair.material:'observe:'+w.entities.find(e=>e.records?.includes(id)).id);
+    }
+    assert.equal(new Set(proof.map(id=>w.facts.find(x=>x.id===id).source)).size,w.identitySources);
+    assert.deepEqual([a.label,a.detail,view.identity.suspectId],['核对身份',undefined,null]);
+    return {type:'identified',target,outcome:'confirmed'};
+  }
+  assert.equal(f.verified,subject);
+  const {opening,offers}=w.negotiation;
+  if(verb==='negotiate') return {type:'opened',target,...(opening?{facts:[opening]}:{})};
+  assert(f.history.some(h=>h.event.type==='opened'&&h.event.target===subject));
+  if(verb==='offer') {
+    const o=offers.find(x=>x.id===args.offerId);
+    for(const fact of o.requires) acquired(f,fact);
+    return {type:'agreed',target,offer:o.id,...(o.consent?{facts:[o.consent]}:{})};
+  }
+  assert.equal(verb,'return');
+  assert.equal(f.history.at(-1).event.type,'agreed');
+  return {type:'returned',target,basis:'voluntary',offer:f.consentReceipt.offerId};
+}
+
 function resolutionPrerequisites(w,f,a,verb,subject,here) {
   const {handoff:h,procedures:[p]=[],carriedReturn:c,localPublication:l,negotiation:n}=w;
   const {targetId,materialId,materialIds,optionId,offerId}=a.args;
@@ -251,6 +309,7 @@ export function prerequisites(w,f,a,view) {
   const verb=a.id.split(':')[0];
   const {transfer:t,relief:r,fieldwork:work}=w;
   const here=id=>(f.actorPositions?.[id]??w.entities.find(e=>e.id===id)?.at)===f.position;
+  if(entityKind(w)) return entityEvent(w,f,a,view,verb,subject);
   if(resolution(w)) return resolutionPrerequisites(w,f,a,verb,subject,here);
   if(verb==='compare'&&t) {
     const point=w.entities.find(e=>e.id===a.args.targetId);
@@ -323,6 +382,24 @@ export function prerequisites(w,f,a,view) {
 export function protocol(w,before,f,next,basis) {
   if(resolution(w)) return resolutionResult(w,before,f,next,basis);
   const {id,event}=f.history.at(-1);
+  if(entityKind(w)) {
+    assert.deepEqual(event,basis);
+    assert.deepEqual(f.inventory,before.inventory);
+    if(event.type==='moved') assert.equal(f.position,w.links.find(l=>l.id===event.target).to);
+    if(event.type==='agreed') {
+      const {offer,target,facts}=event;
+      assert.equal(before.consentReceipt,null);
+      assert.deepEqual(f.consentReceipt,{recipientId:target,consent:true,offerId:offer,revision:f.revision,elapsed:f.elapsed,
+        ...(facts?{evidenceId:facts[0]}:{})});
+      assert.deepEqual(next.actions.map(a=>a.id),['return:'+target]);
+      console.log('独立同意',target,f.revision,offer);
+    } else if(event.type==='returned') assert.deepEqual(f.consentReceipt,before.consentReceipt);
+    else {
+      assert(!f.consentReceipt&&!next.actions.some(a=>a.fieldReturn));
+      if(!f.verified) assert(!next.actions.some(a=>/^(offer|negotiate):/.test(a.id)));
+    }
+    return;
+  }
   const {localPassage:p,undertaking:u,negotiation:n,localHandoff:h,obligations:[o]=[]}=w;
   const {id:subject,at:start}=w.entities.find(e=>e.summoned),at=n.identity?.at??start;
   const {transfer:t,relief:r}=w,m=w.fieldwork?.relocations?.[0];
@@ -504,13 +581,26 @@ async function play(context,{config,data,engine,rows,packs,routes}) {
     assert(a?.enabled,a?.disabledReason?.text??'未公开行动');
     const send=id.startsWith('return:');
     const boundary=/^(compare|divertPassage|clearPassage|sign|readyCollaborator|completeHandoff|releaseObligation|relocate|transfer|dispatch|takeover|offer|request|reserve|receive|acknowledge|prepareProcedure|completeProcedure|authorizeCarry|haltPublication|resolvePublicationConflict):/.test(id);
-    if(boundary&&coldRevision!==s.revision) assert.deepEqual(await read(true),s);
+    const entities=!!entityKind(world);
+    if((boundary||entities)&&coldRevision!==s.revision) assert.deepEqual(await read(true),s);
     const basis=prerequisites(world,f,a,view);
     assert.equal(!!a.fieldReturn,send);
     const confirm=/^(receive|completeProcedure|authorizeCarry|haltPublication):/.test(id);
     assert.deepEqual([!!a.fieldConfirmation,!!a.requiresConfirmation],[confirm,confirm||send]);
     const mode=send?'field-return':'field-action',bytes=send||confirm?await raw():null;
-    await select(view,id);
+    const point=entities&&a.type==='travel'&&view.hotspots.find(p=>p.actions.includes(id));
+    if(point&&point.actions.length>1) {
+      const scene='scene:'+point.id;
+      assert.equal((await debug()).hits.filter(h=>h.id===scene).length,1);
+      await click(scene);
+      assert.equal((await debug()).radialTarget,point.id);
+      await click('radial:navigate');
+      const options=(await debug()).hits.filter(h=>h.kind==='field-purpose');
+      assert.deepEqual(options.map(h=>h.actionId),point.actions);
+      for(const h of options) assert(!h.disabled&&h.label.startsWith(action(view,h.actionId).label));
+      await click(options.find(h=>h.actionId===id).id);
+      console.log('共享出口',f.position,point.id,point.actions,id);
+    } else await select(view,id);
     assert.equal((await debug()).dialogKind==='confirm',send||confirm);
     if(send||confirm) {
       assert.equal((await debug()).confirmMode,mode);
@@ -524,13 +614,17 @@ async function play(context,{config,data,engine,rows,packs,routes}) {
       assert.equal(await raw(),bytes);
       await click('confirm-ok');
     }
-    const next=await committed(s,buildV03Command(view,a),boundary||send);
+    const next=await committed(s,buildV03Command(view,a),entities||boundary||send);
     const after=next.field,last=after.history.at(-1);
     assert.deepEqual([after.caseId,after.revision,after.elapsed,after.phase],
       [f.caseId,f.revision+1,f.elapsed+a.cost,send?'complete':'explore']);
     assert.deepEqual(after.history.slice(0,-1),f.history,'案内行动史改变');
     assert.deepEqual([last.id,last.args],[id,a.args]);
     assert.deepEqual(after.evidence,[...f.evidence,...(last.event.facts??[])]);
+    if(entities&&last.event.type==='agreed') {
+      const receipt=packs.get(f.caseId).story.receipts[last.event.offer];
+      assert.deepEqual(engine.v03View(next).consentReceipt,{...receipt,...after.consentReceipt});
+    }
     assert.deepEqual(next.bag,s.bag.map(i=>a.type==='use'&&a.args.instanceId===i.instanceId&&i.usesLeft!==null?
       {...i,usesLeft:i.usesLeft-1}:i));
     protocol(world,f,after,engine.v03View(next),basis);

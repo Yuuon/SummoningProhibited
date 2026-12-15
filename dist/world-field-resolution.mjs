@@ -1,6 +1,94 @@
 import {createWorldProcedures} from './world-procedures.mjs';
 import {createWorldCarriedReturn} from './world-carried-return.mjs';
 import {createWorldLocalPublication} from './world-local-publication.mjs';
+import {sameJSON} from './v03-engine.mjs';
+
+// Static evidence can be issued by a person or an object. The issuer, the
+// documentary source and the person identified by a record are distinct.
+export function validateEntityEvidence(world,{assert,only,key,text,records,facts,entities,subject,identityProof,story,places}) {
+  const {negotiation:n,identitySources,refusals,links}=world;
+  const pairs=entities.get(subject).comparisons;
+  const unique=ids=>new Set(ids).size===ids.length;
+  const ordinary=id=>facts.get(id)?.kind==='fact'&&!facts.get(id).identifies;
+  const issued=[],checks=[],witnesses=new Set(),documents=new Set();
+  const choices=['verify:'+subject,'negotiate:'+subject,'return:'+subject];
+  const feedback=[{event:'identified',target:subject,outcome:'confirmed'},{event:'opened',target:subject},
+    {event:'returned',target:subject,basis:'voluntary'}];
+  assert(!world.inventory.length&&identitySources>=2&&identityProof.length===identitySources&&
+    only(story,['intro','nodes','endings','locations','choices','investigation','receipts','speakers'])&&
+    only(story.investigation?.investigationCards,[...facts.keys()])&&
+    (pairs?refusals===undefined:Array.isArray(refusals)&&!refusals.length)&&
+    only(n,pairs?['offers','opening']:['offers'])&&
+    world.facts.every(f=>text(f.sourceLabel)&&!entities.has(f.source)&&(!facts.has(f.source)||f.source===f.id)));
+  for(const e of entities.values()) {
+    const person=e.kind==='person';
+    assert((person?key(e.portraitKind):e.portraitKind===undefined)&&(e.visualKind===undefined||key(e.visualKind)));
+    if(e.id===subject) {
+      assert(text(e.confirmedLabel)&&e.testimony===undefined&&e.records===undefined&&e.checks===undefined);
+      continue;
+    }
+    const talk=e.testimony!==undefined,list=talk?e.testimony:e.records;
+    assert(e.comparisons===undefined&&e.confirmedLabel===undefined&&e.summoned===undefined&&
+      records(list)&&list.length===1&&(talk?person&&e.records===undefined&&!facts.get(list[0]).identifies:
+        facts.get(list[0]).kind==='fact'));
+    choices.push((talk?'talk:':'observe:')+e.id);
+    feedback.push({event:talk?'talked':'observed',target:e.id});
+    (talk?witnesses:documents).add(list[0]);
+    issued.push(list[0]);
+    if(e.checks!==undefined) {
+      assert(person&&!talk&&Array.isArray(e.checks)&&e.checks.length===1);
+      const [check]=e.checks;
+      assert(only(check,['material','result'])&&check.material===list[0]&&ordinary(check.material)&&ordinary(check.result));
+      choices.push('compare:'+e.id+':'+check.material);
+      feedback.push({event:'compared',target:e.id,acquired:check.result});
+      checks.push(check);
+    }
+  }
+  issued.push(...checks.map(c=>c.result));
+  if(pairs) {
+    assert(unique(pairs.map(p=>p.material))&&pairs.every(p=>only(p,['material','result'])&&
+      witnesses.has(p.material)&&ordinary(p.material)&&facts.get(p.material).source===facts.get(p.result).source&&
+      facts.get(p.material).sourceLabel===facts.get(p.result).sourceLabel));
+    choices.push(...pairs.map(p=>'compare:'+subject+':'+p.material));
+    feedback.push(...pairs.map(p=>({event:'compared',target:subject,acquired:p.result})));
+    assert(facts.get(n.opening)?.kind==='claim');
+    issued.push(n.opening);
+  } else assert(identityProof.every(id=>documents.has(id)));
+  // Only a comparison inherits its witness's source. A document check
+  // needs its own source and cannot count towards identity.
+  assert(unique(issued.map(id=>facts.get(id).source))&&unique(issued.map(id=>facts.get(id).sourceLabel)));
+  const materials=new Set(pairs?.map(p=>p.material));
+  const available=issued.filter(id=>ordinary(id)&&!materials.has(id));
+  for(const o of n.offers) {
+    assert(unique(o.requires)&&o.requires.every(id=>available.includes(id))&&
+      (pairs?only(o,['id','requires','consent'])&&ordinary(o.consent)&&facts.get(o.consent).source===facts.get(n.opening).source:
+        only(o,['id','requires','visibleWith'])&&o.requires.length&&Array.isArray(o.visibleWith)&&!o.visibleWith.length));
+    assert(story.receipts?.[o.id]?.steps.length);
+    choices.push('offer:'+subject+':'+o.id);
+    feedback.push({event:'agreed',target:subject,offer:o.id});
+  }
+  // Check the union of the declared inputs here. At play time each offer
+  // is independent, including offers with no material prerequisite.
+  assert(available.every(id=>n.offers.some(o=>o.requires.includes(id)))&&
+    checks.every(c=>n.offers.every(o=>o.requires.includes(c.result)===o.requires.includes(c.material))));
+  if(pairs) issued.push(...identityProof,...n.offers.map(o=>o.consent));
+  assert(unique(issued)&&issued.length===facts.size);
+
+  const exits=new Map();
+  for(const l of links) {
+    const group=l.from+':'+l.hotspot.id,first=exits.get(group);
+    assert(l.requiresVisit===undefined&&l.requiresAny===undefined&&
+      (!first||first.u===l.u&&first.v===l.v&&first.hotspot.label===l.hotspot.label));
+    exits.set(group,l);
+    choices.push('move:'+l.id);
+  }
+  assert(links.length&&unique(links.map(l=>l.from+':'+l.to))&&
+    unique([...exits.values()].map(l=>[l.from,l.u,l.v].join(':')))&&
+    [...places.values()].every(p=>p.requiresAny===undefined&&(p.requires===undefined||
+      p.requires.length&&p.requires.every(id=>witnesses.has(id)||documents.has(id))))&&
+    only(story.choices,choices)&&choices.every(id=>Object.hasOwn(story.choices,id))&&
+    story.nodes?.length===feedback.length&&feedback.every(when=>story.nodes.some(node=>sameJSON(node.when,when))));
+}
 
 // Only static, item-free worlds. Each fact must have exactly one issuing
 // action. Identity comparisons preserve their material's provenance.
