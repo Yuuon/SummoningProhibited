@@ -8,12 +8,13 @@ import {derivedEvidenceSource} from './evidence-origin.mjs';
 import {createWorldFieldwork} from './world-fieldwork.mjs';
 import {createFieldProtocol} from './world-field-protocols.mjs';
 import {createFieldHandoff} from './world-field-handoff.mjs';
+import {createFieldRecords} from './world-field-records.mjs';
 import {createFieldService} from './world-field-service.mjs';
 import {createFieldResolution,validateEntityEvidence} from './world-field-resolution.mjs';
 import {createReturnChannel} from './world-return-channel.mjs';
 import {createQuotedTransfer} from './world-quoted-transfer.mjs';
 import {verifiedFixedPack,scenePassageReaderVersion,isHotspotReader,isReviewedReader,
-  crossSiteHandoffReaderVersion} from './fixed-pack.mjs';
+  crossSiteHandoffReaderVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion} from './fixed-pack.mjs';
 
 const verbs = {
   move:{type:'travel',category:'navigate',cost:1},
@@ -59,6 +60,11 @@ const verbs = {
   gather:{label:'请当事人到场',category:'talk'},
   quote:{label:'当面议价',category:'talk'},
   beginPassage:{category:'talk'},
+  reconcilePublicRecord:{label:'现场核定记录',category:'inspect'},
+  publishPublicCorrection:{label:'发布公开更正',category:'inspect'},
+  confirmSourceProtection:{label:'确认现场保护',category:'inspect'},
+  cutSummoningSource:{label:'断开本局召唤源',category:'inspect'},
+  verifySummoningSource:{label:'核验召唤源状态',category:'inspect'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -88,7 +94,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     'timeLimit','nodes','world','evaluation','story','interactions'])&&[pack.id,pack.configId,pack.version,pack.title].every(isText));
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','negotiation',
     'identityProof','refusals','fieldwork','localPassage','undertaking','localHandoff','obligations','transfer','relief',
-    'handoff','procedures','carriedReturn','localPublication','deviceTests','returnChannel'])&&Array.isArray(world.returnSites));
+    'handoff','procedures','carriedReturn','localPublication','deviceTests','returnChannel',
+    'publicCorrection','summoningSource'])&&Array.isArray(world.returnSites));
   const {localPassage,undertaking,localHandoff,obligations,transfer,relief,handoff,procedures,carriedReturn,localPublication}=world;
   const channel=world.returnChannel!==undefined;
   const scenePassage=localPassage?.completionTarget!==undefined;
@@ -101,7 +108,11 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   requireWorld(reviewed===isReviewedReader(fixedBinding?.readerVersion));
   requireWorld(crossSite===(fixedBinding?.readerVersion===crossSiteHandoffReaderVersion));
   requireWorld((onsite&&!reviewed)===isHotspotReader(fixedBinding?.readerVersion));
-  if(scenePassage||fixedHandoff) requireWorld(verifiedFixedPack(definition,fixedBinding));
+  const correction=world.publicCorrection!==undefined,source=world.summoningSource!==undefined;
+  requireWorld(correction===(fixedBinding?.readerVersion===publicCorrectionReaderVersion));
+  requireWorld(source===(fixedBinding?.readerVersion===summoningSourceReaderVersion));
+  const fixedScene=scenePassage||fixedHandoff||correction||source;
+  if(fixedScene) requireWorld(verifiedFixedPack(definition,fixedBinding));
   const quoted=transfer?.immediate===true;
   requireWorld(channel===(world.deviceTests!==undefined)&&quoted===(fixedBinding?.supplies!==undefined));
   if(channel||quoted) {
@@ -114,7 +125,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const moving=!!world.fieldwork?.relocations?.length;
   // A declared release input binds the obligation to this handoff's evidence chain.
   const protocols=[localPassage,undertaking,localHandoff,releaseHandoff?undefined:obligations,transfer,relief,
-    handoff,procedures,carriedReturn,localPublication,world.returnChannel].filter(value=>value!==undefined);
+    handoff,procedures,carriedReturn,localPublication,world.returnChannel,world.publicCorrection,
+    world.summoningSource].filter(value=>value!==undefined);
   const hasProtocol=protocols.length>0;
   const entityEvidence=!hasProtocol&&world.fieldwork===undefined&&Array.isArray(world.entities)&&
     world.entities.some(e=>e?.records!==undefined||e?.testimony!==undefined);
@@ -125,8 +137,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const witness=undertaking!==undefined&&undertaking?.kind===undefined;
   const legacy=witness||service&&!quoted;
   const entityRecords=legacy||handoff||entityEvidence;
-  const namedExits=legacy||procedures||entityEvidence||channel||quoted;
-  if(guarded) requireWorld((scenePassage||fixedHandoff||fixedBinding?.readerVersion==='unified-1')&&pack.interactions===undefined);
+  const namedExits=legacy||procedures||entityEvidence||channel||quoted||correction&&world.links.some(l=>l.hotspot!==undefined);
+  if(guarded) requireWorld((fixedScene||fixedBinding?.readerVersion==='unified-1')&&pack.interactions===undefined);
   if(hasProtocol) requireWorld(!moving&&protocols.length===1&&protocols[0]);
   requireWorld(only(negotiation,['identity','offers','opening','openingCost','openingOnIdentity','materialChecks'])&&
     (negotiation.openingOnIdentity===undefined||negotiation.openingOnIdentity===true&&
@@ -190,7 +202,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     (negotiation.opening===undefined||facts.has(negotiation.opening))&&
     (negotiation.openingCost===undefined||positive(negotiation.openingCost))&&
     (handoff||quoted||offers.size>0)&&[...offers.values()].every(o=>only(o,['id','requires','visibleWith','excludes','requiredActions','consent',
-      ...(releaseHandoff?['localHandoff','obligation']:localPassage?['passage']:undertaking?['undertaking']:localHandoff?['localHandoff']:obligations?['obligation']:
+      ...(correction?['publicCorrection']:source?['summoningSource']:
+        releaseHandoff?['localHandoff','obligation']:localPassage?['passage']:undertaking?['undertaking']:localHandoff?['localHandoff']:obligations?['obligation']:
         channel?['channel']:transfer?['transfer']:relief?['relief']:procedures?['procedure']:carriedReturn||localPublication?['fieldEffect']:moving?['present']:[])])&&
       records(o.requires)&&o.requires.every(id=>facts.get(id).kind==='fact')&&records(o.visibleWith??[])&&
       records(o.excludes??[])&&validRequiredActions(o)&&(o.consent===undefined||facts.has(o.consent)))&&
@@ -217,7 +230,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         quoted&&fieldRule.photos.some(p=>p.result===f.id)&&Array.isArray(f.capabilities)&&
           f.capabilities.every(isText)&&isText(f.limitationText))&&
       isText(f.label)&&isText(f.text)&&(entityEvidence?isText(f.source)&&/^[a-z][a-z0-9_-]*$/i.test(f.source):
-        legacy||moving||comparisons||channel||quoted?key(f.source):entities.has(f.source))&&['fact','claim'].includes(f.kind)&&
+        legacy||moving||comparisons||channel||quoted||correction?key(f.source):entities.has(f.source))&&['fact','claim'].includes(f.kind)&&
       (f.identifies===undefined||f.kind==='fact'&&identityProof.includes(f.id)))&&
     [...entities.values()].every(e=>only(e,['id','label','confirmedLabel','kind','at','u','v','portraitKind','visualKind','reading','summoned',
       ...(entityRecords?['testimony','records']:[]),...(legacy?['evidenceSource']:[]),
@@ -274,10 +287,10 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     facts.get(rule.resultFact).source===subject&&!facts.get(rule.resultFact).identifies));
   const materialChecks=new Map(materialRules.map(rule=>[rule.resultFact,rule]));
   const createProtocol=channel?createReturnChannel:quoted?createQuotedTransfer:resolution?createFieldResolution:service?createFieldService:
-    localHandoff||obligations?createFieldHandoff:createFieldProtocol;
+    localHandoff||obligations?createFieldHandoff:correction||source?createFieldRecords:createFieldProtocol;
   const protocol=hasProtocol?createProtocol(world,{assert:requireWorld,only,key,positive,records,facts,entities,
     subject,at:negotiationPlace,origins:fieldwork.origins,checks:materialChecks,independent,present,openedBySubject,
-    comparisonRecords,places,links,sites,items,index,canAttend,text:isText,story,start:pack.start}):null;
+    comparisonRecords,places,links,sites,items,index,canAttend,text:isText,story,start:pack.start,binding:fixedBinding}):null;
   // Outside a protocol, the only indirect proof is the subject's in-person
   // answer to a required comparison. Visibility is not proof.
   function comparisonAnswer(id) {
@@ -342,6 +355,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   if(localHandoff&&!onsite&&!reviewed) outcomes.push('collaborator-ready');
   if(localHandoff) outcomes.push('local-handoff-completed');
   if(obligations) outcomes.push('obligation-released');
+  if(correction) outcomes.push('public-record-reconciled','public-record-corrected');
+  if(source) outcomes.push('source-protection-confirmed','summoning-source-cut','summoning-source-verified');
   const validWhen=when=>only(when,['event','target','outcome','basis','facts','acquired','offer','variant','before','state'])&&
     outcomes.includes(when.event)&&(when.target===undefined||entities.has(when.target)||when.event==='moved'&&links.has(when.target))&&
     records(when.facts??[])&&(when.variant===undefined||key(when.variant))&&
@@ -354,7 +369,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const receiptCopy=copy=>only(copy,['summary','steps'])&&isText(copy.summary)&&
     Array.isArray(copy.steps)&&copy.steps.every(isText);
   const exitIds=new Set(namedExits?world.links.map(link=>link.hotspot.id):[]);
-  if(legacy||channel) requireWorld(exitIds.size===links.size);
+  if(legacy||channel||correction&&namedExits) requireWorld(exitIds.size===links.size);
   if(quoted) for(const l of links.values()) requireWorld(world.links.every(other=>
     other.from!==l.from||other.hotspot.id!==l.hotspot.id||
       sameJSON(l.hotspot,other.hotspot)&&l.u===other.u&&l.v===other.v));
@@ -397,7 +412,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     subject,identityProof,story,places});
   if(quoted) requireWorld(evaluation.best&&transfer.quotes.every(q=>endings.some(e=>
     e.when.offer===q.id&&e.when.basis==='voluntary'&&e.when.target===subject)));
-  if(resolution||entityEvidence||channel||scenePassage||fixedHandoff) {
+  if(resolution||entityEvidence||channel||fixedScene) {
     const agrees=handoff?[undefined]:[...offers.keys()];
     requireWorld(evaluation.best&&endings.length===agrees.length&&agrees.every(id=>endings.some(e=>
       sameJSON(e.when,{event:'returned',basis:'voluntary',target:subject,...(handoff?{}:{offer:id})}))));
@@ -777,6 +792,11 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       case 'readyCollaborator':
       case 'completeHandoff':
       case 'releaseObligation':
+      case 'reconcilePublicRecord':
+      case 'publishPublicCorrection':
+      case 'confirmSourceProtection':
+      case 'cutSummoningSource':
+      case 'verifySummoningSource':
         message=protocol.apply(s,next,event,learn,choice);
         break;
       case 'negotiate':

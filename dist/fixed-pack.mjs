@@ -32,10 +32,20 @@ const publishedBundles=new Map([
    'fd42a67a9b2bf71c3058b24df0b2b23eba494bd34d3353ce9cf43b3758447e0e'],
   ['0c799eee6ee6fd500215ab10150ead38351672c3043ec914dd8d8376e828dd02',
    '4ee3b6f0eb7fb176b8e4e91124995ca4bf2b3b9d293a6fee6ea83773b692de50'],
+  ['cd3ed2cdfc77a77dc61212d6cdbdc3eca80dd0a1a47848747e4042b67eff8c80',
+   'f134d358e3f10c37b1fd4ad05a811d5931eee7fb20b820c896f1998a583b9e8f'],
+  ['3595a5eafb48f34ccd7b68414a8f8d05405a072b613313c8f8bed00036dc55e5',
+   '74bdf98e1b20324d2e97bc239355926cb36a4eaacd2c6defe3166d29852e390a'],
+  ['fbcbc2d8a9661a53c1c2e6ec156fa598defa3e8298ab77cc4e6736eaf3e1dd54',
+   '5fdd80ee7e5a14d046856fb8dea572814f235461df8829d0db87b2cf9028eb79'],
+  ['462858098aba0d160332707af9979f083fb8a41b38bbf7c16e77608231fa752d',
+   'f81d1d67334022569261ebff3cdeadd7ddcf0a3614174d6ee5ea0e02e95a7d82'],
 ]);
 
 // Each version names a replay contract. An incompatible reader needs its own version.
 export const readerVersion = 'unified-1';
+export const publicCorrectionReaderVersion = 'unified-2';
+export const summoningSourceReaderVersion = 'unified-3';
 const requiredOfferActionReaderVersion = 'unified-6';
 export const crossSiteHandoffReaderVersion = 'unified-9';
 export const scenePassageReaderVersion = 'unified-10';
@@ -51,7 +61,8 @@ export const isReviewedReader = v => v===reviewedHandoffReaderVersion||v===escor
 const isHandoffReader = v => isHotspotReader(v)||v===crossSiteHandoffReaderVersion||isReviewedReader(v);
 
 export const supportsReaderVersion = v => isHandoffReader(v)||
-  [readerVersion,requiredOfferActionReaderVersion,scenePassageReaderVersion].includes(v);
+  [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,
+    requiredOfferActionReaderVersion,scenePassageReaderVersion].includes(v);
 export function readerVersionForPack({world}) {
   if(world.localHandoff?.receiverInput!==undefined) return contactHandoffReaderVersion;
   if(world.localHandoff?.reviewBasis?.escort!==undefined) return escortedReviewReaderVersion;
@@ -61,7 +72,10 @@ export function readerVersionForPack({world}) {
     return world.localHandoff.completionAt===undefined?hotspotHandoffReaderVersion:separateHandoffReaderVersion;
   if(world.localPassage?.completionTarget!==undefined) return scenePassageReaderVersion;
   if(world.localHandoff?.dispatchAt!==undefined) return crossSiteHandoffReaderVersion;
-  return world.negotiation?.offers?.some(o=>o.requiredActions!==undefined)?requiredOfferActionReaderVersion:readerVersion;
+  if(world.negotiation?.offers?.some(o=>o.requiredActions!==undefined)) return requiredOfferActionReaderVersion;
+  if(Object.hasOwn(world,'summoningSource')) return summoningSourceReaderVersion;
+  if(Object.hasOwn(world,'publicCorrection')) return publicCorrectionReaderVersion;
+  return readerVersion;
 }
 
 export function fail(code,message,cause) {
@@ -126,7 +140,9 @@ export function createFixedPackLoader({manifest,readPack,sha256}) {
     const path = paths.get(key);
     if (path === undefined) fail('pack-not-registered',`Fixed case binding is missing from the manifest: ${key}.`);
     const scene=binding.readerVersion===scenePassageReaderVersion?'passage':
-      isHandoffReader(binding.readerVersion)?'handoff':null;
+      isHandoffReader(binding.readerVersion)?'handoff':
+      binding.readerVersion===publicCorrectionReaderVersion?'correction':
+      binding.readerVersion===summoningSourceReaderVersion?'summoning source':null;
     if(scene&&reference.path!==undefined&&reference.path!==path)
       fail('invalid-binding',`Fixed ${scene} path does not match the manifest.`);
     let bytes;
