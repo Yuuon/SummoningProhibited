@@ -257,28 +257,107 @@ function completionFlags({world,interactions},engine,events,rules) {
   return [summary,...outcomes.values()];
 }
 
-// Trace positive prerequisites only. A missing item matters if it cuts off
-// every source combination or every offer. This is not a playthrough proof:
-// ignore timing, spent charges, reversible flags and mutually exclusive visits.
-function supplyCheck({world,interactions,start,nodes},starters,carry) {
+// A flag-dependent reading needs one coherent history. Let the field engine
+// choose the first matching outcome, apply clears and enforce per-outcome
+// visits. Only interactions that can affect a topic guard need dispatch.
+function flagSupply(engine,world,interactions,carry) {
+  const flags=new Set(),rules=new Set(),maskingItems=new Set();
+  let outcomes=0;
+  let focus=false;
+  function depend(g) {
+    for(const id of g?.flags??[]) flags.add(id);
+    for(const id of g?.without??[]) flags.add(id);
+    if(g?.selected) focus=true;
+  }
+  for(const g of interactions.topics??[]) {
+    depend(g.visibleWhen);
+    depend(g.requires);
+  }
+  if(!flags.size) return {maskingItems};
+  let before;
+  do {
+    before=flags.size;
+    for(const a of interactions.actions) {
+      const key=[a.verb,a.target,a.id].join(':');
+      if(rules.has(key)||!a.outcomes.some(o=>o.set?.some(id=>flags.has(id))||o.clear?.some(id=>flags.has(id)))) continue;
+      rules.add(key);
+      outcomes+=a.outcomes.length;
+      if(a.verb==='attempt') focus=true;
+      depend(a.visibleWhen);
+      depend(a.requires);
+      for(const o of a.outcomes) {
+        depend(o.when);
+        for(const id of o.when?.items??[]) if(carry.includes(id)) maskingItems.add(id);
+      }
+    }
+  } while(flags.size!==before);
+  const system=[...flags].some(id=>!interactions.flags.includes(id));
+  const subject=world.entities.find(e=>e.summoned).id;
+  function relevant({id}) {
+    if(id.startsWith('focus:')) return focus||system;
+    if(id.startsWith('verify:')) return id==='verify:'+subject;
+    if(id.startsWith('attempt:')) return system||rules.has(id);
+    if(id.startsWith('survey:')||id.startsWith('inquire:')) return rules.has(id);
+    return id!=='closeInquiry:case';
+  }
+  // Try finishing and local progress before making detours. Backtracking
+  // still allows a different action to change the next matching outcome.
+  function rank(a) {
+    if(a.type==='travel') return 3;
+    if(rules.has(a.id)) return 2;
+    return /^(verify|negotiate|offer|return):/.test(a.id)?0:1;
+  }
+  const {take}=witnessActions(engine,world.links);
+  function witness(inventory) {
+    const start=engine.createV03Run(0);
+    start.inventory=inventory;
+    // Bound proof work by declaration size, not the power set of histories.
+    // An unfinished search or a time failure cannot diagnose missing supply.
+    let remaining=8*(world.entities.length+world.links.length+world.facts.length+outcomes);
+    const seen=new Map();
+    let uncertain=false;
+    function visit(state,view) {
+      if(state.phase==='complete') return true;
+      const key=JSON.stringify([state.position,[...state.visited].sort(),state.selected,
+        state.history.filter(h=>h.event.type!=='moved'&&h.event.type!=='focused')]);
+      if(seen.get(key)<=state.elapsed) return false;
+      seen.set(key,state.elapsed);
+      for(const a of view.actions.filter(relevant).sort((a,b)=>rank(a)-rank(b))) {
+        if(!a.enabled) {
+          if(a.disabledReason?.code==='insufficientTime') uncertain=true;
+          continue;
+        }
+        if(--remaining<0) return false;
+        const result=take(state,a);
+        if(!result) uncertain=true;
+        else if(visit(result.state,result.view)) return true;
+      }
+      return false;
+    }
+    if(visit(start,engine.v03View(start))) return true;
+    return uncertain||remaining<0?undefined:false;
+  }
+  return {witness,maskingItems};
+}
+
+// Without a flag consumer, feedback actions cannot supply a prerequisite.
+// Keep the fixed point for ordinary evidence and item dependencies.
+function supplyCheck({world,interactions,start,nodes},starters,carry,engine) {
   const {identityProof,identitySources,fieldwork,negotiation}=world;
   const gates=new Map(interactions?.topics?.map(g=>[g.id,g]));
   const sources=new Map(world.facts.map(f=>[f.id,f.source]));
   const places=new Map(nodes.map(n=>[n.id,n]));
   const site=world.returnSites[0].at;
+  const {witness,maskingItems}=flagSupply(engine,world,interactions,carry);
   function possible(available,offer) {
-    const items=new Set(available),facts=new Set(),flags=new Set(),actions=new Set(),visited=new Set([start]);
+    const items=new Set(available),facts=new Set(),actions=new Set(),visited=new Set([start]);
     const all=ids=>!ids||ids.every(id=>facts.has(id));
     const any=ids=>!ids||ids.some(id=>facts.has(id));
     let verified=false;
-    // Only authored flags depend on the interaction table. System attempts
-    // can set their own flags without any authored item condition.
     const holds=g=>!g||((!g.verified||verified)&&all(g.facts)&&any(g.anyFacts)&&
-      (g.items??[]).every(id=>items.has(id))&&(g.flags??[]).every(id=>
-        flags.has(id)||!interactions.flags.includes(id)));
+      (g.items??[]).every(id=>items.has(id)));
     const learn=ids=>{for(const id of ids) if(!offer.excludes?.includes(id)) facts.add(id)};
-    const set=row=>{for(const id of row?.set??[]) flags.add(id)};
-    const size=()=>items.size+facts.size+flags.size+actions.size+visited.size+Number(verified);
+    const size=()=>items.size+facts.size+actions.size+visited.size+Number(verified);
     let before;
     do {
       before=size();
@@ -297,11 +376,7 @@ function supplyCheck({world,interactions,start,nodes},starters,carry) {
            !holds(g?.visibleWhen)||!holds(g?.requires)||t.records.some(id=>offer.excludes?.includes(id))) continue;
         learn(t.records);
         actions.add([t.kind,t.target,t.id].join(':'));
-        set(g);
       }
-      for(const a of interactions?.actions??[])
-        if(visited.has(a.at)&&holds(a.visibleWhen)&&holds(a.requires))
-          for(const outcome of a.outcomes) if(holds(outcome.when)) set(outcome);
       for(const r of world.refusals??[])
         if((!r.afterIdentity||verified)&&all(r.requires)) learn([r.claim]);
       if(visited.has(site)&&all(negotiation.identity?.visibleWith)&&
@@ -317,33 +392,33 @@ function supplyCheck({world,interactions,start,nodes},starters,carry) {
     return false;
   }
   const cache=new Map();
-  return issued=>{
-    const missing=carry.filter(id=>!Object.hasOwn(issued,id));
-    if(!missing.length) return;
+  function enough(missing) {
     const key=JSON.stringify(missing);
     if(!cache.has(key)) {
-      const available=new Set([...Object.keys(starters),...Object.keys(issued)]);
-      const enough=()=>negotiation.offers.some(offer=>possible(available,offer));
-      let issue;
-      if(!enough()) {
-        for(const id of missing) available.add(id);
-        // If even the full kit cannot establish the prerequisites, do not
-        // claim a specific item would fix them or silently admit the case.
-        if(!enough()) issue={missing,review:true};
-        else {
-          // Report one minimal set of missing instances, without unrelated
-          // feedback items. Alternative sets need not be enumerated.
-          for(const id of missing) {
-            available.delete(id);
-            if(!enough()) available.add(id);
-          }
-          issue={missing:missing.filter(id=>available.has(id))};
-        }
-      }
-      cache.set(key,issue);
+      // External instances are tested for presence only. A consumable
+      // reading always uses a local starter with its actual charge count.
+      const inventory={...starters};
+      for(const id of carry) if(!missing.includes(id)) inventory[id]=null;
+      cache.set(key,witness?witness(inventory):negotiation.offers.some(o=>possible(Object.keys(inventory),o)));
     }
     return cache.get(key);
-  };
+  }
+  function missingSupply(issued) {
+    const missing=carry.filter(id=>!Object.hasOwn(issued,id));
+    if(!missing.length&&!maskingItems.size) return;
+    const result=enough(missing);
+    if(result) return;
+    // Neither an incomplete proof nor a blocked full kit identifies a fix.
+    if(result===undefined||!enough([])) return {missing,review:true};
+    const optional=[];
+    for(const id of missing) {
+      const reduced=enough([...optional,id]);
+      if(reduced===undefined) return {missing,review:true};
+      if(reduced) optional.push(id);
+    }
+    return {missing:missing.filter(id=>!optional.includes(id))};
+  }
+  return {missingSupply,maskingItems};
 }
 
 export function checkStoryCapacity(itinerary,engines,events,{requireCapacityProof=false}={}) {
@@ -355,12 +430,19 @@ export function checkStoryCapacity(itinerary,engines,events,{requireCapacityProo
   // Only strict registration checks issuance. Keep the packing threshold,
   // its diagnostics and the isolated runtime independent of this pass.
   if(requireCapacityProof) {
-    // An unrestricted opener tests the weakest possible ordinary kit.
-    // A forced opener can supply later ordinary draws, so follow its prefixes.
+    // Extra items can disable a fallback only through an ordered condition.
+    // With one such item, test both kits once before expanding any prefixes.
     const opening=rules.some(r=>r.stage===1&&!r.flags.length);
     const needsPrior=row=>engines.get(row.caseRef).missingSupply({});
-    const ordinaryEnd=regular.some(needsPrior)?(opening?chaosChances.length:1):0;
-    const end=Math.max(lastStory(needsPrior),ordinaryEnd);
+    const supplied=new Set([...engines.values()].flatMap(e=>Object.keys(e.starters)));
+    function laterRisk(row) {
+      const target=engines.get(row.caseRef);
+      const ids=[...target.maskingItems].filter(id=>supplied.has(id));
+      return ids.length>1||ids.length===1&&target.missingSupply({[ids[0]]:null});
+    }
+    const ordinaryEnd=regular.some(needsPrior)?(opening?chaosChances.length:1):
+      regular.some(laterRisk)?chaosChances.length:0;
+    const end=Math.max(lastStory(row=>needsPrior(row)||laterRisk(row)),ordinaryEnd);
     if(end) checkPrefixes(itinerary,engines,events,{last:end,strict:true,supply:true});
   }
 }
@@ -495,7 +577,7 @@ export function prepareFieldCase(pack,binding,inventory) {
   const protectedCarry=inventory?[...required].filter(id=>!Object.hasOwn(starters,id)):[];
   return {
     ...engine,v03View,v03Dispatch,enter,starters,protectedCarry,
-    missingSupply:protectedCarry.length?supplyCheck(pack,starters,protectedCarry):()=>undefined,
+    ...(protectedCarry.length?supplyCheck(pack,starters,protectedCarry,engine):{missingSupply:()=>undefined,maskingItems:[]}),
     completionFlags:(events,rules)=>completionFlags(pack,engine,events,rules),
     fitsMinimum(issued) {
       const extra=protectedCarry.filter(id=>Object.hasOwn(issued,id));

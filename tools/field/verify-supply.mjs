@@ -55,9 +55,9 @@ function play({engine},seed) {
   } finally {delete crypto.getRandomValues}
   return {start,send,finish};
 }
-function blocked({engine},s) {
+function blocked({engine},s,issued=false) {
   assert.equal(s.field.caseId,single);
-  assert(!Object.hasOwn(s.field.inventory,stone.id));
+  assert.equal(Object.hasOwn(s.field.inventory,stone.id),issued);
   const actions=engine.v03View(s).actions;
   for(const id of ['read:sample-0:sample-0','verify:subject']) {
     const a=actions.find(a=>a.id===id);
@@ -78,6 +78,41 @@ const closed=d.finish(d.start);
 for(const s of [closed,d.send(closed,'resupply')]) blocked(preview,d.send(s,'advance'));
 console.log('Fresh opener without stone: direct and resupply both reach a blocked sole reading and identity check.');
 
+const survey='survey:sample-0:observe';
+function ordered() {
+  const input=sample();
+  input.edit(single,p=>{
+    p.interactions={flags:['ready'],topics:[{id:'sample-0',requires:{flags:['ready']}}],
+      actions:[{id:'observe',verb:'survey',target:'sample-0',at:p.start,outcomes:[
+        {id:'stone',when:{items:[stone.id]},cost:1,set:['ready']},
+        {id:'wait',when:{verified:false},cost:1},
+        {id:'fallback',cost:1,set:['ready']},
+      ]}]};
+  });
+  return input;
+}
+function departures(room,seed,steps,route=base.routes.get(single)) {
+  const {engine}=room;
+  const {start,send,finish}=play(room,seed);
+  assert.equal(start.field.caseId,seed===7?first:issuer);
+  const completed=finish(start);
+  for(const from of [completed,send(completed,'resupply')]) {
+    let s=send(from,'advance');
+    assert.equal(s.field.caseId,single);
+    assert.equal(Object.hasOwn(s.field.inventory,stone.id),seed===0);
+    for(const [action,outcome] of steps) {
+      s=send(s,action);
+      assert.equal(s.field.history.at(-1).event.outcome,outcome);
+      const loaded=engine.loadV03Save(JSON.stringify(s));
+      assert.deepEqual(loaded,s);
+      s=loaded;
+    }
+    if(!route) {
+      blocked(room,s,seed===0);
+      assert.equal(engine.v03View(s).actions.find(a=>a.id===survey).disabledReason.code,'alreadyDone');
+    } else assert.equal(finish(s,route).phase,'settlement');
+  }
+}
 async function reject({rows,data},stage,caseRef,completed,review=false,item=stone.id) {
   const before=new Map(data);
   for(const call of [
@@ -96,6 +131,84 @@ async function reject({rows,data},stage,caseRef,completed,review=false,item=ston
     assert.deepEqual(data,before);
   }
 }
+
+const orderedBad=ordered();
+const isolated=await registerIsolatedPreview(orderedBad.rows,orderedBad.data);
+departures(isolated,7,[[survey,'wait']],null);
+departures(isolated,0,[[survey,'stone']]);
+await reject(orderedBad,2,single,[first]);
+orderedBad.routing.replacements[0].flags=['issued'];
+departures(await build(orderedBad),0,[[survey,'stone']]);
+
+// No item can help when an earlier match masks both later rows.
+const maskedFallback=ordered();
+maskedFallback.edit(single,p=>{
+  const [hit,wait,fallback]=p.interactions.actions[0].outcomes;
+  p.interactions.actions[0].outcomes=[wait,hit,fallback];
+});
+await reject(maskedFallback,2,single,[first],true);
+
+// Exhaustion cannot establish that an item is missing.
+const exhausted=ordered();
+exhausted.edit(single,p=>{p.interactions.actions[0].outcomes[1].cost=p.timeLimit});
+await reject(exhausted,2,single,[first],true);
+
+// An issued item can itself mask a working fallback. A successful empty
+// kit must not clear the issuer's later arrival, even for ordinary draws.
+const inverse=ordered();
+inverse.edit(single,p=>{
+  const [hit,,fallback]=p.interactions.actions[0].outcomes;
+  delete hit.set;
+  p.interactions.actions[0].outcomes=[hit,fallback];
+});
+const inverseRoom=await registerIsolatedPreview(inverse.rows,inverse.data);
+departures(inverseRoom,7,[[survey,'fallback']]);
+departures(inverseRoom,0,[[survey,'stone']],null);
+await reject(inverse,2,single,[issuer],true,[]);
+ordinary(inverse);
+await reject(inverse,2,single,[issuer],true,[]);
+
+// Each flag is obtainable alone. Switching branches clears the other one.
+const exclusive=ordered();
+exclusive.edit(single,p=>{
+  const {actions,topics}=p.interactions;
+  p.interactions.flags=['left','right'];
+  topics[0].requires.flags=['left','right'];
+  actions[0].outcomes=[
+    {id:'both',when:{items:[stone.id]},cost:1,set:['left','right']},
+    {id:'right',when:{flags:['left']},cost:1,set:['right'],clear:['left']},
+    {id:'left',cost:1,set:['left'],clear:['right']},
+  ];
+});
+departures(await registerIsolatedPreview(exclusive.rows,exclusive.data),7,[[survey,'left'],[survey,'right']],null);
+await reject(exclusive,2,single,[first]);
+exclusive.edit(single,p=>{delete p.interactions.actions[0].outcomes[1].clear});
+departures(await build(exclusive),7,[[survey,'left'],[survey,'right']]);
+
+// An independent action can supply the flag even before the first survey.
+const alternate=ordered();
+alternate.edit(single,p=>p.interactions.actions.push({...p.interactions.actions[0],id:'prepare',
+  outcomes:[{id:'prepared',cost:1,set:['ready']}]}));
+departures(await build(alternate),7,[['survey:sample-0:prepare','prepared'],[survey,'wait']]);
+
+// Either source suffices. After verification the same survey can now hit
+// its fallback and supply the flag for a subsequent reading.
+const bypass=ordered();
+bypass.edit(single,p=>{
+  const w=p.world;
+  w.entities.push({...w.entities[0],id:'other',u:0.5});
+  w.facts.push({...w.facts[0],id:'other',source:'other'});
+  w.identityProof.push('other');
+  w.fieldwork.topics.push({...w.fieldwork.topics[0],id:'other',target:'other',records:['other']});
+  w.negotiation.offers[0].requires=[];
+});
+const viaOther=['read:other:other',...base.routes.get(single).slice(1)];
+departures(await build(bypass),7,[[survey,'wait']],viaOther);
+bypass.edit(single,p=>{p.world.negotiation.offers[0].requires=['sample-0']});
+departures(await build(bypass),7,[[survey,'wait'],['read:other:other',undefined],
+  ['verify:subject','confirmed'],[survey,'fallback']],['read:sample-0:sample-0',...viaOther.slice(2)]);
+console.log('Ordered outcomes, masking, exclusive flags, independent setters, alternative proof and cold revisits passed.');
+
 await reject(bad,2,single,[first]);
 const unmarked=bad.rows.map(({localPreview,roundOnly,...row})=>row);
 await reject({rows:unmarked,data:bad.data},2,single,[first]);
