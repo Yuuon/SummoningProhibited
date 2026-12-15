@@ -62,7 +62,7 @@ function singleTravelAction(view, actions) {
     ? actions[0]
     : null;
 }
-function hotspotChip(obj, actions, view, cx, top, unit) {
+function hotspotChip(obj, actions, view, cx, top, unit, bounds) {
   if (obj.mode === 'hidden') return null;
   const singleTravel = singleTravelAction(view, actions);
   const returnGate = view?.confrontation?.canReturn ? view.confrontation.returnGate : null;
@@ -77,7 +77,10 @@ function hotspotChip(obj, actions, view, cx, top, unit) {
     ? `${obj.label} · 可送还`
     : obj.label;
   const maxUnits = singleTravel || isReturnReady ? 172 : 135;
-  const w = Math.min(maxUnits, Math.max(55, [...label].length * 14 + 14)) * unit;
+  const width = Math.min(maxUnits, Math.max(55, [...label].length * 14 + 14)) * unit;
+  // Trim travel chip padding symmetrically at the edge of the play area.
+  const room = 2 * Math.min(cx - bounds.x, bounds.x + bounds.w - cx);
+  const w = singleTravel && room >= 55 * unit ? Math.min(width, room) : width;
   const h = 23 * unit;
   return {x:cx-w/2, y:top, w, h, label};
 }
@@ -158,7 +161,7 @@ export function hotspots(bounds, view, selectedItem) {
     const actions = getActions(obj, view, selectedItem);
     if (!hittable(obj, actions)) continue;
     const {cx, unit, character, body, top} = objectVisualBounds(bounds, obj);
-    const chip = hotspotChip(obj, actions, view, cx, top, unit);
+    const chip = hotspotChip(obj, actions, view, cx, top, unit, bounds);
     const hitRects = chip && chip.w > body.w ? [body, {x:chip.x, y:chip.y, w:chip.w, h:chip.h}] : [body];
     found.push({id:obj.id, ...body, chip, hitRects,
       label:obj.label,description:obj.description,actions,mode:markerMode(obj,actions,selectedItem),

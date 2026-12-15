@@ -9,7 +9,7 @@ import {buildV03Command} from '../../dist/v03-adapter.mjs';
 
 const [source,audit,pw,chrome,...scripts]=process.argv.slice(2);
 let stage='输入';
-async function sample() {
+export async function sample() {
   assert(source&&audit&&pw&&chrome&&scripts.length===2&&new Set(scripts).size===2,
     'Usage: node tools/field/browser-protocols.mjs SOURCE_BUILD AUDIT.jsonl PLAYWRIGHT_MODULE CHROME ROW ROW');
   function pinned(file,hash) {
@@ -40,7 +40,8 @@ async function sample() {
     const map=JSON.parse(pinned(sourceMap,sourceMapSha256));
     assert.deepEqual([map.row,map.source,map.target.caseId,bind(pack,map)],[scriptId,origin,pack.id,binding]);
     assert.equal(binding.readerVersion,'unified-1');
-    const protocols=['localPassage','undertaking','localHandoff','obligations'].filter(k=>pack.world[k]);
+    const protocols=['localPassage','undertaking','localHandoff','obligations','transfer','relief'].filter(k=>pack.world[k]);
+    if(pack.world.fieldwork?.relocations?.length) protocols.push('relocate');
     assert.equal(protocols.length,1,'缺少唯一现场协议');
     kinds.add(protocols[0]);
     assert.equal(digest(d.actions),r.routeSha256,'主路线不符');
@@ -53,8 +54,9 @@ async function sample() {
     data.set('/'+binding.path,bytes);
   }
   stage='两关严格准入';
-  assert(kinds.has('localPassage')&&kinds.has('undertaking')||kinds.has('localHandoff')&&kinds.has('obligations'),
-    '需要通行和承诺各一案，或交接和解约各一案');
+  assert(kinds.has('localPassage')&&kinds.has('undertaking')||kinds.has('localHandoff')&&kinds.has('obligations')||
+    kinds.size===2&&[...kinds].every(k=>['relocate','transfer','relief'].includes(k)),
+    '需要通行和承诺各一案，交接和解约各一案，或移动、交割、接岗中不同的两组');
   const round=await build({rows,data});
   assert.equal(round.packs.size,2);
   assert.deepEqual(round.rows,rows);
@@ -63,7 +65,8 @@ async function sample() {
 
 const action=(view,id)=>view.actions.find(a=>a.id===id);
 const receipt=f=>f.localPassageState?.clearance??f.undertakingReceipt??f.localHandoffState?.complete??
-  f.history.find(h=>h.event.type==='obligation-released')?.event;
+  f.transaction??f.reliefRecords?.takeover??f.history.find(h=>h.event.type==='obligation-released')?.event??
+  (f.history.find(h=>h.event.type==='relocated')?.event);
 function acquired(f,fact,id) {
   const revision=1+f.history.findIndex(h=>h.event.facts?.includes(fact));
   assert(revision&&f.evidence.includes(fact),'缺少实际取得记录 '+fact);
@@ -72,10 +75,34 @@ function acquired(f,fact,id) {
 }
 
 // Check actual acquisitions before clicking, then match their revisions to the receipt.
-function prerequisites(w,f,a,view) {
+export function prerequisites(w,f,a,view) {
   const {localPassage:p,undertaking:u,negotiation:n,localHandoff:h,obligations:[o]=[]}=w,rule=p??u??h??o;
   const subject=w.entities.find(e=>e.summoned).id;
   const verb=a.id.split(':')[0];
+  const {transfer:t,relief:r,fieldwork:work}=w;
+  const here=id=>(f.actorPositions?.[id]??w.entities.find(e=>e.id===id)?.at)===f.position;
+  if(verb==='compare'&&t) {
+    const point=w.entities.find(e=>e.id===a.args.targetId);
+    const check=point.checks.find(c=>c.material===a.args.materialId);
+    assert(here(point.id));
+    acquired(f,check.material);
+    return check.result;
+  }
+  if(['relocate','transfer','dispatch','takeover'].includes(verb)) {
+    const m=work?.relocations[0], dispatch=verb==='dispatch';
+    const step=t??m??(dispatch?{at:r.dispatchAt,target:r.dispatcher,requires:r.dispatchRequires,cost:r.dispatchCost}:
+      {at:r.postAt,target:r.postTarget,requires:r.takeoverRequires,cost:r.takeoverCost});
+    assert.deepEqual([f.position,a.cost,a.args.targetId],[step.at,step.cost,step.target]);
+    assert(!receipt(f)&&!f.consentReceipt&&!a.requiresConfirmation);
+    for(const fact of step.requires) acquired(f,fact);
+    if(t) {
+      acquired(f,t.allocation.warrant);
+      assert(t.present.every(here)&&t.handler===step.target&&t.recipient===subject);
+      assert.deepEqual(a.args,{targetId:t.target,transferId:t.id,recipientId:subject});
+    } else if(m) assert(m.actors.every(here)&&a.args.relocationId===m.id);
+    else assert(a.args.unit===r.unit&&!!f.reliefRecords.dispatch===!dispatch);
+    return;
+  }
   if(verb==='compare') {
     const check=n.materialChecks.find(c=>a.id==='compare:'+c.target+':'+c.resultFact);
     assert.equal(f.position,check.at);
@@ -84,7 +111,9 @@ function prerequisites(w,f,a,view) {
     assert(!view.actions.some(b=>b.enabled&&/^(divertPassage|clearPassage|sign|releaseObligation):/.test(b.id)));
   }
   if(verb==='offer') {
-    assert(receipt(f)&&!f.consentReceipt&&f.verified===subject);
+    assert(receipt(f)&&!f.consentReceipt&&f.verified===subject&&here(subject));
+    assert(f.history.some(h=>h.event.type==='opened'&&h.event.target===subject));
+    assert((n.offers[0].present??[]).every(here));
     for(const fact of n.offers[0].requires) acquired(f,fact);
   }
   if(verb==='return') assert(f.consentReceipt?.consent&&f.consentReceipt.recipientId===f.verified);
@@ -99,7 +128,7 @@ function prerequisites(w,f,a,view) {
     assert(!step.excludes.some(fact=>f.evidence.includes(fact)));
     if(!ready) {
       assert.equal(f.verified,subject);
-      assert.equal(f.actorPositions[subject],f.position);
+      assert(here(subject));
       assert(f.history.some(x=>x.event.type==='opened'&&x.event.target===subject));
     }
     if(o) assert.equal(f.obligations[o.relationId],'active');
@@ -120,17 +149,39 @@ function prerequisites(w,f,a,view) {
   return sources.map(({fact,actionId})=>({fact,actionId,revision:acquired(f,fact,actionId)}));
 }
 
-function protocol(w,before,f,next,basis) {
+export function protocol(w,before,f,next,basis) {
   const {id,event}=f.history.at(-1);
   const {localPassage:p,undertaking:u,negotiation:n,localHandoff:h,obligations:[o]=[]}=w;
-  const {id:subject,at}=w.entities.find(e=>e.summoned);
+  const {id:subject,at:start}=w.entities.find(e=>e.summoned),at=n.identity?.at??start;
+  const {transfer:t,relief:r}=w,m=w.fieldwork?.relocations?.[0];
   const offer='offer:'+subject+':'+n.offers[0].id,send='return:'+subject;
   const finish=p?'clearPassage:'+subject+':'+p.id:u?'sign:'+u.signer:
-    h?'completeHandoff:'+subject+':'+h.id:'releaseObligation:'+o.target+':'+o.relationId;
+    h?'completeHandoff:'+subject+':'+h.id:o?'releaseObligation:'+o.target+':'+o.relationId:null;
   const ready=h&&'readyCollaborator:'+h.hotspot+':'+h.id;
   const divert=p?.cooperation&&'divertPassage:'+p.cooperation.target+':'+p.id;
   const enabled=id=>!!action(next,id)?.enabled;
-  if(id.startsWith('compare:')) {
+  if(m||t||r) {
+    const revision=f.revision;
+    assert.deepEqual(f.inventory,before.inventory);
+    if(event.type==='relocated') {
+      assert.deepEqual(event,{type:'relocated',target:m.target,variant:m.id,from:m.at,to:m.to,actors:m.actors,facts:[m.resultFact]});
+      assert.deepEqual(f.actorPositions,{...before.actorPositions,...Object.fromEntries(m.actors.map(k=>[k,m.to]))});
+      assert(!next.hotspots.some(h=>m.actors.includes(h.id)||w.fieldwork.anchors.some(g=>g.id===h.id)));
+    } else if(event.type==='transferred') {
+      assert.deepEqual(event,{type:'transferred',target:t.target,at,offer:t.id,trade:t.id,facts:[t.receipt]});
+      assert.deepEqual(f.transaction,{id:t.id,at,source:t.source,handler:t.handler,recipient:subject,
+        offer:t.id,revision,payment:{kind:'allocation',...t.allocation}});
+    } else if(event.type==='compared') assert.deepEqual(event.facts,[basis]);
+    else if(event.type.startsWith('relief-')) {
+      const post=event.type==='relief-on-post',fact=post?r.onPostFact:r.dispatchFact;
+      const source=w.entities.find(e=>e.id===event.target).evidenceSource;
+      assert.deepEqual(event.facts,[fact]);
+      assert.equal(source,w.facts.find(x=>x.id===fact).source);
+      assert.deepEqual(f.reliefRecords[post?'takeover':'dispatch'],{unit:r.unit,at:f.position,targetId:event.target,
+        source,revision,...(post?{dispatchRevision:acquired(before,r.dispatchFact)}:{})});
+    }
+    if(/^(relocate|transfer|dispatch|takeover):/.test(id)) assert(!enabled(id)&&f.position===before.position);
+  } else if(id.startsWith('compare:')) {
     assert.equal(event.type,'compared');
     assert.deepEqual(event.facts,[event.variant]);
     assert.equal(id,'compare:'+subject+':'+event.variant);
@@ -189,18 +240,22 @@ function protocol(w,before,f,next,basis) {
   if(f.phase==='explore') {
     if(!receipt(f)) assert(!enabled(offer));
     else if(!f.consentReceipt&&f.history.some(h=>h.event.type==='opened')&&f.position===at)
-      assert(enabled(offer),offer);
+      assert.equal(enabled(offer),n.offers[0].requires.every(k=>f.evidence.includes(k)),offer);
     assert.equal(enabled(send),!!f.consentReceipt);
   }
   if(id===offer) {
     const c=f.consentReceipt,proof=receipt(before);
-    assert(proof&&proof.revision<f.revision&&!before.consentReceipt);
+    const revision=m?acquired(before,m.resultFact,['relocate',m.target,m.id].join(':')):proof?.revision;
+    assert(proof&&revision<f.revision&&!before.consentReceipt);
     assert.deepEqual(receipt(f),proof);
     assert.deepEqual([event.type,event.offer,event.target,c.consent,c.revision,c.recipientId,c.offerId],
       ['agreed',n.offers[0].id,subject,true,f.revision,subject,event.offer]);
     if(o) {
       assert.equal(proof.relationId,n.offers[0].obligation);
       assert.deepEqual(c,{recipientId:subject,consent:true,offerId:event.offer,revision:f.revision,elapsed:f.elapsed});
+    } else if(t||m||r) {
+      assert.deepEqual(c,{recipientId:subject,consent:true,offerId:event.offer,revision:f.revision,elapsed:f.elapsed,
+        ...(t?{transferRevision:proof.revision}:{})});
     } else if(!u?.subjectOfTransfer) {
       const key=p?'passageRevision':h?'handoffRevision':'undertakingRevision';
       assert.deepEqual([event[key],c[key]],[proof.revision,proof.revision]);
@@ -276,7 +331,7 @@ async function play(context,{config,data,engine,rows,packs,routes}) {
     stage=[config.cases[f.caseId].scriptId,f.revision+1,f.position,id].join(' ');
     assert(a?.enabled,a?.disabledReason?.text??'未公开行动');
     const send=id.startsWith('return:');
-    const boundary=/^(compare|divertPassage|clearPassage|sign|readyCollaborator|completeHandoff|releaseObligation|offer):/.test(id);
+    const boundary=/^(compare|divertPassage|clearPassage|sign|readyCollaborator|completeHandoff|releaseObligation|relocate|transfer|dispatch|takeover|offer):/.test(id);
     if(boundary&&coldRevision!==s.revision) assert.deepEqual(await read(true),s);
     const basis=prerequisites(world,f,a,view);
     assert.equal(!!a.fieldReturn,send);
@@ -315,6 +370,10 @@ async function play(context,{config,data,engine,rows,packs,routes}) {
       [0,0,pack.start,[pack.start],[],[],{},{},[]]);
     assert(!f.verified&&!f.selected&&!f.undertakingReceipt&&!f.localPassageState?.clearance&&
       !f.localPassageState?.cooperation?.record&&!f.consentReceipt&&!f.report);
+    assert.equal(f.transaction,pack.world.transfer?null:undefined);
+    assert.deepEqual(f.reliefRecords,pack.world.relief?{dispatch:null,takeover:null}:undefined);
+    assert.deepEqual(f.actorPositions,pack.world.fieldwork?Object.fromEntries(pack.world.entities.filter(e=>e.kind==='person')
+      .map(e=>[e.id,e.at])):undefined);
     assert.deepEqual(f.localHandoffState,pack.world.localHandoff?{ready:null,complete:null}:undefined);
     assert.deepEqual(f.obligations,pack.world.obligations&&{[pack.world.obligations[0].relationId]:'active'});
     assert.deepEqual(engine.reviewField(s).records,[]);
@@ -374,7 +433,7 @@ async function play(context,{config,data,engine,rows,packs,routes}) {
   } finally {await close()}
 }
 
-try {
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href) try {
   const round=await sample();
   stage='临时 Chrome 启动与 entry-room';
   const {chromium}=await import(pathToFileURL(resolve(pw)));
