@@ -19,7 +19,7 @@ import {createReturnChannel} from './world-return-channel.mjs';
 import {createQuotedTransfer} from './world-quoted-transfer.mjs';
 import {verifiedFixedPack,scenePassageReaderVersion,offerBasisReaderVersion,isHotspotReader,isReviewedReader,isDisclosureReader,
   witnessedCheckReaderVersion,preventionReaderVersion,continuityReaderVersion,custodyReaderVersion,
-  arrangementReaderVersion,accountabilityReaderVersion,
+  arrangementReaderVersion,accountabilityReaderVersion,verifiedReliefReaderVersion,
   crossSiteHandoffReaderVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,fieldTrialReaderVersion} from './fixed-pack.mjs';
 
 const verbs = {
@@ -87,6 +87,8 @@ const verbs = {
   shareCustody:{label:'办理共管',category:'inspect'},
   issueCredential:{label:'办理现场凭据',category:'inspect'},
   holdIssuer:{label:'核实签发人责任',category:'inspect'},
+  reviewRecords:{label:'现场比对',category:'inspect'},
+  testScenario:{label:'现场检验',category:'inspect'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -148,7 +150,10 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     fixedBinding?.readerVersion===preventionReaderVersion?'prevention':undefined;
   const relocationBasis=world.negotiation?.offers?.some(o=>o.basisAction!==undefined)??false;
   requireWorld(relocationBasis===(fixedBinding?.readerVersion===offerBasisReaderVersion));
-  const fixedScene=arrangement||accountability||scenePassage||fixedHandoff||fieldRecords||trial||continuity||custody||!!comparisonKind||relocationBasis;
+  const verifiedRelief=relief?.verification!==undefined;
+  requireWorld(verifiedRelief===(fixedBinding?.readerVersion===verifiedReliefReaderVersion));
+  const fixedScene=verifiedRelief||arrangement||accountability||scenePassage||fixedHandoff||fieldRecords||
+    trial||continuity||custody||!!comparisonKind||relocationBasis;
   if(fixedScene) requireWorld(verifiedFixedPack(definition,fixedBinding));
   const quoted=transfer?.immediate===true;
   requireWorld(channel===(world.deviceTests!==undefined)&&quoted===(fixedBinding?.supplies!==undefined));
@@ -159,6 +164,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const resolution=!!(handoff||procedures||carriedReturn||localPublication);
   const negotiation=handoff?{offers:[]}:world.negotiation;
   const service=transfer!==undefined||relief!==undefined;
+  // The two relief contacts share a mobile participant and use fieldwork inquiry.
+  const fixedService=service&&!verifiedRelief;
   const moving=!!world.fieldwork?.relocations?.length;
   if(relocationBasis) requireWorld(moving);
   // A declared release input binds the obligation to this handoff's evidence chain.
@@ -343,7 +350,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     fieldRecords?createFieldRecords:trial?createFieldTrial:
     continuity||custody?createFieldContinuity:comparisonKind?createMaterialComparison:createFieldProtocol;
   const protocol=hasProtocol?createProtocol(world,{assert:requireWorld,only,key,positive,records,facts,entities,
-    subject,at:negotiationPlace,origins:fieldwork.origins,checks:materialChecks,independent,present,openedBySubject,
+    subject,at:negotiationPlace,offers,origins:fieldwork.origins,checks:materialChecks,independent,present,openedBySubject,
     comparisonRecords,refusals,places,links,sites,items,index,canAttend,text:isText,story,start:pack.start,binding:fixedBinding}):null;
   // These readers share the original order of live and replay choices.
   const choiceOrder=relocationBasis?
@@ -409,6 +416,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   if(channel) outcomes.push('device-tested');
   if(quoted) outcomes.push('equipped','photographed','gathered','quoted','transferred');
   else if(transfer) outcomes.push('transferred','compared');
+  if(verifiedRelief) outcomes.push('records-compared','scenario-tested');
   if(relief) outcomes.push('relief-dispatched','relief-on-post');
   if(localPassage) outcomes.push('passage-cleared');
   if(localPassage?.departure) outcomes.push('passage-departed');
@@ -500,7 +508,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       visited:[pack.start],selected:null,verified:null,evidence:[],people:{},passages:{},
       ...protocol?.initial(),
       consentReceipt:null,...(world.fieldwork?{
-        actorPositions:Object.fromEntries([...entities.values()].filter(person).map(e=>[e.id,e.at])),firstEntrance:null}:{}),
+        actorPositions:(protocol?.positions??(x=>x))(Object.fromEntries([...entities.values()].filter(person).map(e=>[e.id,e.at]))),
+        firstEntrance:null}:{}),
       inventory:Object.fromEntries([...items].filter(([id,item])=>item.origin==='bureau'&&id!==fieldwork.gear?.item).map(([id,item])=>[id,item.uses])),history:[],report:null};
   }
 
@@ -681,7 +690,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         const hasPoint=()=>picks.some(p=>p.entry==='hotspot'&&p.target===id);
         if(handoff) continue;
         negotiationChoices(s,entity,add,hasPoint);
-        if(!service&&!entityEvidence&&(!(moving||escorted||resolution)||hasPoint())&&!s.verified&&s.selected!==id) add('focus',id,{repeatable:true});
+        if(!fixedService&&!entityEvidence&&(!(moving||escorted||resolution||verifiedRelief)||hasPoint())&&
+            !s.verified&&s.selected!==id) add('focus',id,{repeatable:true});
         interactions.candidates(s,entity,add,picks.find(p=>p.target===id&&p.verb==='verify'));
       }
     }
@@ -720,7 +730,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     if(s.position!==negotiationPlace||identitySite&&
       (!hasFacts(s,identitySite.visibleWith)||!localConditions(s,identitySite))) return;
     // Use public capabilities here. Only the reducer can confirm a match.
-    const point=service?id===subject:procedures?hasPoint()||!!entity.comparisons:
+    const point=fixedService?id===subject:procedures?hasPoint()||!!entity.comparisons:
       !(moving||escorted)||hasPoint()||fieldwork.independent(s,id);
     if(point) compareAndIdentify(s,entity,add);
     if(quoted||id!==subject||s.verified!==id) return;
@@ -854,6 +864,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       case 'authorizeCarry':
       case 'haltPublication':
       case 'resolvePublicationConflict':
+      case 'reviewRecords':
+      case 'testScenario':
       case 'dispatch':
       case 'takeover':
       case 'gather':
@@ -911,7 +923,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         next.people={...s.people,[target]:'consented'};
         next.consentReceipt={recipientId:target,consent:true,offerId:event.offer,elapsed:next.elapsed,revision:next.revision,
           ...(choice.offer.consent===undefined?{}:{evidenceId:choice.offer.consent})};
-        protocol?.consent(s,next.consentReceipt,event);
+        protocol?.consent(s,next.consentReceipt,event,next);
         if(choice.offer.basisAction) {
           event.basisRevision=fieldwork.basisRevision(s);
           next.consentReceipt.basisRevision=event.basisRevision;
@@ -1015,7 +1027,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       ...local.map(entity=>({...appearance({...entity,...fieldwork.layout(entity.id,s.position)},entityLabel(s,entity)),
         actions:choices.filter(choice=>choice.entry==='hotspot'&&choice.target===entity.id).map(choice=>choice.id)})),
       ...exits.values(),
-    ].filter(point=>service&&!quoted||handoff||entityEvidence||point.actions.length>0);
+    ].filter(point=>fixedService&&!quoted||handoff||entityEvidence||point.actions.length>0);
     const evidence=s.evidence.map(id=>{
       const {identifies,...fact}=facts.get(id);
       const variant=story.facts?.[id]?.find(row=>context(s,row.when));
