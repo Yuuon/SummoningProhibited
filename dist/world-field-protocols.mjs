@@ -3,12 +3,15 @@ import {sameJSON} from './v03-engine.mjs';
 // Static, voluntary sites only. Each transition is evaluated on a replayed
 // prefix, including the location, cost and enabled state of every acquisition.
 export function createFieldProtocol(world,{assert,only,key,positive,records,facts,entities,subject,at,origins,
-  checks,independent,present,openedBySubject}) {
+  checks,independent,present,openedBySubject,story}) {
   const {localPassage:passage,undertaking,negotiation,refusals=[],identityProof}=world;
   const rule=passage??undertaking;
   const personal=undertaking?.kind==='subject-agreement';
   const witness=!!undertaking&&!personal;
   const cooperation=passage?.cooperation;
+  const scene=passage?.completionTarget!==undefined;
+  const finish=scene?passage.completionTarget:subject;
+  const departure=passage?.departure;
   const result=passage?rule.resultFact:rule.receiptFact;
   const list=ids=>records(ids)&&new Set(ids).size===ids.length;
   const output=(id,source)=>facts.get(id)?.kind==='fact'&&facts.get(id).source===source&&!facts.get(id).identifies;
@@ -37,7 +40,8 @@ export function createFieldProtocol(world,{assert,only,key,positive,records,fact
   // particular no ordinary read may issue a refusal, signature or clearance.
   const direct=[...observations.keys(),...Array.from(origins.values()).flatMap(o=>o.facts),
     ...world.entities.flatMap(e=>e.reading?.records??[])];
-  const produced=[...direct,...claims,...checks.keys(),result,...(cooperation?[cooperation.resultFact]:[])];
+  const produced=[...direct,...claims,...checks.keys(),result,...(cooperation?[cooperation.resultFact]:[]),
+    ...(departure?[departure.resultFact]:[])];
   assert(key(rule.id)&&positive(rule.cost)&&entities.get(subject).at===at&&
     list(identityProof)&&identityProof.length===world.identitySources&&identityProof.every(id=>direct.includes(id))&&
     produced.length===facts.size&&list(produced)&&
@@ -54,7 +58,7 @@ export function createFieldProtocol(world,{assert,only,key,positive,records,fact
     else assert(r.target===subject&&r.at===at&&r.requiresOpened&&r.afterIdentity&&r.excludes?.includes(result)&&
       claims.every(id=>r.excludes.includes(id))&&facts.get(r.claim).source===subject);
   }
-  if(!witness) assert(rule.at===at&&output(result,subject)&&excludes(rule.excludes)&&claims.length&&
+  if(!witness) assert(rule.at===at&&output(result,finish)&&excludes(rule.excludes)&&claims.length&&
     [...origins.values()].every(o=>o.kind==='read'?entities.get(o.target).kind==='object':
       o.target===subject&&o.requiresIdentity&&o.requiresOpened));
 
@@ -65,7 +69,8 @@ export function createFieldProtocol(world,{assert,only,key,positive,records,fact
   let sources;
   if(passage) {
     const {blockers,party,fieldChecks}=rule;
-    assert(only(rule,['id','at','party','blockers','compared','fieldChecks','excludes','resultFact','cost','cooperation'])&&
+    assert(only(rule,['id','at','party','blockers','compared','fieldChecks','excludes','resultFact','cost',
+      ...(scene?['completionTarget','departure']:['cooperation'])])&&
       sameJSON(party,['investigator',subject])&&Array.isArray(blockers)&&blockers.length&&
       blockers.every(b=>only(b,['id','participant'])&&key(b.id)&&key(b.participant)&&!party.includes(b.participant))&&
       ['id','participant'].every(k=>new Set(blockers.map(b=>b[k])).size===blockers.length));
@@ -80,6 +85,46 @@ export function createFieldProtocol(world,{assert,only,key,positive,records,fact
     } else {
       assert(checks.has(rule.compared));
       sources=[compared(rule.compared)];
+    }
+    if(scene) {
+      // Static sites only. The object issuing clearance cannot supply its own
+      // prerequisites. The other record must come from the person in the party.
+      const identity=negotiation.identity;
+      assert(entities.get(finish)?.kind==='object'&&entities.get(finish).at===at&&
+        identity?.at===at&&only(identity,['at','visibleWith'])&&!identity.visibleWith.length&&
+        Array.isArray(offer.visibleWith)&&!offer.visibleWith.length&&negotiation.openingCost===undefined&&
+        identityProof.length>=2&&!world.inventory.length&&world.fieldwork.pickups===undefined&&
+        world.entities.every(e=>!e.reading&&(e.kind==='object'||e.id===subject))&&
+        (fieldChecks===undefined?departure===undefined:only(departure,['resultFact','cost','excludes'])&&
+          positive(departure.cost)&&output(departure.resultFact,subject)&&excludes(departure.excludes)&&
+          fieldChecks.every(c=>c.at===at&&!identityProof.includes(c.fact)))&&
+        refusals.every(r=>list(r.excludes)&&r.excludes.length===claims.length+1+Number(!!departure)&&
+          (!departure||r.excludes.includes(departure.resultFact))&&list(r.requires)&&r.requires.every(id=>direct.includes(id)))&&
+        story.receipts?.[offer.id]?.steps?.length);
+      const stage=(verb,event,target,variant)=>story.choices?.[[verb,target,variant].join(':')]&&
+        story.nodes?.filter(n=>sameJSON(n.when,{event,target,variant})).length===1;
+      assert(stage('clearPassage','passage-cleared',finish,rule.id)&&
+        (departure?stage('beginPassage','passage-departed',subject,rule.id):stage('compare','compared',subject,rule.compared)));
+      const topics=world.fieldwork.topics;
+      assert(independent(direct)===direct.length&&topics.every(t=>only(t,['id','at','target','kind','records','requires','hideWith','cost'])&&
+        t.kind==='read'&&t.target!==finish&&t.records.length===1&&
+        facts.get(t.records[0]).kind==='fact'&&list(t.requires)&&
+        (identityProof.includes(t.records[0])?!t.hideWith:t.hideWith&&excludes(t.hideWith))));
+      // Every read must feed identity, a refusal or the passage. Verify the
+      // entire dependency chain, including prerequisites of remote materials.
+      const check=checks.get(rule.compared);
+      if(check) assert(check.materials.length>=2&&check.materials.every(id=>!identityProof.includes(id)));
+      const inputs=fieldChecks?fieldChecks.map(c=>c.fact):[...check.materials,...check.requires];
+      const pending=new Map(topics.map(t=>[t.records[0],t.requires])),proved=new Set();
+      function prove(id) {
+        if(proved.has(id)) return;
+        const requires=pending.get(id);
+        assert(pending.delete(id));
+        requires.forEach(prove);
+        proved.add(id);
+      }
+      [...identityProof,...inputs,...refusals.flatMap(r=>r.requires)].forEach(prove);
+      assert(!pending.size);
     }
     if(cooperation!==undefined) {
       assert(only(cooperation,['target','actor','participant','excludes','resultFact','cost'])&&
@@ -115,12 +160,16 @@ export function createFieldProtocol(world,{assert,only,key,positive,records,fact
 
   const blockers=status=>Object.fromEntries(rule.blockers.map(b=>[b.id,status]));
   const initial=()=>passage?{localPassageState:{blockers:blockers('blocking'),clearance:null,
+    ...(departure?{departure:null}:{}),
     ...(cooperation?{cooperation:{interference:'watching',record:null}}:{})}}:{undertakingReceipt:null};
   const prerequisites=s=>sources.map(({fact,actionId})=>({fact,actionId,revision:revision(s,actionId,fact)}));
   function candidates(s,target,add) {
-    if(target!==(passage?subject:rule.signer)&&target!==cooperation?.target) return;
-    if(witness?s.position!==rule.at:!opened(s)) return;
-    const ready=prerequisites(s).every(src=>src.revision>0);
+    const leaving=departure&&target===subject;
+    if(target!==(passage?finish:rule.signer)&&target!==cooperation?.target&&!leaving) return;
+    // A scene hotspot is visible but locked even before identification.
+    const inScope=witness?s.position===rule.at:opened(s);
+    if(!inScope&&!(scene&&target===finish)) return;
+    const ready=inScope&&prerequisites(s).every(src=>src.revision>0);
     if(undertaking) {
       if(available(s,rule)) add('sign',target,{cost:rule.cost,completed:!!s.undertakingReceipt,
         label:personal?'与本人当面签实约定':undefined,blocked:ready?null:'尚缺签收所需的现场依据。'});
@@ -128,12 +177,19 @@ export function createFieldProtocol(world,{assert,only,key,positive,records,fact
     }
     const state=s.localPassageState;
     const divert=target===cooperation?.target;
-    const stage=divert?cooperation:rule;
+    const stage=leaving?departure:divert?cooperation:rule;
     if(!available(s,stage)) return;
-    const supported=!cooperation||divert||state.cooperation.interference==='diverted';
+    const blocking=sameJSON(state.blockers,blockers('blocking'));
+    if(leaving) {
+      add('beginPassage',target,{cost:departure.cost,variant:rule.id,completed:!!state.departure,
+        blocked:ready&&blocking?null:'尚缺现场带离的依据。'});
+      return;
+    }
+    const supported=departure?state.departure:!cooperation||divert||state.cooperation.interference==='diverted';
     add(divert?'divertPassage':'clearPassage',target,{cost:stage.cost,variant:rule.id,
+      ...(scene?{category:'inspect'}:{}),
       completed:divert?!!state.cooperation.record:!!state.clearance,
-      blocked:ready&&supported&&sameJSON(state.blockers,blockers('blocking'))?null:'尚缺现场通行或协作依据。'});
+      blocked:ready&&supported&&blocking?null:scene?'尚无现场通行依据，或阻碍状态已变化。':'尚缺现场通行或协作依据。'});
   }
 
   function apply(s,next,event,learn) {
@@ -149,6 +205,12 @@ export function createFieldProtocol(world,{assert,only,key,positive,records,fact
       const record={passageId:rule.id,revision,at,party:[...rule.party],
         ...(rule.fieldChecks?{fieldCheckRevisions:basis.map(src=>src.revision)}:{comparedRevision:basis[0].revision})};
       Object.assign(event,{variant:rule.id,at});
+      if(scene) record.target=event.target;
+      if(departure&&event.target===subject) {
+        next.localPassageState={...state,departure:record};
+        Object.assign(event,{type:'passage-departed',departure:record});
+        return learn([departure.resultFact]);
+      }
       if(event.target===cooperation?.target) {
         Object.assign(record,{actor:subject,target:event.target,participant:cooperation.participant});
         next.localPassageState={...state,cooperation:{interference:'diverted',record}};
@@ -156,6 +218,7 @@ export function createFieldProtocol(world,{assert,only,key,positive,records,fact
         return learn([cooperation.resultFact]);
       }
       record.blockers=structuredClone(rule.blockers);
+      if(departure) record.departureRevision=state.departure.revision;
       if(cooperation) record.cooperationRevision=state.cooperation.record.revision;
       next.localPassageState={...state,blockers:blockers('passed'),clearance:record};
       Object.assign(event,{type:'passage-cleared',clearance:record});

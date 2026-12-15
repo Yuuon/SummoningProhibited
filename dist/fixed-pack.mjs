@@ -10,14 +10,20 @@ const publishedBundles=new Map([
    '3dd070de86b5f343a73269cb11d072358f0785e256e78830762c9a791a63aade'],
   ['5e82016da54b0188187d0f521b60e81a52573fe06c1ed9ed977f19291dca5e1e',
    'de6e1ef82e84c18ec5be87e3f92b02f400bc221fdd9442560194f5c21fdde008'],
+  ['e799a0c0bed2ede50e67eb5e5ef0159bb7ccd06cde8fce038725426c73d31a70',
+   '5cc74a756f8d2062d2aa1bc1f5af3d27b2fbbf05ab8d0fb5ebd3ed494350fb29'],
+  ['27a922986a7fadd9e72e3bd6531c7eb3340eb3658bcf145f721f86ca9e56db83',
+   'f9694b8b0a11eb16999647cf96ebdd513462f1c3c82b1162b42d0030d718736b'],
 ]);
 
 // Each version names a replay contract. An incompatible reader needs its own version.
 export const readerVersion = 'unified-1';
 const requiredOfferActionReaderVersion = 'unified-6';
+export const scenePassageReaderVersion = 'unified-10';
 
-export const supportsReaderVersion = v => [readerVersion,requiredOfferActionReaderVersion].includes(v);
-export const readerVersionForPack = ({world}) => world.negotiation?.offers?.some(o=>o.requiredActions!==undefined)
+export const supportsReaderVersion = v => [readerVersion,requiredOfferActionReaderVersion,scenePassageReaderVersion].includes(v);
+export const readerVersionForPack = ({world}) => world.localPassage?.completionTarget!==undefined
+  ? scenePassageReaderVersion : world.negotiation?.offers?.some(o=>o.requiredActions!==undefined)
   ? requiredOfferActionReaderVersion : readerVersion;
 
 export function fail(code,message,cause) {
@@ -33,7 +39,7 @@ export function readFixedBinding(input) {
       !hash(bundleSha256)) {
     fail('invalid-binding','Fixed case binding contains an invalid identifier, version or digest.');
   }
-  if(publishedBundles.has(packSha256)&&publishedBundles.get(packSha256)!==bundleSha256)
+  for(const [pack,bundle] of publishedBundles) if((pack===packSha256)!==(bundle===bundleSha256))
     fail('invalid-binding','Fixed bundle does not match the published source map.');
   const supplies=readSupplies(input);
   if(!supplies) fail('invalid-binding','Fixed supply source or definition is invalid.');
@@ -53,12 +59,14 @@ export function checkIdentity(binding,{caseId,configId,version},kind) {
 }
 
 // Keep proof of the bytes checked at the loader boundary. A copied binding
-// on another object (or a modified pack) cannot authorize equipment.
-const checkedEquipment=new WeakMap();
-export function verifiedEquipment(pack,binding) {
-  const proof=checkedEquipment.get(pack);
-  return !!proof&&proof.key===fixedBindingKey(binding)&&proof.contents===JSON.stringify(pack);
+// on another object (or a modified pack) cannot authorize a guarded protocol.
+const checkedPacks=new WeakMap();
+export function verifiedFixedPack(pack,binding) {
+  const proof=checkedPacks.get(pack);
+  return !!proof&&proof.key===fixedBindingKey(binding)&&proof.contents===JSON.stringify(pack)&&
+    (binding.path===undefined||binding.path===proof.path);
 }
+export const verifiedEquipment=(pack,binding)=>binding?.readerVersion===readerVersion&&verifiedFixedPack(pack,binding);
 
 // Apply the same manifest, byte, identity and reader checks before either
 // a standalone consumer or the room constructs its own field session.
@@ -79,6 +87,8 @@ export function createFixedPackLoader({manifest,readPack,sha256}) {
     const key = fixedBindingKey(binding);
     const path = paths.get(key);
     if (path === undefined) fail('pack-not-registered',`Fixed case binding is missing from the manifest: ${key}.`);
+    if(binding.readerVersion===scenePassageReaderVersion&&reference.path!==undefined&&reference.path!==path)
+      fail('invalid-binding','Fixed passage path does not match the manifest.');
     let bytes;
     try {
       bytes = await readPack(path);
@@ -108,9 +118,10 @@ export function createFixedPackLoader({manifest,readPack,sha256}) {
          gear?.item!==binding.supplies[0].instanceId)
         fail('invalid-binding','Fixed supply does not match the equipment protocol.');
     }
-    if(binding.supplies||offlineChannel(world)) {
-      if(path!=='cases/'+pack.id+'.json') fail('invalid-manifest','Fixed equipment pack path is invalid.');
-      checkedEquipment.set(pack,{key,contents:JSON.stringify(pack)});
+    const scene=binding.readerVersion===scenePassageReaderVersion;
+    if(binding.supplies||offlineChannel(world)||scene) {
+      if(path!=='cases/'+pack.id+'.json') fail('invalid-manifest',scene?'Fixed passage pack path is invalid.':'Fixed equipment pack path is invalid.');
+      checkedPacks.set(pack,{key,path,contents:JSON.stringify(pack)});
     }
     return {pack,path};
   };
