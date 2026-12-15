@@ -1,3 +1,5 @@
+import {verifiedEquipment} from './fixed-pack.mjs';
+import {offlineChannel,readSupplies,supplyItem} from './field-sources.mjs';
 import {campaignDefinition} from './v04-campaign-data.mjs';
 import {sameJSON} from './v03-engine.mjs';
 import {validateExchangeItems} from './v03-campaign.mjs';
@@ -7,36 +9,81 @@ export const fieldExchangePoints=()=>({...campaignDefinition.exchangePoints});
 const physical=({itemId,label,origin,width=1,height=1,rotatable=false,maxUses,story=false})=>
   ({itemId,label,origin,width,height,rotatable,maxUses,story});
 
+// Resolve the published profile before deciding whether the instance is
+// issued on entry or available only through the local gear action.
+function originalStage(pack,item,gearItem) {
+  const matches=Object.entries(campaignDefinition.stages).filter(([,stage])=>{
+    const candidates=stage.items.filter(i=>i.instanceId===item.id);
+    if(candidates.length!==1) return false;
+    const state=stage.engine.createV03Run(0);
+    if(state.profile!==pack.profile||stage.engine.v03View(state).region?.id!==pack.regionId) return false;
+    if(gearItem) return candidates[0]===gearItem&&!state.items.some(i=>i.instanceId===item.id);
+    return state.items.length===1&&state.items[0].instanceId===item.id&&
+      sameJSON(physical(state.items[0]),physical(candidates[0]));
+  });
+  if(matches.length!==1) throw new TypeError('缺少物品来源。');
+  return matches[0][0];
+}
+
 // Only the physical definition travels. A reading protocol, its targeting
 // and counter captions belong exclusively to the currently loaded world.
-export function fieldInventory(packs,exchangePoints,tool) {
+export function fieldInventory(packs,exchangePoints,tool,bindings) {
   if(!sameJSON(exchangePoints,fieldExchangePoints())) throw new TypeError('现场兑换表与既有规则不符。');
   const known=new Map(),definitions=new Map();
-  for(const {world} of packs.values()) for(const item of world.inventory) {
-    const {id:instanceId,visual,rotation=0,source,uses:maxUses}=item;
-    const itemId=item.itemId??instanceId;
-    const shape=physical({...item,itemId,maxUses,origin:item.origin??(item.story?'world':undefined)});
-    const row={instanceId,...shape,rotation,visual};
-    if(typeof shape.story!=='boolean'||item.origin===null||!validPlacements([row],[{instanceId,x:0,y:0,rotation}]))
-      throw new TypeError('手提箱物品形状无效。');
-    if(source!==undefined) {
-      const candidates=typeof source==='string'&&Object.hasOwn(campaignDefinition.stages,source)
-        ? campaignDefinition.stages[source].items.filter(i=>i.itemId===itemId) : [];
-      if(candidates.length!==1||!sameJSON(physical(candidates[0]),shape)||item.itemId!==itemId||visual!==itemId)
-        throw new TypeError('现场物品与登记来源不符。');
-    } else if(item.itemId!==undefined||shape.origin!=='bureau'||shape.story||maxUses!==null||
-      Object.values(campaignDefinition.stages).some(stage=>stage.items.some(i=>i.itemId===itemId))) {
-      throw new TypeError('缺少物品来源。');
+  const stages=new Map(),sources=new Map();
+  for(const [ref,pack] of packs) {
+    const binding=bindings?.get(ref),supplies=readSupplies(binding??{});
+    if(!supplies) throw new TypeError('支给来源登记无效。');
+    const {world}=pack,initial=offlineChannel(world);
+    const [supply]=supplies;
+    const gearItem=supply&&supplyItem(supply.source);
+    if(world.returnChannel!==undefined||supply||world.fieldwork?.gear!==undefined||world.transfer?.immediate===true) {
+      if(!binding||!verifiedEquipment(pack,binding)||world.inventory.length!==1||
+         supply&&supply.instanceId!==world.inventory[0].id) throw new TypeError('支给来源登记无效。');
     }
-    // Unbound, unlimited legacy supplies retain their strict local definition.
-    const definition=source===undefined?{...shape,medium:item.medium}:{...shape,source};
-    if(definitions.has(itemId)&&!sameJSON(definitions.get(itemId),definition))
-      throw new TypeError('物品定义或来源冲突。');
-    definitions.set(itemId,definition);
-    if(known.has(instanceId)&&(shape.origin!=='bureau'||!sameJSON(known.get(instanceId),row)))
-      throw new TypeError('跨关物品实例冲突。');
-    known.set(instanceId,row);
+    for(const item of world.inventory) {
+      const {id:instanceId,visual,rotation=0,uses:maxUses}=item;
+      const stage=initial||supply?originalStage(pack,item,gearItem):undefined;
+      const source=initial?stage:item.source;
+      const itemId=item.itemId??supply?.definition.itemId??instanceId;
+      const shape=physical({...item,itemId,maxUses,origin:item.origin??(item.story?'world':undefined)});
+      const row={instanceId,...shape,rotation,visual};
+      if(typeof shape.story!=='boolean'||item.origin===null||!validPlacements([row],[{instanceId,x:0,y:0,rotation}]))
+        throw new TypeError('手提箱物品形状无效。');
+      if(supply||initial) {
+        if(item.source!==undefined||visual!==itemId||rotation!==0||!validPlacements([row],[{instanceId,x:item.x,y:item.y,rotation}])||
+           (supply?item.itemId!==undefined||!sameJSON(physical(supply.definition),shape):
+             maxUses!==null||item.origin!=='bureau'||item.width===undefined||item.height===undefined||item.rotatable===undefined))
+          throw new TypeError('支给物品与登记定义冲突。');
+      }
+      let original=gearItem;
+      if(source!==undefined) {
+        const candidates=typeof source==='string'&&Object.hasOwn(campaignDefinition.stages,source)
+          ? campaignDefinition.stages[source].items.filter(i=>i.itemId===itemId) : [];
+        if(candidates.length!==1||!sameJSON(physical(candidates[0]),shape)||item.itemId!==itemId||visual!==itemId||
+           initial&&candidates[0].instanceId!==instanceId||stages.has(itemId)&&stages.get(itemId)!==source)
+          throw new TypeError('现场物品与登记来源不符。');
+        stages.set(itemId,source);
+        original=candidates[0];
+      } else if(!supply&&(item.itemId!==undefined||shape.origin!=='bureau'||shape.story||maxUses!==null||
+        Object.values(campaignDefinition.stages).some(stage=>stage.items.some(i=>i.itemId===itemId)))) {
+        throw new TypeError('缺少物品来源。');
+      }
+      // An explicit stage and a file slot may share the very same static
+      // item. Equal labels and dimensions alone cannot establish that link.
+      if(sources.has(itemId)&&sources.get(itemId)!==original)
+        throw new TypeError('现场物品与登记来源不符。');
+      sources.set(itemId,original);
+      const definition=original?shape:{...shape,medium:item.medium};
+      if(definitions.has(itemId)&&!sameJSON(definitions.get(itemId),definition))
+        throw new TypeError('物品定义或来源冲突。');
+      definitions.set(itemId,definition);
+      if(known.has(instanceId)&&(shape.origin!=='bureau'||!sameJSON(known.get(instanceId),row)))
+        throw new TypeError('跨关物品实例冲突。');
+      known.set(instanceId,row);
+    }
   }
+
   // The room-issued supply is its own pinned definition. It cannot alias a
   // local tool, a campaign definition or a world pickup, even if labels match.
   if(tool!==undefined) {
@@ -96,6 +143,14 @@ export function fieldInventory(packs,exchangePoints,tool) {
     }
     return v;
   }
+  function matches(held,counts) {
+    return Array.isArray(held)&&validPlacements(held,held)&&held.length===Object.keys(counts).length&&
+      held.every(({x,y,usesLeft,rotation,...item})=>{
+        const row=known.get(item.instanceId);
+        return row&&sameJSON({...item,rotation:row.rotation},row)&&counts[item.instanceId]===usesLeft&&
+          (row.maxUses===null?usesLeft===null:Number.isSafeInteger(usesLeft)&&usesLeft>=0&&usesLeft<=row.maxUses);
+      });
+  }
   const initial=()=>tool?bag({inventory:{[tool.id]:tool.uses}}):[];
-  return {bag,initial,view,has:id=>known.has(id)&&id!==tool?.id};
+  return {bag,initial,view,matches,has:id=>known.has(id)&&id!==tool?.id};
 }

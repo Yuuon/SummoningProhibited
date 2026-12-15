@@ -1,7 +1,16 @@
+import {offlineChannel,readSupplies} from './field-sources.mjs';
 const fields = ['contract','caseId','configId','packVersion','packSha256','readerVersion','bundleSha256'];
 export const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = value => typeof value === 'string' && Boolean(value.trim());
 const hash = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+
+// Published bytes retain their audited pack-and-source-map commitment.
+const publishedBundles=new Map([
+  ['99f476c32b191d76164c6018f798d749d24da85fab6854f45074e7dce6901ce3',
+   '3dd070de86b5f343a73269cb11d072358f0785e256e78830762c9a791a63aade'],
+  ['5e82016da54b0188187d0f521b60e81a52573fe06c1ed9ed977f19291dca5e1e',
+   'de6e1ef82e84c18ec5be87e3f92b02f400bc221fdd9442560194f5c21fdde008'],
+]);
 
 // Each version names a replay contract. An incompatible reader needs its own version.
 export const readerVersion = 'unified-1';
@@ -16,7 +25,7 @@ export function fail(code,message,cause) {
 }
 
 export function readFixedBinding(input) {
-  if (!record(input) || Object.keys(input).some(k=>k!=='path'&&!fields.includes(k)) || !fields.every(field => Object.hasOwn(input,field))) {
+  if (!record(input) || Object.keys(input).some(k=>k!=='path'&&k!=='supplies'&&!fields.includes(k)) || !fields.every(field => Object.hasOwn(input,field))) {
     fail('invalid-binding','Fixed case binding is incomplete.');
   }
   const {contract,caseId,configId,packVersion,packSha256,readerVersion,bundleSha256} = input;
@@ -24,7 +33,12 @@ export function readFixedBinding(input) {
       !hash(bundleSha256)) {
     fail('invalid-binding','Fixed case binding contains an invalid identifier, version or digest.');
   }
-  return Object.freeze({contract,caseId,configId,packVersion,packSha256,readerVersion,bundleSha256});
+  if(publishedBundles.has(packSha256)&&publishedBundles.get(packSha256)!==bundleSha256)
+    fail('invalid-binding','Fixed bundle does not match the published source map.');
+  const supplies=readSupplies(input);
+  if(!supplies) fail('invalid-binding','Fixed supply source or definition is invalid.');
+  return Object.freeze({contract,caseId,configId,packVersion,packSha256,readerVersion,bundleSha256,
+    ...(supplies.length?{supplies}:{})});
 }
 
 // Canonical property order for comparison and storage namespaces.
@@ -36,6 +50,14 @@ export function checkIdentity(binding,{caseId,configId,version},kind) {
       fail(kind+'-identity-mismatch',`${kind}.${field} is ${JSON.stringify(actual)}, expected ${JSON.stringify(binding[field])}.`);
     }
   }
+}
+
+// Keep proof of the bytes checked at the loader boundary. A copied binding
+// on another object (or a modified pack) cannot authorize equipment.
+const checkedEquipment=new WeakMap();
+export function verifiedEquipment(pack,binding) {
+  const proof=checkedEquipment.get(pack);
+  return !!proof&&proof.key===fixedBindingKey(binding)&&proof.contents===JSON.stringify(pack);
 }
 
 // Apply the same manifest, byte, identity and reader checks before either
@@ -80,6 +102,16 @@ export function createFixedPackLoader({manifest,readPack,sha256}) {
     }
     checkIdentity(binding,{caseId:pack.id,configId:pack.configId,version:pack.version},'pack');
     if (binding.readerVersion !== readerVersionForPack(pack)) fail('pack-reader-mismatch','The reader version does not match the fixed pack capability.');
+    const {world}=pack,gear=world.fieldwork?.gear,quoted=world.transfer?.immediate===true;
+    if(binding.supplies||quoted||gear!==undefined) {
+      if(!quoted||world.returnChannel!==undefined||binding.supplies?.length!==1||
+         gear?.item!==binding.supplies[0].instanceId)
+        fail('invalid-binding','Fixed supply does not match the equipment protocol.');
+    }
+    if(binding.supplies||offlineChannel(world)) {
+      if(path!=='cases/'+pack.id+'.json') fail('invalid-manifest','Fixed equipment pack path is invalid.');
+      checkedEquipment.set(pack,{key,contents:JSON.stringify(pack)});
+    }
     return {pack,path};
   };
 }

@@ -535,11 +535,15 @@ export function prepareFieldCase(pack,binding,inventory) {
      binding.caseId!==pack.id||binding.configId!==pack.configId||binding.packVersion!==pack.version)
     throw new TypeError('整轮现场绑定不符。');
   const engine=createSystemExploration(pack,{fixedBinding:binding,inventory});
+  const optionalGear=pack.world.fieldwork?.gear?.item;
+  const equipment=!!(pack.world.returnChannel||optionalGear);
   function v03View(field,held) {
     const view=engine.v03View(field);
+    if(equipment&&!inventory.matches(held,field.inventory)) return {...view,actions:[],hotspots:[],box:{...view.box,items:[]}};
     return inventory?inventory.view(held,view):view;
   }
   function v03Dispatch(field,command,options) {
+    if(equipment&&!inventory.matches(options?.held,field.inventory)) return {ok:false,reason:{code:'unavailable',text:'现场记录无效。'}};
     if(!inventory||command.type!=='pickup') return engine.v03Dispatch(field,command,options);
     const reject=()=>({ok:false,reason:{code:'invalidPlacement',text:'请重新选择可用的携带方案。'}});
     const action=v03View(field,options.held).actions.find(a=>a.id===command.actionId);
@@ -564,6 +568,8 @@ export function prepareFieldCase(pack,binding,inventory) {
   }
   function enter(seed,bag,health,stored=[]) {
     if(health!==null||(!inventory&&(bag.length||stored.length))||!validPlacements(bag,bag)) return null;
+    if(equipment&&(!inventory.matches(bag,Object.fromEntries(bag.map(i=>[i.instanceId,i.usesLeft])))||
+       stored.some(i=>i.instanceId===optionalGear))) return null;
     const state=engine.createV03Run(seed);
     // A stored starter must be retrieved explicitly, never issued afresh.
     if(stored.some(i=>Object.hasOwn(state.inventory,i.instanceId)||required.has(i.instanceId))) return null;
@@ -576,7 +582,7 @@ export function prepareFieldCase(pack,binding,inventory) {
   if(inventory&&!starters) throw new TypeError('现场初始支给无法装入手提箱。');
   const protectedCarry=inventory?[...required].filter(id=>!Object.hasOwn(starters,id)):[];
   return {
-    ...engine,v03View,v03Dispatch,enter,starters,protectedCarry,
+    ...engine,v03View,v03Dispatch,enter,starters,protectedCarry,optionalGear,
     ...(protectedCarry.length?supplyCheck(pack,starters,protectedCarry,engine):{missingSupply:()=>undefined,maskingItems:[]}),
     completionFlags:(events,rules)=>completionFlags(pack,engine,events,rules),
     fitsMinimum(issued) {

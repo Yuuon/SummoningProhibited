@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {build,bind,registerForAdmission} from './build.mjs';
 import {compileTopicInteractions} from './topic-interactions.mjs';
 import {digest,sha256} from './producer.mjs';
+import {offlineChannel,readSupplies} from '../../dist/field-sources.mjs';
 import {supportsReaderVersion} from '../../dist/fixed-pack.mjs';
 import {buildV03Command} from '../../dist/v03-adapter.mjs';
 import catalog from '../../dist/cases/catalog.json' with {type:'json'};
@@ -248,11 +249,13 @@ function diagnose({binding,pack:{world:w}}) {
         via.map(t=>'，topics.'+t.id+'.requires='+JSON.stringify(t.requires??[])).join(''));
     }
   }
-  for(const i of w.inventory) if(!i.source&&(i.itemId!==undefined||i.uses!==null))
+  const supplies=readSupplies(binding);
+  for(const i of w.inventory) if(!i.source&&(i.itemId!==undefined||i.uses!==null)&&
+    !offlineChannel(w)&&!supplies?.some(row=>row.instanceId===i.id))
     missing.push('world.inventory.'+i.id+'.source');
   const legacyEntityFields=['records','testimony','checks','comparisons'].filter(k=>w.entities.some(e=>e[k]));
   return {readerVersion:binding.readerVersion,readerSupported:supportsReaderVersion(binding.readerVersion),
-    unsupportedBinding:binding.supplies?['supplies']:[],fields,missing,legacyEntityFields};
+    unsupportedBinding:binding.supplies&&!supplies?['supplies']:[],fields,missing,legacyEntityFields};
 }
 
 function blocker(error,capability) {
@@ -296,6 +299,23 @@ function verifyResult({pack,map,candidate},state) {
       evidenceId:handoff.placement,revision,elapsed:state.field.elapsed});
     assert.equal(revision,history.length-1);
     assert(!Object.hasOwn(last.event,'offer')&&!Object.hasOwn(report,'endingId'));
+  } else if(world.transfer?.immediate) {
+    const t=world.transfer,{transaction:tx,objectHolders,actorPositions,evidence}=state.field;
+    const q=t.quotes.find(q=>q.id===receipt.offerId);
+    assert(q&&t.recipient===subject&&t.reverse.from===subject&&t.reverse.to===t.source);
+    assert(t.present.every(id=>actorPositions[id]===t.at)&&objectHolders[t.reverse.object]===t.reverse.to);
+    assert.deepEqual(tx,{id:t.id,source:t.source,handler:t.handler,recipient:subject,at:t.at,revision:receipt.revision,
+      offer:q.id,payment:{kind:'money',amount:q.amount,unit:q.unit},reverse:t.reverse});
+    assert.equal(receipt.transferRevision,history.length-1);
+    assert.equal(receipt.revision,receipt.transferRevision);
+    const args={targetId:t.target,transferId:t.id,recipientId:subject,quoteId:q.id,amount:q.amount,unit:q.unit};
+    assert.deepEqual(agreement,{id:'transfer:'+t.target+':'+q.id,args,
+      event:{type:'transferred',target:t.target,at:t.at,trade:t.id,offer:q.id,facts:[t.receipt]}});
+    const price=history.findIndex(h=>h.id==='quote:'+t.target+':'+q.id);
+    assert(price>0&&price<receipt.revision-1&&history[price].event.type==='quoted'&&evidence.includes(t.receipt));
+    assert.deepEqual(history[price].args,args);
+    assert(history.slice(0,price).some(h=>h.id==='gather:'+t.target&&h.event.type==='gathered'));
+    assert.deepEqual(report.witness,{...story.trade.witness,amount:q.amount,unit:q.unit});
   } else assert.deepEqual([agreement.event.type,agreement.event.target,agreement.event.offer],
     ['agreed',subject,receipt.offerId]);
   for(const basis of receipt.actionBasis??[]) {
@@ -307,7 +327,14 @@ function verifyResult({pack,map,candidate},state) {
     ['return:'+subject,'returned',subject,'voluntary',endingId]);
   assert.deepEqual(report.returnAuthorization,{target:subject,kind:'voluntary',consent:true});
   assert.equal(report.endingId,endingId);
-  const ending=story.endings.find(e=>e.when.offer===endingId&&e.when.target===subject&&e.when.basis==='voluntary');
+  const ending=story.endings.find(({when:w})=>{
+    if(w.offer!==endingId||w.target!==subject||w.basis!=='voluntary') return false;
+    if(!world.transfer?.immediate||!w.state) return true;
+    const {facts,excludes,seen,...extra}=w.state;
+    assert.deepEqual(extra,{});
+    return facts.every(id=>state.field.evidence.includes(id))&&!excludes.some(id=>state.field.evidence.includes(id))&&
+      (!seen||history.slice(0,-1).some(h=>h.id===seen));
+  });
   assert(ending?.result&&ending.result===report.outcome.result);
   if(candidate) {
     const sourceId=map.actions[agreement.id].id;

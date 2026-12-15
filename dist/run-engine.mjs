@@ -56,7 +56,7 @@ export function createRoomEngine(config,packs,bindings=null,options) {
       config.equipment.length || (!shared && !sameJSON(config.exchangePoints,{})) || config.itinerary.mode!=='script-pool' ||
       (!tool&&(!sameJSON(config.itinerary.chaosChances,[0,0])||config.itinerary.chaos.length||config.itinerary.replacements.length))))
     throw new TypeError('现场房间配置与登记不符。');
-  const inventory=shared?fieldInventory(packs,config.exchangePoints,tool):null;
+  const inventory=shared?fieldInventory(packs,config.exchangePoints,tool,bindings):null;
   const planner = compileItinerary(config.itinerary,new Set(packs.keys()),config.cases);
   const engines = new Map();
   const progressEvents = new Map();
@@ -373,6 +373,14 @@ export function createRoomEngine(config,packs,bindings=null,options) {
     return sameJSON(saved,state)?{state,scene,fieldHistory}:null;
   }
   return {createV03Run,v03View,v03Dispatch(s,c) {
+    // Only the room ledger can prove that optional equipment arrived from
+    // another field. A matching inventory and bag alone cannot prove issue.
+    if(shared&&s.phase==='field'&&c?.type!=='run') {
+      const {optionalGear}=localEngine(s);
+      if(optionalGear&&Object.hasOwn(s.field.inventory,optionalGear)&&
+         !s.field.history.some(h=>h.event.type==='equipped')&&!replay(s))
+        return {ok:false,state:s,view:v03View(s),reason:{code:'unavailable',text:'现场记录无效。'}};
+    }
     const result=apply(s,c);
     return {...result,view:v03View(result.state)};
   },loadV03Save(raw) {try{return replay(raw)?.state??null;}catch{return null;}},
