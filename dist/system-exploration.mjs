@@ -12,7 +12,7 @@ import {createFieldService} from './world-field-service.mjs';
 import {createFieldResolution,validateEntityEvidence} from './world-field-resolution.mjs';
 import {createReturnChannel} from './world-return-channel.mjs';
 import {createQuotedTransfer} from './world-quoted-transfer.mjs';
-import {verifiedFixedPack,scenePassageReaderVersion,isHotspotReader,reviewedHandoffReaderVersion,
+import {verifiedFixedPack,scenePassageReaderVersion,isHotspotReader,isReviewedReader,
   crossSiteHandoffReaderVersion} from './fixed-pack.mjs';
 
 const verbs = {
@@ -93,10 +93,12 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const channel=world.returnChannel!==undefined;
   const scenePassage=localPassage?.completionTarget!==undefined;
   const reviewed=localHandoff?.reviewBasis!==undefined;
+  const escorted=localHandoff?.reviewBasis?.escort!==undefined;
+  const releaseHandoff=localHandoff?.releaseInput!==undefined;
   const onsite=localHandoff?.kind==='hotspot',crossSite=localHandoff?.dispatchAt!==undefined;
   const fixedHandoff=reviewed||onsite||crossSite;
   requireWorld(scenePassage===(fixedBinding?.readerVersion===scenePassageReaderVersion));
-  requireWorld(reviewed===(fixedBinding?.readerVersion===reviewedHandoffReaderVersion));
+  requireWorld(reviewed===isReviewedReader(fixedBinding?.readerVersion));
   requireWorld(crossSite===(fixedBinding?.readerVersion===crossSiteHandoffReaderVersion));
   requireWorld((onsite&&!reviewed)===isHotspotReader(fixedBinding?.readerVersion));
   if(scenePassage||fixedHandoff) requireWorld(verifiedFixedPack(definition,fixedBinding));
@@ -110,7 +112,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const negotiation=handoff?{offers:[]}:world.negotiation;
   const service=transfer!==undefined||relief!==undefined;
   const moving=!!world.fieldwork?.relocations?.length;
-  const protocols=[localPassage,undertaking,localHandoff,obligations,transfer,relief,
+  // A declared release input binds the obligation to this handoff's evidence chain.
+  const protocols=[localPassage,undertaking,localHandoff,releaseHandoff?undefined:obligations,transfer,relief,
     handoff,procedures,carriedReturn,localPublication,world.returnChannel].filter(value=>value!==undefined);
   const hasProtocol=protocols.length>0;
   const entityEvidence=!hasProtocol&&world.fieldwork===undefined&&Array.isArray(world.entities)&&
@@ -187,7 +190,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     (negotiation.opening===undefined||facts.has(negotiation.opening))&&
     (negotiation.openingCost===undefined||positive(negotiation.openingCost))&&
     (handoff||quoted||offers.size>0)&&[...offers.values()].every(o=>only(o,['id','requires','visibleWith','excludes','requiredActions','consent',
-      ...(localPassage?['passage']:undertaking?['undertaking']:localHandoff?['localHandoff']:obligations?['obligation']:
+      ...(releaseHandoff?['localHandoff','obligation']:localPassage?['passage']:undertaking?['undertaking']:localHandoff?['localHandoff']:obligations?['obligation']:
         channel?['channel']:transfer?['transfer']:relief?['relief']:procedures?['procedure']:carriedReturn||localPublication?['fieldEffect']:moving?['present']:[])])&&
       records(o.requires)&&o.requires.every(id=>facts.get(id).kind==='fact')&&records(o.visibleWith??[])&&
       records(o.excludes??[])&&validRequiredActions(o)&&(o.consent===undefined||facts.has(o.consent)))&&
@@ -531,7 +534,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       const gate=(verb==='ask'||verb==='read')&&interactions.gates.get(variant);
       if(gate&&!interactions.holds(s,gate.visibleWhen)) return;
       if(gate&&!interactions.holds(s,gate.requires)) blocked??='须先核查相关材料。';
-      if(!completed&&!blocked&&id===protocol?.review?.actionId&&!protocol.review.inputs(s))
+      if(!completed&&!blocked&&id===protocol?.review?.actionId&&!protocol.review.canReview(s))
         blocked='须先核实两份独立材料。';
       const tooLate=mustFinishBeforeLimit&&s.elapsed+cost>=pack.timeLimit;
       // A target-specific label or hint can disclose the answer before submission.
@@ -543,7 +546,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         ...(presentation?.detail?{detail:presentation.detail}:{}),
         disabledReason:completed?{code:'alreadyDone',text:verb==='testDevice'?'该项检验已记录，可回顾。':procedure?'该项办理已记录。':'这段问话已记录，可回顾。'}:
           tooLate?{code:'insufficientTime',text:'剩余时间不足以完成这项操作。'}:
-            blocked?{code:'worldConditionRequired',text:offer?presentation?.evidenceRequired??blocked:blocked}:null,
+            blocked?{code:'worldConditionRequired',text:offer||escorted?presentation?.evidenceRequired??blocked:blocked}:null,
         entry:verb==='closeInquiry'?'case':link?'map':'hotspot',fieldChoice:{category:category??spec.category,
           order:Object.keys(verbs).indexOf(verb),node:visit,repeatable:repeatable??false,publicBlocked:verb==='return'},
         ...(verb==='return'?{fieldReturn:true,requiresConfirmation:true}:{}),
@@ -591,7 +594,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         const hasPoint=()=>picks.some(p=>p.entry==='hotspot'&&p.target===id);
         if(handoff) continue;
         negotiationChoices(s,entity,add,hasPoint);
-        if(!service&&!entityEvidence&&(!(moving||resolution)||hasPoint())&&!s.verified&&s.selected!==id) add('focus',id,{repeatable:true});
+        if(!service&&!entityEvidence&&(!(moving||escorted||resolution)||hasPoint())&&!s.verified&&s.selected!==id) add('focus',id,{repeatable:true});
         interactions.candidates(s,entity,add,picks.find(p=>p.target===id&&p.verb==='verify'));
       }
     }
@@ -631,7 +634,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       (!hasFacts(s,identitySite.visibleWith)||!localConditions(s,identitySite))) return;
     // Use public capabilities here. Only the reducer can confirm a match.
     const point=service?id===subject:procedures?hasPoint()||!!entity.comparisons:
-      !moving||hasPoint()||fieldwork.independent(s,id);
+      !(moving||escorted)||hasPoint()||fieldwork.independent(s,id);
     if(point) compareAndIdentify(s,entity,add);
     if(quoted||id!==subject||s.verified!==id) return;
     if(!negotiationStarted(s)) {
@@ -921,7 +924,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       investigation:projectInvestigation({...s,confirmed:!!s.verified},evidence,investigation.conditions?{
         ...investigation,investigationConditions:()=>investigation.conditions.filter(row=>context(s,row.when)).map(row=>row.key),
       }:investigation),
-      ...(moving?{sceneActors:fieldRule.actors.filter(a=>present(s,a.id)).map(({id})=>({id,holds:[]}))}:{}),
+      ...(moving||escorted?{sceneActors:fieldRule.actors.filter(a=>present(s,a.id)).map(({id})=>({id,holds:[]}))}:{}),
       ...protocol?.view(s,choices),
       consentReceipt:s.consentReceipt?{...structuredClone(handoff?story.receipt:story.receipts?.[s.consentReceipt.offerId]),...s.consentReceipt}:null,
       resultOnly:true,report:s.report?structuredClone(s.report):null};

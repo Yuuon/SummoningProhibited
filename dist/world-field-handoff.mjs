@@ -1,21 +1,25 @@
 import {sameJSON} from './v03-engine.mjs';
 
-// Static cooperation, on-site handoff or release. These rules issue records only.
-// An item transfer, a moving participant or a second settlement needs its own contract.
+// Cooperation, on-site handoff or release. Travel belongs to fieldwork.
 export function createFieldHandoff(world,{assert,only,key,positive,records,facts,entities,subject,at,
-  checks,present,openedBySubject,comparisonRecords,origins,independent,story}) {
+  checks,present,openedBySubject,comparisonRecords,origins,independent,story,links}) {
   const {localHandoff:h,obligations,negotiation,refusals=[],identityProof,fieldwork}=world;
+  const linked=h?.releaseInput!==undefined;
   assert(!world.inventory.length&&negotiation.offers.length===1&&negotiation.identity?.at===at&&
     negotiation.opening===undefined&&negotiation.openingOnIdentity===undefined&&refusals.length&&
-    (h||Array.isArray(obligations)&&obligations.length===1));
-  const [offer]=negotiation.offers, rule=h??obligations[0];
+    (h&&!linked?obligations===undefined:Array.isArray(obligations)&&obligations.length===1&&obligations[0]));
+  const [offer]=negotiation.offers, release=obligations?.[0], rule=h??release;
   const {ready,complete,hotspot,collaborator,reviewBasis:basis,dispatchAt,receiverInput,evidenceInputs}=rule;
+  const escort=basis?.escort;
   const crossSite=dispatchAt!==undefined,contact=receiverInput!==undefined;
   const reviewed=h?.reviewBasis!==undefined;
   const onsite=h?.kind==='hotspot', completionAt=h?.completionAt??at;
   const staffed=h&&!onsite&&!reviewed;
   const id=h?h.id:rule.relationId, result=h?complete.fact:rule.resultFact;
   const claims=refusals.map(r=>r.claim);
+  const stops=[result,...claims];
+  if(linked) stops.push(h.releaseInput);
+  if(escort) stops.push(basis.conclusion.fact);
   const list=ids=>records(ids)&&new Set(ids).size===ids.length;
   const excludes=ids=>list(ids)&&ids.length===claims.length&&claims.every(f=>ids.includes(f));
   const output=(fact,target)=>facts.get(fact)?.kind==='fact'&&facts.get(fact).source===target&&!facts.get(fact).identifies;
@@ -24,8 +28,8 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
     offer[h?'localHandoff':'obligation']===id&&sameJSON(offer.requires,[result])&&excludes(offer.excludes)&&
     offer.consent===undefined&&offer.requiredActions===undefined&&
     refusals.every(r=>r.at===at&&r.target===subject&&r.afterIdentity&&r.requiresOpened&&
-      facts.get(r.claim).source===subject&&list(r.excludes)&&r.excludes.length===claims.length+1&&r.excludes.includes(result)&&
-      claims.every(f=>r.excludes.includes(f))));
+      facts.get(r.claim).source===subject&&list(r.excludes)&&r.excludes.length===stops.length&&
+      stops.every(f=>r.excludes.includes(f))));
 
   // Every card has one issuer. The reducer only consumes replayed prefixes,
   // so a direct record necessarily came from its enabled topic at that site.
@@ -34,29 +38,59 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
     const [fact]=t.records;
     assert(t.records.length===1&&!topics.has(fact)&&facts.get(fact).source===t.target&&
       (facts.get(fact).kind==='fact'||(reviewed||crossSite)&&refusals.some(r=>r.requires.includes(fact)))&&
-      (t.kind==='read'?entities.get(t.target).kind==='object':
+      (t.kind==='read'?entities.get(t.target).kind==='object'||escort&&t.target===escort.actor:
         t.target===subject&&t.requiresIdentity&&t.requiresOpened));
     topics.set(fact,t);
   }
-  const produced=[...topics.keys(),...checks.keys(),...claims,result,...(staffed?[ready.fact]:[])];
+  const produced=[...topics.keys(),...checks.keys(),...claims,result,...(staffed?[ready.fact]:[]),...(linked?[h.releaseInput]:[])];
   const direct=f=>topics.has(f)&&!facts.get(f).identifies;
   assert(list(produced)&&produced.length===facts.size&&identityProof.length===world.identitySources&&
     identityProof.every(f=>topics.get(f)?.kind==='read')&&refusals.every(r=>r.requires.every(direct)));
   if(onsite||reviewed) {
     assert(only(h,reviewed?['kind','id','subject','at','hotspot','complete','reviewBasis']:
-      ['kind','id','subject','at','completionAt','hotspot','complete','evidenceInputs','receiverInput'])&&
+      ['kind','id','subject','at','completionAt','hotspot','complete','evidenceInputs','receiverInput','releaseInput'])&&
       h.subject===subject&&(h.completionAt===undefined||key(h.completionAt)&&completionAt!==at)&&
       (onsite?object(hotspot,completionAt):h.kind==='subject'&&hotspot===subject)&&
       only(complete,['cost','requires','excludes','fact'])&&complete.cost===1&&output(result,hotspot)&&
       excludes(complete.excludes)&&list(complete.requires));
   }
+  let prerequisite;
+  if(release) {
+    const {relationId,scope,target,requires,requiresIdentity,requiresOpened,resultFact}=release;
+    assert(only(release,['relationId','scope','at','target','requires','excludes','requiresIdentity','requiresOpened','resultFact','cost'])&&
+      key(relationId)&&offer.obligation===relationId&&['agreement','mistaken-association'].includes(scope)&&
+      positive(release.cost)&&output(resultFact,target)&&list(requires)&&requires.length&&excludes(release.excludes));
+    if(linked) {
+      const [fact]=requires,t=topics.get(fact);
+      assert(onsite&&!contact&&h.completionAt===undefined&&scope==='mistaken-association'&&
+        resultFact===h.releaseInput&&complete.requires.includes(resultFact)&&object(target,release.at)&&
+        !checks.size&&requiresIdentity===false&&requiresOpened===false&&requires.length===1&&direct(fact)&&
+        !t.requires.length&&!complete.requires.includes(fact)&&!topics.has(resultFact)&&
+        !fieldwork.topics.some(row=>row.target===target)&&sameJSON(release.excludes,complete.excludes));
+      prerequisite={actionId:[t.kind,t.target,t.id].join(':'),fact};
+    } else if(target===subject) {
+      assert(scope==='agreement'&&requiresIdentity===true&&requiresOpened===true&&!checks.size&&
+        requires.every(direct)&&requires.some(f=>topics.get(f).kind==='ask')&&requires.some(f=>topics.get(f).kind==='read'));
+    } else {
+      const check=checks.get(requires[0]);
+      assert(object(target)&&requiresIdentity===false&&requiresOpened===false&&requires.length===1&&
+        checks.size===1&&check&&excludes(check.excludes)&&!check.requires.length&&
+        check.materials.length>=2&&check.materials.every(direct));
+    }
+  }
   if(onsite||reviewed||crossSite) {
     const target=onsite?hotspot:subject;
     const required=crossSite?complete.requires.filter(f=>f!==ready.fact):complete.requires;
     if(reviewed) {
-      assert(only(basis,['inputs','conclusion','completion'])&&Array.isArray(basis.inputs)&&basis.inputs.length===2&&
+      assert(only(basis,['inputs','conclusion','completion','escort'])&&Array.isArray(basis.inputs)&&basis.inputs.length===2&&
         sameJSON(offer.excludes,complete.excludes));
       const {inputs,conclusion,completion}=basis;
+      if(basis.escort!==undefined) {
+        const [invite]=inputs;
+        assert(only(escort,['actor','invite','requiredAt','completion'])&&!onsite&&escort.completion===id&&
+          escort.actor===invite.source&&escort.invite===invite.actionId&&invite.at!==at&&
+          escort.requiredAt===conclusion.actionId&&conclusion.at===at&&conclusion.source!==escort.actor);
+      }
       assert(only(completion,['actionId','sourceAction','target','at','resultFact'])&&key(completion.sourceAction)&&
         completion.actionId===['completeHandoff',hotspot,id].join(':')&&completion.target===hotspot&&
         completion.at===at&&completion.resultFact===result&&sameJSON(complete.requires,[conclusion.fact]));
@@ -75,23 +109,27 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
       if(contact) assert(onsite&&h.completionAt===undefined&&key(receiverInput)&&required[2]===receiverInput&&
         claims.length===1&&sameJSON(offer.excludes,complete.excludes));
       for(const [i,input] of evidenceInputs.entries()) {
-        const origin=origins.get(input?.actionId);
-        assert(only(input,['actionId','fact'])&&input.fact===required[i]&&direct(input.fact)&&
-          origin?.kind==='read'&&sameJSON(origin.facts,[input.fact])&&object(origin.target,origin.at)&&
-          output(input.fact,origin.target));
-        if(contact||crossSite) assert(!topics.get(input.fact).requires.length);
+        assert(only(input,['actionId','fact'])&&input.fact===required[i]);
+        if(linked&&input.fact===h.releaseInput) {
+          assert(input.actionId===['releaseObligation',release.target,release.relationId].join(':'));
+          continue;
+        }
+        const origin=origins.get(input.actionId);
+        assert(direct(input.fact)&&origin?.kind==='read'&&sameJSON(origin.facts,[input.fact])&&
+          object(origin.target,origin.at)&&output(input.fact,origin.target));
+        if(contact||crossSite||linked) assert(!topics.get(input.fact).requires.length);
         if(contact) assert(origin.target!==hotspot&&(input.fact!==receiverInput||origin.at===at));
       }
     }
     if(reviewed||crossSite) assert(refusals.every(r=>r.requires.every(f=>
-      facts.get(f).kind==='claim'&&!topics.get(f).requires.length)));
+      facts.get(f).kind===(escort?'fact':'claim')&&!topics.get(f).requires.length)));
     // Only the conclusion can reuse one of its inputs' objects. It still
     // needs its own action, card and prerequisites.
     const shared=reviewed&&basis.inputs.some(r=>r.source===basis.conclusion.source);
     const sources=[...topics.keys()].filter(f=>!shared||f!==basis.conclusion.fact);
     assert(only(negotiation,['identity','offers'])&&only(negotiation.identity,['at','visibleWith'])&&
       sameJSON(negotiation.identity.visibleWith,[])&&sameJSON(offer.visibleWith,[])&&
-      identityProof.length>=2&&fieldwork.pickups===undefined&&world.entities.every(e=>e.kind==='object'||e.id===subject)&&
+      identityProof.length>=2&&fieldwork.pickups===undefined&&world.entities.every(e=>e.kind==='object'||e.id===subject||e.id===escort?.actor)&&
       independent(sources)===sources.length&&refusals.every(r=>list(r.requires))&&
       story.receipts?.[offer.id]?.steps?.length&&story.choices?.[['completeHandoff',target,id].join(':')]&&
       story.nodes?.filter(n=>sameJSON(n.when,{event:'local-handoff-completed',target,variant:id})).length===1);
@@ -99,6 +137,7 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
     // graph so a missing prerequisite cannot be replaced by the result itself.
     const pending=new Set(topics.keys()),checked=new Set();
     function visit(fact) {
+      if(linked&&fact===h.releaseInput) return visit(prerequisite.fact);
       if(checked.has(fact)) return;
       const t=topics.get(fact);
       assert(pending.delete(fact)&&only(t,['id','at','target','kind','records','requires','hideWith','cost'])&&
@@ -121,50 +160,88 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
       complete.requires.includes(ready.fact)&&complete.requires.length>1&&
       complete.requires.every(f=>f===ready.fact||direct(f)));
     if(crossSite) assert(key(dispatchAt)&&dispatchAt!==at&&!ready.requires.length);
-  } else if(!h) {
-    const {scope,target,requires,requiresIdentity,requiresOpened}=rule;
-    assert(only(rule,['relationId','scope','at','target','requires','excludes','requiresIdentity','requiresOpened','resultFact','cost'])&&
-      ['agreement','mistaken-association'].includes(scope)&&positive(rule.cost)&&output(result,target)&&
-      list(requires)&&requires.length&&excludes(rule.excludes));
-    if(target===subject) {
-      assert(scope==='agreement'&&requiresIdentity===true&&requiresOpened===true&&!checks.size&&
-        requires.every(direct)&&requires.some(f=>topics.get(f).kind==='ask')&&requires.some(f=>topics.get(f).kind==='read'));
-    } else {
-      const check=checks.get(requires[0]);
-      assert(object(target)&&requiresIdentity===false&&requiresOpened===false&&requires.length===1&&
-        checks.size===1&&check&&excludes(check.excludes)&&!check.requires.length&&
-        check.materials.length>=2&&check.materials.every(direct));
-    }
   }
 
   function initial() {
-    if(!h) return {obligations:{[id]:'active'}};
-    return {localHandoffState:reviewed?{review:null,complete:null}:onsite?{complete:null}:{ready:null,complete:null}};
+    return {...(release?{obligations:{[release.relationId]:'active'}}:{}),
+      ...(h?{localHandoffState:reviewed?{review:null,complete:null}:onsite?{complete:null}:{ready:null,complete:null}}:{})};
   }
   const opened=s=>present(s,subject)&&s.verified===subject&&openedBySubject(s);
   const allowed=(s,site=at)=>s.position===site&&!claims.some(f=>s.evidence.includes(f));
   // Rebuild in rule order. Dispatch readings have no event.at in the source
   // history. Their location comes from the replayed topic at its original site.
   const readings=reviewed?basis.inputs:evidenceInputs;
+  function readingRevision(s,{actionId,fact}) {
+    const {target,at,variant}=origins.get(actionId);
+    return 1+s.history.findIndex(entry=>entry.id===actionId&&entry.args.targetId===target&&
+      entry.event.type==='researched'&&entry.event.target===target&&(crossSite||entry.event.at===at)&&
+      entry.event.variant===variant&&sameJSON(entry.event.facts,[fact]));
+  }
+  function releaseRecord(s) {
+    const {relationId,target,at,resultFact}=release;
+    if(s.obligations[relationId]!=='released') return null;
+    const record=s.history.find(({event})=>event.type==='obligation-released'&&event.relationId===relationId&&
+      event.target===target&&event.at===at&&event.facts.includes(resultFact))?.event;
+    if(linked&&record) {
+      const prior=readingRevision(s,prerequisite);
+      if(!prior||prior>=record.revision) return null;
+    }
+    return record;
+  }
   function inputs(s) {
     const rows=[];
     for(const row of readings) {
       const {actionId,fact}=row;
-      const {target,at,variant}=origins.get(actionId);
-      const revision=1+s.history.findIndex(entry=>entry.id===actionId&&entry.args.targetId===target&&
-        entry.event.type==='researched'&&entry.event.target===target&&(crossSite||entry.event.at===at)&&
-        entry.event.variant===variant&&sameJSON(entry.event.facts,[fact]));
+      const released=linked&&fact===h.releaseInput;
+      const {target,at}=released?release:origins.get(actionId);
+      const revision=released?releaseRecord(s)?.revision:readingRevision(s,row);
       if(!revision||!s.evidence.includes(fact)) return null;
       rows.push(reviewed?{...row,revision}:{actionId,fact,at,target,revision});
     }
     return rows;
   }
-  const review=reviewed?{actionId:basis.conclusion.actionId,inputs,record(s,next,event) {
-    const record={ruleId:id,...basis.conclusion,inputs:inputs(s),revision:next.revision};
+  // Capture the journey at the review. Subsequent visits leave this record intact.
+  function arrive(next,link,event) {
+    if(escort&&event.outcome==='escorted')
+      event.escort={actor:escort.actor,inviteRevision:readingRevision(next,readings[0])};
+  }
+  function reviewRecord(s) {
+    const sources=inputs(s);
+    if(!sources||s.position!==basis.conclusion.at) return null;
+    const record={ruleId:id,...basis.conclusion,inputs:sources,revision:s.revision+1};
+    if(escort) {
+      const invite={actor:escort.actor,inviteRevision:sources[0].revision};
+      if(!present(s,escort.actor)) return null;
+      let site=sources[0].at;
+      const moveRevisions=[];
+      for(let i=invite.inviteRevision;i<s.history.length;i++) {
+        const {event}=s.history[i];
+        if(event.type!=='moved') continue;
+        const edge=links.get(event.target);
+        if(edge.from!==site||event.outcome!=='escorted'||!sameJSON(event.escort,invite)) return null;
+        site=edge.to;
+        moveRevisions.push(i+1);
+      }
+      if(site!==at) return null;
+      record.escort={...invite,moveRevisions,at};
+    }
+    return record;
+  }
+  const review=reviewed?{actionId:basis.conclusion.actionId,canReview:reviewRecord,record(s,next,event) {
+    const record=reviewRecord(s);
     event.review=record;
     next.localHandoffState={...s.localHandoffState,review:record};
   }}:null;
   function candidates(s,target,add) {
+    if(release&&target===release.target&&allowed(s,release.at)&&
+        (!release.requiresIdentity||s.verified===subject)&&(!release.requiresOpened||opened(s))) {
+      const {relationId,cost,requires}=release;
+      const {recorded}=comparisonRecords(s);
+      const supported=requires.every(f=>recorded.has(f))&&(!linked||readingRevision(s,prerequisite));
+      add('releaseObligation',target,{variant:relationId,cost,parameters:{relationId},
+        category:target===subject?'talk':'inspect',completed:s.obligations[relationId]==='released',
+        blocked:supported?null:'尚缺现场解除所需的材料或依据。'});
+    }
     if(!allowed(s,crossSite&&target===hotspot?dispatchAt:completionAt)) return;
     if(onsite||reviewed) {
       if(!onsite&&!opened(s)) return;
@@ -184,19 +261,15 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
         parameters:{handoffId:id,collaboratorId:collaborator},
         completed:!!(preparing?s.localHandoffState.ready:s.localHandoffState.complete),
         blocked:supported?null:preparing?'尚缺请协作者就位的现场依据。':'尚缺现场协作者或交接材料。'});
-    } else if(target===rule.target&&(!rule.requiresIdentity||s.verified===subject)&&(!rule.requiresOpened||opened(s))) {
-      const recorded=comparisonRecords(s).recorded;
-      add('releaseObligation',target,{variant:id,cost:rule.cost,parameters:{relationId:id},
-        category:target===subject?'talk':'inspect',completed:s.obligations[id]==='released',
-        blocked:rule.requires.every(f=>recorded.has(f))?null:'尚缺现场解除所需的材料或依据。'});
     }
   }
-  function apply(s,next,event,learn) {
+  function apply(s,next,event,learn,{verb}) {
     const {revision}=next;
-    if(!h) {
-      next.obligations={[id]:'released'};
-      Object.assign(event,{type:'obligation-released',relationId:id,scope:rule.scope,at,materials:[...rule.requires],revision});
-      return learn([result]);
+    if(verb==='releaseObligation') {
+      const {relationId,scope,at,requires,resultFact}=release;
+      next.obligations={[relationId]:'released'};
+      Object.assign(event,{type:'obligation-released',relationId,scope,at,materials:[...requires],revision});
+      return learn([resultFact]);
     }
     const state=next.localHandoffState={...s.localHandoffState};
     if(onsite||reviewed) {
@@ -226,8 +299,7 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
   function current(s) {
     if(!allowed(s)||!opened(s)||!s.evidence.includes(result)) return null;
     if(h) return (onsite||crossSite||present(s,hotspot))&&s.localHandoffState.complete;
-    return s.obligations[id]==='released'&&s.history.find(({event})=>event.type==='obligation-released'&&
-      event.relationId===id&&event.target===rule.target&&event.facts.includes(result))?.event;
+    return releaseRecord(s);
   }
   function consent(s,receipt,event) {
     if(!h) return;
@@ -241,7 +313,13 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
       (!h||receipt.handoffRevision===proof.revision&&event.handoffRevision===proof.revision)&&
       (!reviewed||receipt.reviewRevision===proof.reviewRevision&&event.reviewRevision===proof.reviewRevision);
   }
-  return {initial,candidates,apply,current,consent,authorized,review,view:()=>({}),
-    originActions:reviewed?new Set([...readings,basis.conclusion].map(r=>r.actionId)):
-      onsite?new Set(readings.map(r=>r.actionId)):undefined};
+  function view(s) {
+    if(!escort) return {};
+    const record=s.localHandoffState.complete;
+    return {groupEvacuation:record?{completed:true,revision:record.revision,reviewRevision:record.reviewRevision}:null};
+  }
+  const originActions=reviewed?new Set([...readings,basis.conclusion].map(r=>r.actionId)):
+    onsite?new Set(readings.map(r=>r.actionId)):undefined;
+  if(linked) originActions.add(prerequisite.actionId);
+  return {initial,candidates,apply,current,consent,authorized,review,view,arrive,originActions};
 }

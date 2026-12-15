@@ -28,6 +28,10 @@ const publishedBundles=new Map([
    '2c370d54a4be4a8e3030b3ec4558355145ba98e4be1deb33bf2f1472da819659'],
   ['eab69ebc00b0a9aef9b31066b0ac3fb9ce3ed4a423c15f19fb2ba3d85bc046f8',
    '0c7dfd601ca65772f05b37476b6a9ccd18dc369d7eb02f571833760d6bde333e'],
+  ['16c785474db8e3a96e132aa40ee3d71863e53a409fb08df718b1050517ada410',
+   'fd42a67a9b2bf71c3058b24df0b2b23eba494bd34d3353ce9cf43b3758447e0e'],
+  ['0c799eee6ee6fd500215ab10150ead38351672c3043ec914dd8d8376e828dd02',
+   '4ee3b6f0eb7fb176b8e4e91124995ca4bf2b3b9d293a6fee6ea83773b692de50'],
 ]);
 
 // Each version names a replay contract. An incompatible reader needs its own version.
@@ -37,18 +41,22 @@ export const crossSiteHandoffReaderVersion = 'unified-9';
 export const scenePassageReaderVersion = 'unified-10';
 const hotspotHandoffReaderVersion = 'unified-11';
 const separateHandoffReaderVersion = 'unified-13';
+const releaseHandoffReaderVersion = 'unified-14';
 export const reviewedHandoffReaderVersion = 'unified-19';
+const escortedReviewReaderVersion = 'unified-27';
 const contactHandoffReaderVersion = 'unified-32';
-export const isHotspotReader = v => [hotspotHandoffReaderVersion,separateHandoffReaderVersion,contactHandoffReaderVersion].includes(v);
-const isHandoffReader = v => isHotspotReader(v)||v===crossSiteHandoffReaderVersion||v===reviewedHandoffReaderVersion;
+export const isHotspotReader = v => [hotspotHandoffReaderVersion,separateHandoffReaderVersion,
+  releaseHandoffReaderVersion,contactHandoffReaderVersion].includes(v);
+export const isReviewedReader = v => v===reviewedHandoffReaderVersion||v===escortedReviewReaderVersion;
+const isHandoffReader = v => isHotspotReader(v)||v===crossSiteHandoffReaderVersion||isReviewedReader(v);
 
 export const supportsReaderVersion = v => isHandoffReader(v)||
   [readerVersion,requiredOfferActionReaderVersion,scenePassageReaderVersion].includes(v);
 export function readerVersionForPack({world}) {
   if(world.localHandoff?.receiverInput!==undefined) return contactHandoffReaderVersion;
-  // Preserve the escort contract's label without enabling its reader.
-  if(world.localHandoff?.reviewBasis?.escort!==undefined) return 'unified-27';
+  if(world.localHandoff?.reviewBasis?.escort!==undefined) return escortedReviewReaderVersion;
   if(world.localHandoff?.reviewBasis!==undefined) return reviewedHandoffReaderVersion;
+  if(world.localHandoff?.releaseInput!==undefined) return releaseHandoffReaderVersion;
   if(world.localHandoff?.kind==='hotspot')
     return world.localHandoff.completionAt===undefined?hotspotHandoffReaderVersion:separateHandoffReaderVersion;
   if(world.localPassage?.completionTarget!==undefined) return scenePassageReaderVersion;

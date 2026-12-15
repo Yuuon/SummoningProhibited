@@ -1,11 +1,13 @@
 import {derivedEvidenceSource} from './evidence-origin.mjs';
+import {sameJSON} from './v03-engine.mjs';
 
 export function createWorldFieldwork(rule,{assert,only,index,records,facts,places,entities,subject,openedBySubject,
   participants,atPlace,items,shared,world,moving,point,key,links,quoted,channel,timeLimit}) {
+  const basis=world.localHandoff?.reviewBasis,escort=basis?.escort;
   assert(only(rule,['topics','actors','anchors','relocations','routes',...(quoted?['gear','photos']:shared?['pickups']:[])])&&
-    (rule.routes===undefined||Array.isArray(rule.routes)&&(!rule.routes.length||world.procedures||quoted)));
+    (rule.routes===undefined||Array.isArray(rule.routes)&&(!rule.routes.length||world.procedures||quoted||escort)));
   const routes=index(rule.routes??[]);
-  if(!quoted) for(const row of routes.values()) assert(only(row,['id','entrance','moves'])&&links.has(row.id)&&
+  if(!quoted&&!escort) for(const row of routes.values()) assert(only(row,['id','entrance','moves'])&&links.has(row.id)&&
     key(row.entrance)&&Array.isArray(row.moves)&&!row.moves.length);
   const topics=index(rule.topics);
   const {actors:people=[],anchors:groups=[],relocations:moves=[]}=rule;
@@ -13,10 +15,10 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
   const [move]=moves;
   const has=(s,list=[])=>list.every(id=>s.evidence.includes(id));
   const layout=(id,at)=>actors.get(id)?.layouts.find(row=>row.at===at);
-  const canAttend=(id,at)=>entities.has(id)&&(entities.get(id).at===at||actors.has(id)&&(quoted?layout(id,at):move.to===at));
+  const canAttend=(id,at)=>entities.has(id)&&(entities.get(id).at===at||actors.has(id)&&(quoted?layout(id,at):move?.to===at));
   const present=(s,id)=>atPlace(s,id)&&has(s,actors.get(id)?.visibleWith)&&
     (anchors.get(id)?.actors??[]).every(actor=>present(s,actor));
-  const independent=(s,id)=>!groups.some(g=>atPlace(s,g.id)&&g.actors.includes(id))&&
+  const independent=(s,id)=>id!==escort?.actor&&!groups.some(g=>atPlace(s,g.id)&&g.actors.includes(id))&&
     !rule.topics.some(t=>t.at===s.position&&t.present?.includes(id));
   const sourceByActor=new Map();
   const photos=index(rule.photos??[]),{gear}=rule;
@@ -49,6 +51,14 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
         records(shot.visibleWith??[])&&holding(shot.holding)&&f?.kind==='fact'&&!f.identifies&&f.role==='photo'&&
         shot.requires.includes(f.derivedFrom)&&facts.get(f.derivedFrom).source===f.source&&
         rule.topics.some(t=>t.at===shot.at&&t.target===shot.target&&t.records.includes(f.derivedFrom)));
+    }
+  } else if(escort) {
+    const {actor}=escort;
+    assert(actor!==subject&&entities.get(actor)?.kind==='person'&&sameJSON(people,[{id:actor,layouts:[]}])&&
+      !anchors.size&&!relocations.size&&routes.size===links.size);
+    for(const {id,from,to} of links.values()) {
+      assert(sameJSON(routes.get(id),{id,moves:[{actor,from,to,escort:true,requires:[basis.inputs[0].fact],
+        excludes:[basis.conclusion.fact,...world.localHandoff.complete.excludes]}]}));
     }
   } else if(!moving) assert(!actors.size&&!anchors.size&&!relocations.size);
   else {
