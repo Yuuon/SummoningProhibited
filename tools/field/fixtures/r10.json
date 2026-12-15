@@ -1,0 +1,704 @@
+{
+  "configId": "royal-mandate-r10-comparison",
+  "evaluation": {
+    "best": {
+      "basis": "voluntary",
+      "offer": "agree",
+      "timeWeight": 2
+    },
+    "optimal": 90,
+    "ordinary": 70,
+    "parTime": 16,
+    "timeWeight": 2
+  },
+  "id": "royal-mandate-r10-comparison",
+  "nodes": [
+    {
+      "description": "城下区无特殊传言，有人暗备退路。",
+      "id": "site0",
+      "image": "plaza.svg",
+      "label": "城下区",
+      "shortLabel": "城下区",
+      "x": 0.18,
+      "y": 0.7
+    },
+    {
+      "description": "勇者名录、王国记录。",
+      "id": "site1",
+      "image": "records.svg",
+      "label": "王城",
+      "shortLabel": "王城",
+      "x": 0.72,
+      "y": 0.55
+    },
+    {
+      "description": "勇者、退路点。",
+      "id": "site2",
+      "image": "ferry.svg",
+      "label": "城下区退路点",
+      "shortLabel": "下区退路点",
+      "x": 0.46,
+      "y": 0.22
+    },
+    {
+      "description": "已归档。",
+      "id": "end",
+      "image": "ferry.svg",
+      "label": "送还归档",
+      "reportDescription": true,
+      "shortLabel": "归档",
+      "terminal": true,
+      "x": 0.91,
+      "y": 0.28
+    }
+  ],
+  "profile": "r10",
+  "regionId": "royal-capital",
+  "settlement": "end",
+  "start": "site0",
+  "story": {
+    "choices": {
+      "ask:subject:fake": {
+        "label": "编造王室视其为弃子的说法"
+      },
+      "move:go-0-1": {
+        "label": "前往王城"
+      },
+      "move:go-0-2": {
+        "label": "前往城下区退路点"
+      },
+      "move:go-1-0": {
+        "label": "前往城下区"
+      },
+      "move:go-1-2": {
+        "label": "前往城下区退路点"
+      },
+      "move:go-2-0": {
+        "label": "前往城下区"
+      },
+      "move:go-2-1": {
+        "label": "前往王城"
+      },
+      "negotiate:subject": {
+        "label": "询问本人意愿"
+      },
+      "offer:subject:accept": {
+        "evidenceRequired": "尚需核实已向勇者编造王室弃子之说、安全实证已核验。",
+        "label": "凭编造的弃子说法和安全实证交涉"
+      },
+      "offer:subject:agree": {
+        "evidenceRequired": "尚需核实王国借召唤夺地、安全实证已核验。",
+        "label": "并呈夺地真相和安全实证"
+      },
+      "raise:subject:refusal0": {
+        "label": "不验安全就施压"
+      },
+      "read:point-site0-2:id-b": {
+        "label": "核查离城采买记录"
+      },
+      "read:point-site1-2:id-a": {
+        "label": "核查勇者名录"
+      },
+      "read:point-site1-3:truth": {
+        "label": "查实夺地真相"
+      },
+      "read:point-site2-3:safe": {
+        "label": "核验送还安全实证"
+      },
+      "return:subject": {
+        "label": "当场送还"
+      },
+      "verify:subject": {
+        "label": "当面确认身份"
+      }
+    },
+    "endings": [
+      {
+        "handoverSteps": [
+          "勇者名录、离城采买记录相互印证。",
+          "勇者确认留守更险，愿避开王室离开。勇者同意送还。",
+          "在城下区退路点向勇者执行当场送还。"
+        ],
+        "label": "并呈夺地真相和安全实证",
+        "quote": "真能平安落回原处，这趟退路我认。",
+        "result": "勇者确认留守更险，愿避开王室离开。勇者同意送还。勇者已送还。",
+        "speaker": "勇者",
+        "when": {
+          "basis": "voluntary",
+          "event": "returned",
+          "offer": "agree",
+          "target": "subject"
+        }
+      },
+      {
+        "handoverSteps": [
+          "勇者名录、离城采买记录相互印证。",
+          "勇者听信王室弃子说法，验明送还安全后同意离开。",
+          "在城下区退路点向勇者执行当场送还。"
+        ],
+        "label": "凭编造的弃子说法和安全实证交涉",
+        "quote": "勇者听信王室弃子说法，验明送还安全后同意离开。",
+        "result": "勇者听信王室弃子说法，验明送还安全后同意离开。勇者已送还。",
+        "speaker": "调查员",
+        "when": {
+          "basis": "voluntary",
+          "event": "returned",
+          "offer": "accept",
+          "target": "subject"
+        }
+      }
+    ],
+    "intro": "城下区无特殊传言，有人暗备退路。",
+    "investigation": {
+      "investigationCards": {
+        "fake": {
+          "keywords": [
+            "已向勇者编造王室弃子之说"
+          ],
+          "lane": "case",
+          "summary": "已向勇者编造王室弃子之说，此说未经证实。",
+          "title": "已向勇者编造王室弃子之说"
+        },
+        "id-a": {
+          "keywords": [
+            "勇者名录"
+          ],
+          "lane": "identity",
+          "summary": "王城公开名录可核对勇者。",
+          "title": "勇者名录"
+        },
+        "id-b": {
+          "keywords": [
+            "离城采买记录"
+          ],
+          "lane": "identity",
+          "summary": "城下区采买记录印证勇者准备离城。",
+          "title": "离城采买记录"
+        },
+        "refusal0": {
+          "keywords": [
+            "不验安全就施压"
+          ],
+          "lane": "case",
+          "summary": "勇者启用退路脱逃，惊动王室。",
+          "title": "不验安全就施压"
+        },
+        "safe": {
+          "keywords": [
+            "安全实证已核验"
+          ],
+          "lane": "case",
+          "summary": "安全实证已核验，可以平安落回原处。",
+          "title": "安全实证已核验"
+        },
+        "truth": {
+          "keywords": [
+            "王国借召唤夺地"
+          ],
+          "lane": "case",
+          "summary": "王国借召唤夺地，隐瞒战线现状。",
+          "title": "王国借召唤夺地"
+        }
+      },
+      "investigationLanes": [
+        {
+          "id": "identity",
+          "label": "身份核验"
+        },
+        {
+          "id": "case",
+          "label": "城下退路"
+        }
+      ],
+      "investigationLeads": [],
+      "investigationLinks": [
+        {
+          "from": {
+            "cardId": "id-a",
+            "keyword": "勇者名录"
+          },
+          "id": "link-id-a-id-b",
+          "label": "身份互证",
+          "requires": [],
+          "to": {
+            "cardId": "id-b",
+            "keyword": "离城采买记录"
+          }
+        }
+      ]
+    },
+    "nodes": [
+      {
+        "lines": [
+          {
+            "speaker": "subject",
+            "text": "讨伐？嘴上应着罢了，总得先留后路。"
+          },
+          {
+            "speaker": "subject",
+            "text": "王室靠不住我懂，可跟你走凭什么更稳？"
+          }
+        ],
+        "when": {
+          "event": "opened",
+          "target": "subject"
+        }
+      },
+      {
+        "lines": [
+          {
+            "speaker": "me",
+            "text": "王城公开名录可核对勇者。"
+          }
+        ],
+        "when": {
+          "event": "researched",
+          "target": "point-site1-2",
+          "variant": "id-a"
+        }
+      },
+      {
+        "lines": [
+          {
+            "speaker": "me",
+            "text": "城下区采买记录印证勇者准备离城。"
+          }
+        ],
+        "when": {
+          "event": "researched",
+          "target": "point-site0-2",
+          "variant": "id-b"
+        }
+      },
+      {
+        "lines": [
+          {
+            "speaker": "me",
+            "text": "王国借召唤夺地，隐瞒战线现状。"
+          }
+        ],
+        "when": {
+          "event": "researched",
+          "target": "point-site1-3",
+          "variant": "truth"
+        }
+      },
+      {
+        "lines": [
+          {
+            "speaker": "me",
+            "text": "已向勇者编造王室弃子之说，此说未经证实。"
+          }
+        ],
+        "when": {
+          "event": "researched",
+          "target": "subject",
+          "variant": "fake"
+        }
+      },
+      {
+        "lines": [
+          {
+            "speaker": "me",
+            "text": "安全实证已核验，可以平安落回原处。"
+          }
+        ],
+        "when": {
+          "event": "researched",
+          "target": "point-site2-3",
+          "variant": "safe"
+        }
+      },
+      {
+        "lines": [
+          {
+            "speaker": "me",
+            "text": "勇者启用退路脱逃，惊动王室。"
+          }
+        ],
+        "when": {
+          "acquired": "refusal0",
+          "event": "refused",
+          "target": "subject"
+        }
+      },
+      {
+        "lines": [
+          {
+            "speaker": "subject",
+            "text": "真能平安落回原处，这趟退路我认。"
+          },
+          {
+            "speaker": "me",
+            "text": "勇者确认留守更险，愿避开王室离开。勇者同意送还。"
+          }
+        ],
+        "when": {
+          "event": "agreed",
+          "offer": "agree",
+          "target": "subject"
+        }
+      },
+      {
+        "lines": [
+          {
+            "speaker": "subject",
+            "text": "真能平安落回原处，这趟退路我认。"
+          },
+          {
+            "speaker": "me",
+            "text": "勇者听信王室弃子说法，验明送还安全后同意离开。"
+          }
+        ],
+        "when": {
+          "event": "agreed",
+          "offer": "accept",
+          "target": "subject"
+        }
+      }
+    ],
+    "receipts": {
+      "accept": {
+        "steps": [
+          "勇者名录、离城采买记录相互印证。",
+          "勇者听信王室弃子说法，验明送还安全后同意离开。"
+        ],
+        "summary": "勇者听信王室弃子说法，验明送还安全后同意离开。"
+      },
+      "agree": {
+        "steps": [
+          "勇者名录、离城采买记录相互印证。",
+          "勇者确认留守更险，愿避开王室离开。勇者同意送还。"
+        ],
+        "summary": "勇者确认留守更险，愿避开王室离开。勇者同意送还。"
+      }
+    },
+    "speakers": {
+      "me": {
+        "label": "调查员",
+        "mode": "thought",
+        "role": "player"
+      },
+      "subject": {
+        "anchorId": "subject",
+        "label": "勇者",
+        "mode": "speech",
+        "role": "field"
+      }
+    }
+  },
+  "timeLimit": 32,
+  "title": "王道 · 城下退路",
+  "version": "royal-mandate-r10-comparison-1",
+  "world": {
+    "entities": [
+      {
+        "at": "site0",
+        "id": "point-site0-2",
+        "kind": "object",
+        "label": "离城采买记录",
+        "u": 0.12,
+        "v": 0.65,
+        "visualKind": "ledger"
+      },
+      {
+        "at": "site1",
+        "id": "point-site1-2",
+        "kind": "object",
+        "label": "勇者名录",
+        "u": 0.12,
+        "v": 0.65,
+        "visualKind": "ledger"
+      },
+      {
+        "at": "site1",
+        "id": "point-site1-3",
+        "kind": "object",
+        "label": "王国记录",
+        "u": 0.373,
+        "v": 0.49,
+        "visualKind": "ledger"
+      },
+      {
+        "at": "site2",
+        "id": "subject",
+        "kind": "person",
+        "label": "勇者",
+        "portraitKind": "traveller",
+        "summoned": true,
+        "u": 0.12,
+        "v": 0.65,
+        "visualKind": "traveller"
+      },
+      {
+        "at": "site2",
+        "id": "point-site2-3",
+        "kind": "object",
+        "label": "退路点",
+        "u": 0.373,
+        "v": 0.49,
+        "visualKind": "ledger"
+      }
+    ],
+    "facts": [
+      {
+        "id": "id-a",
+        "identifies": "subject",
+        "kind": "fact",
+        "label": "勇者名录",
+        "source": "point-site1-2",
+        "sourceLabel": "勇者名录",
+        "text": "王城公开名录可核对勇者。"
+      },
+      {
+        "id": "id-b",
+        "identifies": "subject",
+        "kind": "fact",
+        "label": "离城采买记录",
+        "source": "point-site0-2",
+        "sourceLabel": "离城采买记录",
+        "text": "城下区采买记录印证勇者准备离城。"
+      },
+      {
+        "id": "truth",
+        "kind": "fact",
+        "label": "王国借召唤夺地",
+        "source": "point-site1-3",
+        "sourceLabel": "王国记录",
+        "text": "王国借召唤夺地，隐瞒战线现状。"
+      },
+      {
+        "id": "fake",
+        "kind": "claim",
+        "label": "已向勇者编造王室弃子之说",
+        "source": "subject",
+        "sourceLabel": "勇者",
+        "text": "已向勇者编造王室弃子之说，此说未经证实。"
+      },
+      {
+        "id": "safe",
+        "kind": "fact",
+        "label": "安全实证已核验",
+        "source": "point-site2-3",
+        "sourceLabel": "退路点",
+        "text": "安全实证已核验，可以平安落回原处。"
+      },
+      {
+        "id": "refusal0",
+        "kind": "claim",
+        "label": "不验安全就施压",
+        "source": "subject",
+        "sourceLabel": "勇者",
+        "text": "勇者启用退路脱逃，惊动王室。"
+      }
+    ],
+    "fieldwork": {
+      "actors": [],
+      "anchors": [],
+      "relocations": [],
+      "routes": [],
+      "topics": [
+        {
+          "at": "site1",
+          "id": "id-a",
+          "kind": "read",
+          "records": [
+            "id-a"
+          ],
+          "requires": [],
+          "target": "point-site1-2"
+        },
+        {
+          "at": "site0",
+          "id": "id-b",
+          "kind": "read",
+          "records": [
+            "id-b"
+          ],
+          "requires": [],
+          "target": "point-site0-2"
+        },
+        {
+          "at": "site1",
+          "hideWith": [
+            "refusal0",
+            "fake"
+          ],
+          "id": "truth",
+          "kind": "read",
+          "records": [
+            "truth"
+          ],
+          "requires": [],
+          "target": "point-site1-3"
+        },
+        {
+          "at": "site2",
+          "hideWith": [
+            "refusal0",
+            "truth"
+          ],
+          "id": "fake",
+          "kind": "ask",
+          "records": [
+            "fake"
+          ],
+          "requires": [],
+          "requiresIdentity": true,
+          "requiresOpened": true,
+          "target": "subject"
+        },
+        {
+          "at": "site2",
+          "hideWith": [
+            "refusal0"
+          ],
+          "id": "safe",
+          "kind": "read",
+          "records": [
+            "safe"
+          ],
+          "requires": [],
+          "target": "point-site2-3"
+        }
+      ]
+    },
+    "identityProof": [
+      "id-a",
+      "id-b"
+    ],
+    "identitySources": 2,
+    "inventory": [],
+    "links": [
+      {
+        "cost": 1,
+        "from": "site0",
+        "id": "go-0-1",
+        "to": "site1",
+        "u": 0.5,
+        "v": 0.49
+      },
+      {
+        "cost": 1,
+        "from": "site0",
+        "id": "go-0-2",
+        "to": "site2",
+        "u": 0.88,
+        "v": 0.65
+      },
+      {
+        "cost": 1,
+        "from": "site1",
+        "id": "go-1-0",
+        "to": "site0",
+        "u": 0.627,
+        "v": 0.65
+      },
+      {
+        "cost": 1,
+        "from": "site1",
+        "id": "go-1-2",
+        "to": "site2",
+        "u": 0.88,
+        "v": 0.49
+      },
+      {
+        "cost": 1,
+        "from": "site2",
+        "id": "go-2-0",
+        "to": "site0",
+        "u": 0.627,
+        "v": 0.65
+      },
+      {
+        "cost": 1,
+        "from": "site2",
+        "id": "go-2-1",
+        "to": "site1",
+        "u": 0.88,
+        "v": 0.49
+      }
+    ],
+    "negotiation": {
+      "identity": {
+        "at": "site2",
+        "visibleWith": []
+      },
+      "offers": [
+        {
+          "excludes": [
+            "refusal0"
+          ],
+          "id": "agree",
+          "requiredActions": [
+            {
+              "actionId": "read:point-site1-3:truth",
+              "at": "site1",
+              "record": "truth",
+              "target": "point-site1-3"
+            },
+            {
+              "actionId": "read:point-site2-3:safe",
+              "at": "site2",
+              "record": "safe",
+              "target": "point-site2-3"
+            }
+          ],
+          "requires": [
+            "truth",
+            "safe"
+          ],
+          "visibleWith": []
+        },
+        {
+          "excludes": [
+            "refusal0"
+          ],
+          "id": "accept",
+          "requiredActions": [
+            {
+              "actionId": "ask:subject:fake",
+              "at": "site2",
+              "record": "fake",
+              "target": "subject"
+            },
+            {
+              "actionId": "read:point-site2-3:safe",
+              "at": "site2",
+              "record": "safe",
+              "target": "point-site2-3"
+            }
+          ],
+          "requires": [
+            "safe"
+          ],
+          "visibleWith": []
+        }
+      ]
+    },
+    "refusals": [
+      {
+        "afterIdentity": true,
+        "at": "site2",
+        "claim": "refusal0",
+        "excludes": [
+          "truth",
+          "safe",
+          "refusal0",
+          "fake",
+          "safe"
+        ],
+        "id": "refusal0",
+        "requires": [],
+        "requiresOpened": true,
+        "target": "subject"
+      }
+    ],
+    "returnSites": [
+      {
+        "at": "site2",
+        "policy": "voluntary"
+      }
+    ]
+  }
+}

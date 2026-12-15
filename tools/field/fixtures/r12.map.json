@@ -1,0 +1,189 @@
+{
+  "actions": {
+    "ask:subject:abandon": {
+      "beats": "/investigation/investigationBeats/do-abandon",
+      "id": "do-abandon",
+      "path": "/actions/7",
+      "story": "/story/nodes/6"
+    },
+    "ask:subject:fake": {
+      "beats": "/investigation/investigationBeats/do-fake",
+      "id": "do-fake",
+      "path": "/actions/6",
+      "story": "/story/nodes/5"
+    },
+    "negotiate:subject": {
+      "beats": "/investigation/investigationBeats/open",
+      "id": "open",
+      "path": "/actions/1",
+      "story": "/story/nodes/0"
+    },
+    "offer:subject:agree": {
+      "beats": "/investigation/investigationBeats/agree",
+      "id": "agree",
+      "path": "/actions/9",
+      "story": "/story/nodes/8"
+    },
+    "raise:subject:refusal0": {
+      "beats": "/investigation/investigationBeats/do-refusal0",
+      "id": "do-refusal0",
+      "path": "/actions/8",
+      "story": "/story/nodes/7"
+    },
+    "read:point-site1-2:id-a": {
+      "beats": "/investigation/investigationBeats/do-id-a",
+      "id": "do-id-a",
+      "path": "/actions/2",
+      "story": "/story/nodes/1"
+    },
+    "read:point-site1-3:front": {
+      "beats": "/investigation/investigationBeats/do-front",
+      "id": "do-front",
+      "path": "/actions/4",
+      "story": "/story/nodes/3"
+    },
+    "read:point-site1-4:truth": {
+      "beats": "/investigation/investigationBeats/do-truth",
+      "id": "do-truth",
+      "path": "/actions/5",
+      "story": "/story/nodes/4"
+    },
+    "return:subject": {
+      "id": "send",
+      "path": "/actions/10"
+    },
+    "use:point-site2-3:stone": {
+      "at": "/actions/3/at",
+      "beats": "/investigation/investigationBeats/do-id-b",
+      "cost": "/actions/3/cost",
+      "excludes": "/actions/3/visibleWhen/excludes",
+      "id": "do-id-b",
+      "initial": "/inventory/initial/0",
+      "instance": "/actions/3/instanceId",
+      "item": "/inventory/items/0",
+      "path": "/actions/3",
+      "protocol": "/inventory/tools/0/protocol",
+      "result": "/actions/3/grant",
+      "story": "/story/nodes/2",
+      "target": "/inventory/targets/0"
+    },
+    "verify:subject": {
+      "id": "identify",
+      "path": "/actions/0"
+    }
+  },
+  "actors": {},
+  "agreements": {
+    "agree": "/fieldNegotiation/agreements/agree"
+  },
+  "cards": {
+    "abandon": "/investigation/investigationCards/abandon",
+    "fake": "/investigation/investigationCards/fake",
+    "front": "/investigation/investigationCards/front",
+    "id-a": "/investigation/investigationCards/id-a",
+    "id-b": "/investigation/investigationCards/id-b",
+    "refusal0": "/investigation/investigationCards/refusal0",
+    "truth": "/investigation/investigationCards/truth"
+  },
+  "cells": "C12:I12",
+  "edges": {
+    "move:go-0-1": {
+      "hotspot": "/hotspots/site0/0",
+      "id": "go-0-1",
+      "path": "/edges/0"
+    },
+    "move:go-0-2": {
+      "hotspot": "/hotspots/site0/1",
+      "id": "go-0-2",
+      "path": "/edges/1"
+    },
+    "move:go-1-0": {
+      "hotspot": "/hotspots/site1/3",
+      "id": "go-1-0",
+      "path": "/edges/2"
+    },
+    "move:go-1-2": {
+      "hotspot": "/hotspots/site1/4",
+      "id": "go-1-2",
+      "path": "/edges/3"
+    },
+    "move:go-2-0": {
+      "hotspot": "/hotspots/site2/2",
+      "id": "go-2-0",
+      "path": "/edges/4"
+    },
+    "move:go-2-1": {
+      "hotspot": "/hotspots/site2/3",
+      "id": "go-2-1",
+      "path": "/edges/5"
+    }
+  },
+  "evidence": {
+    "abandon": "/evidence/5",
+    "fake": "/evidence/4",
+    "front": "/evidence/2",
+    "id-a": "/evidence/0",
+    "id-b": "/evidence/1",
+    "refusal0": "/evidence/6",
+    "truth": "/evidence/3"
+  },
+  "identity": "/identityRule",
+  "investigation": {
+    "investigationCards": "/investigation/investigationCards",
+    "investigationLanes": "/investigation/investigationLanes",
+    "investigationLeads": "/investigation/investigationLeads",
+    "investigationLinks": "/investigation/investigationLinks"
+  },
+  "kind": "isolated-comparison",
+  "layouts": {
+    "go-0-1": "/hotspots/site0/0",
+    "go-0-2": "/hotspots/site0/1",
+    "go-1-0": "/hotspots/site1/3",
+    "go-1-2": "/hotspots/site1/4",
+    "go-2-0": "/hotspots/site2/2",
+    "go-2-1": "/hotspots/site2/3",
+    "point-site1-2": "/hotspots/site1/0",
+    "point-site1-3": "/hotspots/site1/1",
+    "point-site1-4": "/hotspots/site1/2",
+    "point-site2-3": "/hotspots/site2/1",
+    "subject": "/hotspots/site2/0"
+  },
+  "locations": {
+    "end": "/nodes/3",
+    "site0": "/nodes/0",
+    "site1": "/nodes/1",
+    "site2": "/nodes/2"
+  },
+  "projections": {
+    "site0:go-0-1": "go-0-1",
+    "site0:go-0-2": "go-0-2",
+    "site1:go-1-0": "go-1-0",
+    "site1:go-1-2": "go-1-2",
+    "site1:point-site1-2": "point-site1-2",
+    "site1:point-site1-3": "point-site1-3",
+    "site1:point-site1-4": "point-site1-4",
+    "site2:go-2-0": "go-2-0",
+    "site2:go-2-1": "go-2-1",
+    "site2:point-site2-3": "point-site2-3",
+    "site2:subject": "subject"
+  },
+  "relations": {
+    "link-fake-abandon": "/investigation/investigationLinks/2",
+    "link-front-truth": "/investigation/investigationLinks/0",
+    "link-id-a-id-b": "/investigation/investigationLinks/3",
+    "link-truth-fake": "/investigation/investigationLinks/1"
+  },
+  "row": "royal-mandate.r12",
+  "source": {
+    "configId": "royal-mandate-r12-s1",
+    "file": "royal-mandate-r12-pack.json",
+    "id": "royal-mandate-r12",
+    "sha256": "b3c727f7ae88fc3dc30b50ea8cd135a039f2006da1360bc860b2bb3582925474",
+    "version": "v04-royal-mandate-r12-s1"
+  },
+  "speakers": "/investigation/investigationSpeakers",
+  "target": {
+    "caseId": "royal-mandate-r12-comparison",
+    "selector": "case=royal-mandate-r12-comparison"
+  }
+}

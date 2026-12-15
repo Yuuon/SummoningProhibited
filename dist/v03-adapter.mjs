@@ -1,3 +1,4 @@
+import {derivedEvidenceSource} from './evidence-origin.mjs';
 import itemPresentation from './item-presentation.json' with {type:'json'};
 /**
  * v0.3 Frontend Contract Adapter & Dynamic Engine Loader.
@@ -895,7 +896,7 @@ function normalizeEvidenceList(rawList) {
   const evidence = rawEvidence.map(ev => {
     const capabilities = Array.isArray(ev.capabilities) ? ev.capabilities : [];
     const mediaRaw = String(ev.media ?? ev.medium ?? ev.format ?? ev.role ?? '').toLowerCase();
-    const derivedFrom = ev.derivedFrom ?? ev.photoOf ?? ev.copiedFrom ?? null;
+    const derivedFrom = derivedEvidenceSource(ev);
     const isPhoto =
       ev.isPhoto === true ||
       ev.role === 'photo' ||
@@ -1247,6 +1248,7 @@ function buildSettlementModel(
   { box = null, normalizedActions = [], normalizedReports = [], lastTransition = null, campaignStatus = null, caseIndex = 0, totalCaseCount = null, supplyPoints = null, scoreTotal = null, truth = null, runNumber = null } = {}
 ) {
   const report = rawView?.report ?? null;
+  const resultOnly = rawView?.resultOnly === true;
   const b = report?.breakdown ?? null;
   const elapsed = b?.elapsed ?? rawView?.elapsed ?? 0;
   const parTime = b?.parTime !== undefined ? b.parTime : rawView?.parTime ?? null;
@@ -1337,7 +1339,7 @@ function buildSettlementModel(
     resolvedCampaignStatus === 'awaitingTransition' ||
     (rawView?.phase !== 'failed' && resolvedCampaignStatus !== 'resupply' && resolvedCampaignStatus !== 'finished' && transitionActions.length > 0);
   const isCampaignFinished =
-    resolvedCampaignStatus === 'finished' && !isAwaitingTransition;
+    resolvedCampaignStatus === 'finished' && !isAwaitingTransition && !resultOnly;
   const localConsequences = normalizeLocalConsequences(report?.localConsequences);
 
   const outcomeLines = [];
@@ -1367,6 +1369,7 @@ function buildSettlementModel(
 
   return {
     report,
+    ...(resultOnly ? {resultOnly:true} : {}),
     breakdown: b,
     localConsequences,
     caseIndex,
@@ -1400,7 +1403,9 @@ function buildSettlementModel(
       summary: outcomeLines.join(' '),
       outcomeLines,
     },
-    scoreColumns: [
+    scoreColumns: resultOnly ? [
+      {id:'totalScore',title:'最终评价',numericValue:totalVal,valueText:formatScoreNumber(totalVal)},
+    ] : [
       {
         id: 'solution',
         title: '解法',
@@ -1888,6 +1893,8 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
       id: a.id,
       v03Type: a.type,
       fieldChoice: a.fieldChoice,
+      ...(a.fieldReturn ? {fieldReturn:true} : {}),
+      ...(a.fieldConfirmation ? {fieldConfirmation:true} : {}),
       discoveryHint: a.discoveryHint,
       requiresConfirmation: a.requiresConfirmation === true,
       entry: typeof a.entry === 'string' && a.entry ? a.entry : null,

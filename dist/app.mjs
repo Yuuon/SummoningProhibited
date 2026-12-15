@@ -659,6 +659,10 @@ function selectFieldAction(target, action, returnRadial=null, returnDialog=null,
     showJournal({selectedIdentifyId:live.id,sourceMeta:snapMeta});
     return;
   }
+  if(fieldConfirmationMode(live)) {
+    openConfirm(target,live,{returnRadial,returnDialog,sourceMeta:snapMeta});
+    return;
+  }
   const source=returnDialog??snapMeta;
   // These are the field command types with an interaction defined by the framework.
   switch(live.v03Type) {
@@ -694,7 +698,15 @@ function selectFieldAction(target, action, returnRadial=null, returnDialog=null,
   }
 }
 const transitionMode=action=>action.v03Args?.mode??action.target??null;
+function fieldConfirmationMode(action) {
+  if(!entry?.fieldRound || !action) return null;
+  // These flags belong to the live field command, not the legacy confirmation bit.
+  const raw=last.rawV03.actions.find(a=>a.id===action.id);
+  return raw?.fieldReturn?'field-return':raw?.fieldConfirmation?'field-action':null;
+}
 function confirmationMode(action) {
+  const mode=fieldConfirmationMode(action);
+  if(mode) return mode;
   if(action?.v03Type==='discard') return 'discard';
   if(action?.v03Type==='pickup' && action.pickupPreview) return 'pickup';
   if(last?.isV04Campaign && action?.entry==='campaign') {
@@ -2164,6 +2176,17 @@ function paint(now) {
         viewportCssScale,
         sceneOverlayOwnsLeftPortrait:(sceneActive||dialog?.kind==='field-choices')&&!portraitGuard,
       },activeRadialTarget?null:bind,now);
+      if(entry?.fieldRound&&!dialog&&!activeRadialTarget&&last.phase==='explore') {
+        const exit=last.actions.find(a=>a.entry==='case');
+        const info=last.rawV03.blockedResolution??(last.rawV03.focused?'调查对象 · '+last.rawV03.focused.label:'');
+        if(info) {
+          r.rect(340,80,540,40,COLORS.paper,.9);
+          r.text(info,350,90,tOptions(15,COLORS.cream,600,{maxWidth:515}));
+        }
+        if(exit) button(RECT(895,80,180,40),exit.label,'field:exit',
+          ()=>selectFieldAction({label:exit.label,description:'确认结束调查？本案将以未送还结束。'},exit),
+          {disabled:exit.disabled});
+      }
       lastRecentClueLayout=hudOut?.recentClue??null;
       if(renderView?.confrontation?.visibleInScene&&!sceneActive) {
         const exRev=resolveExchangeRevision(renderView);
@@ -3192,7 +3215,10 @@ function submitRun(actionId,args,current,approval) {
     v03Status='ready'; saveAvailable=true; homeMode=null;
     last=adaptContractView(res.rawView);
     item=null; hudHidden=false;
-    if(actionId==='launch' && state.phase==='field') { sessionScenes.clear(); sessionExchangeRevisions.clear(); }
+    if((actionId==='launch'||(entry.fieldRound&&actionId==='advance')) && state.phase==='field') {
+      sessionScenes.clear();
+      sessionExchangeRevisions.clear();
+    }
     const panel=phaseDialog();
     const message=res.dispatchResult?.message;
     change(panel && message ? {...panel,error:message} : panel);
@@ -3201,13 +3227,16 @@ function submitRun(actionId,args,current,approval) {
 function drawRunPanel(current) {
   const run=last.run;
   const room=run.phase==='room', supply=run.phase==='supply', settled=run.phase==='settlement';
-  const title=room?entry.label:supply?'管理局补给':settled?(run.failed?'行动时间耗尽':'本轮出征完成'):'关间交接';
+  const failure=entry.fieldRound?'本轮调查未完成':'行动时间耗尽';
+  const title=room?entry.label:supply?'管理局补给':settled?(run.failed?failure:'本轮出征完成'):'关间交接';
   const bounds=RECT(310,108,820,580);
   panel(bounds,title,room?(entry.poolPreview?'独立试玩 · 共五关':'出发准备'):`本轮出征 · 第 ${run.stage} / ${run.count} 关`,false);
   const x=bounds.x+38,y=bounds.y+104,w=bounds.w-76;
   const showReport=(report,i)=>{
     const {solution,elapsed,total}=report.breakdown??{};
-    const text=[solution,report.outcome?.quote,report.outcome?.result,...(report.handoverSteps??[]),
+    const {speaker,quote}=report.outcome??{};
+    const line=entry.fieldRound&&speaker&&quote?speaker+'：'+quote:quote;
+    const text=[solution,line,report.outcome?.result,...(report.handoverSteps??[]),
       ...(report.notes??[]),`用时 ${elapsed??'—'}　得分 ${total??'—'}`].filter(Boolean).join('\n');
     change({kind:'recent-clue-full',title:`第 ${i+1} 关成果`,text,scrollY:0,returnDialog:current,returnLabel:'返回'});
   };
@@ -3215,7 +3244,8 @@ function drawRunPanel(current) {
     button(RECT(x+left,y+top,width,46),label,'run-'+id,act,{disabled});
   const send=(id,args={})=>submitRun(id,args,current);
   if(room||supply) {
-    para(room?`局外货币 ${run.wallet}　　支给额度 ${run.loadoutCost} / ${run.limit}`:
+    if(entry.fieldRound) para(`本轮共 ${run.count} 关　　局外货币 ${run.wallet}。各案独立配备，物品不跨关。`,x,y,w);
+    else para(room?`局外货币 ${run.wallet}　　支给额度 ${run.loadoutCost} / ${run.limit}`:
       `补给点 ${run.points}　　随行物品：${run.bag.map(i=>i.label).join('、')||'无'}`,x,y,w);
     const page=current.page??0,rows=run.equipment.slice(page*3,page*3+3);
     rows.forEach((g,i)=>{
@@ -3250,6 +3280,7 @@ function drawRunPanel(current) {
       `本关已完成　　用时 ${last.rawV03.elapsed}　　得分 ${report?.breakdown?.total??'—'}`,x,y,w,23);
     if(settled) {
       const page=current.page??0;
+      if(run.failed&&entry.fieldRound) para(last.rawV03.notice,x,y+150,w,19);
       reports.slice(page*4,page*4+4).forEach((rep,i)=>control('report-'+i,
         `第 ${page*4+i+1} 关 · ${rep.breakdown?.solution??'已送还'} · ${rep.breakdown?.total??'—'} 分`,0,57+i*49,
         ()=>showReport(rep,page*4+i),false,620));
@@ -3257,9 +3288,17 @@ function drawRunPanel(current) {
       control('home','确认并返回房间',0,364,()=>send('home'));
     } else {
       control('report','查看本关成果',0,130,()=>showReport(report,reports.length-1));
-      para('直行保留随身物品；回局上交异界物品，补充支给。',x,y+68,w,19);
-      control('advance','带物直行',0,364,()=>send('advance'));
-      control('resupply','回管理局补给',285,364,()=>send('resupply'));
+      if(entry.fieldRound) {
+        para('进入下一关将开始独立调查，仅保留本轮结案记录。',x,y+68,w,19);
+        if(current.confirmAdvance) {
+          control('advance-ok','确认进入下一关',0,364,()=>send('advance'));
+          control('advance-cancel','取消',285,364,()=>change({...current,confirmAdvance:false,error:null}));
+        } else control('advance','前往下一关',0,364,()=>change({...current,confirmAdvance:true}));
+      } else {
+        para('直行保留随身物品；回局上交异界物品，补充支给。',x,y+68,w,19);
+        control('advance','带物直行',0,364,()=>send('advance'));
+        control('resupply','回管理局补给',285,364,()=>send('resupply'));
+      }
     }
   }
   control('trials','返回主菜单',570,364,openTrials,false,174);
