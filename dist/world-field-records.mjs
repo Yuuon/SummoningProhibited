@@ -4,7 +4,7 @@ import {createWorldSummoningSource} from './world-summoning-source.mjs';
 
 // Keep the fixed readers' distinct history formats behind the field protocol interface.
 export function createFieldRecords(world,context) {
-  const {assert,only,entities,facts,subject,at,origins}=context;
+  const {assert,only,entities,facts,subject,at,origins,accountability}=context;
   const {publicCorrection:correction,summoningSource:source,publicDisclosure:disclosure,negotiation,refusals,fieldwork}=world;
   const options={...context,fieldOrigins:origins,refusals};
   const reader=disclosure?createWorldPublicDisclosure(disclosure,options):
@@ -37,9 +37,9 @@ export function createFieldRecords(world,context) {
   const revisionKey=correction?'publicCorrectionRevision':'sourceCutRevision';
   const offerFor=receipt=>offers.find(o=>o.id===receipt.offerId);
   return {
-    initial:()=>({[stateKey]:reader.initial()}),
+    initial:()=>({[stateKey]:reader.initial(),...(accountability?{accountability:null}:{})}),
     candidates:reader.candidates,
-    originActions:reader.originActions,
+    originActions:accountability?.originActions??reader.originActions,
     events:reader.events,
     current:disclosure?reader.consentBasis:reader.current,
     authorized:disclosure?(s,receipt,event)=>reader.authorized(s,offerFor(receipt),receipt,event):reader.authorized,

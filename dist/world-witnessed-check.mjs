@@ -92,6 +92,7 @@ export function validateComparisonField(world,{assert,only,subject,at,entities,f
     only(negotiation,['identity','offers','materialChecks'])&&only(identity,['at','visibleWith'])&&
     identity.at===at&&entities.get(subject).at===at&&
     offers.length===1&&only(offers[0],['id','requires','excludes','visibleWith',offerKey,
+      ...(offerKey==='obligation'&&world.obligations[0].arrangement?['obligationOutcome']:[]),
       ...(offerKey==='witnessedCustody'&&world.undertaking?['undertaking']:[])])&&
     facts.get(claim).source===subject&&
     issued.length===facts.size&&new Set(issued).size===facts.size&&

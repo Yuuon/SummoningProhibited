@@ -76,6 +76,14 @@ const publishedBundles=new Map([
    '561025aac55556198e115bd65d3e02e55c88f504af848695861831236fe7a817'],
   ['841fd02fd9e70df9ffc5673491aee0efadb5b7eeabc4b244d3f3194871d8c6b2',
    'b03b5c4391f214dd46f7f64d99c120717fe34abae2fd2e91448f3a41d009d49c'],
+  ['f54845ea88b30f927db08756457f26cd555efa63f3ba3a30c31d2630d834a658',
+   'f76351cbfab1ddedc9a36c1d7dfc42a0cad4ffe4ca2bd03fa6c5a6170d1adf11'],
+  ['9043b71592526b4ec4de1f0d57c46a69c7c369f7c6c8b3555446de42aed54c4d',
+   '1d5c3610b9baee19ddedde7b0eea5cd151079be3d8cb4a1e38a54eca5caf1e59'],
+  ['ea80065e91780421f5bf8dc2ba56bcb66dcad7af907dadd5d61070d7f1bdcdec',
+   'af85789141e1b1ed4523e4df9e8817f5b4609f2493f106127789f96dd32e9d3d'],
+  ['3a2a3e72ed5df1b3939ced50a89435e46ff6136d10d2fd99cc68c5315b05416e',
+   '05e023b25b6bda28678840186da7894a2ff4218d7507604864d73083da2043f9'],
 ]);
 
 // Each version names a replay contract. An incompatible reader needs its own version.
@@ -95,8 +103,10 @@ export const witnessedCheckReaderVersion = 'unified-16';
 export const preventionReaderVersion = 'unified-17';
 export const reviewedHandoffReaderVersion = 'unified-19';
 export const fieldTrialReaderVersion = 'unified-20';
+export const arrangementReaderVersion = 'unified-21';
 export const continuityReaderVersion = 'unified-22';
 export const custodyReaderVersion = 'unified-23';
+export const accountabilityReaderVersion = 'unified-26';
 const escortedReviewReaderVersion = 'unified-27';
 const contactHandoffReaderVersion = 'unified-32';
 export const isHotspotReader = v => [hotspotHandoffReaderVersion,separateHandoffReaderVersion,
@@ -108,7 +118,8 @@ export const isDisclosureReader = v => v===publicDisclosureReaderVersion||v===fi
 export const supportsReaderVersion = v => isHandoffReader(v)||isDisclosureReader(v)||
   [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,offerBasisReaderVersion,
     requiredOfferActionReaderVersion,scenePassageReaderVersion,witnessedCheckReaderVersion,
-    preventionReaderVersion,fieldTrialReaderVersion,continuityReaderVersion,custodyReaderVersion].includes(v);
+    preventionReaderVersion,fieldTrialReaderVersion,arrangementReaderVersion,continuityReaderVersion,
+    custodyReaderVersion,accountabilityReaderVersion].includes(v);
 export function readerVersionForPack({world}) {
   const offers=world.negotiation?.offers,moves=world.fieldwork?.relocations;
   if(world.undertaking===undefined&&offers?.some(o=>o.basisAction!==undefined)) {
@@ -126,9 +137,19 @@ export function readerVersionForPack({world}) {
   if(checks?.some(c=>c.prevention!==undefined))
     return checks.length===1&&checks[0].prevention?.conclusion&&world.localHandoff===undefined?preventionReaderVersion:undefined;
   if(checks?.some(c=>c.witness!==undefined)) return witnessedCheckReaderVersion;
+  if(world.accountability!==undefined) {
+    const {mode}=world.accountability;
+    if(mode==='endorsed-revocation') return world.publicDisclosure?.method==='materials'&&
+      world.obligations===undefined?accountabilityReaderVersion:undefined;
+    return mode==='issuer-after-release'&&world.obligations?.length===1&&world.obligations[0].scope==='agreement'&&
+      checks?.length===1&&world.publicDisclosure===undefined?accountabilityReaderVersion:undefined;
+  }
+  if(world.obligations?.some(r=>r.scope==='arrangement'||r.arrangement!==undefined))
+    return world.obligations.length===1&&world.obligations[0].scope==='arrangement'&&checks?.length===1&&
+      ['independent','issued-after-release'].includes(world.obligations[0].arrangement?.evidence?.mode)?
+      arrangementReaderVersion:undefined;
   if(Object.hasOwn(world,'publicDisclosure')) {
     const method=world.publicDisclosure?.method;
-    if(world.accountability!==undefined) return undefined;
     return method==='filed'?filedDisclosureReaderVersion:
       method==='materials'||method==='hearing'?publicDisclosureReaderVersion:undefined;
   }
@@ -209,6 +230,8 @@ export function createFixedPackLoader({manifest,readPack,sha256}) {
     if (path === undefined) fail('pack-not-registered',`Fixed case binding is missing from the manifest: ${key}.`);
     const scene=binding.readerVersion===scenePassageReaderVersion?'passage':
       binding.readerVersion===offerBasisReaderVersion?'offer basis':
+      binding.readerVersion===arrangementReaderVersion?'arrangement':
+      binding.readerVersion===accountabilityReaderVersion?'accountability':
       binding.readerVersion===continuityReaderVersion?'continuity':
       binding.readerVersion===custodyReaderVersion?'custody':
       binding.readerVersion===fieldTrialReaderVersion?'field trial':

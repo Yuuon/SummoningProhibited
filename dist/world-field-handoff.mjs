@@ -1,4 +1,5 @@
 import {sameJSON} from './v03-engine.mjs';
+import {releaseCandidate,releaseObligation} from './world-obligations.mjs';
 
 // Cooperation, on-site handoff or release. Travel belongs to fieldwork.
 export function createFieldHandoff(world,{assert,only,key,positive,records,facts,entities,subject,at,
@@ -235,12 +236,9 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
   function candidates(s,target,add) {
     if(release&&target===release.target&&allowed(s,release.at)&&
         (!release.requiresIdentity||s.verified===subject)&&(!release.requiresOpened||opened(s))) {
-      const {relationId,cost,requires}=release;
       const {recorded}=comparisonRecords(s);
-      const supported=requires.every(f=>recorded.has(f))&&(!linked||readingRevision(s,prerequisite));
-      add('releaseObligation',target,{variant:relationId,cost,parameters:{relationId},
-        category:target===subject?'talk':'inspect',completed:s.obligations[relationId]==='released',
-        blocked:supported?null:'尚缺现场解除所需的材料或依据。'});
+      const supported=release.requires.every(f=>recorded.has(f))&&(!linked||readingRevision(s,prerequisite));
+      releaseCandidate(s,release,add,supported,target===subject?'talk':'inspect');
     }
     if(!allowed(s,crossSite&&target===hotspot?dispatchAt:completionAt)) return;
     if(onsite||reviewed) {
@@ -265,12 +263,7 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
   }
   function apply(s,next,event,learn,{verb}) {
     const {revision}=next;
-    if(verb==='releaseObligation') {
-      const {relationId,scope,at,requires,resultFact}=release;
-      next.obligations={[relationId]:'released'};
-      Object.assign(event,{type:'obligation-released',relationId,scope,at,materials:[...requires],revision});
-      return learn([resultFact]);
-    }
+    if(verb==='releaseObligation') return learn([releaseObligation(next,event,release)]);
     const state=next.localHandoffState={...s.localHandoffState};
     if(onsite||reviewed) {
       const proof=reviewed?{kind:h.kind,sourceAction:basis.completion.sourceAction,reviewRevision:state.review.revision,

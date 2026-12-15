@@ -1,6 +1,6 @@
 import {sameJSON} from './v03-engine.mjs';
 
-// The unified-5 and unified-7 actions and receipt formats from 349f641.
+// The unified-5, unified-7 and endorsed revocation actions and receipt formats from 349f641.
 
 const operations={
   prepare:{verb:'preparePublicDisclosure',event:'public-disclosure-prepared'},
@@ -16,7 +16,7 @@ const filedOperations={
 
 export function createWorldPublicDisclosure(rule,context) {
   if(rule===undefined) return null;
-  const {assert,only,key,records,facts,entities,fieldOrigins,subject,openedBySubject,refusals}=context;
+  const {assert,only,key,records,facts,entities,fieldOrigins,subject,openedBySubject,refusals,accountability}=context;
   const {recordId,method,prepare,publish,followup,file,resolutions}=rule;
   const filed=method==='filed';
   assert(key(recordId)&&only(rule,['recordId','method',...(filed?['file','resolutions']:
@@ -91,9 +91,12 @@ export function createWorldPublicDisclosure(rule,context) {
     return inputs.every(input=>input.revision>0&&s.evidence.includes(input.fact)&&
       (input.openedRevision===undefined||input.openedRevision>0&&input.openedRevision<input.revision))?inputs:null;
   }
-  function record({stage,data},revision,inputs) {
+  function record(s,{stage,data},revision,inputs) {
     const {sourceAction,at,target,resultFact,resultSource}=data;
+    const revocation=accountability&&stage==='publish'?accountability.revoke(s,revision,inputs):undefined;
+    if(revocation===null) return null;
     return {recordId,method:filed&&stage!=='file'?stage:method,stage,sourceAction,at,target,resultFact,resultSource,revision,inputs,
+      ...(revocation?{accountability:revocation}:{}),
       ...(filed&&stage!=='file'?{fileRevision:inputs[0].revision}:{})};
   }
   const eventFor=(step,receipt)=>({type:step.event,
@@ -101,10 +104,11 @@ export function createWorldPublicDisclosure(rule,context) {
 
   function recorded(s,step) {
     const receipt=s.publicDisclosureState[recordId][step.stage];
-    if(!receipt||!s.evidence.includes(step.data.resultFact)) return null;
+    if(!receipt||!s.evidence.includes(step.data.resultFact)||
+      accountability&&step.stage==='publish'&&(!s.accountability||!sameJSON(s.accountability,receipt.accountability))) return null;
     const entry=s.history[receipt.revision-1], inputs=inputsAt(s,step);
     return inputs?.every(input=>input.revision<receipt.revision)&&
-      sameJSON(receipt,record(step,receipt.revision,inputs))&&entry?.id===actionId(step)&&
+      sameJSON(receipt,record(s,step,receipt.revision,inputs))&&entry?.id===actionId(step)&&
       sameJSON(entry.args,args(step))&&sameJSON(entry.event,eventFor(step,receipt))?receipt:null;
   }
   function consentBasis(s,offer) {
@@ -121,7 +125,8 @@ export function createWorldPublicDisclosure(rule,context) {
     if(!steps.every(step=>allowed(s,step))) return null;
     const basis=recorded(s,steps.at(-1));
     const published=followup?recorded(s,upstream.get(publish.resultFact)):basis;
-    return basis&&published?{disclosureRevision:published.revision,disclosureBasisRevision:basis.revision}:null;
+    return basis&&published?{disclosureRevision:published.revision,disclosureBasisRevision:basis.revision,
+      ...(accountability?{accountabilityRevision:published.accountability.revision}:{})}:null;
   }
   function candidates(s,focus,add) {
     for(const step of steps) {
@@ -129,15 +134,17 @@ export function createWorldPublicDisclosure(rule,context) {
       if(focus!==data.target||s.position!==data.at||!allowed(s,step)||
         data.requiresIdentity&&s.verified!==subject||data.requiresOpened&&!openedBySubject(s)) continue;
       const inputs=inputsAt(s,step);
+      const ready=inputs&&(!accountability||step.stage!=='publish'||accountability.revoke(s,s.revision+1,inputs));
       add(step.verb,focus,{variant:recordId,category:data.category,cost:data.cost,parameters:args(step),
         completed:!!recorded(s,step),
-        blocked:inputs&&!s.evidence.includes(data.resultFact)?null:'尚缺本次办理所需的现场记录或材料。'});
+        blocked:ready&&!s.evidence.includes(data.resultFact)?null:'尚缺本次办理所需的现场记录或材料。'});
     }
   }
   function apply(s,next,verb,event,learn) {
     const step=steps.find(step=>step.verb===verb);
-    const receipt=record(step,next.revision,inputsAt(s,step));
+    const receipt=record(s,step,next.revision,inputsAt(s,step));
     next.publicDisclosureState={[recordId]:{...s.publicDisclosureState[recordId],[step.stage]:receipt}};
+    if(receipt.accountability) next.accountability=receipt.accountability;
     Object.assign(event,eventFor(step,receipt));
     return learn([step.data.resultFact]);
   }
