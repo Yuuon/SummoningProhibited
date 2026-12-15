@@ -12,7 +12,8 @@ import {createFieldService} from './world-field-service.mjs';
 import {createFieldResolution,validateEntityEvidence} from './world-field-resolution.mjs';
 import {createReturnChannel} from './world-return-channel.mjs';
 import {createQuotedTransfer} from './world-quoted-transfer.mjs';
-import {verifiedFixedPack,scenePassageReaderVersion,isHotspotReader,reviewedHandoffReaderVersion} from './fixed-pack.mjs';
+import {verifiedFixedPack,scenePassageReaderVersion,isHotspotReader,reviewedHandoffReaderVersion,
+  crossSiteHandoffReaderVersion} from './fixed-pack.mjs';
 
 const verbs = {
   move:{type:'travel',category:'navigate',cost:1},
@@ -92,10 +93,12 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const channel=world.returnChannel!==undefined;
   const scenePassage=localPassage?.completionTarget!==undefined;
   const reviewed=localHandoff?.reviewBasis!==undefined;
-  const fixedHandoff=reviewed||localHandoff?.kind==='hotspot';
+  const onsite=localHandoff?.kind==='hotspot',crossSite=localHandoff?.dispatchAt!==undefined;
+  const fixedHandoff=reviewed||onsite||crossSite;
   requireWorld(scenePassage===(fixedBinding?.readerVersion===scenePassageReaderVersion));
   requireWorld(reviewed===(fixedBinding?.readerVersion===reviewedHandoffReaderVersion));
-  requireWorld((fixedHandoff&&!reviewed)===isHotspotReader(fixedBinding?.readerVersion));
+  requireWorld(crossSite===(fixedBinding?.readerVersion===crossSiteHandoffReaderVersion));
+  requireWorld((onsite&&!reviewed)===isHotspotReader(fixedBinding?.readerVersion));
   if(scenePassage||fixedHandoff) requireWorld(verifiedFixedPack(definition,fixedBinding));
   const quoted=transfer?.immediate===true;
   requireWorld(channel===(world.deviceTests!==undefined)&&quoted===(fixedBinding?.supplies!==undefined));
@@ -333,7 +336,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   if(localPassage) outcomes.push('passage-cleared');
   if(localPassage?.departure) outcomes.push('passage-departed');
   if(localPassage?.cooperation) outcomes.push('passage-cooperated');
-  if(localHandoff&&!fixedHandoff) outcomes.push('collaborator-ready');
+  if(localHandoff&&!onsite&&!reviewed) outcomes.push('collaborator-ready');
   if(localHandoff) outcomes.push('local-handoff-completed');
   if(obligations) outcomes.push('obligation-released');
   const validWhen=when=>only(when,['event','target','outcome','basis','facts','acquired','offer','variant','before','state'])&&

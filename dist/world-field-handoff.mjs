@@ -9,15 +9,17 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
     negotiation.opening===undefined&&negotiation.openingOnIdentity===undefined&&refusals.length&&
     (h||Array.isArray(obligations)&&obligations.length===1));
   const [offer]=negotiation.offers, rule=h??obligations[0];
-  const {ready,complete,hotspot,collaborator,reviewBasis:basis}=rule;
+  const {ready,complete,hotspot,collaborator,reviewBasis:basis,dispatchAt,receiverInput,evidenceInputs}=rule;
+  const crossSite=dispatchAt!==undefined,contact=receiverInput!==undefined;
   const reviewed=h?.reviewBasis!==undefined;
   const onsite=h?.kind==='hotspot', completionAt=h?.completionAt??at;
+  const staffed=h&&!onsite&&!reviewed;
   const id=h?h.id:rule.relationId, result=h?complete.fact:rule.resultFact;
   const claims=refusals.map(r=>r.claim);
   const list=ids=>records(ids)&&new Set(ids).size===ids.length;
   const excludes=ids=>list(ids)&&ids.length===claims.length&&claims.every(f=>ids.includes(f));
   const output=(fact,target)=>facts.get(fact)?.kind==='fact'&&facts.get(fact).source===target&&!facts.get(fact).identifies;
-  const object=target=>entities.get(target)?.kind==='object'&&entities.get(target).at===at;
+  const object=(target,site=at)=>entities.get(target)?.kind==='object'&&entities.get(target).at===site;
   assert(key(id)&&rule.at===at&&entities.get(subject).at===at&&
     offer[h?'localHandoff':'obligation']===id&&sameJSON(offer.requires,[result])&&excludes(offer.excludes)&&
     offer.consent===undefined&&offer.requiredActions===undefined&&
@@ -31,24 +33,26 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
   for(const t of fieldwork.topics) {
     const [fact]=t.records;
     assert(t.records.length===1&&!topics.has(fact)&&facts.get(fact).source===t.target&&
-      (facts.get(fact).kind==='fact'||reviewed&&refusals.some(r=>r.requires.includes(fact)))&&
+      (facts.get(fact).kind==='fact'||(reviewed||crossSite)&&refusals.some(r=>r.requires.includes(fact)))&&
       (t.kind==='read'?entities.get(t.target).kind==='object':
         t.target===subject&&t.requiresIdentity&&t.requiresOpened));
     topics.set(fact,t);
   }
-  const produced=[...topics.keys(),...checks.keys(),...claims,result,...(h&&!onsite&&!reviewed?[ready.fact]:[])];
+  const produced=[...topics.keys(),...checks.keys(),...claims,result,...(staffed?[ready.fact]:[])];
   const direct=f=>topics.has(f)&&!facts.get(f).identifies;
   assert(list(produced)&&produced.length===facts.size&&identityProof.length===world.identitySources&&
     identityProof.every(f=>topics.get(f)?.kind==='read')&&refusals.every(r=>r.requires.every(direct)));
   if(onsite||reviewed) {
     assert(only(h,reviewed?['kind','id','subject','at','hotspot','complete','reviewBasis']:
-      ['kind','id','subject','at','completionAt','hotspot','complete','evidenceInputs'])&&
+      ['kind','id','subject','at','completionAt','hotspot','complete','evidenceInputs','receiverInput'])&&
       h.subject===subject&&(h.completionAt===undefined||key(h.completionAt)&&completionAt!==at)&&
-      (onsite?entities.get(hotspot)?.kind==='object'&&entities.get(hotspot).at===completionAt:
-        h.kind==='subject'&&hotspot===subject)&&
+      (onsite?object(hotspot,completionAt):h.kind==='subject'&&hotspot===subject)&&
       only(complete,['cost','requires','excludes','fact'])&&complete.cost===1&&output(result,hotspot)&&
-      excludes(complete.excludes)&&list(complete.requires)&&
-      complete.requires.length===(reviewed?1:2));
+      excludes(complete.excludes)&&list(complete.requires));
+  }
+  if(onsite||reviewed||crossSite) {
+    const target=onsite?hotspot:subject;
+    const required=crossSite?complete.requires.filter(f=>f!==ready.fact):complete.requires;
     if(reviewed) {
       assert(only(basis,['inputs','conclusion','completion'])&&Array.isArray(basis.inputs)&&basis.inputs.length===2&&
         sameJSON(offer.excludes,complete.excludes));
@@ -66,15 +70,21 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
           story.choices?.[row.actionId]&&story.nodes?.filter(n=>
             sameJSON(n.when,{event:'researched',target:t.target,variant:t.id})).length===1);
       }
-      assert(refusals.every(r=>r.requires.every(f=>facts.get(f).kind==='claim'&&!topics.get(f).requires.length)));
     } else {
-      const {evidenceInputs}=h;
-      assert(Array.isArray(evidenceInputs)&&evidenceInputs.length===2&&evidenceInputs.every((input,i)=>{
+      assert(Array.isArray(evidenceInputs)&&evidenceInputs.length===(contact?3:2)&&required.length===evidenceInputs.length);
+      if(contact) assert(onsite&&h.completionAt===undefined&&key(receiverInput)&&required[2]===receiverInput&&
+        claims.length===1&&sameJSON(offer.excludes,complete.excludes));
+      for(const [i,input] of evidenceInputs.entries()) {
         const origin=origins.get(input?.actionId);
-        return only(input,['actionId','fact'])&&input.fact===complete.requires[i]&&direct(input.fact)&&
-          origin?.kind==='read'&&sameJSON(origin.facts,[input.fact])&&origin.at===entities.get(origin.target).at;
-      }));
+        assert(only(input,['actionId','fact'])&&input.fact===required[i]&&direct(input.fact)&&
+          origin?.kind==='read'&&sameJSON(origin.facts,[input.fact])&&object(origin.target,origin.at)&&
+          output(input.fact,origin.target));
+        if(contact||crossSite) assert(!topics.get(input.fact).requires.length);
+        if(contact) assert(origin.target!==hotspot&&(input.fact!==receiverInput||origin.at===at));
+      }
     }
+    if(reviewed||crossSite) assert(refusals.every(r=>r.requires.every(f=>
+      facts.get(f).kind==='claim'&&!topics.get(f).requires.length)));
     // Only the conclusion can reuse one of its inputs' objects. It still
     // needs its own action, card and prerequisites.
     const shared=reviewed&&basis.inputs.some(r=>r.source===basis.conclusion.source);
@@ -83,8 +93,8 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
       sameJSON(negotiation.identity.visibleWith,[])&&sameJSON(offer.visibleWith,[])&&
       identityProof.length>=2&&fieldwork.pickups===undefined&&world.entities.every(e=>e.kind==='object'||e.id===subject)&&
       independent(sources)===sources.length&&refusals.every(r=>list(r.requires))&&
-      story.receipts?.[offer.id]?.steps?.length&&story.choices?.[['completeHandoff',hotspot,id].join(':')]&&
-      story.nodes?.filter(n=>sameJSON(n.when,{event:'local-handoff-completed',target:hotspot,variant:id})).length===1);
+      story.receipts?.[offer.id]?.steps?.length&&story.choices?.[['completeHandoff',target,id].join(':')]&&
+      story.nodes?.filter(n=>sameJSON(n.when,{event:'local-handoff-completed',target,variant:id})).length===1);
     // Identity and field records are disjoint. Check the entire upstream
     // graph so a missing prerequisite cannot be replaced by the result itself.
     const pending=new Set(topics.keys()),checked=new Set();
@@ -97,18 +107,21 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
       t.requires.forEach(visit);
       checked.add(fact);
     }
-    [...identityProof,...complete.requires,...refusals.flatMap(r=>r.requires)].forEach(visit);
+    [...identityProof,...required,...refusals.flatMap(r=>r.requires)].forEach(visit);
     assert(!pending.size);
-  } else if(h) {
+  }
+  if(staffed) {
     const stage=(r,target)=>only(r,['cost','requires','excludes','fact'])&&positive(r.cost)&&
       excludes(r.excludes)&&list(r.requires)&&output(r.fact,target);
-    assert(only(h,['id','subject','at','hotspot','collaborator','ready','complete'])&&!checks.size&&
-      h.subject===subject&&object(hotspot)&&key(collaborator)&&!entities.has(collaborator)&&
+    assert(only(h,['id','subject','at','hotspot','collaborator','ready','complete',
+      ...(crossSite?['dispatchAt','evidenceInputs']:[])])&&!checks.size&&
+      h.subject===subject&&object(hotspot,dispatchAt)&&key(collaborator)&&!entities.has(collaborator)&&
       new Set(['investigator',subject,hotspot,collaborator]).size===4&&
       stage(ready,hotspot)&&stage(complete,subject)&&ready.requires.every(direct)&&
       complete.requires.includes(ready.fact)&&complete.requires.length>1&&
       complete.requires.every(f=>f===ready.fact||direct(f)));
-  } else {
+    if(crossSite) assert(key(dispatchAt)&&dispatchAt!==at&&!ready.requires.length);
+  } else if(!h) {
     const {scope,target,requires,requiresIdentity,requiresOpened}=rule;
     assert(only(rule,['relationId','scope','at','target','requires','excludes','requiresIdentity','requiresOpened','resultFact','cost'])&&
       ['agreement','mistaken-association'].includes(scope)&&positive(rule.cost)&&output(result,target)&&
@@ -130,15 +143,16 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
   }
   const opened=s=>present(s,subject)&&s.verified===subject&&openedBySubject(s);
   const allowed=(s,site=at)=>s.position===site&&!claims.some(f=>s.evidence.includes(f));
-  // Rebuild in rule order even when the player visited the sources in reverse.
-  const readings=reviewed?basis.inputs:rule.evidenceInputs;
+  // Rebuild in rule order. Dispatch readings have no event.at in the source
+  // history. Their location comes from the replayed topic at its original site.
+  const readings=reviewed?basis.inputs:evidenceInputs;
   function inputs(s) {
     const rows=[];
     for(const row of readings) {
       const {actionId,fact}=row;
       const {target,at,variant}=origins.get(actionId);
       const revision=1+s.history.findIndex(entry=>entry.id===actionId&&entry.args.targetId===target&&
-        entry.event.type==='researched'&&entry.event.target===target&&entry.event.at===at&&
+        entry.event.type==='researched'&&entry.event.target===target&&(crossSite||entry.event.at===at)&&
         entry.event.variant===variant&&sameJSON(entry.event.facts,[fact]));
       if(!revision||!s.evidence.includes(fact)) return null;
       rows.push(reviewed?{...row,revision}:{actionId,fact,at,target,revision});
@@ -151,7 +165,7 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
     next.localHandoffState={...s.localHandoffState,review:record};
   }}:null;
   function candidates(s,target,add) {
-    if(!allowed(s,completionAt)) return;
+    if(!allowed(s,crossSite&&target===hotspot?dispatchAt:completionAt)) return;
     if(onsite||reviewed) {
       if(!onsite&&!opened(s)) return;
       if(target===hotspot&&present(s,hotspot)) add('completeHandoff',target,{variant:id,cost:complete.cost,
@@ -160,10 +174,12 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
         blocked:(reviewed?s.localHandoffState.review:inputs(s))?null:'尚缺现场接续所需的调查记录。'});
     } else if(h) {
       const preparing=target===hotspot;
-      if(!present(s,hotspot)||!preparing&&(target!==subject||!opened(s))) return;
+      if((preparing||!crossSite)&&!present(s,hotspot)) return;
+      if(!preparing&&(target!==subject||!opened(s))) return;
       const stage=preparing?ready:complete;
       const {recorded}=comparisonRecords(s);
-      const supported=stage.requires.every(f=>f===ready.fact?s.localHandoffState.ready:recorded.has(f));
+      const supported=stage.requires.every(f=>f===ready.fact?s.localHandoffState.ready:recorded.has(f))&&
+        (!crossSite||preparing||inputs(s));
       add(preparing?'readyCollaborator':'completeHandoff',target,{variant:id,cost:stage.cost,
         parameters:{handoffId:id,collaboratorId:collaborator},
         completed:!!(preparing?s.localHandoffState.ready:s.localHandoffState.complete),
@@ -194,22 +210,22 @@ export function createFieldHandoff(world,{assert,only,key,positive,records,facts
       return learn([result]);
     }
     const record={ruleId:id,collaboratorId:collaborator,at,revision};
-    Object.assign(event,{variant:id,at});
+    Object.assign(event,{variant:id,at:s.position});
     if(event.target===hotspot) {
       event.type='collaborator-ready';
-      event.readiness=state.ready={...record,hotspotId:hotspot,sourceFact:ready.fact};
+      event.readiness=state.ready={...record,hotspotId:hotspot,sourceFact:ready.fact,...(crossSite?{dispatchAt}:{})};
       return learn([ready.fact]);
     }
     event.type='local-handoff-completed';
     event.handoff=state.complete={...record,subjectId:subject,participants:['investigator',collaborator,subject],
-      readyRevision:state.ready.revision,sourceFact:result};
+      readyRevision:state.ready.revision,sourceFact:result,
+      ...(crossSite?{evidenceRevisions:Object.fromEntries(inputs(s).map(r=>[r.fact,r.revision]))}:{})};
     return learn([result]);
   }
-  // Consent is always given at the subject's site. Only a staffed handoff
-  // needs its hotspot to be present there as well.
+  // A remote dispatch stays recorded when the player meets the subject.
   function current(s) {
     if(!allowed(s)||!opened(s)||!s.evidence.includes(result)) return null;
-    if(h) return (onsite||present(s,hotspot))&&s.localHandoffState.complete;
+    if(h) return (onsite||crossSite||present(s,hotspot))&&s.localHandoffState.complete;
     return s.obligations[id]==='released'&&s.history.find(({event})=>event.type==='obligation-released'&&
       event.relationId===id&&event.target===rule.target&&event.facts.includes(result))?.event;
   }
