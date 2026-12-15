@@ -3,7 +3,7 @@ import {sameJSON} from './v03-engine.mjs';
 // Static, voluntary sites only. Each transition is evaluated on a replayed
 // prefix, including the location, cost and enabled state of every acquisition.
 export function createFieldProtocol(world,{assert,only,key,positive,records,facts,entities,subject,at,origins,
-  checks,independent,present,openedBySubject,story}) {
+  checks,independent,present,openedBySubject,story},custody) {
   const {localPassage:passage,undertaking,negotiation,refusals=[],identityProof}=world;
   const rule=passage??undertaking;
   const personal=undertaking?.kind==='subject-agreement';
@@ -40,7 +40,7 @@ export function createFieldProtocol(world,{assert,only,key,positive,records,fact
   // particular no ordinary read may issue a refusal, signature or clearance.
   const direct=[...observations.keys(),...Array.from(origins.values()).flatMap(o=>o.facts),
     ...world.entities.flatMap(e=>e.reading?.records??[])];
-  const produced=[...direct,...claims,...checks.keys(),result,...(cooperation?[cooperation.resultFact]:[]),
+  const produced=[...direct,...claims,...checks.keys(),...(custody?.outputs??[]),result,...(cooperation?[cooperation.resultFact]:[]),
     ...(departure?[departure.resultFact]:[])];
   assert(key(rule.id)&&positive(rule.cost)&&entities.get(subject).at===at&&
     list(identityProof)&&identityProof.length===world.identitySources&&identityProof.every(id=>direct.includes(id))&&
@@ -134,12 +134,15 @@ export function createFieldProtocol(world,{assert,only,key,positive,records,fact
         positive(cooperation.cost)&&output(cooperation.resultFact,cooperation.target));
     }
   } else {
-    assert(list(rule.requires)&&rule.requires.length&&independent(rule.requires)===rule.requires.length);
+    // A sealed record and a separate reading can come from the same hotspot.
+    // In this case the custody reader checks both actions and their revisions.
+    assert(list(rule.requires)&&rule.requires.length&&(custody?.signature||independent(rule.requires)===rule.requires.length));
     if(personal) {
       assert(only(rule,['kind','id','signer','at','requires','excludes','receiptFact','cost','sources'])&&
         rule.signer===subject&&rule.cost===1&&Array.isArray(rule.sources)&&rule.sources.length===rule.requires.length&&
         rule.sources.every((src,i)=>{
           if(!only(src,['fact','actionId'])||src.fact!==rule.requires[i]) return false;
+          if(custody?.signature.isSeal(src)) return true;
           if(checks.has(src.fact)) return sameJSON(src,compared(src.fact));
           const origin=origins.get(src.actionId);
           return origin?.facts.includes(src.fact)&&output(src.fact,origin.target);
@@ -162,17 +165,19 @@ export function createFieldProtocol(world,{assert,only,key,positive,records,fact
   const initial=()=>passage?{localPassageState:{blockers:blockers('blocking'),clearance:null,
     ...(departure?{departure:null}:{}),
     ...(cooperation?{cooperation:{interference:'watching',record:null}}:{})}}:{undertakingReceipt:null};
-  const prerequisites=s=>sources.map(({fact,actionId})=>({fact,actionId,revision:revision(s,actionId,fact)}));
+  const prerequisites=custody?.signature.prerequisites??
+    (s=>sources.map(({fact,actionId})=>({fact,actionId,revision:revision(s,actionId,fact)})));
   function candidates(s,target,add) {
     const leaving=departure&&target===subject;
     if(target!==(passage?finish:rule.signer)&&target!==cooperation?.target&&!leaving) return;
     // A scene hotspot is visible but locked even before identification.
     const inScope=witness?s.position===rule.at:opened(s);
     if(!inScope&&!(scene&&target===finish)) return;
-    const ready=inScope&&prerequisites(s).every(src=>src.revision>0);
+    const ready=inScope&&prerequisites(s)?.every(src=>src.revision>0);
     if(undertaking) {
       if(available(s,rule)) add('sign',target,{cost:rule.cost,completed:!!s.undertakingReceipt,
-        label:personal?'与本人当面签实约定':undefined,blocked:ready?null:'尚缺签收所需的现场依据。'});
+        label:personal?'与本人当面签实约定':undefined,blocked:ready?null:
+          custody?'尚缺本人签约所需的现场依据。':'尚缺签收所需的现场依据。'});
       return;
     }
     const state=s.localPassageState;
@@ -198,6 +203,7 @@ export function createFieldProtocol(world,{assert,only,key,positive,records,fact
     if(undertaking) {
       Object.assign(event,{type:'signed',undertaking:rule.id});
       if(personal) Object.assign(event,{at,prerequisiteRevisions:basis.map(src=>src.revision)});
+      custody?.signature.apply(s,next,event);
       next.undertakingReceipt={undertakingId:rule.id,signerId:rule.signer,at:rule.at,revision,
         ...(personal?{kind:rule.kind,prerequisites:basis}:{})};
     } else {

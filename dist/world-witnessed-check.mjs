@@ -54,8 +54,35 @@ export function createMaterialTrace(check,{conclusion,inputs},{assert,only,origi
   return {originActions,validate,reading,upstream,provenance};
 }
 
-// Both the direct trial and the two conclusion-based checks use one on-site
-// agreement and one refusal. Every other fact belongs to a single reading.
+// These readings may precede identification and opening. Preserve their
+// declared order even when the player collects them in reverse.
+export function createSiteTrace(rule,{readings,stages,sites},context) {
+  const {assert,key,origins,at,subject,refusals,binding}=context;
+  const refusal=refusals.get(rule.refusal),last=stages.at(-1);
+  assert(key(rule.id)&&key(rule.offer)&&refusals.size===1&&refusal?.target===subject&&refusal.at===at&&
+    refusal.afterIdentity&&refusal.requiresOpened&&!refusal.requires.length&&
+    sameJSON(refusal.excludes,[last.resultFact,refusal.claim]));
+  const {claim}=refusal,steps=[...readings,...stages];
+  assert(new Set(steps.map(step=>step.sourceAction)).size===steps.length&&
+    new Set(steps.map(step=>step.resultFact)).size===steps.length&&
+    steps.every(step=>key(step.sourceAction)&&key(step.target)&&step.cost===1&&sameJSON(step.excludes,[claim])));
+  // The loader has verified the binding. S keys each chain by the original
+  // pack, mapping, rule, and ordered locations of its physical operations.
+  const instanceKey=JSON.stringify([binding.contract,binding.caseId,binding.configId,binding.packVersion,
+    binding.packSha256,binding.readerVersion,binding.bundleSha256,rule.id,...sites.flatMap(step=>[step.at,step.target])]);
+  const inputs=readings.map(({actionId,resultFact,at,target,requires})=>{
+    const origin=origins.get(actionId);
+    assert(sameJSON(requires,[])&&origin&&!origin.requiresIdentity&&!origin.requiresOpened&&
+      sameJSON(origin.hideWith,[claim]));
+    return {actionId,fact:resultFact,at,source:target};
+  });
+  const materials=inputs.map(input=>input.fact);
+  const trace=createMaterialTrace({materials},{inputs},context,{direct:true});
+  const validOffer=offer=>offer.id===rule.offer&&sameJSON(offer.requires,[last.resultFact])&&sameJSON(offer.excludes,[claim]);
+  return {inputs,materials,trace,instanceKey,claim,validOffer};
+}
+
+// One on-site agreement, one refusal and a single issuer per fact.
 export function validateComparisonField(world,{assert,only,subject,at,entities,facts},offerKey,outputs) {
   const {negotiation,fieldwork,identityProof,refusals}=world;
   assert(refusals?.length===1);
@@ -64,7 +91,8 @@ export function validateComparisonField(world,{assert,only,subject,at,entities,f
   assert(!world.inventory.length&&fieldwork.pickups===undefined&&world.identitySources===2&&identityProof.length===2&&
     only(negotiation,['identity','offers','materialChecks'])&&only(identity,['at','visibleWith'])&&
     identity.at===at&&entities.get(subject).at===at&&
-    offers.length===1&&only(offers[0],['id','requires','excludes','visibleWith',offerKey])&&
+    offers.length===1&&only(offers[0],['id','requires','excludes','visibleWith',offerKey,
+      ...(offerKey==='witnessedCustody'&&world.undertaking?['undertaking']:[])])&&
     facts.get(claim).source===subject&&
     issued.length===facts.size&&new Set(issued).size===facts.size&&
     fieldwork.topics.every(t=>t.kind==='read'&&t.records.length===1&&entities.get(t.target).kind==='object'&&
