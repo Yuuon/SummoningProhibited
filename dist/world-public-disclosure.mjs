@@ -1,11 +1,19 @@
 import {sameJSON} from './v03-engine.mjs';
 
-// The unified-5, unified-7 and endorsed revocation actions and receipt formats from 349f641.
+// Public disclosure actions and receipt formats from 349f641.
 
 const operations={
   prepare:{verb:'preparePublicDisclosure',event:'public-disclosure-prepared'},
   publish:{verb:'publishDisclosure',event:'material-disclosed'},
   followup:{verb:'followPublicDisclosure',event:'public-disclosure-followed-up'},
+};
+
+// Permission and the witness contract can be obtained in either order.
+const witnessedOperations={
+  permit:{verb:'issueDisclosurePermit',event:'disclosure-permitted'},
+  contract:{verb:'signWitnessContract',event:'witness-contract-signed'},
+  publish:{verb:'publishDisclosure',event:'statement-published'},
+  followup:{verb:'followPublicDisclosure',event:'statement-archived'},
 };
 
 const filedOperations={
@@ -16,15 +24,17 @@ const filedOperations={
 
 export function createWorldPublicDisclosure(rule,context) {
   if(rule===undefined) return null;
-  const {assert,only,key,records,facts,entities,fieldOrigins,subject,openedBySubject,refusals,accountability}=context;
-  const {recordId,method,prepare,publish,followup,file,resolutions}=rule;
-  const filed=method==='filed';
-  assert(key(recordId)&&only(rule,['recordId','method',...(filed?['file','resolutions']:
-    method==='hearing'?['prepare','publish']:['publish','followup'])]));
-  assert(filed?file&&only(resolutions,['public','hearing'])&&resolutions.public&&resolutions.hearing:
-    method==='hearing'?prepare&&publish:method==='materials'&&publish&&followup);
+  const {assert,only,key,records,facts,entities,fieldOrigins,subject,openedBySubject,refusals,accountability,binding}=context;
+  const {recordId,method,prepare,publish,followup,file,resolutions,permit,contract}=rule;
+  const filed=method==='filed',witnessed=method==='witnessed-statement';
+  const statement=method==='subject-statement'||witnessed;
+  const prepared=method==='hearing'||method==='subject-statement';
+  const fields=witnessed?Object.keys(witnessedOperations):filed?['file','resolutions']:
+    prepared?['prepare','publish']:['publish','followup'];
+  assert(key(recordId)&&only(rule,['recordId','method',...fields])&&fields.every(k=>rule[k])&&
+    (witnessed||prepared||method==='materials'||filed&&only(resolutions,['public','hearing'])&&resolutions.public&&resolutions.hearing));
   const declared=filed?{file,...resolutions}:rule;
-  const steps=Object.entries(filed?filedOperations:operations).flatMap(([stage,operation])=>
+  const steps=Object.entries(witnessed?witnessedOperations:filed?filedOperations:operations).flatMap(([stage,operation])=>
     declared[stage]?[{stage,...operation,data:declared[stage]}]:[]);
   if(method==='hearing') steps.find(step=>step.stage==='publish').event='hearing-dossier-submitted';
   assert(new Set(steps.map(step=>step.data.sourceAction)).size===steps.length);
@@ -38,11 +48,11 @@ export function createWorldPublicDisclosure(rule,context) {
       key(data.sourceAction)&&key(data.at)&&key(data.target)&&entities.get(data.target)?.at===data.at&&
       data.cost===1&&records(data.excludes)&&refusals?.every(r=>data.excludes.includes(r.claim))&&
       data.resultSource===data.target&&
-      (data.target===subject?stage==='followup'&&data.category==='talk'&&
+      (data.target===subject?stage===(statement?'publish':'followup')&&data.category==='talk'&&
         data.requiresIdentity===true&&data.requiresOpened===true:
         data.category==='inspect'&&entities.get(data.target).kind==='object'&&
         data.requiresIdentity===undefined&&data.requiresOpened===undefined)&&
-      Array.isArray(data.inputs)&&data.inputs.length>0&&
+      Array.isArray(data.inputs)&&(witnessed&&(stage==='permit'||stage==='contract')?data.inputs.length===0:data.inputs.length>0)&&
       new Set(data.inputs.map(input=>input?.fact)).size===data.inputs.length&&
       new Set(data.inputs.map(input=>input?.source)).size===data.inputs.length);
     const result=facts.get(data.resultFact);
@@ -58,7 +68,27 @@ export function createWorldPublicDisclosure(rule,context) {
     upstream.set(data.resultFact,step);
   }
   let originActions=null;
-  if(filed) {
+  if(witnessed) {
+    const claims=refusals.map(r=>r.claim);
+    assert(new Set([permit.target,contract.target,subject]).size===3&&publish.target===subject&&
+      followup.target===contract.target&&sameJSON(followup.inputs.map(i=>i.fact),[publish.resultFact])&&
+      sameJSON(publish.inputs.map(i=>i.fact),[permit.resultFact,contract.resultFact])&&
+      steps.every(({data})=>data.at===publish.at&&sameJSON(data.excludes,claims))&&
+      refusals.every(r=>!r.requires.length&&sameJSON(r.excludes,[followup.resultFact,...claims])));
+  } else if(statement) {
+    // The channel itself must be checked on site. The other reading comes
+    // from an independent source and may be acquired after opening talks.
+    assert(prepare.inputs.length===1&&prepare.inputs[0].source===prepare.target&&prepare.at===publish.at&&
+      publish.target===subject&&publish.inputs.length===2&&publish.inputs.some(input=>input.fact===prepare.resultFact));
+    const independent=publish.inputs.find(input=>input.fact!==prepare.resultFact);
+    assert(independent.source!==subject&&independent.source!==prepare.target);
+    originActions=new Set();
+    for(const input of [prepare.inputs[0],independent]) {
+      const origin=fieldOrigins.get(input.actionId);
+      assert(origin?.kind==='read'&&origin.at===entities.get(input.source)?.at&&!facts.get(input.fact).identifies);
+      originActions.add(input.actionId);
+    }
+  } else if(filed) {
     const {public:open,hearing}=resolutions;
     const origins=file.inputs.map(input=>fieldOrigins.get(input.actionId));
     assert(origins.length===2&&origins.some(origin=>origin.kind==='ask'&&origin.target===subject&&origin.at===file.at&&
@@ -91,12 +121,29 @@ export function createWorldPublicDisclosure(rule,context) {
     return inputs.every(input=>input.revision>0&&s.evidence.includes(input.fact)&&
       (input.openedRevision===undefined||input.openedRevision>0&&input.openedRevision<input.revision))?inputs:null;
   }
+  function statementIdentity(s) {
+    if(s.verified!==subject) return 0;
+    return 1+s.history.findIndex(({id,args,event})=>id==='verify:'+subject&&args.targetId===subject&&
+      event.type==='identified'&&event.target===subject&&event.outcome==='confirmed');
+  }
+  function statementOpening(s,identity=statementIdentity(s)) {
+    return identity&&1+s.history.findIndex(({id,args,event},i)=>i>=identity&&id==='negotiate:'+subject&&
+      args.targetId===subject&&event.type==='opened'&&event.target===subject);
+  }
   function record(s,{stage,data},revision,inputs) {
     const {sourceAction,at,target,resultFact,resultSource}=data;
+    const identityRevision=statement&&stage==='publish'?statementIdentity(s):undefined;
+    const openedRevision=identityRevision===undefined?undefined:statementOpening(s,identityRevision);
+    if(openedRevision!==undefined&&(!openedRevision||openedRevision>=revision)) return null;
     const revocation=accountability&&stage==='publish'?accountability.revoke(s,revision,inputs):undefined;
     if(revocation===null) return null;
     return {recordId,method:filed&&stage!=='file'?stage:method,stage,sourceAction,at,target,resultFact,resultSource,revision,inputs,
+      ...(witnessed?{packSha256:binding.packSha256,bundleSha256:binding.bundleSha256,readerVersion:binding.readerVersion}:{}),
+      ...(witnessed&&stage==='publish'?{identityRevision,permitRevision:inputs[0].revision,contractRevision:inputs[1].revision}:{}),
+      ...(witnessed&&stage==='followup'?{publicationRevision:inputs[0].revision,
+        contractRevision:s.publicDisclosureState[recordId].publish.contractRevision}:{}),
       ...(revocation?{accountability:revocation}:{}),
+      ...(openedRevision?{openedRevision}:{}),
       ...(filed&&stage!=='file'?{fileRevision:inputs[0].revision}:{})};
   }
   const eventFor=(step,receipt)=>({type:step.event,
@@ -105,6 +152,7 @@ export function createWorldPublicDisclosure(rule,context) {
   function recorded(s,step) {
     const receipt=s.publicDisclosureState[recordId][step.stage];
     if(!receipt||!s.evidence.includes(step.data.resultFact)||
+      witnessed&&(!Number.isSafeInteger(receipt.revision)||receipt.revision<1||receipt.revision>s.revision)||
       accountability&&step.stage==='publish'&&(!s.accountability||!sameJSON(s.accountability,receipt.accountability))) return null;
     const entry=s.history[receipt.revision-1], inputs=inputsAt(s,step);
     return inputs?.every(input=>input.revision<receipt.revision)&&
@@ -126,13 +174,14 @@ export function createWorldPublicDisclosure(rule,context) {
     const basis=recorded(s,steps.at(-1));
     const published=followup?recorded(s,upstream.get(publish.resultFact)):basis;
     return basis&&published?{disclosureRevision:published.revision,disclosureBasisRevision:basis.revision,
+      ...(witnessed?{permitRevision:published.permitRevision,contractRevision:published.contractRevision}:{}),
       ...(accountability?{accountabilityRevision:published.accountability.revision}:{})}:null;
   }
   function candidates(s,focus,add) {
     for(const step of steps) {
       const {data}=step;
       if(focus!==data.target||s.position!==data.at||!allowed(s,step)||
-        data.requiresIdentity&&s.verified!==subject||data.requiresOpened&&!openedBySubject(s)) continue;
+        data.requiresIdentity&&s.verified!==subject||data.requiresOpened&&!(statement?statementOpening(s):openedBySubject(s))) continue;
       const inputs=inputsAt(s,step);
       const ready=inputs&&(!accountability||step.stage!=='publish'||accountability.revoke(s,s.revision+1,inputs));
       add(step.verb,focus,{variant:recordId,category:data.category,cost:data.cost,parameters:args(step),
@@ -154,8 +203,9 @@ export function createWorldPublicDisclosure(rule,context) {
       Object.entries(basis).every(([field,revision])=>consent[field]===revision&&event?.[field]===revision);
   }
 
-  function validOffer({publicDisclosure,disclosureResolution,requires}) {
+  function validOffer({publicDisclosure,disclosureResolution,requires,excludes,visibleWith}) {
     if(publicDisclosure!==recordId) return false;
+    if(witnessed&&(!sameJSON(excludes,followup.excludes)||visibleWith?.length)) return false;
     if(filed) return Object.hasOwn(resolutions,disclosureResolution)&&
       sameJSON(requires,[resolutions[disclosureResolution].resultFact]);
     return disclosureResolution===undefined&&sameJSON(requires,[steps.at(-1).data.resultFact]);

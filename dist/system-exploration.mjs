@@ -89,6 +89,8 @@ const verbs = {
   holdIssuer:{label:'核实签发人责任',category:'inspect'},
   reviewRecords:{label:'现场比对',category:'inspect'},
   testScenario:{label:'现场检验',category:'inspect'},
+  issueDisclosurePermit:{label:'取得公开准许',category:'inspect'},
+  signWitnessContract:{label:'签订见证契',category:'inspect'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -642,7 +644,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         ...(presentation?.detail?{detail:presentation.detail}:{}),
         disabledReason:completed?{code:'alreadyDone',text:verb==='testDevice'?'该项检验已记录，可回顾。':procedure?'该项办理已记录。':'这段问话已记录，可回顾。'}:
           tooLate?{code:'insufficientTime',text:'剩余时间不足以完成这项操作。'}:
-            blocked?{code:'worldConditionRequired',text:offer||escorted?presentation?.evidenceRequired??blocked:blocked}:null,
+            blocked?{code:'worldConditionRequired',text:offer||escorted||world.publicDisclosure?.method==='witnessed-statement'?
+              presentation?.evidenceRequired??blocked:blocked}:null,
         entry:verb==='closeInquiry'?'case':link?'map':'hotspot',fieldChoice:{category:category??spec.category,
           order:choiceOrder.indexOf(verb),node:visit,repeatable:repeatable??false,publicBlocked:verb==='return'},
         ...(verb==='return'?{fieldReturn:true,requiresConfirmation:true}:{}),
@@ -886,6 +889,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       case 'confirmSourceProtection':
       case 'cutSummoningSource':
       case 'verifySummoningSource':
+      case 'issueDisclosurePermit':
+      case 'signWitnessContract':
       case 'preparePublicDisclosure':
       case 'publishDisclosure':
       case 'followPublicDisclosure':

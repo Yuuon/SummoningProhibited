@@ -88,6 +88,10 @@ const publishedBundles=new Map([
    'e9cea4614c6c914c8af76102125203b92181b98a12b64987724b404841f1479d'],
   ['a0040b2fc4b7cae579d653ce362fc0adf76d086ca4d8fd052f7d972b6618b696',
    '65ff6dca59fbc6f60d6b320d6a9b231967f190f7e0c58381ec67866a06bf28ea'],
+  ['1f4f2eb35aef9fca7501fa72d5ca8501fd5ec4e6eccc4881760a5ac3eac80060',
+   '3bf58331515288e62c875b578606f5c04dfbc51af0299754f532861b18743195'],
+  ['b13c0fc9c48093004c69a21b05591f3fa709259519e41486624d18d8d283db5f',
+   'eeefa358a5b3533eecda8e7e4a382843f5d079eab1c239fd5b5876979bb51ac7'],
 ]);
 
 // Each version names a replay contract. An incompatible reader needs its own version.
@@ -103,6 +107,7 @@ export const scenePassageReaderVersion = 'unified-10';
 const hotspotHandoffReaderVersion = 'unified-11';
 const separateHandoffReaderVersion = 'unified-13';
 const releaseHandoffReaderVersion = 'unified-14';
+const subjectStatementReaderVersion = 'unified-15';
 export const witnessedCheckReaderVersion = 'unified-16';
 export const preventionReaderVersion = 'unified-17';
 export const reviewedHandoffReaderVersion = 'unified-19';
@@ -114,11 +119,13 @@ export const verifiedReliefReaderVersion = 'unified-25';
 export const accountabilityReaderVersion = 'unified-26';
 const escortedReviewReaderVersion = 'unified-27';
 const contactHandoffReaderVersion = 'unified-32';
+const witnessedStatementReaderVersion = 'unified-33';
 export const isHotspotReader = v => [hotspotHandoffReaderVersion,separateHandoffReaderVersion,
   releaseHandoffReaderVersion,contactHandoffReaderVersion].includes(v);
 export const isReviewedReader = v => v===reviewedHandoffReaderVersion||v===escortedReviewReaderVersion;
 const isHandoffReader = v => isHotspotReader(v)||v===crossSiteHandoffReaderVersion||isReviewedReader(v);
-export const isDisclosureReader = v => v===publicDisclosureReaderVersion||v===filedDisclosureReaderVersion;
+export const isDisclosureReader = v => [publicDisclosureReaderVersion,filedDisclosureReaderVersion,
+  subjectStatementReaderVersion,witnessedStatementReaderVersion].includes(v);
 
 export const supportsReaderVersion = v => isHandoffReader(v)||isDisclosureReader(v)||
   [readerVersion,publicCorrectionReaderVersion,summoningSourceReaderVersion,offerBasisReaderVersion,
@@ -158,6 +165,8 @@ export function readerVersionForPack({world}) {
       arrangementReaderVersion:undefined;
   if(Object.hasOwn(world,'publicDisclosure')) {
     const method=world.publicDisclosure?.method;
+    if(method==='subject-statement') return subjectStatementReaderVersion;
+    if(method==='witnessed-statement') return witnessedStatementReaderVersion;
     return method==='filed'?filedDisclosureReaderVersion:
       method==='materials'||method==='hearing'?publicDisclosureReaderVersion:undefined;
   }
