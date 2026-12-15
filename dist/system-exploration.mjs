@@ -7,6 +7,7 @@ import {createFieldInteractions,eventTypes} from './field-interactions.mjs';
 import {derivedEvidenceSource} from './evidence-origin.mjs';
 import {createWorldFieldwork} from './world-fieldwork.mjs';
 import {createFieldProtocol} from './world-field-protocols.mjs';
+import {createFieldHandoff} from './world-field-handoff.mjs';
 
 const verbs = {
   move:{type:'travel',category:'navigate',cost:1},
@@ -30,6 +31,9 @@ const verbs = {
   sign:{label:'现场办理签收',category:'talk'},
   clearPassage:{label:'与本人协力通过现场阻碍',category:'talk'},
   divertPassage:{label:'按现场协作处理干扰',category:'inspect'},
+  readyCollaborator:{label:'请现场协作者就位',category:'inspect'},
+  completeHandoff:{label:'与在场人员办理交接',category:'talk'},
+  releaseObligation:{label:'现场解除约定',category:'inspect'},
 };
 
 const isText = value => typeof value === 'string' && !!value.trim();
@@ -58,12 +62,13 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   requireWorld(only(pack,['id','configId','version','title','publicTitle','profile','regionId','start','settlement',
     'timeLimit','nodes','world','evaluation','story','interactions'])&&[pack.id,pack.configId,pack.version,pack.title].every(isText));
   requireWorld(only(world,['entities','facts','links','inventory','identitySources','returnSites','negotiation',
-    'identityProof','refusals','fieldwork','localPassage','undertaking'])&&Array.isArray(world.returnSites));
-  const {negotiation,identityProof,localPassage,undertaking}=world;
-  const hasProtocol=localPassage!==undefined||undertaking!==undefined;
+    'identityProof','refusals','fieldwork','localPassage','undertaking','localHandoff','obligations'])&&Array.isArray(world.returnSites));
+  const {negotiation,identityProof,localPassage,undertaking,localHandoff,obligations}=world;
+  const protocols=[localPassage,undertaking,localHandoff,obligations].filter(value=>value!==undefined);
+  const hasProtocol=protocols.length>0;
   const witness=undertaking!==undefined&&undertaking?.kind===undefined;
-  if(hasProtocol) requireWorld((localPassage===undefined)!==(undertaking===undefined)&&
-    (localPassage||undertaking)&&fixedBinding?.readerVersion==='unified-1'&&pack.interactions===undefined);
+  if(hasProtocol) requireWorld(protocols.length===1&&protocols[0]&&
+    fixedBinding?.readerVersion==='unified-1'&&pack.interactions===undefined);
   requireWorld(only(negotiation,['identity','offers','opening','openingCost','openingOnIdentity','materialChecks'])&&
     (negotiation.openingOnIdentity===undefined||negotiation.openingOnIdentity===true&&
       negotiation.opening===undefined&&negotiation.openingCost===undefined));
@@ -125,7 +130,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     (negotiation.opening===undefined||facts.has(negotiation.opening))&&
     (negotiation.openingCost===undefined||positive(negotiation.openingCost))&&
     offers.size>0&&[...offers.values()].every(o=>only(o,['id','requires','visibleWith','excludes','requiredActions','consent',
-      ...(localPassage?['passage']:undertaking?['undertaking']:[])])&&
+      ...(localPassage?['passage']:undertaking?['undertaking']:localHandoff?['localHandoff']:obligations?['obligation']:[])])&&
       records(o.requires)&&o.requires.every(id=>facts.get(id).kind==='fact')&&records(o.visibleWith??[])&&
       records(o.excludes??[])&&validRequiredActions(o)&&(o.consent===undefined||facts.has(o.consent)))&&
     [...refusals.values()].every(r=>only(r,['id','target','at','requires','claim','afterIdentity','requiresOpened','excludes'])&&
@@ -181,8 +186,10 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     !direct.has(rule.resultFact)&&!agreementFacts.includes(rule.resultFact)&&facts.get(rule.resultFact)?.kind==='fact'&&
     facts.get(rule.resultFact).source===subject&&!facts.get(rule.resultFact).identifies));
   const materialChecks=new Map(materialRules.map(rule=>[rule.resultFact,rule]));
-  const protocol=hasProtocol?createFieldProtocol(world,{assert:requireWorld,only,key,positive,records,facts,entities,
-    subject,at:negotiationPlace,origins:fieldwork.origins,checks:materialChecks,independent,present,openedBySubject}):null;
+  const createProtocol=localHandoff||obligations?createFieldHandoff:createFieldProtocol;
+  const protocol=hasProtocol?createProtocol(world,{assert:requireWorld,only,key,positive,records,facts,entities,
+    subject,at:negotiationPlace,origins:fieldwork.origins,checks:materialChecks,independent,present,openedBySubject,
+    comparisonRecords}):null;
   // Outside a protocol, the only indirect proof is the subject's in-person
   // answer to a required comparison. Visibility is not proof.
   function comparisonAnswer(id) {
@@ -228,6 +235,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   if(witness) outcomes.push('observed','talked');
   if(localPassage) outcomes.push('passage-cleared');
   if(localPassage?.cooperation) outcomes.push('passage-cooperated');
+  if(localHandoff) outcomes.push('collaborator-ready','local-handoff-completed');
+  if(obligations) outcomes.push('obligation-released');
   const validWhen=when=>only(when,['event','target','outcome','basis','facts','acquired','offer','variant','before','state'])&&
     outcomes.includes(when.event)&&(when.target===undefined||entities.has(when.target)||when.event==='moved'&&links.has(when.target))&&
     records(when.facts??[])&&(when.variant===undefined||key(when.variant))&&
@@ -385,7 +394,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     if(s.phase!=='explore') return [];
     const picks=[];
     function add(verb,target,{label,link,item,blocked,proof,offer,topic,completed=false,
-      cost,variant,confirm,discovery,repeatable,interaction,visit=null,mustFinishBeforeLimit=false}={}) {
+      cost,variant,parameters,category,confirm,discovery,repeatable,interaction,visit=null,mustFinishBeforeLimit=false}={}) {
       const spec=verbs[verb], id=[verb,target,item?.id??offer?.id??topic?.id??variant].filter(Boolean).join(':');
       const args=link?{edgeId:link.id}:verb==='pickup'?{instanceId:item.id}:item?{targetId:target,instanceId:item.id}:{targetId:target};
       if(proof) args.evidenceIds=proof;
@@ -394,6 +403,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       if(verb==='sign') args.undertakingId=undertaking.id;
       if(verb==='clearPassage'||verb==='divertPassage') args.passageId=localPassage.id;
       if(verb==='compare'&&!blocked) args.materialIds=[...materialChecks.get(variant).materials];
+      if(parameters) Object.assign(args,parameters);
       const gate=(verb==='ask'||verb==='read')&&interactions.gates.get(variant);
       if(gate&&!interactions.holds(s,gate.visibleWhen)) return;
       if(gate&&!interactions.holds(s,gate.requires)) blocked??='须先核查相关材料。';
@@ -408,7 +418,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         disabledReason:completed?{code:'alreadyDone',text:'这段问话已记录，可回顾。'}:
           tooLate?{code:'insufficientTime',text:'剩余时间不足以完成这项操作。'}:
             blocked?{code:'worldConditionRequired',text:offer?presentation?.evidenceRequired??blocked:blocked}:null,
-        entry:verb==='closeInquiry'?'case':link?'map':'hotspot',fieldChoice:{category:spec.category,
+        entry:verb==='closeInquiry'?'case':link?'map':'hotspot',fieldChoice:{category:category??spec.category,
           order:Object.keys(verbs).indexOf(verb),node:visit,repeatable:repeatable??false,publicBlocked:verb==='return'},
         ...(verb==='return'?{fieldReturn:true,requiresConfirmation:true}:{}),
         ...(confirm?{fieldConfirmation:true,requiresConfirmation:true}:{}),
@@ -594,6 +604,9 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       case 'sign':
       case 'clearPassage':
       case 'divertPassage':
+      case 'readyCollaborator':
+      case 'completeHandoff':
+      case 'releaseObligation':
         message=protocol.apply(s,next,event,learn);
         break;
       case 'negotiate':
@@ -751,7 +764,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
           speakerId:speaker?.id??'investigator',speakerLabel:speaker?(entityLabel(before,speaker)):'调查员',
           ...(speaker&&atPlace(before,speaker.id)?{anchorId:speaker.id}:{}),text:line.text};
       })};
-    const includeThoughts=['compare','sign','clearPassage','divertPassage'].includes(choice.verb)||Boolean(choice.topic?.requiresOpened);
+    const includeThoughts=['compare','sign','clearPassage','divertPassage','releaseObligation'].includes(choice.verb)||Boolean(choice.topic?.requiresOpened);
     return associateEvidenceDialogue(scene,event.facts??[],undefined,{includeThoughts});
   }
 

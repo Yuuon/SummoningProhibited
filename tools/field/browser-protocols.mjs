@@ -39,9 +39,10 @@ async function sample() {
     const bytes=pinned(binding.path,binding.packSha256),pack=JSON.parse(bytes);
     const map=JSON.parse(pinned(sourceMap,sourceMapSha256));
     assert.deepEqual([map.row,map.source,map.target.caseId,bind(pack,map)],[scriptId,origin,pack.id,binding]);
-    const {localPassage,undertaking}=pack.world;
-    assert(!!localPassage!==!!undertaking,'缺少唯一现场协议');
-    kinds.add(localPassage?'通行':'承诺');
+    assert.equal(binding.readerVersion,'unified-1');
+    const protocols=['localPassage','undertaking','localHandoff','obligations'].filter(k=>pack.world[k]);
+    assert.equal(protocols.length,1,'缺少唯一现场协议');
+    kinds.add(protocols[0]);
     assert.equal(digest(d.actions),r.routeSha256,'主路线不符');
     assert.equal(d.actions.length,r.routeSteps);
     assert.deepEqual(d.actions.slice(-2),['offer:'+d.completion.subject+':'+d.completion.endingId,d.completion.returnAction]);
@@ -52,7 +53,8 @@ async function sample() {
     data.set('/'+binding.path,bytes);
   }
   stage='两关严格准入';
-  assert.equal(kinds.size,2,'需要通行和承诺各一案');
+  assert(kinds.has('localPassage')&&kinds.has('undertaking')||kinds.has('localHandoff')&&kinds.has('obligations'),
+    '需要通行和承诺各一案，或交接和解约各一案');
   const round=await build({rows,data});
   assert.equal(round.packs.size,2);
   assert.deepEqual(round.rows,rows);
@@ -60,7 +62,8 @@ async function sample() {
 }
 
 const action=(view,id)=>view.actions.find(a=>a.id===id);
-const receipt=f=>f.localPassageState?.clearance??f.undertakingReceipt;
+const receipt=f=>f.localPassageState?.clearance??f.undertakingReceipt??f.localHandoffState?.complete??
+  f.history.find(h=>h.event.type==='obligation-released')?.event;
 function acquired(f,fact,id) {
   const revision=1+f.history.findIndex(h=>h.event.facts?.includes(fact));
   assert(revision&&f.evidence.includes(fact),'缺少实际取得记录 '+fact);
@@ -70,7 +73,7 @@ function acquired(f,fact,id) {
 
 // Check actual acquisitions before clicking, then match their revisions to the receipt.
 function prerequisites(w,f,a,view) {
-  const {localPassage:p,undertaking:u,negotiation:n}=w,rule=p??u;
+  const {localPassage:p,undertaking:u,negotiation:n,localHandoff:h,obligations:[o]=[]}=w,rule=p??u??h??o;
   const subject=w.entities.find(e=>e.summoned).id;
   const verb=a.id.split(':')[0];
   if(verb==='compare') {
@@ -78,16 +81,36 @@ function prerequisites(w,f,a,view) {
     assert.equal(f.position,check.at);
     assert.deepEqual(a.args.materialIds,check.materials);
     for(const fact of [...check.materials,...check.requires]) acquired(f,fact);
-    assert(!view.actions.some(b=>b.enabled&&/^(divertPassage|clearPassage|sign):/.test(b.id)));
+    assert(!view.actions.some(b=>b.enabled&&/^(divertPassage|clearPassage|sign|releaseObligation):/.test(b.id)));
   }
   if(verb==='offer') {
     assert(receipt(f)&&!f.consentReceipt&&f.verified===subject);
     for(const fact of n.offers[0].requires) acquired(f,fact);
   }
   if(verb==='return') assert(f.consentReceipt?.consent&&f.consentReceipt.recipientId===f.verified);
-  if(!['divertPassage','clearPassage','sign'].includes(verb)) return;
+  if(!['divertPassage','clearPassage','sign','readyCollaborator','completeHandoff','releaseObligation'].includes(verb)) return;
   assert.equal(f.position,rule.at);
   assert(!receipt(f)&&!f.consentReceipt);
+  if(h||o) {
+    const ready=verb==='readyCollaborator',step=o??(ready?h.ready:h.complete);
+    const targetId=o?.target??(ready?h.hotspot:subject);
+    assert.deepEqual(a.args,o?{targetId,relationId:o.relationId}:{targetId,handoffId:h.id,collaboratorId:h.collaborator});
+    assert.equal(a.cost,step.cost);
+    assert(!step.excludes.some(fact=>f.evidence.includes(fact)));
+    if(!ready) {
+      assert.equal(f.verified,subject);
+      assert.equal(f.actorPositions[subject],f.position);
+      assert(f.history.some(x=>x.event.type==='opened'&&x.event.target===subject));
+    }
+    if(o) assert.equal(f.obligations[o.relationId],'active');
+    if(ready) assert.equal(f.localHandoffState.ready,null);
+    return step.requires.map(fact=>{
+      const topic=w.fieldwork.topics.find(t=>t.records.includes(fact));
+      const source=topic?[topic.kind,topic.target,topic.id]:fact===h?.ready.fact?
+        ['readyCollaborator',h.hotspot,h.id]:['compare',subject,fact];
+      return {fact,revision:acquired(f,fact,source.join(':'))};
+    });
+  }
   if(verb==='clearPassage'&&p.cooperation) {
     const revision=acquired(f,p.cooperation.resultFact,'divertPassage:'+p.cooperation.target+':'+p.id);
     assert.equal(f.localPassageState.cooperation.record.revision,revision);
@@ -99,10 +122,12 @@ function prerequisites(w,f,a,view) {
 
 function protocol(w,before,f,next,basis) {
   const {id,event}=f.history.at(-1);
-  const {localPassage:p,undertaking:u,negotiation:n}=w;
+  const {localPassage:p,undertaking:u,negotiation:n,localHandoff:h,obligations:[o]=[]}=w;
   const {id:subject,at}=w.entities.find(e=>e.summoned);
   const offer='offer:'+subject+':'+n.offers[0].id,send='return:'+subject;
-  const finish=p?'clearPassage:'+subject+':'+p.id:'sign:'+u.signer;
+  const finish=p?'clearPassage:'+subject+':'+p.id:u?'sign:'+u.signer:
+    h?'completeHandoff:'+subject+':'+h.id:'releaseObligation:'+o.target+':'+o.relationId;
+  const ready=h&&'readyCollaborator:'+h.hotspot+':'+h.id;
   const divert=p?.cooperation&&'divertPassage:'+p.cooperation.target+':'+p.id;
   const enabled=id=>!!action(next,id)?.enabled;
   if(id.startsWith('compare:')) {
@@ -112,12 +137,31 @@ function protocol(w,before,f,next,basis) {
     assert(enabled(divert??finish));
     if(divert) assert(!enabled(finish));
   }
-  if(id===finish||id===divert) {
+  if(id===finish||id===divert||id===ready) {
     const revisions=basis.map(b=>b.revision);
-    const fact=id===divert?p.cooperation.resultFact:p?.resultFact??u.receiptFact;
+    const fact=id===divert?p.cooperation.resultFact:id===ready?h.ready.fact:
+      p?.resultFact??u?.receiptFact??h?.complete.fact??o.resultFact;
     assert.deepEqual(event.facts,[fact]);
     assert.equal(acquired(f,fact,id),f.revision);
-    if(p) {
+    if(h) {
+      const base={ruleId:h.id,collaboratorId:h.collaborator,at,revision:f.revision,sourceFact:fact};
+      const common={variant:h.id,at,facts:[fact]};
+      if(id===ready) {
+        const readiness={...base,hotspotId:h.hotspot};
+        assert.deepEqual(event,{...common,type:'collaborator-ready',target:h.hotspot,readiness});
+        assert.deepEqual(f.localHandoffState,{ready:readiness,complete:null});
+      } else {
+        const readyRevision=acquired(before,h.ready.fact,ready);
+        assert.equal(before.localHandoffState.ready.revision,readyRevision);
+        const handoff={...base,subjectId:subject,participants:['investigator',h.collaborator,subject],readyRevision};
+        assert.deepEqual(event,{...common,type:'local-handoff-completed',target:subject,handoff});
+        assert.deepEqual(f.localHandoffState,{ready:before.localHandoffState.ready,complete:handoff});
+      }
+    } else if(o) {
+      assert.deepEqual(event,{type:'obligation-released',relationId:o.relationId,scope:o.scope,target:o.target,
+        at,materials:o.requires,revision:f.revision,facts:[fact]});
+      assert.deepEqual(f.obligations,{[o.relationId]:'released'});
+    } else if(p) {
       const record={passageId:p.id,at:p.at,revision:f.revision,party:p.party,
         ...(p.fieldChecks?{fieldCheckRevisions:revisions}:{comparedRevision:revisions[0]})};
       if(id===divert) {
@@ -154,8 +198,11 @@ function protocol(w,before,f,next,basis) {
     assert.deepEqual(receipt(f),proof);
     assert.deepEqual([event.type,event.offer,event.target,c.consent,c.revision,c.recipientId,c.offerId],
       ['agreed',n.offers[0].id,subject,true,f.revision,subject,event.offer]);
-    if(!u?.subjectOfTransfer) {
-      const key=p?'passageRevision':'undertakingRevision';
+    if(o) {
+      assert.equal(proof.relationId,n.offers[0].obligation);
+      assert.deepEqual(c,{recipientId:subject,consent:true,offerId:event.offer,revision:f.revision,elapsed:f.elapsed});
+    } else if(!u?.subjectOfTransfer) {
+      const key=p?'passageRevision':h?'handoffRevision':'undertakingRevision';
       assert.deepEqual([event[key],c[key]],[proof.revision,proof.revision]);
     }
     assert.deepEqual(next.actions.map(a=>a.id),[send]);
@@ -229,7 +276,7 @@ async function play(context,{config,data,engine,rows,packs,routes}) {
     stage=[config.cases[f.caseId].scriptId,f.revision+1,f.position,id].join(' ');
     assert(a?.enabled,a?.disabledReason?.text??'未公开行动');
     const send=id.startsWith('return:');
-    const boundary=/^(compare|divertPassage|clearPassage|sign|offer):/.test(id);
+    const boundary=/^(compare|divertPassage|clearPassage|sign|readyCollaborator|completeHandoff|releaseObligation|offer):/.test(id);
     if(boundary&&coldRevision!==s.revision) assert.deepEqual(await read(true),s);
     const basis=prerequisites(world,f,a,view);
     assert.equal(!!a.fieldReturn,send);
@@ -268,6 +315,8 @@ async function play(context,{config,data,engine,rows,packs,routes}) {
       [0,0,pack.start,[pack.start],[],[],{},{},[]]);
     assert(!f.verified&&!f.selected&&!f.undertakingReceipt&&!f.localPassageState?.clearance&&
       !f.localPassageState?.cooperation?.record&&!f.consentReceipt&&!f.report);
+    assert.deepEqual(f.localHandoffState,pack.world.localHandoff?{ready:null,complete:null}:undefined);
+    assert.deepEqual(f.obligations,pack.world.obligations&&{[pack.world.obligations[0].relationId]:'active'});
     assert.deepEqual(engine.reviewField(s).records,[]);
     for(const id of actions) s=await step(s,id,pack.world);
     const {verified,consentReceipt,report,history}=s.field,last=history.at(-1);
