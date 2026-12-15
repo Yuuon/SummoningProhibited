@@ -46,3 +46,15 @@ node tools/field/browser-swap.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE" "$PLAYWRIG
 - swap-sample.mjs 在内存登记王道 R10、王道 R12、迷途 R10 和一个无剧情单点样本。三关预抽后始终留一个普通候选。额外的剧情和混沌目标只做调度对照，不代表正式内容。
 - 共享背包登记须显式提供一致的 round.routing 才启用换关。结案事件按本案事实写本轮旗标。只有公开且无条件的指定关可提前提示，隐藏条件在提交时判定。挑战模式忽略剧情。试用券沿用原隔离配置，不涉及采购或定价。
 - Node 核对抽选、预留释放、拒绝不变、可见投影、重放、容量与优先级。Chrome 从空白上下文自然出征，在关间指定可用类别，第二次经补给换回首个未使用的预留，确认结算后冷读。另跑两关验证隐藏条件下的拒绝和正常出发。脚本只在临时来源模拟一次保存失败，并在两个标签同时确认，不写入预制档。
+
+## 本机强制剧情下一关容量
+
+`capacity-sample.mjs` 在内存合成支给组合、强制剧情关和持物条件。背包从空白新档出发，经首关实际配发和结案形成，不注入预制档。Node 专项还会固定部分抽选输入做对照。Chrome 从空白浏览器上下文经主菜单自然抽关。
+
+Chrome 的直行和回局补给都先验证满箱拒绝，再单选剧情所需的 `held-1` 寄存，确认提示与满箱时一致，取消后回到关间，冷读前后存档字节不变。随后验证取消寄存 `held-0`、重新选择并确认出发，以及恰好装满和留空对照。末行仅在已复制两个容量脚本的旧版导出目录执行，核对两次拒绝和冷读后原档字节不变。
+
+```sh
+node tools/field/verify-capacity.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE"
+node tools/field/browser-capacity.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE" "$PLAYWRIGHT_MODULE" "$CHROME"
+node tools/field/browser-capacity.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE" "$PLAYWRIGHT_MODULE" "$CHROME" --baseline
+```

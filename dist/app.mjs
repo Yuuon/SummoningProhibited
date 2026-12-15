@@ -3227,11 +3227,12 @@ function submitRun(actionId,args,current,approval) {
 function drawRunPanel(current) {
   const run=last.run;
   const room=run.phase==='room', supply=run.phase==='supply', settled=run.phase==='settlement';
-  const swap=(run.phase==='between'||supply)&&!current.confirmAdvance&&!current.confirmReturn?run.swap:null;
+  const editing=current.transfer;
+  const swap=(run.phase==='between'||supply)&&!current.confirmAdvance&&!current.confirmReturn&&!editing?run.swap:null;
   const failure=entry.fieldRound?'本轮调查未完成':'行动时间耗尽';
   const title=room?entry.label:supply?'管理局补给':settled?(run.failed?failure:'本轮出征完成'):'关间交接';
   const bounds=RECT(310,108,820,580);
-  panel(bounds,swap&&current.swapOpen?'更换下一关':title,room?(entry.poolPreview?'独立试玩 · 共五关':'出发准备'):`本轮出征 · 第 ${run.stage} / ${run.count} 关`,false);
+  panel(bounds,editing?'整理随行支给':swap&&current.swapOpen?'更换下一关':title,room?(entry.poolPreview?'独立试玩 · 共五关':'出发准备'):`本轮出征 · 第 ${run.stage} / ${run.count} 关`,false);
   const x=bounds.x+38,y=bounds.y+104,w=bounds.w-76;
   const showReport=(report,i)=>{
     const {solution,elapsed,total}=report.breakdown??{};
@@ -3267,7 +3268,27 @@ function drawRunPanel(current) {
       control(id+'-cancel','取消',285,364,()=>change({...current,confirmReturn:null,error:null}));
     } else control(id,label,285,364,()=>change({...current,confirmReturn:id,error:null}));
   }
-  if(swap&&current.swapOpen) {
+  if(editing) {
+    const returning=current.confirmReturn==='resupply';
+    const page=current.capacityPage,rows=run.capacity;
+    const update=patch=>change({...current,error:null,...patch});
+    para('点选随行支给寄存，或点选寄存件取回。再次点选可撤销。',x,y,w,19);
+    para(returning?'确认后按清单回局补给，寄存件也会补满。':'出发保留剩余次数。寄存件可在关间取回，归局一并结算。',x,y+30,w,17,COLORS.brass);
+    rows.slice(page*8,page*8+8).forEach(({instanceId:id,label,stored,usesLeft,maxUses,width,height},i)=>{
+      const active=editing.includes(id);
+      const status=active?(stored?'取回':'寄存'):(stored?'已存':'随行');
+      const count=maxUses===null?'':' '+usesLeft+'/'+maxUses;
+      const rect=RECT(x+(i%2)*378,y+66+Math.floor(i/2)*54,366,46);
+      button(rect,(active?'✓ ':'')+status+' · '+label+count+' · '+width+'×'+height,'run-capacity-item:'+id,
+        ()=>update({transfer:active?editing.filter(k=>k!==id):[...editing,id]}),{chosen:active});
+    });
+    if(page>0) control('capacity-prev','上一页',0,290,()=>update({capacityPage:page-1}),false,155);
+    if((page+1)*8<rows.length) control('capacity-next','下一页',170,290,()=>update({capacityPage:page+1}),false,155);
+    para('已选 '+editing.length+' 件',x+385,y+300,330,18);
+    control('capacity-ok',returning?'确认调整并回局补给':'确认调整并出发',0,364,
+      ()=>send(returning?'resupply':'advance',{transfer:editing}),!editing.length);
+    control('capacity-cancel','取消',285,364,()=>update({transfer:null,confirmAdvance:false,confirmReturn:null}));
+  } else if(swap&&current.swapOpen) {
     const {id,label,usesLeft,choices}=swap;
     const name=category=>category==='standard'?'标准':'异常';
     const selected=choices.find(c=>c.category===current.swapCategory&&!c.reason);
@@ -3366,6 +3387,9 @@ function drawRunPanel(current) {
   }
   if(swap&&!current.swapOpen) control('swap','换关 · '+swap.label+'（剩余 '+swap.usesLeft+' 次）',285,supply?238:130,
     ()=>change({...current,swapOpen:true,error:null}),false,w-285);
+  if(run.capacity?.length&&!editing&&!current.swapOpen&&(supply||current.confirmAdvance||current.confirmReturn))
+    control('capacity','寄存或取回支给…',supply?0:285,supply?238:130,
+      ()=>change({...current,transfer:[],capacityPage:0,error:null}));
   control('trials','返回主菜单',570,364,openTrials,false,174);
   if(current.error) para(current.error,x,y+420,w,16,'#efb6a8');
 }

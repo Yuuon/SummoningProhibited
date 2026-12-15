@@ -4,7 +4,7 @@ import {createV03Engine,sameJSON} from './v03-engine.mjs';
 import {packings,validPlacements} from './v03-packing.mjs';
 import {inventoryManifest,transferInventory,validateExchangeItems} from './v03-campaign.mjs';
 import {compileItinerary,ordinaryCategories} from './run-itinerary.mjs';
-import {fieldEvents,fieldInventory,isFieldRoundVersion,prepareFieldCase} from './run-field-case.mjs';
+import {checkStoryCapacity,fieldEvents,fieldInventory,isFieldRoundVersion,prepareFieldCase} from './run-field-case.mjs';
 
 const emptyBox = {items:[],tools:[],targets:[],endpoints:[],initial:[],discardable:[]};
 const levelOf = (s,id) => Object.hasOwn(s.levels,id) ? s.levels[id] : 0;
@@ -78,6 +78,7 @@ export function createRoomEngine(config,packs,bindings=null) {
       throw new TypeError('无效的关卡事件声明：'+ref);
     progressEvents.set(ref,events);
   }
+  if(tool) checkStoryCapacity(config.itinerary,engines,progressEvents);
   const gear = new Map(config.equipment.map(row=>[row.item.instanceId,row]));
   if (!config.version || gear.size!==config.equipment.length || !natural(config.costLimit) ||
       !positive(config.scorePerCurrency) || !positive(config.scorePerSupplyPoint) ||
@@ -111,8 +112,29 @@ export function createRoomEngine(config,packs,bindings=null) {
   }
   function fitsDeparture(s,bag) {
     const next=upcoming(s);
-    return localEngine(next).fits(next.plan.stages[next.index].seed,bag);
+    return localEngine(next).fits(next.plan.stages[next.index].seed,bag,s.bureauHold);
   }
+  const storable=i=>i.origin==='bureau'&&!i.story&&i.instanceId!==tool.id;
+  const supplies=s=>[...s.bag,...(s.bureauHold??[])];
+  function manifestFor(s,mode) {
+    return inventoryManifest(shared?supplies(s):s.bag,mode,config.exchangePoints);
+  }
+  function returnedItems(s,manifest) {
+    return {bag:transferInventory(s.bag,manifest),
+      ...(shared&&s.bureauHold?{bureauHold:transferInventory(s.bureauHold,manifest)}:{})};
+  }
+  // Only move explicitly selected instances. The resulting checkpoint is
+  // committed together with departure or a successful bureau preflight.
+  function rearrange(s,ids) {
+    const selected=new Set(ids),stored=s.bureauHold??[];
+    const chosen=i=>selected.has(i.instanceId);
+    const deposit=s.bag.filter(chosen),retrieve=stored.filter(chosen);
+    if(!ids.length||deposit.length+retrieve.length!==ids.length||!deposit.every(storable)) return null;
+    const keep=items=>items.filter(i=>!chosen(i));
+    const bag=packBox([...keep(s.bag),...retrieve]);
+    return bag&&{...s,bag,bureauHold:[...keep(stored),...deposit]};
+  }
+  const adjustFailure=()=>({reason:{code:'arrivalBoxFull',text:'这组携带安排无法出发，请调整寄存或取回的支给。'}});
   function swap(s,id,category,commit=false) {
     if(!tool||id!==tool.id||!['between','supply'].includes(s.phase)) return null;
     const item=s.bag.find(i=>i.instanceId===id);
@@ -124,7 +146,7 @@ export function createRoomEngine(config,packs,bindings=null) {
       return {reason:{code:'fixedStage',text:'下一关已指定，不能换关。'}};
     if(!item||!positive(item.usesLeft)) return {reason:{code:'spent',text:'没有剩余次数。'}};
     // Starting kits are static. Check the held layout without rolling a seed.
-    const fits=ref=>engines.get(ref).fits(0,s.bag);
+    const fits=ref=>engines.get(ref).fits(0,s.bag,s.bureauHold);
     const reason=planner.replacementReason(s.plan,index,category,fits);
     if(reason||!commit) return {reason};
     const result=planner.replaceNext(s.plan,index,category,[...s.progressFlags,...s.flags],s.departureFlags,fits);
@@ -153,6 +175,8 @@ export function createRoomEngine(config,packs,bindings=null) {
       limit:config.costLimit,equipment:equipment(s),reports:s.reports,lastSettlement:s.lastSettlement,
       earned:fee(s.reports,config.scorePerCurrency),failed:s.field?.phase==='failed',bag:s.bag};
     if (tool&&['between','supply'].includes(s.phase)) {
+      // This list is independent of the upcoming draw and private flags.
+      controls.capacity=supplies(s).filter(storable).map(item=>({...item,stored:!s.bag.includes(item)}));
       controls.swap={id:tool.id,label:tool.label,usesLeft:s.bag.find(i=>i.instanceId===tool.id)?.usesLeft??0,
         choices:ordinaryCategories.map(category=>({category,reason:swap(s,tool.id,category).reason}))};
     }
@@ -160,7 +184,7 @@ export function createRoomEngine(config,packs,bindings=null) {
       controls.sharedInventory=true;
       if (s.phase==='between' || s.phase==='supply') controls.reportPoints=fee(s.reports.slice(-1),config.scorePerSupplyPoint);
       if (s.phase==='between' || (s.phase==='settlement' && !controls.failed))
-        controls.returnPreview=inventoryManifest(s.bag,s.phase==='between'?'resupply':'finalReturn',config.exchangePoints);
+        controls.returnPreview=manifestFor(s,s.phase==='between'?'resupply':'finalReturn');
       if (s.phase==='supply') controls.returnReceipt=s.returnReceipt;
     }
     return {...child,revision:s.revision,run:controls};
@@ -174,6 +198,7 @@ export function createRoomEngine(config,packs,bindings=null) {
       const {returnReceipt,...rest}=s;
       return {state:{...rest,phase:'field',field,...carried}};
     }
+    if (tool&&s.phase!=='room') return adjustFailure();
     if (shared) return packingRefusal(s.phase==='between'?'可以回管理局补给。':'未进入现场。');
     const hint={room:'请调整携带的支给。',between:'可以回管理局整理。',supply:'请撤回兑换或暂存随行支给。'};
     return packingRefusal(hint[s.phase]);
@@ -213,10 +238,12 @@ export function createRoomEngine(config,packs,bindings=null) {
       return {state:next,scene:result.scene,fieldRecord:result.fieldRecord,message:result.message};
     }
     const params=c.args??{};
+    if (!params || typeof params!=='object' || Array.isArray(params)) return null;
+    const adjust=tool&&['advance','resupply'].includes(c.actionId)&&Object.hasOwn(params,'transfer');
     const oldLaunch=!fieldRound && replaying && c.actionId==='launch' && s.pendingSeed===undefined && c.draw===undefined;
-    if (!params || typeof params!=='object' || Array.isArray(params) ||
-        !sameJSON(Object.keys(params).sort(), tool&&c.actionId==='swap'?['category','id']:['select','upgrade','exchange','refund','store','retrieve'].includes(c.actionId)?['id']:
-          oldLaunch?['seed']:[])) return null;
+    const keys=adjust?['transfer']:tool&&c.actionId==='swap'?['category','id']:
+      ['select','upgrade','exchange','refund','store','retrieve'].includes(c.actionId)?['id']:oldLaunch?['seed']:[];
+    if ((adjust&&!Array.isArray(params.transfer)) || !sameJSON(Object.keys(params).sort(),keys)) return null;
     const id = params.id;
     if(tool&&c.actionId==='swap') return swap(s,id,params.category,true);
     const g = gear.get(id);
@@ -239,7 +266,7 @@ export function createRoomEngine(config,packs,bindings=null) {
         const seed=s.pendingSeed??c.draw??(oldLaunch?params.seed:undefined);
         if (!natural(seed) || seed>0xffffffff) return null;
         const bag = tool?inventory.initial():packBox(s.selected.map(key=>issued(s,key)));
-        const {pendingSeed,...departing}=s;
+        const {pendingSeed,bureauHold,...departing}=s;
         const entry=nextField({...departing,round:s.round+1,plan:planner.generate(seed,s.progressFlags),index:0,bag,health:null,departureFlags:[...s.progressFlags],flags:[],reports:[],points:0});
         // A previously saved room may have a loadout but no draw yet. Pin that
         // first rejected draw once without starting the round or spending anything.
@@ -249,10 +276,11 @@ export function createRoomEngine(config,packs,bindings=null) {
       }
     }
     if ((!fieldRound || shared) && s.phase==='between' && c.actionId==='resupply') {
-      const manifest = inventoryManifest(s.bag,'resupply',config.exchangePoints);
-      const bag=transferInventory(s.bag,manifest);
-      if (shared && !fitsDeparture(s,bag)) return packingRefusal('补给未结算。');
-      return ok({...s,phase:'supply',health:null,bag,
+      const manifest=manifestFor(s,'resupply');
+      const returned={...s,...returnedItems(s,manifest)};
+      const next=adjust?rearrange(returned,params.transfer):returned;
+      if (shared && (!next||!fitsDeparture(next,next.bag))) return tool?adjustFailure():packingRefusal('补给未结算。');
+      return ok({...next,phase:'supply',health:null,
         ...(shared?{field:null,returnReceipt:manifest}:{}),
         points:s.points+manifest.supplyPoints+fee(s.reports.slice(-1),config.scorePerSupplyPoint)});
     }
@@ -283,16 +311,18 @@ export function createRoomEngine(config,packs,bindings=null) {
       }
     }
     if (['between','supply'].includes(s.phase) && c.actionId==='advance') {
-      return nextField(upcoming(s));
+      const next=adjust?rearrange(s,params.transfer):s;
+      return next?nextField(upcoming(next)):adjustFailure();
     }
     if (s.phase==='settlement' && c.actionId==='home') {
       const earned=fee(s.reports,config.scorePerCurrency);
       const {bureauHold,...roomState}=s;
       const finished=s.field.phase==='complete';
-      const receipt=shared && finished ? inventoryManifest(s.bag,'finalReturn',config.exchangePoints) : null;
+      const receipt=shared && finished ? manifestFor(s,'finalReturn') : null;
       const points=receipt?s.points+receipt.supplyPoints:0;
-      return ok({...roomState,phase:'room',wallet:s.wallet+earned,plan:null,field:null,index:0,
-        bag:receipt?transferInventory(s.bag,receipt):[],points,flags:[],departureFlags:[],reports:[],
+      const items=receipt?returnedItems(s,receipt):{bag:[]};
+      return ok({...roomState,...items,phase:'room',wallet:s.wallet+earned,plan:null,field:null,index:0,
+        points,flags:[],departureFlags:[],reports:[],
         lastSettlement:{round:s.round,finished,reports:s.reports,earned,
           ...(receipt?{returnReceipt:receipt,supplyPoints:points}:{})}});
     }
@@ -302,7 +332,9 @@ export function createRoomEngine(config,packs,bindings=null) {
     const reject=reason=>({ok:false,state:s,reason:reason??{code:'unavailable',text:'当前不能执行这项操作。'}});
     // Shared rooms have no loadout arguments. Validate before drawing, and
     // only accept a recorded draw when replaying the corresponding command.
-    if (shared && c?.type==='run' && !(tool&&c.actionId==='swap') && c.args!==undefined && !sameJSON(c.args,{})) return reject();
+    if (shared && c?.type==='run' && c.args!==undefined && !sameJSON(c.args,{})) {
+      if (!tool || !c.args || !['swap','advance','resupply'].includes(c.actionId)) return reject();
+    }
     const draw=needsDraw(s,c);
     if (shared && ledger===null && c?.draw!==undefined) return reject();
     if (ledger===null && draw) c={...c,draw:crypto.getRandomValues(new Uint32Array(1))[0]};

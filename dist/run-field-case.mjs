@@ -86,6 +86,54 @@ export function fieldEvents(row,world,challenge) {
   return challenge?[]:events;
 }
 
+// Check declared prefixes only. No seed, reservation or player choice is
+// consumed here. Different branches must never pool their issued instances.
+export function checkStoryCapacity(itinerary,engines,events) {
+  const {challenge,replacements,regular,chaos,chaosChances,avoidConsecutiveChaos}=itinerary;
+  if(challenge) return;
+  let last=1;
+  for(const {stage,pool} of replacements)
+    if(stage>last&&pool.some(row=>engines.get(row.caseRef).protectedCarry.length)) last=stage;
+  if(last===1) return;
+  const relevant=new Set(replacements.filter(r=>r.stage<=last).flatMap(r=>r.flags));
+  const visited=new Set();
+  function visit(stage,completed,flags,issued,afterChaos) {
+    // With static kits, the completed set also determines all prior supplies.
+    const key=JSON.stringify([stage,[...completed].sort(),[...flags].sort(),afterChaos]);
+    if(visited.has(key)) return;
+    visited.add(key);
+    const rule=replacements.find(r=>r.stage===stage&&r.flags.every(f=>flags.has(f)));
+    if(!rule&&stage===last) return;
+    const canRoll=chaosChances[stage-1]&&!(afterChaos&&avoidConsecutiveChaos);
+    const pool=rule?.pool??(canRoll?[...regular,...chaos]:regular);
+    for(const row of pool) {
+      const ref=row.caseRef,isChaos=chaos.includes(row);
+      if(!isChaos&&completed.has(ref)) continue;
+      const target=engines.get(ref);
+      if(!target.fitsMinimum(issued)) {
+        if(rule) throw new TypeError('现场调度配置不兼容，必要支给无法装入手提箱。');
+        continue; // An impossible ordinary arrival cannot supply a later slot.
+      }
+      if(stage===last) continue;
+      const next=new Set(completed).add(ref),items={...issued,...target.starters};
+      // Evidence-gated events are possible, not guaranteed. Keep both
+      // branches, respecting events triggered by the same evidence.
+      const local=events.get(ref).filter(e=>relevant.has(e.flag)&&!flags.has(e.flag));
+      function complete(from,facts) {
+        const emitted=new Set(flags);
+        for(const e of local) if((e.evidence??[]).every(id=>facts.has(id))) emitted.add(e.flag);
+        visit(stage+1,next,emitted,items,isChaos);
+        for(let i=from;i<local.length;i++) {
+          const {flag,evidence}=local[i];
+          if(!emitted.has(flag)) complete(i+1,new Set([...facts,...evidence]));
+        }
+      }
+      complete(0,new Set());
+    }
+  }
+  visit(1,new Set(),new Set(),{},false);
+}
+
 export function prepareFieldCase(pack,binding,inventory) {
   if(!pack.world||Object.hasOwn(pack,'actions')||binding?.contract!=='system-exploration'||
      binding.caseId!==pack.id||binding.configId!==pack.configId||binding.packVersion!==pack.version)
@@ -110,18 +158,36 @@ export function prepareFieldCase(pack,binding,inventory) {
     // An exhausted turn was committed but the pickup itself was not.
     return result.ok&&Object.hasOwn(result.state.inventory,action.item.instanceId)?{...result,layout}:result;
   }
+  // Interactions may depend on a carried instance even when it isn't
+  // issued here. Include hidden guards and conditional outcomes as well.
+  const required=new Set();
+  const {topics=[],actions=[]}=pack.interactions??{};
+  for(const rule of [...topics,...actions]) {
+    for(const guard of [rule.visibleWhen,rule.requires,...(rule.outcomes??[]).map(o=>o.when)])
+      for(const id of guard?.items??[]) required.add(id);
+  }
   function enter(seed,bag,health,stored=[]) {
-    if(health!==null||stored.length||!inventory&&bag.length||!validPlacements(bag,bag)) return null;
+    if(health!==null||(!inventory&&(bag.length||stored.length))||!validPlacements(bag,bag)) return null;
     const state=engine.createV03Run(seed);
+    // A stored starter must be retrieved explicitly, never issued afresh.
+    if(stored.some(i=>Object.hasOwn(state.inventory,i.instanceId)||required.has(i.instanceId))) return null;
     for(const item of bag) state.inventory[item.instanceId]=item.usesLeft;
     return inventory&&!inventory.bag(state,bag)?null:state;
   }
   // Starter kits are static here. Reject impossible first arrivals before
   // the player can trigger a draw. Unacquired world items cost no slots.
-  if(inventory&&!enter(0,inventory.initial(),null)) throw new TypeError('现场初始支给无法装入手提箱。');
+  const starters=inventory&&enter(0,inventory.initial(),null)?.inventory;
+  if(inventory&&!starters) throw new TypeError('现场初始支给无法装入手提箱。');
+  const protectedCarry=inventory?[...required].filter(id=>!Object.hasOwn(starters,id)):[];
   return {
-    ...engine,v03View,v03Dispatch,enter,
-    fits:(seed,bag)=>!!enter(seed,bag,null),
+    ...engine,v03View,v03Dispatch,enter,starters,protectedCarry,
+    fitsMinimum(issued) {
+      const extra=protectedCarry.filter(id=>Object.hasOwn(issued,id));
+      if(!extra.length) return true;
+      const carried=Object.fromEntries(extra.map(id=>[id,issued[id]]));
+      return !!inventory.bag({inventory:{...starters,...carried}});
+    },
+    fits:(seed,bag,stored)=>!!enter(seed,bag,null,stored),
     carry:(field,previous,layout)=>({bag:inventory?inventory.bag(field,previous.bag,layout):[],health:null}),
     report({report,elapsed}) {
       const {score,endingLabel,outcome,handoverSteps,notes}=report;
