@@ -58,3 +58,11 @@ node tools/field/verify-capacity.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE"
 node tools/field/browser-capacity.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE" "$PLAYWRIGHT_MODULE" "$CHROME"
 node tools/field/browser-capacity.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE" "$PLAYWRIGHT_MODULE" "$CHROME" --baseline
 ```
+
+执行 `node tools/field/verify-guards.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE"`，核对新档双证、与／或条件、可选及不可达证据和真实 2×2 冲突。必得条件由数据判定，其余仅采信单案引擎在内存中执行送还并进入 `complete` 后的证据。只尝试直达移动和话题依赖链，未证实的组合不据此拒绝登记。
+
+执行 `node tools/field/browser-guards.mjs "$CANDIDATE_DATA" "$REFERENCE_TREE" "$PLAYWRIGHT_MODULE" "$CHROME"`。仅在已复制 `browser-guards.mjs` 和 `capacity-guards.mjs` 的 fe237208 导出目录追加 `--baseline`，复现王道 R10 双证条件误拒。修订版默认自然抽取王道 R10 和其他首关，分别结案进入轻装、重装剧情。真实 2×2 冲突须显示重试，无出征按钮且不建档。
+
+三关新档首关用相机后寄存，二关结案后跨页取回原相机并寄存 `new-0`，核对直行剩 4 次、冷读与通关归局。第三关抽到混沌时关闭该临时上下文重试。
+
+真实五关另须验证首关未配发某物、下一关唯一身份动作却依赖该物的路径。本轮容量专项不处理此缺件问题。

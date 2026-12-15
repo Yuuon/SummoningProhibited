@@ -86,6 +86,108 @@ export function fieldEvents(row,world,challenge) {
   return challenge?[]:events;
 }
 
+// A completed voluntary return always has an identity check and ONE
+// accepted offer. Only the consent record can be added after its exclusions.
+// Use the field engine for unresolved flags. An unproved branch
+// cannot justify rejecting a registration. Departure still checks the actual bag.
+function completionFlags(world,engine,events,rules) {
+  const {negotiation,identityProof,identitySources}=world;
+  const {identity,opening}=negotiation;
+  const emits=facts=>new Set(events.filter(e=>(e.evidence??[]).every(id=>facts.has(id))).map(e=>e.flag));
+  const fixed=emits(new Set());
+  if(events.every(e=>fixed.has(e.flag))) return [fixed];
+  const records=new Map(world.facts.map(f=>[f.id,f]));
+  const subject=world.entities.find(e=>e.summoned);
+  const alternatives=[];
+  for(const offer of negotiation.offers) {
+    const required=[...offer.requires,...(offer.visibleWith??[]),...(offer.requiredActions??[]).map(r=>r.record)];
+    const must=new Set([...required,...(identity?.visibleWith??[])]);
+    if(opening!==undefined) must.add(opening);
+    if(offer.excludes?.some(id=>must.has(id))) continue;
+    const proofs=new Set(identityProof.filter(id=>!offer.excludes?.includes(id)));
+    const groups=new Map();
+    for(const id of proofs) {
+      const {source}=records.get(id);
+      groups.set(source,groups.has(source)?null:id);
+    }
+    if(groups.size<identitySources) continue;
+    // A particular record is indispensable only if removing it drops
+    // the number of distinct available sources below the threshold.
+    if(groups.size===identitySources)
+      for(const id of groups.values()) if(id!==null) must.add(id);
+    if(offer.consent!==undefined) must.add(offer.consent);
+    alternatives.push({offer,required,proofs,flags:emits(must)});
+  }
+  // Intersect flags, not facts: distinct offers may emit the same flag
+  // through different evidence conjunctions. Most cases end here.
+  if(alternatives.length&&alternatives.every(a=>events.every(e=>a.flags.has(e.flag))))
+    return [alternatives[0].flags];
+
+  // Suggest direct moves and topic dependencies only. The isolated field
+  // decides which actions can run and what evidence survives a full return.
+  function witness(offer,proof,wanted) {
+    let state=engine.createV03Run(0),view=engine.v03View(state);
+    const action=id=>view.actions.find(a=>a.id===id);
+    function step(actionId) {
+      const a=action(actionId);
+      if(!a?.enabled) return false;
+      const result=engine.v03Dispatch(state,{actionId,type:a.type,args:a.args,revision:state.revision});
+      if(!result.ok||result.state.phase==='failed') return false;
+      ({state,view}=result);
+      return true;
+    }
+    function reach(to) {
+      if(state.position===to) return true;
+      const link=world.links.find(l=>l.from===state.position&&l.to===to&&action('move:'+l.id)?.enabled);
+      return link&&step('move:'+link.id);
+    }
+    const pending=new Set();
+    function learn(id) {
+      if(state.evidence.includes(id)) return true;
+      if(pending.has(id)) return false;
+      pending.add(id);
+      const topic=world.fieldwork.topics.find(t=>t.records.includes(id));
+      return topic&&(topic.visibleWith??[]).every(learn)&&(topic.requires??[]).every(learn)&&
+        reach(topic.at)&&step([topic.kind,topic.target,topic.id].join(':'));
+    }
+    if(!proof.every(learn)||!(identity?.visibleWith??[]).every(learn)||!reach(subject.at)||
+       !step('verify:'+subject.id)) return;
+    const negotiate='negotiate:'+subject.id;
+    if(action(negotiate)&&!step(negotiate)) return;
+    if(wanted.every(learn)&&reach(subject.at)&&step('offer:'+subject.id+':'+offer.id)&&
+       step('return:'+subject.id)&&state.phase==='complete') return new Set(state.evidence);
+  }
+
+  // Try one minimal proof per alternative and the declared event conjunctions,
+  // not the power set of facts. Re-evaluate ALL events on each same-case witness.
+  const goals=[[],...events.map(e=>e.evidence??[])];
+  for(const {flags} of rules) if(flags.length>1)
+    goals.push(events.filter(e=>flags.includes(e.flag)).flatMap(e=>e.evidence??[]));
+  const outcomes=new Map();
+  for(const {offer,required,proofs} of alternatives) {
+    const ids=[...proofs];
+    function check(extra,available) {
+      const sources=new Map();
+      for(const id of [...extra,...required,...available]) {
+        const source=records.get(id).source;
+        if(proofs.has(id)&&!sources.has(source)) sources.set(source,id);
+        if(sources.size===identitySources) break;
+      }
+      if(sources.size<identitySources) return;
+      const wanted=[...required,...extra.filter(id=>id!==offer.consent)];
+      const facts=witness(offer,[...sources.values()],wanted);
+      if(facts) {
+        const flags=emits(facts);
+        outcomes.set(JSON.stringify([...flags].sort()),flags);
+      }
+    }
+    for(const goal of goals) check(goal,ids);
+    // A fallback may need a different subset of independent sources.
+    if(ids.length>identitySources) for(const id of ids) check([],ids.filter(other=>other!==id));
+  }
+  return [...outcomes.values()];
+}
+
 // Check declared prefixes only. No seed, reservation or player choice is
 // consumed here. Different branches must never pool their issued instances.
 export function checkStoryCapacity(itinerary,engines,events) {
@@ -96,7 +198,7 @@ export function checkStoryCapacity(itinerary,engines,events) {
     if(stage>last&&pool.some(row=>engines.get(row.caseRef).protectedCarry.length)) last=stage;
   if(last===1) return;
   const relevant=new Set(replacements.filter(r=>r.stage<=last).flatMap(r=>r.flags));
-  const visited=new Set();
+  const visited=new Set(),outcomes=new Map();
   function visit(stage,completed,flags,issued,afterChaos) {
     // With static kits, the completed set also determines all prior supplies.
     const key=JSON.stringify([stage,[...completed].sort(),[...flags].sort(),afterChaos]);
@@ -116,19 +218,12 @@ export function checkStoryCapacity(itinerary,engines,events) {
       }
       if(stage===last) continue;
       const next=new Set(completed).add(ref),items={...issued,...target.starters};
-      // Evidence-gated events are possible, not guaranteed. Keep both
-      // branches, respecting events triggered by the same evidence.
-      const local=events.get(ref).filter(e=>relevant.has(e.flag)&&!flags.has(e.flag));
-      function complete(from,facts) {
-        const emitted=new Set(flags);
-        for(const e of local) if((e.evidence??[]).every(id=>facts.has(id))) emitted.add(e.flag);
-        visit(stage+1,next,emitted,items,isChaos);
-        for(let i=from;i<local.length;i++) {
-          const {flag,evidence}=local[i];
-          if(!emitted.has(flag)) complete(i+1,new Set([...facts,...evidence]));
-        }
+      if(!outcomes.has(ref)) {
+        const local=events.get(ref).filter(e=>relevant.has(e.flag));
+        outcomes.set(ref,target.completionFlags(local,replacements));
       }
-      complete(0,new Set());
+      for(const emitted of outcomes.get(ref))
+        visit(stage+1,next,new Set([...flags,...emitted]),items,isChaos);
     }
   }
   visit(1,new Set(),new Set(),{},false);
@@ -181,6 +276,7 @@ export function prepareFieldCase(pack,binding,inventory) {
   const protectedCarry=inventory?[...required].filter(id=>!Object.hasOwn(starters,id)):[];
   return {
     ...engine,v03View,v03Dispatch,enter,starters,protectedCarry,
+    completionFlags:(events,rules)=>completionFlags(pack.world,engine,events,rules),
     fitsMinimum(issued) {
       const extra=protectedCarry.filter(id=>Object.hasOwn(issued,id));
       if(!extra.length) return true;
