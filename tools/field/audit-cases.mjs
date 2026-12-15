@@ -279,17 +279,35 @@ function verifyResult({pack,map,candidate},state) {
   assert(history.slice(0,receipt.revision-1).some(({event:e})=>
     e.type==='identified'&&e.outcome==='confirmed'&&e.target===subject));
   assert(receipt.consent===true&&receipt.recipientId===subject&&receipt.revision<history.length);
-  assert.deepEqual([agreement.event.type,agreement.event.target,agreement.event.offer],
+  const {handoff}=world;
+  if(handoff) {
+    assert(!world.negotiation&&!candidate&&handoff.recipient===subject);
+    let revision=history.findIndex(h=>h.event.type==='identified'&&h.event.outcome==='confirmed'&&h.event.target===subject)+1;
+    for(const [verb,type,target,record] of [
+      ['request','requested',subject,handoff.request],['reserve','reserved',handoff.attendant,handoff.reservation],
+      ['receive','received',handoff.attendant,handoff.placement],['acknowledge','acknowledged',subject,handoff.consent],
+    ]) {
+      const index=history.findIndex(h=>h.id===verb+':'+target);
+      assert(index>=revision&&state.field.evidence.includes(record));
+      assert.deepEqual(history[index],{id:verb+':'+target,args:{targetId:target},event:{type,target,facts:[record]}});
+      revision=index+1;
+    }
+    assert.deepEqual(receipt,{recipientId:subject,consent:true,offerId:'acknowledge:'+subject,
+      evidenceId:handoff.placement,revision,elapsed:state.field.elapsed});
+    assert.equal(revision,history.length-1);
+    assert(!Object.hasOwn(last.event,'offer')&&!Object.hasOwn(report,'endingId'));
+  } else assert.deepEqual([agreement.event.type,agreement.event.target,agreement.event.offer],
     ['agreed',subject,receipt.offerId]);
   for(const basis of receipt.actionBasis??[]) {
     const origin=history[basis.revision-1];
     assert(basis.revision<receipt.revision&&origin.id===basis.actionId&&origin.event.facts.includes(basis.record));
   }
+  const endingId=handoff?undefined:receipt.offerId;
   assert.deepEqual([last.id,last.event.type,last.event.target,last.event.basis,last.event.offer],
-    ['return:'+subject,'returned',subject,'voluntary',receipt.offerId]);
+    ['return:'+subject,'returned',subject,'voluntary',endingId]);
   assert.deepEqual(report.returnAuthorization,{target:subject,kind:'voluntary',consent:true});
-  assert.equal(report.endingId,receipt.offerId);
-  const ending=story.endings.find(e=>e.when.offer===receipt.offerId&&e.when.target===subject&&e.when.basis==='voluntary');
+  assert.equal(report.endingId,endingId);
+  const ending=story.endings.find(e=>e.when.offer===endingId&&e.when.target===subject&&e.when.basis==='voluntary');
   assert(ending?.result&&ending.result===report.outcome.result);
   if(candidate) {
     const sourceId=map.actions[agreement.id].id;

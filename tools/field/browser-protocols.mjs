@@ -26,28 +26,52 @@ export async function sample() {
   for(const scriptId of scripts) {
     stage=scriptId+' 原包及审计';
     const r=table.find(row=>row.rowId===scriptId);
-    assert(r?.scope==='full'&&r.ledgerStatus==='isolated-candidate','暂停或非完整候选案');
+    assert(r?.scope==='full'&&['isolated-candidate','running-reference'].includes(r.ledgerStatus),'暂停或非完整来源');
     const {category,direct:d}=r;
-    assert(r.sourceVerified===true&&r.candidateVerified===true&&r.categoryVerified===true&&r.conversion==='unchanged'&&
+    assert(r.sourceVerified===true&&r.categoryVerified===true&&r.conversion==='unchanged'&&
       d?.passed===true&&d.settled===true&&d.completion&&!d.failure&&!r.failure,'未通过原包直连');
     assert.deepEqual(d.strict,{build:true,registerForAdmission:true});
     const {binding,producer,sourceMap,sourceMapSha256,source:origin,cells}=catalog.find(c=>c.rowId===scriptId);
-    assert.deepEqual(r.production,{binding,producer,sourceMap,sourceMapSha256,bundle:'pack-and-map',verified:true});
-    assert.deepEqual(r.source,{kind:r.ledgerStatus,...origin});
-    for(const k of ['id','file','version','sha256']) assert.equal(r.candidate[k],origin[k],k);
-    assert.deepEqual([r.cells,d.first,d.caseId],[cells,binding.caseId,binding.caseId]);
     const bytes=pinned(binding.path,binding.packSha256),pack=JSON.parse(bytes);
     const map=JSON.parse(pinned(sourceMap,sourceMapSha256));
-    assert.deepEqual([map.row,map.source,map.target.caseId,bind(pack,map)],[scriptId,origin,pack.id,binding]);
+    assert.deepEqual(r.production,{binding,producer,sourceMap,sourceMapSha256,
+      bundle:map.original?'file-manifest':'pack-and-map',verified:true});
+    assert.deepEqual([r.cells,d.first,d.caseId],[cells,binding.caseId,binding.caseId]);
+    assert.deepEqual([map.row??map.rowId??map.original?.row,map.cells??map.original?.cells,map.source],[scriptId,cells,origin]);
+    if(r.ledgerStatus==='running-reference') {
+      const {revision,profile,selector='campaign='+profile,files=map.references}=origin;
+      assert(revision&&files[origin.path??origin.file]===origin.sha256&&!r.candidate&&
+        (pack.world.handoff||pack.world.procedures));
+      assert.deepEqual(r.source,{kind:r.ledgerStatus,revision,selector,files});
+      if(map.original) {
+        assert.equal(map.target.selector,'case='+pack.id);
+        const entry={id:pack.id,label:pack.title,localPreview:true};
+        assert.equal(binding.bundleSha256,digest({[binding.path]:binding.packSha256,'source-map.json':sourceMapSha256,
+          'comparison-entry.json':digest(entry)}));
+      } else assert.deepEqual(bind(pack,map),binding);
+    } else {
+      assert.equal(r.candidateVerified,true);
+      assert.deepEqual(r.source,{kind:r.ledgerStatus,...origin});
+      for(const k of ['id','file','version','sha256']) assert.equal(r.candidate[k],origin[k],k);
+      assert.deepEqual([map.row,map.source,map.target.caseId,bind(pack,map)],[scriptId,origin,pack.id,binding]);
+    }
     assert.equal(binding.readerVersion,'unified-1');
-    const protocols=['localPassage','undertaking','localHandoff','obligations','transfer','relief'].filter(k=>pack.world[k]);
+    const protocols=['localPassage','undertaking','localHandoff','obligations','transfer','relief',
+      'handoff','procedures','carriedReturn','localPublication'].filter(k=>pack.world[k]);
     if(pack.world.fieldwork?.relocations?.length) protocols.push('relocate');
     assert.equal(protocols.length,1,'缺少唯一现场协议');
     kinds.add(protocols[0]);
     assert.equal(digest(d.actions),r.routeSha256,'主路线不符');
     assert.equal(d.actions.length,r.routeSteps);
-    assert.deepEqual(d.actions.slice(-2),['offer:'+d.completion.subject+':'+d.completion.endingId,d.completion.returnAction]);
-    assert(d.actions.every(id=>Object.hasOwn(map.actions,id)||Object.hasOwn(map.edges,id)));
+    const {subject,endingId,returnAction}=d.completion;
+    assert.equal(returnAction,'return:'+subject);
+    if(pack.world.handoff) {
+      assert.equal(pack.world.handoff.recipient,subject);
+      assert.equal(endingId,undefined);
+      assert.deepEqual(d.actions.slice(-2),['acknowledge:'+subject,returnAction]);
+    } else assert.deepEqual(d.actions.slice(-2),['offer:'+subject+':'+endingId,returnAction]);
+    const ids=[map.actions,map.edges].flatMap(list=>Array.isArray(list)?list.map(p=>p.worldId):Object.keys(list));
+    assert(new Set(ids).size===ids.length&&d.actions.every(id=>ids.includes(id)));
     routes.set(pack.id,d);
     rows.push({id:pack.id,binding,localPreview:true,roundOnly:true,
       round:{scriptId,category,weight:1,inventoryMode:'shared-field'}});
@@ -55,8 +79,9 @@ export async function sample() {
   }
   stage='两关严格准入';
   assert(kinds.has('localPassage')&&kinds.has('undertaking')||kinds.has('localHandoff')&&kinds.has('obligations')||
+    kinds.has('handoff')&&kinds.has('procedures')||kinds.has('carriedReturn')&&kinds.has('localPublication')||
     kinds.size===2&&[...kinds].every(k=>['relocate','transfer','relief'].includes(k)),
-    '需要通行和承诺各一案，交接和解约各一案，或移动、交割、接岗中不同的两组');
+    '现场协议配对不符');
   const round=await build({rows,data});
   assert.equal(round.packs.size,2);
   assert.deepEqual(round.rows,rows);
@@ -74,6 +99,151 @@ function acquired(f,fact,id) {
   return revision;
 }
 
+const resolution=w=>w.handoff||w.procedures||w.carriedReturn||w.localPublication;
+function resolutionPrerequisites(w,f,a,verb,subject,here) {
+  const {handoff:h,procedures:[p]=[],carriedReturn:c,localPublication:l,negotiation:n}=w;
+  const {targetId,materialId,materialIds,optionId,offerId}=a.args;
+  if(targetId) assert(here(targetId));
+  const check=(target,cost,args={})=>{
+    assert.deepEqual([a.args,a.cost],[{targetId:target,...args},cost]);
+    assert(!f.consentReceipt&&f.verified===subject);
+  };
+  if(verb==='compare') {
+    if(materialId) {
+      acquired(f,materialId);
+      assert.deepEqual([a.args,a.cost],[{targetId:subject,materialId},1]);
+      return w.entities.find(e=>e.summoned).comparisons.find(r=>r.material===materialId).result;
+    }
+    const [rule]=n.materialChecks;
+    check(subject,rule.cost,{materialIds:rule.materials});
+    assert(f.history.some(h=>h.event.type==='opened'&&h.event.target===subject));
+    for(const id of materialIds) acquired(f,id);
+    return rule.resultFact;
+  }
+  if(h&&['request','reserve','receive','acknowledge'].includes(verb)) {
+    const [target,required,fact,type]={
+      request:[subject,null,h.request,'requested'],reserve:[h.attendant,h.request,h.reservation,'reserved'],
+      receive:[h.attendant,h.reservation,h.placement,'received'],acknowledge:[subject,h.placement,h.consent,'acknowledged'],
+    }[verb];
+    check(target,verb==='receive'?h.cost:1);
+    if(required) acquired(f,required);
+    if(verb==='receive') assert(here(h.beneficiary));
+    return {target,type,facts:[fact]};
+  }
+  if(optionId) {
+    const o=p.options.find(o=>o.id===optionId),prepared=verb==='prepareProcedure';
+    check(o.handler,prepared?o.prepareCost:o.completeCost,{procedureId:p.id,optionId});
+    assert.equal(f.position,o.at);
+    acquired(f,n.opening,'negotiate:'+subject);
+    for(const id of o.prepareRequires) acquired(f,id);
+    if(!prepared) {
+      assert(!f.procedureRecords[p.id].effective);
+      return acquired(f,o.preparedFact,['prepareProcedure',o.handler,p.id,o.id].join(':'));
+    }
+  }
+  if(verb==='authorizeCarry') {
+    check(subject,c.cost,{permitId:c.id});
+    assert(f.objectHolders[c.instanceId]===subject&&!Object.hasOwn(f.inventory,c.instanceId));
+    return acquired(f,c.compared,'compare:'+subject+':'+c.compared);
+  }
+  if(verb==='haltPublication'||verb==='resolvePublicationConflict') {
+    const stop=verb==='haltPublication';
+    check(stop?l.target:subject,stop?l.cost:l.conflict.cost,{publicationId:l.id});
+    assert.deepEqual(Object.values(f.localPublicationState.path.outputs),Array(2).fill(stop?'open':'stopped'));
+    return stop?acquired(f,l.compared,'compare:'+subject+':'+l.compared):
+      acquired(f,l.resultFact,'haltPublication:'+l.target+':'+l.id);
+  }
+  if(verb==='offer') {
+    check(subject,1,{offerId});
+    assert(f.history.some(h=>h.event.type==='opened'&&h.event.target===subject));
+    const offer=n.offers.find(o=>o.id===offerId);
+    for(const id of offer.requires) acquired(f,id);
+    const proof=p?f.procedureRecords[p.id].effective:c?f.carriedReturnState.permission:f.localPublicationState.resolution;
+    if(p) assert.equal(proof.optionId,offer.procedure.optionId);
+    return proof.revision;
+  }
+  if(verb==='return') {
+    assert(f.consentReceipt?.consent&&f.consentReceipt.recipientId===subject&&f.verified===subject);
+    assert.deepEqual(a.args,{targetId:subject});
+  }
+}
+
+function resolutionResult(w,before,f,next,basis) {
+  const {id,event:e,args}=f.history.at(-1),{revision}=f;
+  const {handoff:h,procedures:[p]=[],carriedReturn:c,localPublication:l}=w;
+  const subject=w.entities.find(x=>x.summoned).id;
+  assert.deepEqual(f.inventory,before.inventory);
+  if(p) assert.equal(f.firstEntrance,before.firstEntrance??w.fieldwork.routes.find(r=>r.id===args.edgeId)?.entrance??null);
+  if(e.type==='compared') assert.deepEqual(e.facts,[basis]);
+  if(h&&basis&&e.type!=='compared') assert.deepEqual(e,basis);
+  if(args.optionId) {
+    const option=p.options.find(o=>o.id===args.optionId);
+    const record={procedureId:p.id,optionId:option.id,at:option.at,handler:option.handler,revision};
+    if(basis) Object.assign(record,{preparedRevision:basis,beneficiaries:p.beneficiaries,
+      basis:{evidenceId:option.resultFact,source:w.facts.find(x=>x.id===option.resultFact).source}});
+    assert.deepEqual(e,{type:basis?'procedure-effective':'procedure-prepared',at:option.at,target:option.handler,
+      procedure:record,facts:basis?[p.effectiveFact,option.resultFact]:[option.preparedFact]});
+    const state=f.procedureRecords[p.id];
+    assert.deepEqual(basis?state.effective:state.prepared[option.id],record);
+  }
+  if(c) {
+    assert.equal(f.objectHolders[c.instanceId],subject);
+    if(args.permitId) {
+      const permission={permitId:c.id,instanceId:c.instanceId,holderId:subject,at:c.at,revision,comparedRevision:basis};
+      assert.deepEqual(e,{type:'carry-authorized',target:subject,variant:c.id,at:c.at,permission,facts:[c.resultFact]});
+      assert.deepEqual(f.carriedReturnState.permission,permission);
+    }
+    if(e.type==='returned') {
+      const departure={recipientId:subject,at:c.at,revision,
+        carried:[{instanceId:c.instanceId,holderId:subject,permissionRevision:f.consentReceipt.fieldEffectRevision}]};
+      assert.deepEqual(e.departure,departure);
+      assert.deepEqual(f.carriedReturnState.departure,departure);
+    } else assert.equal(f.carriedReturnState.departure,null);
+  }
+  if(l) {
+    const {pathId,materialId,at,target,conflict}=l,state=f.localPublicationState;
+    if(args.edgeId===l.arrival.edgeId) assert.deepEqual(e.publicationOutputs,['print','dispatch'].map(kind=>
+      ({pathId,materialId,at,target,kind,delivered:!before.localPublicationState.stop})));
+    if(id.startsWith('haltPublication:')) {
+      const outputs={print:'stopped',dispatch:'stopped'};
+      assert.deepEqual(state.path.outputs,outputs);
+      assert.deepEqual(e.stop,{pathId,materialId,at,target,outputs,publicationId:l.id,revision,comparedRevision:basis});
+      assert.deepEqual([e.type,e.target,e.facts,state.stop],['publication-stopped',target,[l.resultFact],e.stop]);
+    }
+    if(id.startsWith('resolvePublicationConflict:')) {
+      assert.equal(state.conflict.status,'resolved');
+      assert.deepEqual(e.resolution,{conflictId:conflict.id,actor:subject,counterpart:conflict.counterpart,
+        materialId,at:conflict.at,revision,stopRevision:basis});
+      assert.deepEqual([e.type,e.target,e.facts,state.resolution],
+        ['publication-conflict-resolved',subject,[conflict.resultFact],e.resolution]);
+    }
+  }
+  const send='return:'+subject;
+  if(e.type==='agreed'||e.type==='acknowledged') {
+    const receipt=f.consentReceipt;
+    assert.deepEqual([e.target,receipt.recipientId,receipt.consent,receipt.offerId,receipt.revision,receipt.elapsed],
+      [subject,subject,true,h?id:e.offer,revision,f.elapsed]);
+    if(h) assert.equal(receipt.evidenceId,h.placement);
+    else {
+      const key=p?'procedureRevision':'fieldEffectRevision';
+      assert(basis&&basis<revision);
+      assert.deepEqual([receipt[key],e[key]],[basis,basis]);
+    }
+    assert.deepEqual(next.actions.map(a=>a.id),[send]);
+  } else if(id!==send) assert.equal(f.consentReceipt,null);
+  if(f.phase==='explore') {
+    const available=id=>!!action(next,id)?.enabled;
+    assert.equal(available(send),!!f.consentReceipt);
+    const local=w.entities.find(x=>x.id===subject).at===f.position&&!f.consentReceipt;
+    if(h) assert.equal(available('acknowledge:'+subject),local&&f.evidence.includes(h.placement));
+    else for(const offer of w.negotiation.offers) {
+      const proof=p?f.procedureRecords[p.id].effective:c?f.carriedReturnState.permission:f.localPublicationState.resolution;
+      const ready=!!proof&&(!p||proof.optionId===offer.procedure.optionId);
+      assert.equal(available('offer:'+subject+':'+offer.id),local&&ready);
+    }
+  }
+}
+
 // Check actual acquisitions before clicking, then match their revisions to the receipt.
 export function prerequisites(w,f,a,view) {
   const {localPassage:p,undertaking:u,negotiation:n,localHandoff:h,obligations:[o]=[]}=w,rule=p??u??h??o;
@@ -81,6 +251,7 @@ export function prerequisites(w,f,a,view) {
   const verb=a.id.split(':')[0];
   const {transfer:t,relief:r,fieldwork:work}=w;
   const here=id=>(f.actorPositions?.[id]??w.entities.find(e=>e.id===id)?.at)===f.position;
+  if(resolution(w)) return resolutionPrerequisites(w,f,a,verb,subject,here);
   if(verb==='compare'&&t) {
     const point=w.entities.find(e=>e.id===a.args.targetId);
     const check=point.checks.find(c=>c.material===a.args.materialId);
@@ -150,6 +321,7 @@ export function prerequisites(w,f,a,view) {
 }
 
 export function protocol(w,before,f,next,basis) {
+  if(resolution(w)) return resolutionResult(w,before,f,next,basis);
   const {id,event}=f.history.at(-1);
   const {localPassage:p,undertaking:u,negotiation:n,localHandoff:h,obligations:[o]=[]}=w;
   const {id:subject,at:start}=w.entities.find(e=>e.summoned),at=n.identity?.at??start;
@@ -331,22 +503,24 @@ async function play(context,{config,data,engine,rows,packs,routes}) {
     stage=[config.cases[f.caseId].scriptId,f.revision+1,f.position,id].join(' ');
     assert(a?.enabled,a?.disabledReason?.text??'未公开行动');
     const send=id.startsWith('return:');
-    const boundary=/^(compare|divertPassage|clearPassage|sign|readyCollaborator|completeHandoff|releaseObligation|relocate|transfer|dispatch|takeover|offer):/.test(id);
+    const boundary=/^(compare|divertPassage|clearPassage|sign|readyCollaborator|completeHandoff|releaseObligation|relocate|transfer|dispatch|takeover|offer|request|reserve|receive|acknowledge|prepareProcedure|completeProcedure|authorizeCarry|haltPublication|resolvePublicationConflict):/.test(id);
     if(boundary&&coldRevision!==s.revision) assert.deepEqual(await read(true),s);
     const basis=prerequisites(world,f,a,view);
     assert.equal(!!a.fieldReturn,send);
-    const bytes=send?await raw():null;
+    const confirm=/^(receive|completeProcedure|authorizeCarry|haltPublication):/.test(id);
+    assert.deepEqual([!!a.fieldConfirmation,!!a.requiresConfirmation],[confirm,confirm||send]);
+    const mode=send?'field-return':'field-action',bytes=send||confirm?await raw():null;
     await select(view,id);
-    assert.equal((await debug()).dialogKind==='confirm',send);
-    if(send) {
-      assert.equal((await debug()).confirmMode,'field-return');
+    assert.equal((await debug()).dialogKind==='confirm',send||confirm);
+    if(send||confirm) {
+      assert.equal((await debug()).confirmMode,mode);
       assert.equal(await raw(),bytes);
       await click('confirm-cancel');
-      assert.equal(await raw(),bytes,'取消送还写档');
+      assert.equal(await raw(),bytes,'取消操作写档');
       const option=(await debug()).hits.find(h=>h.actionId===id);
       assert(option&&!option.disabled);
       await click(option.id);
-      assert.equal((await debug()).confirmMode,'field-return');
+      assert.equal((await debug()).confirmMode,mode);
       assert.equal(await raw(),bytes);
       await click('confirm-ok');
     }
@@ -376,6 +550,14 @@ async function play(context,{config,data,engine,rows,packs,routes}) {
       .map(e=>[e.id,e.at])):undefined);
     assert.deepEqual(f.localHandoffState,pack.world.localHandoff?{ready:null,complete:null}:undefined);
     assert.deepEqual(f.obligations,pack.world.obligations&&{[pack.world.obligations[0].relationId]:'active'});
+    if(resolution(pack.world)) {
+      const {carriedReturn,procedures,localPublication}=pack.world;
+      assert.deepEqual(f.objectHolders,carriedReturn&&{[carriedReturn.instanceId]:carriedReturn.holder});
+      assert.deepEqual(f.carriedReturnState,carriedReturn&&{permission:null,seizure:null,departure:null});
+      assert.deepEqual(f.procedureRecords,procedures&&{[procedures[0].id]:{prepared:{},effective:null}});
+      assert.deepEqual(f.localPublicationState?.received,localPublication&&[]);
+      assert.equal(f.firstEntrance,pack.world.fieldwork?null:undefined);
+    }
     assert.deepEqual(engine.reviewField(s).records,[]);
     for(const id of actions) s=await step(s,id,pack.world);
     const {verified,consentReceipt,report,history}=s.field,last=history.at(-1);

@@ -1,9 +1,12 @@
 import {derivedEvidenceSource} from './evidence-origin.mjs';
 
 export function createWorldFieldwork(rule,{assert,only,index,records,facts,places,entities,subject,openedBySubject,
-  participants,atPlace,items,shared,world,moving,point,key}) {
+  participants,atPlace,items,shared,world,moving,point,key,links}) {
   assert(only(rule,['topics','actors','anchors','relocations','routes',...(shared?['pickups']:[])])&&
-    (rule.routes===undefined||Array.isArray(rule.routes)&&!rule.routes.length));
+    (rule.routes===undefined||Array.isArray(rule.routes)&&(!rule.routes.length||world.procedures)));
+  const routes=index(rule.routes??[]);
+  for(const row of routes.values()) assert(only(row,['id','entrance','moves'])&&links.has(row.id)&&
+    key(row.entrance)&&Array.isArray(row.moves)&&!row.moves.length);
   const topics=index(rule.topics);
   const {actors:people=[],anchors:groups=[],relocations:moves=[]}=rule;
   const actors=index(people),anchors=index(groups),relocations=index(moves);
@@ -78,6 +81,9 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
         assert(key(fact.source)&&!entities.has(fact.source)&&
           (!sourceByActor.has(row.target)||sourceByActor.get(row.target)===fact.source));
         sourceByActor.set(row.target,fact.source);
+      } else if(world.procedures) {
+        // These records name their documentary source separately from the person or object.
+        assert(key(fact.source)&&!entities.has(fact.source)&&peers.length===1);
       } else assert(peers.some(t=>t.target===fact.source));
       if(peers.length===1) assert(row.independent===undefined);
       else assert(row.independent===true&&row.records.length===1&&fact.kind==='fact'&&!fact.identifies&&
@@ -114,5 +120,5 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
     Object.assign(event,{type:'relocated',variant:move.id,from:move.at,to:move.to,actors:[...move.actors]});
     return learn([move.resultFact]);
   }
-  return {origins,candidates,guardedReads,present,canAttend,layout,anchors,independent,relocate,move};
+  return {origins,candidates,routes,guardedReads,present,canAttend,layout,anchors,independent,relocate,move};
 }
