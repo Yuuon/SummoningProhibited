@@ -110,9 +110,10 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
     const [offer]=n.offers,[refusal]=refusals,checks=n.materialChecks??[];
     const {target,at,to,resultFact:fact,actors:party}=move;
     const destination=n.identity.at,transfer=party.includes(subject);
-    const [answer]=offer.requires;
-    const issued=[...rule.topics.flatMap(t=>t.records),fact,...checks.map(c=>c.resultFact),refusal.claim];
-    assert(only(offer,['id','requires','present','visibleWith','excludes','basisAction'])&&
+    const [answer]=offer.requires,signature=world.undertaking;
+    const issued=[...rule.topics.flatMap(t=>t.records),fact,...checks.map(c=>c.resultFact),refusal.claim,
+      ...(signature?[signature.receiptFact]:[])];
+    assert(only(offer,['id','requires','visibleWith','excludes','basisAction',signature?'undertaking':'present'])&&
       sameJSON(offer.basisAction,{actionId:['relocate',target,move.id].join(':'),target,at,fact})&&
       sameJSON(offer.requires,[answer,fact])&&sameJSON(offer.visibleWith,[])&&
       records(issued)&&issued.length===facts.size&&new Set(issued).size===facts.size&&
@@ -134,6 +135,17 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
       (party.length===1?party[0]===target&&!anchors.size:
         entities.get(target).kind==='object'&&sameJSON(groups,[{id:target,actors:party}])));
 
+    if(signature) {
+      // A single bystander leaves. A different person signs at the same
+      // location, once both the departure and the independent read exist.
+      const support=rule.topics.find(t=>t.records.includes(signature.subjectOfTransfer));
+      assert(!transfer&&party.length===1&&actors.size===1&&!routes.size&&!checks.length&&
+        !move.requires.length&&signature.at===at&&signature.signer!==target&&answer===signature.receiptFact&&
+        sameJSON(signature.requires,[fact,signature.subjectOfTransfer])&&sameJSON(signature.excludes,move.excludes)&&
+        support&&support.at!==at&&sameJSON(support.hideWith,move.excludes)&&!identityProof.includes(signature.subjectOfTransfer)&&
+        rule.topics.every(t=>t.kind==='read'&&entities.get(t.target).kind==='object'&&!t.present&&!t.requires.length));
+      return;
+    }
     if(checks.length) {
       const [check]=checks;
       assert(checks.length===1&&check.resultFact===answer&&sameJSON(check.requires,[fact])&&
@@ -194,7 +206,7 @@ export function createWorldFieldwork(rule,{assert,only,index,records,facts,place
         assert(key(fact.source)&&!entities.has(fact.source)&&
           (!sourceByActor.has(row.target)||sourceByActor.get(row.target)===fact.source));
         sourceByActor.set(row.target,fact.source);
-      } else if(world.relief?.verification||world.procedures||world.publicCorrection&&fact.source!==row.target) {
+      } else if(world.undertaking?.priorSignature||world.relief?.verification||world.procedures||world.publicCorrection&&fact.source!==row.target) {
         // These records name their documentary source separately from the person or object.
         assert(key(fact.source)&&!entities.has(fact.source)&&peers.length===1);
       } else assert(peers.some(t=>t.target===fact.source));

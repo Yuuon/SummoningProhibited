@@ -104,6 +104,10 @@ const publishedBundles=new Map([
    'ec742b7e283965de815ac43eef4a51a716acdaa1e5855b2ef33e5a2cf511f663'],
   ['4a7966e5d1aae5c88625812c59aa48d42be197080a2898c3bb0d1a2f838819b1',
    '2f3460560c26cde1964b84883f34d01277baa092a722971c19877fd7f8ff9ec0'],
+  ['bb866d41ae764b5a962c5e9d36b0f9266025e57bee5073f79ea732528c28e1b1',
+   '8c677e71f80a328091dd4ab915830b32f9420da5d4d92a0eeea3e47744aeeec2'],
+  ['c224239acc2b080b634e4640380c32db9ae9f7c4f6ff9acc9012b4c516412885',
+   '14a6789d912e3a615194e5b1460ad93dc54096d70bc7d1a4b2ee9a8f704012ec'],
 ]);
 
 // Each version names a replay contract. An incompatible reader needs its own version.
@@ -130,9 +134,11 @@ export const fieldTrialReaderVersion = 'unified-20';
 export const arrangementReaderVersion = 'unified-21';
 export const continuityReaderVersion = 'unified-22';
 export const custodyReaderVersion = 'unified-23';
+export const conditionalSignatureReaderVersion = 'unified-24';
 export const verifiedReliefReaderVersion = 'unified-25';
 export const accountabilityReaderVersion = 'unified-26';
 const escortedReviewReaderVersion = 'unified-27';
+export const linkedSignatureReaderVersion = 'unified-28';
 export const privateReviewReaderVersion = 'unified-29';
 const contactHandoffReaderVersion = 'unified-32';
 const witnessedStatementReaderVersion = 'unified-33';
@@ -149,16 +155,25 @@ export const supportsReaderVersion = v => isHandoffReader(v)||isDisclosureReader
     requiredOfferActionReaderVersion,contractSettlementReaderVersion,initialAssociationReaderVersion,
     scenePassageReaderVersion,witnessedCheckReaderVersion,
     preventionReaderVersion,stagedPreventionReaderVersion,fieldTrialReaderVersion,arrangementReaderVersion,continuityReaderVersion,
-    custodyReaderVersion,verifiedReliefReaderVersion,accountabilityReaderVersion,privateReviewReaderVersion,
+    custodyReaderVersion,conditionalSignatureReaderVersion,verifiedReliefReaderVersion,accountabilityReaderVersion,
+    linkedSignatureReaderVersion,privateReviewReaderVersion,
     independentReviewReaderVersion].includes(v);
 export function readerVersionForPack({world}) {
   const offers=world.negotiation?.offers,moves=world.fieldwork?.relocations;
-  if(world.undertaking===undefined&&offers?.some(o=>o.basisAction!==undefined)) {
+  const rule=world.undertaking;
+  if(rule?.priorSignature!==undefined) {
+    return rule.kind===undefined&&rule.readings?.length===2&&!moves?.length&&
+      offers?.length===1&&offers[0].undertaking===rule.id&&!offers[0].basisAction?linkedSignatureReaderVersion:undefined;
+  }
+  if(offers?.some(o=>o.basisAction!==undefined)) {
     // Only the single relocation basis with a separate opening is supported.
     const [offer]=offers,move=moves?.[0];
-    return offers.length===1&&offer.cost===undefined&&!world.negotiation.openingOnIdentity&&
-      moves?.length===1&&move.requiresIdentity===undefined&&
-      offer.basisAction?.actionId===['relocate',move.target,move.id].join(':')?offerBasisReaderVersion:undefined;
+    if(offers.length!==1||offer.cost!==undefined||world.negotiation.openingOnIdentity||
+      moves?.length!==1||move.requiresIdentity!==undefined||
+      offer.basisAction?.actionId!==['relocate',move.target,move.id].join(':')) return undefined;
+    if(rule===undefined) return offerBasisReaderVersion;
+    return rule.kind===undefined&&rule.excludes?.length&&offer.undertaking===rule.id&&
+      rule.requires?.includes(move.resultFact)&&offer.requires?.includes(rule.receiptFact)?conditionalSignatureReaderVersion:undefined;
   }
   if(world.relief?.verification!==undefined)
     return ['release-obligation','appoint-successor'].includes(world.relief.verification?.performance?.operation)?
@@ -289,6 +304,8 @@ export function createFixedPackLoader({manifest,readPack,sha256}) {
     const path = paths.get(key);
     if (path === undefined) fail('pack-not-registered',`Fixed case binding is missing from the manifest: ${key}.`);
     const scene=binding.readerVersion===scenePassageReaderVersion?'passage':
+      binding.readerVersion===conditionalSignatureReaderVersion?'conditional signature':
+      binding.readerVersion===linkedSignatureReaderVersion?'linked signatures':
       binding.readerVersion===offerBasisReaderVersion?'offer basis':
       binding.readerVersion===verifiedReliefReaderVersion?'verified relief':
       binding.readerVersion===contractSettlementReaderVersion?'contract settlement':

@@ -1,13 +1,14 @@
 import {sameJSON} from './v03-engine.mjs';
 
-// Static, voluntary sites only. Each transition is evaluated on a replayed
+// Voluntary sites only. Each transition is evaluated on a replayed
 // prefix, including the location, cost and enabled state of every acquisition.
 export function createFieldProtocol(world,{assert,only,key,positive,records,facts,entities,subject,at,origins,
-  checks,independent,present,openedBySubject,story},custody) {
+  checks,independent,present,openedBySubject,story,basisRevision},custody) {
   const {localPassage:passage,undertaking,negotiation,refusals=[],identityProof}=world;
   const rule=passage??undertaking;
   const personal=undertaking?.kind==='subject-agreement';
   const witness=!!undertaking&&!personal;
+  const basis=witness&&negotiation.offers[0]?.basisAction;
   const cooperation=passage?.cooperation;
   const scene=passage?.completionTarget!==undefined;
   const finish=scene?passage.completionTarget:subject;
@@ -24,7 +25,7 @@ export function createFieldProtocol(world,{assert,only,key,positive,records,fact
   // source key on each card. A statement may be required, but cannot identify.
   const observations=new Map();
   if(witness) {
-    assert(!origins.size&&!world.inventory.length&&new Set(world.facts.map(f=>f.source)).size===facts.size);
+    assert((basis||!origins.size)&&!world.inventory.length&&new Set(world.facts.map(f=>f.source)).size===facts.size);
     for(const e of entities.values()) {
       assert(e.reading===undefined&&(e.evidenceSource===undefined||e.id===rule.signer&&key(e.evidenceSource)));
       for(const [field,kind,verb] of [['records','object','observe'],['testimony','person','talk']]) {
@@ -40,8 +41,8 @@ export function createFieldProtocol(world,{assert,only,key,positive,records,fact
   // particular no ordinary read may issue a refusal, signature or clearance.
   const direct=[...observations.keys(),...Array.from(origins.values()).flatMap(o=>o.facts),
     ...world.entities.flatMap(e=>e.reading?.records??[])];
-  const produced=[...direct,...claims,...checks.keys(),...(custody?.outputs??[]),result,...(cooperation?[cooperation.resultFact]:[]),
-    ...(departure?[departure.resultFact]:[])];
+  const produced=[...direct,...(basis?[basis.fact]:[]),...claims,...checks.keys(),...(custody?.outputs??[]),result,
+    ...(cooperation?[cooperation.resultFact]:[]),...(departure?[departure.resultFact]:[])];
   assert(key(rule.id)&&positive(rule.cost)&&entities.get(subject).at===at&&
     list(identityProof)&&identityProof.length===world.identitySources&&identityProof.every(id=>direct.includes(id))&&
     produced.length===facts.size&&list(produced)&&
@@ -50,11 +51,11 @@ export function createFieldProtocol(world,{assert,only,key,positive,records,fact
   const [offer]=negotiation.offers;
   assert(offer.consent===undefined&&offer.requiredActions===undefined&&
     offer[passage?'passage':'undertaking']===rule.id&&list(offer.requires)&&offer.requires.includes(result)&&
-    offer.requires.every(id=>id===result||witness&&observations.has(id))&&
-    (witness?!offer.excludes?.length:excludes(offer.excludes)));
+    offer.requires.every(id=>id===result||id===basis?.fact||witness&&observations.has(id))&&
+    (witness&&!basis?!offer.excludes?.length:excludes(offer.excludes)));
   for(const r of refusals) {
     assert(entities.get(r.target)?.kind==='person'&&typeof r.afterIdentity==='boolean');
-    if(witness) assert(!r.requiresOpened&&!r.excludes?.length&&(!r.afterIdentity||r.target===subject));
+    if(witness&&!basis) assert(!r.requiresOpened&&!r.excludes?.length&&(!r.afterIdentity||r.target===subject));
     else assert(r.target===subject&&r.at===at&&r.requiresOpened&&r.afterIdentity&&r.excludes?.includes(result)&&
       claims.every(id=>r.excludes.includes(id))&&facts.get(r.claim).source===subject);
   }
@@ -150,7 +151,12 @@ export function createFieldProtocol(world,{assert,only,key,positive,records,fact
       sources=rule.sources;
     } else {
       const signer=entities.get(rule.signer);
-      assert(only(rule,['id','signer','at','requires','receiptFact','cost','subjectOfTransfer'])&&
+      if(basis) {
+        assert(excludes(rule.excludes)&&claims.length&&rule.at===at);
+        observations.set(basis.fact,basis.actionId);
+        for(const [id,origin] of origins) observations.set(origin.facts[0],id);
+      }
+      assert(only(rule,['id','signer','at','requires','receiptFact','cost','subjectOfTransfer',...(basis?['excludes']:[])])&&
         key(rule.subjectOfTransfer)&&rule.signer!==subject&&signer?.kind==='person'&&signer.at===rule.at&&
         output(result,signer.evidenceSource)&&rule.requires.every(id=>observations.has(id)));
       sources=rule.requires.map(fact=>({fact,actionId:observations.get(fact)}));
@@ -165,8 +171,10 @@ export function createFieldProtocol(world,{assert,only,key,positive,records,fact
   const initial=()=>passage?{localPassageState:{blockers:blockers('blocking'),clearance:null,
     ...(departure?{departure:null}:{}),
     ...(cooperation?{cooperation:{interference:'watching',record:null}}:{})}}:{undertakingReceipt:null};
+  // The relocation must still hold when signing, even after a round trip.
   const prerequisites=custody?.signature.prerequisites??
-    (s=>sources.map(({fact,actionId})=>({fact,actionId,revision:revision(s,actionId,fact)})));
+    (s=>sources.map(({fact,actionId})=>({fact,actionId,revision:
+      fact===basis?.fact?basisRevision(s):revision(s,actionId,fact)})));
   function candidates(s,target,add) {
     const leaving=departure&&target===subject;
     if(target!==(passage?finish:rule.signer)&&target!==cooperation?.target&&!leaving) return;
@@ -177,7 +185,7 @@ export function createFieldProtocol(world,{assert,only,key,positive,records,fact
     if(undertaking) {
       if(available(s,rule)) add('sign',target,{cost:rule.cost,completed:!!s.undertakingReceipt,
         label:personal?'与本人当面签实约定':undefined,blocked:ready?null:
-          custody?'尚缺本人签约所需的现场依据。':'尚缺签收所需的现场依据。'});
+          custody?'尚缺本人签约所需的现场依据。':basis?'尚缺办理签收所需的材料。':'尚缺签收所需的现场依据。'});
       return;
     }
     const state=s.localPassageState;
