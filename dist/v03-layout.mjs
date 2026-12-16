@@ -220,13 +220,19 @@ export function expandedMapLayout(regionGraph, sceneBounds) {
   };
 }
 
+export function settlementColumns(x, y, w, resultOnly) {
+  const ids = resultOnly ? ['totalScore'] : ['solution', 'totalScore'];
+  const gap = 14;
+  const width = (w - gap * (ids.length - 1)) / ids.length;
+  return ids.map((id, i) => ({ id, rect: rect(x + i * (width + gap), y, width, 88) }));
+}
+
 /**
  * Settlement Page (结算页) WebGL geometry:
  * - Independent entry & save-isolation banner
- * - Case summary strip
- * - 4-column Rating/Score section: 解法 | 起评分 | 耗时调整 | 总分
- * - Actual Elapsed Time vs parTime visual comparison block
- * - Separate Supply Points & Campaign Ledger band (never mixed into 4 score columns)
+ * - Case summary, solution and final result
+ * - Action time and budget
+ * - Separate Supply Points & Campaign Ledger band
  * - Footer action buttons (transition preview triggers / reports review / replay / return home)
  */
 export function settlementLayout(sceneBounds, footerActions = [], options = {}) {
@@ -241,17 +247,9 @@ export function settlementLayout(sceneBounds, footerActions = [], options = {}) 
   const closeBtn = rect(panel.x + panel.w - 71, panel.y + 22, 48, 37);
 
   const isolationBanner = rect(x, panel.y + 84, w, 46);
-  const summaryBox = rect(x, panel.y + 136, w, 78);
-
-  const scoreHeaderY = panel.y + 222;
-  const colGap = 14;
-  const colW = Math.floor((w - colGap * 3) / 4);
-  const scoreY = panel.y + 244;
-  const scoreH = 108;
-  const scoreColumns = ['solution', 'baseScore', 'timeAdjustment', 'totalScore'].map((id, i) => ({
-    id,
-    rect: rect(x + i * (colW + colGap), scoreY, colW, scoreH),
-  }));
+  const summaryBox = rect(x, panel.y + 136, w, 98);
+  const scoreHeaderY = panel.y + 242;
+  const scoreColumns = settlementColumns(x, panel.y + 264, w, options?.resultOnly);
 
   const timeBox = rect(x, panel.y + 360, w, 94);
   const timeBar = rect(timeBox.x + 18, timeBox.y + 44, timeBox.w - 36, 16);
@@ -309,7 +307,7 @@ export function settlementLayout(sceneBounds, footerActions = [], options = {}) 
  * - Carried items (keep)
  * - Bureau supply refills before/after (refills)
  * - Return-to-bureau exchange list with per-item points (exchange)
- * - Per-transition & cumulative supply points balance (separate from 4 score columns)
+ * - Per-transition & cumulative supply points balance (separate from the case score)
  */
 export function transitionPreviewLayout(sceneBounds, options = []) {
   const panel = rect(

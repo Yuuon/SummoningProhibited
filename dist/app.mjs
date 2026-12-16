@@ -2388,7 +2388,7 @@ if(typeof globalThis!=='undefined') {
       position:last.position,
       areaDescription:last.area?.description??null,
       elapsed:last.elapsed,
-      parTime:last.parTime,
+      ...(last.parTime!=null && dialog?.kind!=='v03-reports-ledger' ? {parTime:last.parTime} : {}),
       timeLimit:last.timeLimit,
       phase:last.phase,
       identityConfirmed:last.v03Identity?.confirmed??false,
@@ -2522,6 +2522,7 @@ if(typeof globalThis!=='undefined') {
         ? (last.isV04
           ? v04SettlementLayout(SCENE,{
               transitionActions:last.settlement.transitionActions,
+              resultOnly:last.settlement.resultOnly,
               handoverSteps:last.settlement.handoverSteps,
               readingScale:reportReadingScale(),handoverPage:dialog?.handoverPage,measure:r.measure,
               notes:last.settlement.notes,
@@ -2535,7 +2536,7 @@ if(typeof globalThis!=='undefined') {
               reportsCount:last.reports?.length??0,
               flashbacks:last.truth?.flashbacks??[],
             })
-          : settlementLayout(SCENE,last.settlement.transitionActions,{reportsCount:last.reports?.length??0}))
+          : settlementLayout(SCENE,last.settlement.transitionActions,{reportsCount:last.reports?.length??0,resultOnly:last.settlement.resultOnly}))
         : null,
     }:{
       mode:entry ? 'slot' : 'menu',

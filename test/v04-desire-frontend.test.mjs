@@ -14,16 +14,20 @@ import {
   createV04DesireRunForProfile,
   extractHandoverSteps,
   adaptV04DesireView,
+  adaptV04CampaignView,
   synthesizeV04Notice,
 } from '../dist/v04-route.mjs';
 import {
   v04SettlementLayout,
   drawV04SettlementModal,
+  drawV04CampaignHubModal,
   v04JournalSectionsLayout,
   v04ResultSectionsLayout,
   v04ConfrontationCardLayout,
   drawV04ConfrontationCard,
 } from '../dist/v04-ui.mjs';
+import { drawV03ReportsLedgerModal } from '../dist/v03-ui.mjs';
+import { createV04CampaignRun, v04CampaignView } from '../dist/v04-campaign.mjs';
 import legacySaves from './fixtures/desire-s1-saves.json' with { type: 'json' };
 import s2Saves from './fixtures/desire-s2-saves.json' with { type: 'json' };
 import confrontationFixtures from './fixtures/v04-desire-confrontation.json' with { type: 'json' };
@@ -234,7 +238,7 @@ test('adaptV04DesireView distinguishes claims vs facts, preserves action gates, 
   assert.ok(notice.includes('[身份事实] 档案比对'));
 });
 
-test('v04SettlementLayout fits handover ribbon, optional notes, 4 score columns, and time bar inside 1440x810 with zero overlap', () => {
+test('v04SettlementLayout fits handover ribbon, optional notes, solution and final score, and time bar inside 1440x810 with zero overlap', () => {
   const baseView = {
     contractVersion: '0.4',
     revision: 15,
@@ -280,12 +284,21 @@ test('v04SettlementLayout fits handover ribbon, optional notes, 4 score columns,
     ['勇者展开原契', '公秤员读约款', '现银一两上秤', '勇者先收银再交契', '自愿送返']
   );
   assert.deepEqual(vmWithNotes.settlement.notes, ['已留存契文影像，可供复查']);
-  assert.equal(vmWithNotes.settlement.scoreColumns[2].valueText, '0');
+  assert.equal(baseView.report.breakdown.timeAdjustment, 0);
+  assert.deepEqual(vmWithNotes.settlement.scoreColumns.map(c => c.valueText), ['当面交割 · 另付一两', '70']);
 
   const lWith = v04SettlementLayout(SCENE, {
     handoverSteps: vmWithNotes.settlement.handoverSteps,
     notes: vmWithNotes.settlement.notes,
   });
+  assert.deepEqual(lWith.scoreColumns.map(c => c.id), ['solution', 'totalScore']);
+  const single = v04SettlementLayout(SCENE, {
+    ...vmWithNotes.settlement, readingScale: 390 / SCENE.h, resultOnly: true,
+  });
+  assert.deepEqual(single.scoreColumns.map(c => c.id), ['totalScore']);
+  assert.equal(single.scoreColumns[0].rect.w, single.summaryBox.w);
+  assert.ok(!overlaps(single.scoreColumns[0].rect, single.notesBox));
+  assert.ok(!overlaps(single.timeBox, single.returnHomeBtn));
   assert.ok(inside(lWith.panel, SCENE));
   assert.ok(lWith.handoverBox && inside(lWith.handoverBox, lWith.panel));
   assert.ok(lWith.notesBox && inside(lWith.notesBox, lWith.panel));
@@ -548,12 +561,13 @@ test('S2 dual-entry opening, witch claim vs fact, read-only ledger sections layo
       'lodging-clinic', 'check-clinic', 'clinic-lodging', 'confirm-identity',
       'lodging-clinic', 'clinic-market', 'invite-parties', 'settle-one',
     ]) s = step(s, id).state;
+    assert.equal(engine.v03View(s).report.breakdown.baseScore, 70);
     return adaptV04DesireView(engine.v03View(s));
   };
   const vmBReg = runBRegular();
   assert.equal(vmBReg.firstEntrance, 'B');
   assert.equal(vmBReg.elapsed, 18);
-  assert.equal(vmBReg.settlement.scoreColumns.find(c => c.id === 'baseScore').valueText, '70');
+  assert.deepEqual(vmBReg.settlement.scoreColumns.map(c => c.id), ['solution', 'totalScore']);
   assert.equal(vmBReg.settlement.scoreColumns.find(c => c.id === 'totalScore').valueText, '64');
 
   let sFull = state;
@@ -574,7 +588,7 @@ test('S2 dual-entry opening, witch claim vs fact, read-only ledger sections layo
   const vmBFull = adaptV04DesireView(engine.v03View(sFull));
   assert.equal(vmBFull.firstEntrance, 'B');
   assert.equal(vmBFull.elapsed, 25);
-  assert.equal(vmBFull.settlement.scoreColumns.find(c => c.id === 'baseScore').valueText, '90');
+  assert.equal(engine.v03View(sFull).report.breakdown.baseScore, 90);
   assert.equal(vmBFull.settlement.scoreColumns.find(c => c.id === 'totalScore').valueText, '70');
 
   // 5. S1 save fixtures continuation & historical report preservation
@@ -594,7 +608,7 @@ test('S2 dual-entry opening, witch claim vs fact, read-only ledger sections layo
   assert.ok(completedS1);
   const vmCompS1 = adaptV04DesireView(engine.v03View(completedS1));
   assert.equal(vmCompS1.configId, 'desire-s1');
-  assert.equal(vmCompS1.settlement.breakdown.configId, 'desire-s1');
+  assert.equal(engine.v03View(completedS1).report.breakdown.configId, 'desire-s1');
   assert.equal(vmCompS1.settlement.scoreColumns.find(c => c.id === 'totalScore').valueText, '70');
 });
 
@@ -837,22 +851,25 @@ test('S3 I06 optional equip, no frontend tool pre-inference, paper-only photos, 
 
   // Show contract -> branch 1: ledger-photo-only (22h / 76pts, NO notes); branch 2: both photos (23h / 74pts, WITH notes)
   state = step(state, 'show-contract').state;
-  const finishBPhoto = s0 => {
+  const finishBPhoto = (s0, adjustment) => {
     let cur = s0;
     for (const id of [
       'compare-archive', 'read-wrist', 'lodging-clinic', 'check-clinic', 'clinic-lodging',
       'confirm-identity', 'show-ledger-photo', 'agree-price', 'lodging-clinic', 'clinic-market',
       'invite-parties', 'settle-two',
     ]) cur = step(cur, id).state;
-    return adaptV04DesireView(engine.v03View(cur));
+    const raw = engine.v03View(cur);
+    assert.equal(raw.parTime, 15);
+    assert.equal(raw.report.breakdown.baseScore, 90);
+    assert.equal(raw.report.breakdown.timeAdjustment, adjustment);
+    return adaptV04DesireView(raw);
   };
 
-  const vmLedgerOnlyDone = finishBPhoto(state);
+  const vmLedgerOnlyDone = finishBPhoto(state, -14);
   assert.equal(vmLedgerOnlyDone.elapsed, 22);
-  assert.equal(vmLedgerOnlyDone.parTime, 15);
+  assert.equal(vmLedgerOnlyDone.parTime, null);
   assert.equal(vmLedgerOnlyDone.v03Box.items[0].usesLeft, 4);
-  assert.equal(vmLedgerOnlyDone.settlement.scoreColumns.find(c => c.id === 'baseScore').valueText, '90');
-  assert.equal(vmLedgerOnlyDone.settlement.scoreColumns.find(c => c.id === 'timeAdjustment').valueText, '-14');
+  assert.deepEqual(vmLedgerOnlyDone.settlement.scoreColumns.map(c => c.id), ['solution', 'totalScore']);
   assert.equal(vmLedgerOnlyDone.settlement.scoreColumns.find(c => c.id === 'totalScore').valueText, '76');
   assert.deepEqual(vmLedgerOnlyDone.settlement.notes, []);
   const layoutNoNotes = v04SettlementLayout(SCENE, {
@@ -861,9 +878,10 @@ test('S3 I06 optional equip, no frontend tool pre-inference, paper-only photos, 
   });
   assert.equal(layoutNoNotes.notesBox, null);
 
-  // Branch 2: shoot-contract too -> both photos exist, 3/5 film, 23h / 74pts, notes rendered below 4 score columns
+  // Branch 2: shoot-contract too -> both photos exist, 3/5 film, 23h / 74pts, notes rendered below solution and final score
   const bothState = step(state, 'shoot-contract').state;
   const vmBothMid = adaptV04DesireView(engine.v03View(bothState));
+  assert.equal(vmBothMid.clockBadge, '基准 15');
   assert.equal(vmBothMid.v03Box.items[0].usesLeft, 3);
   assert.equal(vmBothMid.v03EvidenceSummary.photoCount, 2);
   const photoContract = vmBothMid.evidence.find(e => e.id === 'photo-contract');
@@ -873,12 +891,11 @@ test('S3 I06 optional equip, no frontend tool pre-inference, paper-only photos, 
   assert.match(photoContract.capabilityNote, /纸面措辞.*纸面签收栏.*原持有人/);
   assert.deepEqual(vmBothMid.v03Identity.verifiedSources, []);
 
-  const vmBothDone = finishBPhoto(bothState);
+  const vmBothDone = finishBPhoto(bothState, -16);
   assert.equal(vmBothDone.elapsed, 23);
-  assert.equal(vmBothDone.parTime, 15);
+  assert.equal(vmBothDone.parTime, null);
   assert.equal(vmBothDone.v03Box.items[0].usesLeft, 3);
-  assert.equal(vmBothDone.settlement.scoreColumns.find(c => c.id === 'baseScore').valueText, '90');
-  assert.equal(vmBothDone.settlement.scoreColumns.find(c => c.id === 'timeAdjustment').valueText, '-16');
+  assert.deepEqual(vmBothDone.settlement.scoreColumns.map(c => c.id), ['solution', 'totalScore']);
   assert.equal(vmBothDone.settlement.scoreColumns.find(c => c.id === 'totalScore').valueText, '74');
   assert.deepEqual(vmBothDone.settlement.notes, ['已留存契文影像，可供复查']);
   const layoutNotes = v04SettlementLayout(SCENE, {
@@ -1291,6 +1308,57 @@ test('drawV04SettlementModal uses generic "现场步骤" header for custom/saved
   assert.equal(missingSteps.joined.includes('公秤当场见证交割顺序'), false);
 });
 
+test('four-case settlement, bureau and archived reports show only final scores, time and actual proceeds', () => {
+  const start = createV04CampaignRun(1216);
+  const reports = [74, 68, 92, 80].map((total, caseIndex) => ({
+    caseIndex, endingLabel: '处理方式' + caseIndex, outcome:{result:'已完成交接'},
+    notes:['交接记录'], localConsequences:{relation:2, exposure:1},
+    breakdown:{solution:'交接', baseTier:'other', baseScore:70, parTime:14,
+      elapsed:22 + caseIndex, timeAdjustment:-16, cleverBonus:20, total},
+  }));
+  const original = structuredClone(reports);
+  const texts = [];
+  const r = { rect() {}, outline() {}, line() {}, circle() {}, text(value) { texts.push(value); } };
+  const check = vm => {
+    assert.doesNotMatch(JSON.stringify([vm.currentReport, vm.settlement, vm.reports]),
+      /breakdown|baseTier|baseScore|parTime|timeAdjustment|cleverBonus|localConsequences|基准/);
+    assert.doesNotMatch(texts.join(' '), /基准|起评分|耗时调整|加分|评分明细|当地关系|引人注目|耗时 \d+\//);
+    texts.length = 0;
+  };
+
+  const first = adaptV04CampaignView(v04CampaignView({
+    ...start, status:'awaitingTransition', reports:reports.slice(0, 1),
+    local:{...start.local, phase:'complete', elapsed:22, report:reports[0]},
+  }));
+  assert.equal(first.totalCaseCount, 4);
+  assert.deepEqual(first.settlement.transitionOptions.map(o => o.mode), ['direct', 'resupply']);
+  drawV04SettlementModal(r, first, SCENE);
+  assert.ok(texts.includes('处理方式0') && texts.includes('74'));
+  assert.ok(texts.includes('已完成交接') && texts.includes('附注：交接记录'));
+  assert.ok(texts.includes('实际耗时：22 / 预算 28 时'));
+  assert.equal(first.scoreTotal, 74);
+  check(first);
+
+  for (const status of ['resupply', 'finished']) {
+    const count = status === 'finished' ? 4 : 2;
+    const vm = adaptV04CampaignView(v04CampaignView({
+      ...start, status, caseIndex:count - 1, reports:reports.slice(0, count), supplyPoints:7,
+    }));
+    drawV04CampaignHubModal(r, vm, SCENE);
+    assert.ok(texts.includes('案卷总分 ' + (count === 4 ? 314 : 142)));
+    assert.match(texts.join(' '), /补给点余额 7 点/);
+    for (const {caseIndex, endingLabel, breakdown} of reports.slice(0, count)) {
+      assert.ok(texts.includes(breakdown.total + ' 分'));
+      assert.ok(texts.some(t => t.includes(endingLabel + ' · 耗时 ' + breakdown.elapsed + ' 时')));
+      drawV03ReportsLedgerModal(r, vm, {caseIdx:caseIndex}, SCENE);
+      assert.ok(texts.includes('总分 ' + breakdown.total));
+      assert.ok(texts.includes('实际耗时 ' + breakdown.elapsed + ' 时'));
+    }
+    check(vm);
+  }
+  assert.deepEqual(reports, original);
+});
+
 test('v3 Desire confrontation fixtures & live firstRoute: agreed 2-tael has no exchange/return, exchanged has no report with field hero return hotspot, and report appears only after manual return', async () => {
   const { ok, engine } = await loadV04DesireEngine();
   assert.equal(ok, true);
@@ -1503,8 +1571,8 @@ test('v3 Desire confrontation fixtures & live firstRoute: agreed 2-tael has no e
   assert.deepEqual(hotspots(SAFE_SCENE, vmDone, null), []);
   assert.equal(vmDone.settlement.handoverSteps.length, 6);
   assert.ok(vmDone.settlement.handoverSteps.at(-1).label.includes('当面送还'));
-  assert.equal(vmDone.settlement.scoreColumns.find(c => c.id === 'baseScore').valueText, '90');
-  assert.equal(vmDone.settlement.scoreColumns.find(c => c.id === 'timeAdjustment').valueText, '-14');
+  assert.equal(returnedStep.view.report.breakdown.baseScore, 90);
+  assert.equal(returnedStep.view.report.breakdown.timeAdjustment, -14);
   assert.equal(vmDone.settlement.scoreColumns.find(c => c.id === 'totalScore').valueText, '76');
 
   // Exchange & return scenes remain independently reviewable by revision; settlement modal exposes both replay buttons

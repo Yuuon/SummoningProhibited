@@ -42,6 +42,7 @@ import {
   overlaps,
   inside,
 } from '../dist/v03-layout.mjs';
+import { drawV03SettlementModal } from '../dist/v03-ui.mjs';
 import { SCENE, SAFE_SCENE, LAYOUT } from '../dist/hud-gl.mjs';
 import { overlayBounds, mainMenuButton, radialMenuLayout } from '../dist/ui-logic.mjs';
 import { hotspots } from '../dist/scene-gl.mjs';
@@ -180,7 +181,7 @@ test('adaptV03View enforces action gates, separates visited from revealed, and n
   assert.deepEqual(spotsWithTool.map(s => s.id), ['h-panel', 'h-secret', 'h-lens']);
 });
 
-test('settlement model preserves explicit 0 timeAdjustment and never fabricates score or parTime', () => {
+test('settlement keeps the solution, final score and budget without publishing scoring inputs', () => {
   const onParView = {
     contractVersion: '0.3',
     revision: 12,
@@ -222,17 +223,44 @@ test('settlement model preserves explicit 0 timeAdjustment and never fabricates 
   const vm = adaptV03View(onParView);
   assert.ok(vm.settlement);
   const cols = vm.settlement.scoreColumns;
-  assert.deepEqual(cols.map(c => c.title), ['解法', '起评分', '耗时调整', '总分']);
+  assert.deepEqual(cols.map(c => c.title), ['解法', '总分']);
   assert.equal(cols[0].valueText, '约医官在中立地作证，确认后送返');
   assert.equal(cols[1].valueText, '70');
-  assert.equal(cols[2].valueText, '0', 'on-par timeAdjustment must render explicit 0, never folded');
-  assert.equal(cols[3].valueText, '70');
-  assert.equal(vm.settlement.timeComparison.elapsedTime, 13);
-  assert.equal(vm.settlement.timeComparison.parTime, 13);
-  assert.equal(vm.settlement.timeComparison.comparisonState, 'on_par');
+  assert.equal(onParView.report.breakdown.timeAdjustment, 0);
+  assert.deepEqual(vm.settlement.timeComparison, {
+    elapsedTime: 13, timeLimit: 36, remainingTime: 23, elapsedLabel: '实际耗时：13 / 预算 36 时',
+  });
+  assert.doesNotMatch(JSON.stringify(vm.settlement), /breakdown|parTime|baseScore|timeAdjustment|cleverBonus|基准/);
+  const texts = [];
+  const r = { rect() {}, outline() {}, line() {}, text(value) { texts.push(value); } };
+  drawV03SettlementModal(r, vm, SCENE);
+  assert.ok(texts.includes('70') && texts.includes(cols[0].valueText));
+  assert.ok(texts.includes(vm.settlement.timeComparison.elapsedLabel));
+  assert.doesNotMatch(texts.join(' '), /起评分|耗时调整|加分|基准|四栏/);
+
+  const grade = adaptV03View({
+    ...onParView, paid: true, wallet: 19, award: 4,
+    report: { score: null, grade: 'S', reasons: ['评价依据'] },
+  });
+  assert.equal(grade.settlement.scoreColumns.at(-1).valueText, 'S 级');
+  assert.doesNotMatch(JSON.stringify(grade.settlement), /评价依据/);
+  drawV03SettlementModal(r, grade, SCENE);
+  assert.ok(texts.includes('本轮入账 4 · 局外货币 19'));
+  const expired = adaptV03View({ ...onParView, phase: 'failed', report: null, elapsed: 36 });
+  assert.equal(expired.settlement.scoreColumns.at(-1).numericValue, null);
+  assert.equal(expired.settlement.timeComparison.remainingTime, 0);
+  assert.equal(expired.parTime, null);
+
+  const zero = adaptV03View({...onParView, resultOnly:true, report:{score:0}});
+  assert.deepEqual(zero.settlement.scoreColumns.map(c => c.valueText), ['0']);
+  const single = settlementLayout(SCENE, [], zero.settlement);
+  assert.equal(single.scoreColumns.length, 1);
+  assert.equal(single.scoreColumns[0].rect.w, single.summaryBox.w);
+  drawV03SettlementModal(r, zero, SCENE);
+  assert.ok(texts.includes('0'));
 
   const sl = settlementLayout(SCENE, vm.settlement.transitionActions);
-  assert.equal(sl.scoreColumns.length, 4);
+  assert.deepEqual(sl.scoreColumns.map(c => c.id), cols.map(c => c.id));
   for (let i = 0; i < sl.scoreColumns.length; i++) {
     assert.ok(inside(sl.scoreColumns[i].rect, sl.panel));
     for (let j = i + 1; j < sl.scoreColumns.length; j++) {
@@ -1141,9 +1169,9 @@ test('Stage 4 synthetic contract mock: transitionPreview, separate supplyPoints 
   assert.equal(vm.wallet, null, 'v0.3 never mixes supplyPoints into legacy wallet');
   assert.equal(vm.headerLabel, '第 1/2  ·  合成首案');
 
-  // 4 score columns stay strictly untouched & separate from supplyPoints
-  assert.deepEqual(vm.settlement.scoreColumns.map(c => c.title), ['解法', '起评分', '耗时调整', '总分']);
-  assert.equal(vm.settlement.scoreColumns[3].valueText, '92');
+  // Supply points are separate from the final score.
+  assert.deepEqual(vm.settlement.scoreColumns.map(c => c.title), ['解法', '总分']);
+  assert.equal(vm.settlement.scoreColumns[1].valueText, '92');
   assert.equal(vm.settlement.supplyPoints, 0);
   assert.equal(vm.settlement.isAwaitingTransition, true);
   assert.equal(vm.settlement.isCampaignFinished, false);
@@ -1329,7 +1357,7 @@ test('Stage 4 real engine integration: Z07->G01 direct (with cabinet-1) and resu
 
   const vmG01DirectSettled = adaptV03View(v03View(sDirect));
   assert.equal(vmG01DirectSettled.campaignStatus, 'awaitingTransition');
-  assert.equal(vmG01DirectSettled.settlement.breakdown.baseTier, 'optimal');
+  assert.equal(v03View(sDirect).report.breakdown.baseTier, 'optimal');
   assert.equal(vmG01DirectSettled.settlement.transitionOptions.length, 1);
   const finDirectOpt = getTransitionOption(vmG01DirectSettled, 'finalReturn');
   assert.equal(finDirectOpt.targetLabel, '管理局');
@@ -1371,7 +1399,7 @@ test('Stage 4 real engine integration: Z07->G01 direct (with cabinet-1) and resu
   sResupply = step(sResupply, 'operator-handoff');
 
   const vmG01ResupplySettled = adaptV03View(v03View(sResupply));
-  assert.equal(vmG01ResupplySettled.settlement.breakdown.baseTier, 'optimal');
+  assert.equal(v03View(sResupply).report.breakdown.baseTier, 'optimal');
   assert.equal(vmG01ResupplySettled.settlement.report.endingId, vmG01DirectSettled.settlement.report.endingId);
   const finResupplyOpt = getTransitionOption(vmG01ResupplySettled, 'finalReturn');
   assert.equal(finResupplyOpt.refills[0].from, 5);

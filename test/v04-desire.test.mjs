@@ -273,7 +273,8 @@ test('Weighted A and B minima replay through Neon with the global parTime and bo
     }
     assert.deepEqual(s.report,r.report);
     const settlement = adaptV04DesireView(view(s)).settlement;
-    assert.equal(settlement.scoreColumns.length,4);
+    assert.deepEqual(settlement.scoreColumns.map(c=>c.id),['solution','totalScore']);
+    assert.equal(settlement.scoreColumns[1].numericValue,b.total);
     assert.equal(settlement.handoverSteps.length,5);
     assert.deepEqual(settlement.notes,[]);
   }

@@ -239,7 +239,11 @@ async function previewEquipment(browser,sample,previous) {
   } finally {await fresh.close()}
 }
 async function exerciseMenu(browser,sample) {
-  const fallback=await open(browser,new Map(),previous&&resolve(previous,'dist'));
+  const oldDist=previous&&resolve(previous,'dist');
+  const config=previous
+    ? JSON.parse(await readFile(join(oldDist,'run-config.json')))
+    : defaults;
+  const fallback=await open(browser,new Map(),oldDist);
   try {
     await fallback.enter();
     await fallback.click('run-launch');
@@ -247,9 +251,21 @@ async function exerciseMenu(browser,sample) {
     const db=await fallback.page.evaluate(key=>JSON.parse(localStorage.getItem(key)),key);
     const state=JSON.parse(db.active.rawSave);
     assert.equal(db.active.key,owner);
-    assert.equal(state.version,defaults.version);
+    assert.equal(state.version,config.version);
     assert.equal(state.phase,'field');
-    assert(!fallback.seen.includes('/fixed-pack.mjs'));
+    const {stages}=state.plan;
+    assert.equal(stages.length,5);
+    const regular=new Set(config.itinerary.regular.map(r=>r.caseRef));
+    for(const {caseRef,isChaos} of stages) {
+      assert.equal(isChaos,false);
+      assert(regular.has(caseRef)&&config.cases[caseRef]?.builtin,caseRef);
+    }
+    if(config.itinerary.mode==='script-pool') {
+      const scripts=stages.map(s=>config.cases[s.caseRef].scriptId);
+      assert(scripts.every(Boolean));
+      assert.equal(new Set(scripts).size,5);
+    }
+    assert(!fallback.seen.some(path=>path.startsWith('/cases/')&&path!=='/cases/catalog.json'));
     if(previous) {
       fallback.useCurrent();
       await fallback.page.reload({waitUntil:'networkidle'});

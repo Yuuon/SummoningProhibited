@@ -137,11 +137,12 @@ export function compileItinerary(config,available,cases={}) {
   if (mode !== undefined && mode !== 'script-pool') throw new TypeError('无效的关序模式。');
   const scriptPool = mode === 'script-pool';
   if (scriptPool && typeof (config.challenge??false)!=='boolean') throw new TypeError('无效的挑战模式。');
-  const risingFrom = scriptPool ? 3 : 1;
+  // Original rooms also accept historical positive chances for stage two.
+  const risingFrom = scriptPool ? 3 : 2;
   if (!Array.isArray(chaosChances) || chaosChances[0] !== 0 ||
       (scriptPool && chaosChances.length > 1 && chaosChances[1] !== 0) ||
       chaosChances.some((p,i) => !Number.isFinite(p) || p < 0 || p >= 1 || (i >= risingFrom && p <= chaosChances[i-1])))
-    throw new TypeError(scriptPool ? '前两关混沌概率须为零，第三关起须递增且低于一。' : '关序概率须从零递增且低于一。');
+    throw new TypeError(scriptPool ? '前两关混沌概率须为零，第三关起须递增且低于一。' : '首关混沌概率须为零，第三关起须严格递增，所有概率须在 [0, 1) 内。');
   const checkPool = (pool,allowEmpty) => {
     if (!Array.isArray(pool) || (!allowEmpty && !pool.length) ||
         pool.some(row => !available.has(row.caseRef) || !Number.isSafeInteger(row.weight) || row.weight < 1) ||

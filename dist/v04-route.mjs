@@ -717,32 +717,11 @@ export function extractHandoverSteps(rawView) {
   return steps.length > 0 ? steps : null;
 }
 
-function formatSignedNumber(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return '0';
-  return n > 0 ? `+${n}` : String(n);
-}
-
 function normalizeReportNotes(rawView) {
   const raw = rawView?.report?.notes;
-  const list = Array.isArray(raw)
+  return Array.isArray(raw)
     ? raw.filter(item => typeof item === 'string' && item.trim()).map(item => item.trim())
     : [];
-  const lc = rawView?.report?.localConsequences;
-  if (lc && typeof lc === 'object') {
-    const parts = [];
-    if (lc.relation != null && Number.isFinite(Number(lc.relation))) {
-      parts.push(`当地关系 ${formatSignedNumber(lc.relation)}`);
-    }
-    if (lc.exposure != null && Number.isFinite(Number(lc.exposure))) {
-      parts.push(`引人注目 ${formatSignedNumber(lc.exposure)}`);
-    }
-    if (parts.length) {
-      const line = `当地影响：${parts.join(' · ')}`;
-      if (!list.includes(line)) list.push(line);
-    }
-  }
-  return list;
 }
 
 function normalizeEvidenceSections(rawSections) {

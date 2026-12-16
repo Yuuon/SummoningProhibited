@@ -127,8 +127,8 @@ function witnessActions(engine,links) {
   return {take,walk};
 }
 
-// A completed voluntary return always has an identity check and ONE
-// accepted offer. Only the consent record can be added after its exclusions.
+// Only the original verified offers imply independent identity evidence.
+// Control and public agreements share the site requirements alone.
 // Use the field engine for unresolved flags. An unproved branch cannot
 // establish a conflict. Departure still checks the actual bag.
 function completionFlags({world,interactions},engine,events,rules) {
@@ -142,7 +142,7 @@ function completionFlags({world,interactions},engine,events,rules) {
   const records=new Map(world.facts.map(f=>[f.id,f]));
   const subject=world.entities.find(e=>e.summoned);
   const alternatives=[];
-  for(const offer of negotiation.offers) {
+  for(const offer of identityProof?negotiation.offers:[]) {
     const required=[...offer.requires,...(offer.visibleWith??[]),...(offer.requiredActions??[]).map(r=>r.record)];
     const must=new Set([...required,...(identity?.visibleWith??[])]);
     if(opening!==undefined) must.add(opening);
@@ -276,7 +276,8 @@ function completionFlags({world,interactions},engine,events,rules) {
 function flagSupply(engine,world,interactions,carry) {
   const flags=new Set(),rules=new Set(),maskingItems=new Set();
   let outcomes=0;
-  let focus=false;
+  const publicOffers=world.negotiation?.publicOffers??[];
+  let focus=publicOffers.length>0;
   function depend(g) {
     for(const id of g?.flags??[]) flags.add(id);
     for(const id of g?.without??[]) flags.add(id);
@@ -286,6 +287,7 @@ function flagSupply(engine,world,interactions,carry) {
     depend(g.visibleWhen);
     depend(g.requires);
   }
+  for(const offer of publicOffers) depend(offer.condition);
   if(!flags.size&&!world.fieldControl) return {maskingItems};
   let before;
   do {
@@ -304,7 +306,7 @@ function flagSupply(engine,world,interactions,carry) {
       }
     }
   } while(flags.size!==before);
-  const system=[...flags].some(id=>!interactions.flags.includes(id));
+  const system=[...flags].some(id=>!interactions?.flags.includes(id));
   const subject=world.entities.find(e=>e.summoned).id;
   function relevant({id}) {
     if(world.fieldControl&&/^(engage|return):/.test(id)) return id.endsWith(':'+subject);
@@ -576,8 +578,8 @@ export function prepareFieldCase(pack,binding,inventory) {
   // issued here. Include hidden guards and conditional outcomes as well.
   const required=new Set();
   const {topics=[],actions=[]}=pack.interactions??{};
-  for(const rule of [...topics,...actions]) {
-    for(const guard of [rule.visibleWhen,rule.requires,...(rule.outcomes??[]).map(o=>o.when)])
+  for(const rule of [...topics,...actions,...(pack.world.negotiation?.publicOffers??[])]) {
+    for(const guard of [rule.visibleWhen,rule.requires,rule.condition,...(rule.outcomes??[]).map(o=>o.when)])
       for(const id of guard?.items??[]) required.add(id);
   }
   function enter(seed,bag,health,stored=[]) {

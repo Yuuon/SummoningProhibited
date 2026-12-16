@@ -3,7 +3,7 @@ import {remainingUses} from './v03-adapter.mjs';
  * v0.3 WebGL UI Renderers:
  * - 6-7+ node Mesh Minimap (inside HUD `LAYOUT.map`)
  * - Expanded Region Mesh Map modal (`G` key or `展开` button)
- * - 4-column Settlement Page (`解法 | 起评分 | 耗时调整 | 总分` + `elapsed / parTime`)
+ * - Settlement Page (solution, final result and time budget)
  * - v0.3 Explicit 3x3 Box item renderer
  * - Story-agnostic geometric WebGL scene backdrop fallback when an area has no custom SVG
  *
@@ -187,8 +187,7 @@ function modalButton(r, b, ui, hit, id, label, { chosen = false, quiet = false, 
 }
 
 function reportScoreText(rep) {
-  if (rep.grade && rep.score === null) return rep.grade+' 级 · 独立评价';
-  return (rep.grade ? rep.grade+' 级 · ' : '')+'总分 '+(rep.totalScore ?? '--');
+  return rep.grade ? rep.grade + ' 级' : '总分 ' + (rep.totalScore ?? '--');
 }
 
 export function describeV03NodeStatus(node) {
@@ -516,12 +515,47 @@ export function drawV03ExpandedMapModal(r, viewModel, sceneBounds, ui = {}, hit)
   );
 }
 
+export function drawSettlementResult(r, s, layout) {
+  f(r, '结案结果', layout.scoreColumns[0].rect.x, layout.scoreHeaderY, {
+    size: 14, weight: 740, color: P.brass,
+  });
+  for (const { id, rect: box } of layout.scoreColumns) {
+    const column = s.scoreColumns.find(c => c.id === id);
+    const solution = id === 'solution';
+    const accent = solution ? P.blue : P.jade;
+    fill(r, box, '#1c1d29');
+    stroke(r, box, '#5d4d4c', 1.5);
+    r.rect(box.x + 1, box.y + 1, box.w - 2, 4, accent);
+    f(r, column.title, box.x + 14, box.y + 12, { size: 14, weight: 740, color: accent });
+    horizontal(r, box.x + 12, box.y + 36, box.w - 24, '#3d3744');
+    f(r, column.valueText, box.x + 14, box.y + 44, {
+      size: solution ? 16 : 21, weight: 740, color: P.pale,
+      maxWidth: box.w - 28, lineHeight: 18, maxLines: solution ? 2 : 1,
+    });
+  }
+
+  const { timeBox: tb, timeBar: bar } = layout;
+  const tc = s.timeComparison;
+  fill(r, tb, '#1c1d29');
+  stroke(r, tb, '#5d4d4c', 1.5);
+  const labelY = tb.y + (tc.timeLimit == null ? (tb.h - 18) / 2 : 10);
+  f(r, '行动时间', tb.x + 18, labelY, { size: 14, weight: 740, color: P.brass });
+  f(r, tc.elapsedLabel, tb.x + tb.w - 18, labelY, { size: 14, color: P.pale, align: 'right' });
+  if (tc.timeLimit != null) {
+    fill(r, bar, '#131520');
+    stroke(r, bar, '#484d60', 1);
+    const ratio = Math.min(1, tc.elapsedTime / Math.max(1, tc.timeLimit));
+    if (ratio > 0) r.rect(bar.x + 1, bar.y + 1, (bar.w - 2) * ratio, bar.h - 2, P.jade, 0.9);
+    f(r, `剩余预算 ${tc.remainingTime} 时`, tb.x + 18, bar.y + bar.h + 8, { size: 13, color: P.note });
+  }
+}
+
 export function drawV03SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) {
   r.rect(0, 0, sceneBounds.w, sceneBounds.h, '#0d0b12', 0.76);
   const s = viewModel.settlement;
   if (!s) return;
   const reportsCount = Array.isArray(s.reports) ? s.reports.length : 0;
-  const layout = settlementLayout(sceneBounds, s.transitionActions, { reportsCount });
+  const layout = settlementLayout(sceneBounds, s.transitionActions, { reportsCount, resultOnly: s.resultOnly });
   const caseProgressTag =
     s.totalCaseCount != null ? `第 ${(s.caseIndex ?? 0) + 1} / ${s.totalCaseCount} 案 · ` : '';
   const modalTitle = s.isCampaignFinished
@@ -595,113 +629,15 @@ export function drawV03SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) 
     });
   }
 
-  // 3. Four-column Rating / Score section: 解法 | 起评分 | 耗时调整 | 总分 (strictly separate from supplyPoints)
-  f(r, '本案评分', layout.scoreColumns[0].rect.x, layout.scoreHeaderY, {
-    size: 14,
-    weight: 740,
-    color: P.brass,
-  });
-  const colAccents = {
-    solution: P.blue,
-    baseScore: P.brass,
-    timeAdjustment: P.teal,
-    totalScore: P.jade,
-  };
-  for (const colLayout of layout.scoreColumns) {
-    const colData = s.scoreColumns.find(c => c.id === colLayout.id);
-    const box = colLayout.rect;
-    const accent = colAccents[colLayout.id] || P.brass;
-    fill(r, box, '#1c1d29');
-    stroke(r, box, '#5d4d4c', 1.5);
-    r.rect(box.x + 1, box.y + 1, box.w - 2, 4, accent);
-    f(r, colData?.title || colLayout.id, box.x + 14, box.y + 12, {
-      size: 14,
-      weight: 740,
-      color: accent,
-    });
-    horizontal(r, box.x + 12, box.y + 36, box.w - 24, '#3d3744');
-    const valColor =
-      colLayout.id === 'timeAdjustment' && colData?.numericValue != null
-        ? colData.numericValue < 0
-          ? P.red
-          : colData.numericValue > 0
-          ? P.jade
-          : P.pale
-        : P.pale;
-    if (colLayout.id === 'solution') {
-      const valStr = String(colData?.valueText ?? '--');
-      const isLong = valStr.length > 7;
-      f(r, valStr, box.x + 14, box.y + (isLong ? 40 : 44), {
-        size: isLong ? 13 : 17,
-        weight: 740,
-        color: P.pale,
-        maxWidth: box.w - 28,
-        lineHeight: 16,
-        maxLines: 2,
-      });
-    } else {
-      f(r, colData?.valueText ?? '--', box.x + 14, box.y + 44, {
-        size: 21,
-        weight: 780,
-        color: valColor,
-        maxWidth: box.w - 28,
-        maxLines: 1,
-      });
-    }
-    f(r, colData?.subText ?? '', box.x + 14, box.y + 78, {
-      size: 11,
-      color: P.note,
-      maxWidth: box.w - 28,
-      lineHeight: 13,
-      maxLines: 2,
-    });
-  }
+  drawSettlementResult(r, s, layout);
 
-  // 4. Actual Elapsed Time vs parTime comparison section
-  const tb = layout.timeBox;
-  const tc = s.timeComparison;
-  fill(r, tb, '#1c1d29');
-  stroke(r, tb, '#5d4d4c', 1.5);
-  f(r, '用时与基准', tb.x + 18, tb.y + 8, { size: 14, weight: 740, color: P.brass });
-  f(r, tc.elapsedLabel, tb.x + 188, tb.y + 9, { size: 13, weight: 650, color: P.pale });
-  f(r, tc.parLabel, tb.x + tb.w - 18, tb.y + 9, { size: 13, color: P.teal, align: 'right' });
-
-  const bar = layout.timeBar;
-  fill(r, bar, '#131520');
-  stroke(r, bar, '#484d60', 1);
-  const scaleMax = Math.max(tc.timeLimit || 0, tc.elapsedTime || 0, tc.parTime || 0, 1);
-  const elapsedRatio = Math.min(1, Math.max(0.02, (tc.elapsedTime || 0) / scaleMax));
-  const elapsedW = Math.max(8, Math.round(bar.w * elapsedRatio));
-  const overPar = tc.parTime != null && tc.elapsedTime > tc.parTime;
-  r.rect(bar.x + 1, bar.y + 1, elapsedW - 2, bar.h - 2, overPar ? '#c47b6c' : P.jade, 0.9);
-
-  if (tc.parTime != null) {
-    const parRatio = Math.min(0.98, Math.max(0.02, tc.parTime / scaleMax));
-    const parX = Math.round(bar.x + bar.w * parRatio);
-    r.line(parX, bar.y - 6, parX, bar.y + bar.h + 6, P.brass, 2.5);
-    r.circle(parX, bar.y - 6, 3, P.brass);
-    const labelX = Math.min(bar.x + bar.w - 94, Math.max(bar.x + 4, parX + 8));
-    f(r, `基准 ${tc.parTime}`, labelX, bar.y - 15, {
-      size: 11,
-      color: P.brass,
-      weight: 680,
-    });
-  }
-
-  f(r, tc.deltaLabel, tb.x + 18, tb.y + 68, {
-    size: 12,
-    color: overPar ? P.red : P.note,
-    maxWidth: tb.w - 36,
-    maxLines: 1,
-  });
-
-  // 5. Separate Supply Points & Campaign Ledger band (never mixed with the 4 score columns)
+  // Separate Supply Points & Campaign Ledger band
   const spb = layout.supplyBalanceBox;
   const localHandoff = s.isAwaitingTransition && viewModel.rawV03?.continuation === 'handoff';
   fill(r, spb, '#19222b');
   stroke(r, spb, '#568085', 1.5);
   r.rect(spb.x + 1, spb.y + 1, spb.w - 2, 4, P.teal);
-  f(r, localHandoff ? '本次补给预算' : '补给点账本（与评分分开）', spb.x + 14, spb.y + 12, {
+  f(r, localHandoff ? '本次补给预算' : '补给点账本', spb.x + 14, spb.y + 12, {
     size: 14,
     weight: 740,
     color: P.teal,
@@ -726,7 +662,7 @@ export function drawV03SettlementModal(r, viewModel, sceneBounds, ui = {}, hit) 
     color: P.brass,
     align: 'right',
   });
-  f(r, localHandoff ? `局外货币 ${viewModel.wallet}` : '仅经确认的回程兑换入账，不计入本案四栏分数，也不合并旧版局外钱包。', spb.x + 14, spb.y + 84, {
+  f(r, localHandoff ? `局外货币 ${viewModel.wallet}` : '仅经确认的回程兑换入账，与局外钱包分开记录。', spb.x + 14, spb.y + 84, {
     size: 11,
     color: P.note,
     maxWidth: spb.w - 28,
@@ -1108,7 +1044,7 @@ export function drawV03TransitionPreviewModal(
   fill(r, pb, '#18222a');
   stroke(r, pb, '#568085', 1.5);
   r.rect(pb.x + 1, pb.y + 1, pb.w - 2, 28, '#20323c');
-  f(r, '补给点合计与余额（独立于四栏评分）', pb.x + 12, pb.y + 6, {
+  f(r, '补给点合计与余额', pb.x + 12, pb.y + 6, {
     size: 13,
     weight: 740,
     color: P.teal,
@@ -1248,7 +1184,7 @@ export function drawV03ReportsLedgerModal(
       color: P.jade,
       align: 'right',
     });
-    const statLine = `起评分 ${rep.baseScore ?? '--'} · 耗时调整 ${rep.timeAdjustment ?? '--'} · 耗时 ${rep.elapsed ?? '--'} 时${rep.parTime != null ? ' / 基准 ' + rep.parTime + ' 时' : ''}`;
+    const statLine = `实际耗时 ${rep.elapsed ?? '--'} 时${rep.timeLimit != null ? ' · 预算 ' + rep.timeLimit + ' 时' : ''}`;
     f(r, statLine, sb.x + 16, sb.y + 42, { size: 13, color: P.pale, maxWidth: sb.w - 32, maxLines: 1 });
     const evSum = rep.evidenceSummary ?? { totalCount: evList.length, photoCount: 0, uniqueSourceCount: 0 };
     f(

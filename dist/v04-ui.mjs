@@ -1,3 +1,5 @@
+import {settlementColumns} from './v03-layout.mjs';
+import {drawSettlementResult} from './v03-ui.mjs';
 import {remainingUses} from './v03-adapter.mjs';
 /**
  * v0.4 Desire WebGL UI Module (Single-Canvas WebGL, zero HTML UI elements):
@@ -6,9 +8,9 @@ import {remainingUses} from './v03-adapter.mjs';
  *     - Save-isolation banner (`summoning-prototype-v04:desire:self-interested`)
  *     - Ordered 5-step Witness Handover Sequence ribbon (展开原契 → 读条款 → 银子上秤 → 先收银后交契 → 自愿送返)
  *       reusing backend settlement outcome text with zero minigame
- *     - 4-column score breakdown (`解法 | 起评分 | 耗时调整 | 总分`)
+ *     - Case solution and final result
  *     - Optional `report.notes[]` strip (zero space when absent/empty)
- *     - Actual `elapsed` vs `parTime` comparison bar
+ *     - Action time and budget
  * - `drawV04Journal`: explicit `查实事实` vs `人物说法` visual distinction, source & same-source dedup display
  * - `drawV04Sprite`: optional pixel-art fallback for v0.4 props/NPCs (e.g. public scale)
  */
@@ -128,6 +130,7 @@ export function v04SettlementLayout(
   sceneBounds,
   {
     transitionActions = [],
+    resultOnly = false,
     handoverSteps = null,
     notes = [],
     canReplayScene = false,
@@ -145,7 +148,7 @@ export function v04SettlementLayout(
 
   const paged = hasHandover && readingScale > 0;
   const panelW = paged ? sceneBounds.w - 32 : 980;
-  const panelH = paged ? sceneBounds.h - 12 : 696;
+  const panelH = paged ? sceneBounds.h - 12 : 660 - (hasHandover ? 0 : 62) - (hasNotes ? 0 : 44);
   const panel = rr(
     Math.round((sceneBounds.w - panelW) / 2),
     Math.round((sceneBounds.h - panelH) / 2),
@@ -228,14 +231,8 @@ export function v04SettlementLayout(
   const scoreHeaderY = cursorY;
   cursorY += 22;
 
-  const colGap = 14;
-  const colW = Math.floor((w - colGap * 3) / 4);
-  const scoreH = 108;
-  const scoreColumns = ['solution', 'baseScore', 'timeAdjustment', 'totalScore'].map((id, i) => ({
-    id,
-    rect: rr(x + i * (colW + colGap), cursorY, colW, scoreH),
-  }));
-  cursorY += scoreH + 8;
+  const scoreColumns = settlementColumns(x, cursorY, w, resultOnly);
+  cursorY += scoreColumns[0].rect.h + 8;
 
   let notesBox = null;
   if (hasNotes) {
@@ -353,6 +350,7 @@ export function drawV04SettlementModal(
   const flashbacks = Array.isArray(viewModel.truth?.flashbacks) ? viewModel.truth.flashbacks : [];
   const layout = v04SettlementLayout(sceneBounds, {
     transitionActions: s.transitionActions,
+    resultOnly: s.resultOnly,
     handoverSteps,
     notes,
     canReplayScene: !!canReplayScene,
@@ -518,67 +516,7 @@ export function drawV04SettlementModal(
     });
   }
 
-  // 4. Four-column score breakdown
-  f(r, '结案评分明细', layout.scoreColumns[0].rect.x, layout.scoreHeaderY, {
-    size: 14,
-    weight: 740,
-    color: P.brass,
-  });
-  const colAccents = {
-    solution: P.blue,
-    baseScore: P.brass,
-    timeAdjustment: P.teal,
-    totalScore: P.jade,
-  };
-  for (const colLayout of layout.scoreColumns) {
-    const colData = s.scoreColumns.find(c => c.id === colLayout.id);
-    const box = colLayout.rect;
-    const accent = colAccents[colLayout.id] || P.brass;
-    fill(r, box, '#1c1d29');
-    stroke(r, box, '#5d4d4c', 1.5);
-    r.rect(box.x + 1, box.y + 1, box.w - 2, 4, accent);
-    f(r, colData?.title || colLayout.id, box.x + 14, box.y + 12, {
-      size: 14,
-      weight: 740,
-      color: accent,
-    });
-    horizontal(r, box.x + 12, box.y + 36, box.w - 24, '#3d3744');
-    const valColor =
-      colLayout.id === 'timeAdjustment' && colData?.numericValue != null
-        ? colData.numericValue < 0
-          ? P.red
-          : colData.numericValue > 0
-          ? P.jade
-          : P.pale
-        : P.pale;
-    if (colLayout.id === 'solution') {
-      const valStr = String(colData?.valueText ?? '--');
-      const isLong = valStr.length > 7;
-      f(r, valStr, box.x + 14, box.y + (isLong ? 41 : 45), {
-        size: isLong ? 13 : 17,
-        weight: 740,
-        color: P.pale,
-        maxWidth: box.w - 28,
-        lineHeight: 16,
-        maxLines: 2,
-      });
-    } else {
-      f(r, colData?.valueText ?? '--', box.x + 14, box.y + 44, {
-        size: 21,
-        weight: 780,
-        color: valColor,
-        maxWidth: box.w - 28,
-        maxLines: 1,
-      });
-    }
-    f(r, colData?.subText ?? '', box.x + 14, box.y + 78, {
-      size: 11,
-      color: P.note,
-      maxWidth: box.w - 28,
-      lineHeight: 14,
-      maxLines: 2,
-    });
-  }
+  drawSettlementResult(r, s, layout);
 
   // 5. Optional report.notes[] strip (zero height when empty)
   if (layout.notesBox && notes.length) {
@@ -594,44 +532,6 @@ export function drawV04SettlementModal(
       maxLines: 1,
     });
   }
-
-  // 6. Elapsed vs parTime bar
-  const tb = layout.timeBox;
-  const tc = s.timeComparison;
-  fill(r, tb, '#1c1d29');
-  stroke(r, tb, '#5d4d4c', 1.5);
-  f(r, '用时与基准', tb.x + 18, tb.y + 10, { size: 14, weight: 740, color: P.brass });
-  f(r, tc.elapsedLabel, tb.x + 190, tb.y + 11, { size: 13, weight: 650, color: P.pale });
-  f(r, tc.parLabel, tb.x + tb.w - 18, tb.y + 11, { size: 13, color: P.teal, align: 'right' });
-
-  const bar = layout.timeBar;
-  fill(r, bar, '#131520');
-  stroke(r, bar, '#484d60', 1);
-  const scaleMax = Math.max(tc.timeLimit || 0, tc.elapsedTime || 0, tc.parTime || 0, 1);
-  const elapsedRatio = Math.min(1, Math.max(0.02, (tc.elapsedTime || 0) / scaleMax));
-  const elapsedW = Math.max(8, Math.round(bar.w * elapsedRatio));
-  const overPar = tc.parTime != null && tc.elapsedTime > tc.parTime;
-  r.rect(bar.x + 1, bar.y + 1, elapsedW - 2, bar.h - 2, overPar ? '#c47b6c' : P.jade, 0.9);
-
-  if (tc.parTime != null) {
-    const parRatio = Math.min(0.98, Math.max(0.02, tc.parTime / scaleMax));
-    const parX = Math.round(bar.x + bar.w * parRatio);
-    r.line(parX, bar.y - 7, parX, bar.y + bar.h + 7, P.brass, 2.5);
-    r.circle(parX, bar.y - 7, 3.5, P.brass);
-    const labelX = Math.min(bar.x + bar.w - 94, Math.max(bar.x + 4, parX + 8));
-    f(r, `基准 ${tc.parTime}`, labelX, bar.y - 15, {
-      size: 11,
-      color: P.brass,
-      weight: 680,
-    });
-  }
-
-  f(r, tc.deltaLabel, tb.x + 18, tb.y + 73, {
-    size: 12,
-    color: overPar ? P.red : P.note,
-    maxWidth: tb.w - 36,
-    maxLines: 1,
-  });
 
   // 7. Footer actions (reusing v03 action ids so app.mjs dispatch hooks need zero duplication)
   if (layout.pager) ui = {...ui,buttonFontSize:14 / readingScale};
@@ -961,7 +861,7 @@ export function drawV04CampaignHubModal(r, viewModel, sceneBounds, ui = {}, hit)
       });
       f(
         r,
-        `${rep.solutionLabel} · 耗时 ${rep.elapsed ?? '--'}${rep.parTime != null ? '/' + rep.parTime : ''} 时 · 证据 ${rep.evidence?.length ?? 0} 条`,
+        `${rep.solutionLabel} · 耗时 ${rep.elapsed ?? '--'} 时 · 证据 ${rep.evidence?.length ?? 0} 条`,
         repBox.x + 22,
         ry + 25,
         { size: 11.5, color: P.note, maxWidth: repBox.w - 44, maxLines: 1 }
