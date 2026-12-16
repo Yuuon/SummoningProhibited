@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {bind,registerForAdmission} from './build.mjs';
 import {json} from './producer.mjs';
 import {controlSample} from './control-sample.mjs';
-import {consentSample} from './consent-sample.mjs';
+import {consentSample,acceptPath,checkAcceptReceipt} from './consent-sample.mjs';
 import {fieldConsentReaderVersion,fieldControlReaderVersion} from '../../dist/fixed-pack.mjs';
 import {prepareFieldCase,fieldInventory,checkStoryCapacity} from '../../dist/run-field-case.mjs';
 import {adaptV03View,buildV03Command} from '../../dist/v03-adapter.mjs';
@@ -188,6 +188,23 @@ for(const {id,binding} of room.rows) {
   assert(expired.phase==='failed'&&!expired.report&&!expired.consentReceipt&&!expired.evidence.length);
   blocked(e,expired,send);
   console.log(id,'public previews, refusal, two agreements, later verification, control and expiry OK');
+}
+
+for(const [sample,contact] of [[room,false],[automatic,false],[automatic,true]]) {
+  const route=acceptPath(sample,contact),{caseRef,real,path,safe,offer,send}=route;
+  const e=field(sample,caseRef),take=(s,id)=>step(e,e,s,id);
+  const asked=path.slice(0,-3).reduce(take,e.createV03Run());
+  assert(asked.evidence.includes('fake')&&!asked.evidence.includes('safe')&&!asked.consentReceipt);
+  blocked(e,asked,offer);
+  const ready=take(asked,safe);
+  assert(options(e,ready,real).some(o=>o.id===offer&&o.status==='execute'));
+  const agreed=take(ready,offer);
+  checkAcceptReceipt(agreed,route);
+  assert.deepEqual(e.v03View(agreed).actions.map(a=>a.id),[send]);
+  const end=take(agreed,send);
+  assert.equal(end.report.endingId,'accept');
+  assert.deepEqual(end.report.returnAuthorization,{kind:'voluntary',consent:true,target:real,basisRevision:agreed.revision});
+  console.log(caseRef,'accept',contact?'contact then automatic':route.automatic?'automatic':'manual','replay OK');
 }
 
 // A site requirement applies to both public proposals and control. The

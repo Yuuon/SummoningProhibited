@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {bind,register} from './build.mjs';
 import {json} from './producer.mjs';
 import {controlSample} from './control-sample.mjs';
+import {paths} from './paths.mjs';
 
 // Local mechanics only. Keep the pinned package (including all authored
 // proposals, dialogue and identity-dependent endings) as the parent.
@@ -43,4 +44,36 @@ export async function consentSample(source,options) {
       evidence:[travel(at,topic.at),...readings,travel(topic.at,at)],back:travel(at,pack.start)});
   }
   return {...await register(rows,data),routes};
+}
+
+// Use the original alternative, with the same participant substitution as controlSample.
+export function acceptPath(sample,contact=false) {
+  const row=sample.rows.find(r=>paths[r.round.scriptId][1].split(' ').includes('offer:subject:accept'));
+  assert(row);
+  const {real,move,back}=sample.routes.get(row.id),talk='negotiate:'+real;
+  const automatic=sample.packs.get(row.id).world.negotiation.openingOnIdentity;
+  const path=paths[row.round.scriptId][1].split(' ').map(id=>id.replace(':subject',':'+real))
+    .filter(id=>!automatic||id!==talk);
+  if(contact) path.unshift(move,'focus:'+real,talk,back);
+  const [fake,safe,offer,send]=path.slice(-4);
+  assert.equal(fake,'ask:'+real+':fake');
+  assert(safe.endsWith(':safe'));
+  return {caseRef:row.id,real,path,contact,automatic,offer,send,safe};
+}
+
+export function checkAcceptReceipt(s,{real,path,contact,automatic}) {
+  const {history,consentReceipt:receipt}=s;
+  assert.deepEqual(history.map(h=>h.id),path.slice(0,-1));
+  assert(s.verified===real&&receipt.consent&&receipt.recipientId===real&&!s.report);
+  assert.equal(receipt.offerId,'accept');
+  const [claim,safe]=receipt.actionBasis;
+  const openedRevision=1+path.indexOf((automatic?'verify:':'negotiate:')+real);
+  const {event}=history[openedRevision-1];
+  assert.equal(event.target,real);
+  assert.equal(event.type,automatic?'identified':'opened');
+  if(automatic) assert(event.outcome==='confirmed'&&event.opened===true);
+  if(contact) assert(history[2].event.type==='contacted'&&openedRevision>3);
+  assert.deepEqual([claim.record,claim.target,claim.openedRevision,claim.revision],['fake',real,openedRevision,s.revision-2]);
+  assert.deepEqual([safe.record,safe.revision],['safe',s.revision-1]);
+  assert.deepEqual(history.at(-1).event.actionBasis,receipt.actionBasis);
 }

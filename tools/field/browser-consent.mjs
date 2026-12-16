@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {openFieldRoom} from './browser.mjs';
-import {consentSample} from './consent-sample.mjs';
+import {consentSample,acceptPath,checkAcceptReceipt} from './consent-sample.mjs';
 
 const [source,pw,chrome]=process.argv.slice(2);
 assert(source&&pw&&chrome,'Usage: node tools/field/browser-consent.mjs CANDIDATE_DATA PLAYWRIGHT_MODULE CHROME');
@@ -13,7 +13,7 @@ const browser=await chromium.launch({executablePath:chrome,headless:true,timeout
   args:['--enable-unsafe-swiftshader','--disable-background-networking']});
 const previews=new Map();
 
-async function exercise(sample,route) {
+async function exercise(sample,route,contact=false) {
   const {engine,rows,routes}=sample;
   const {page,enter,click,idle,select,raw,state,debug,dismiss,resume,seen,close}=await openFieldRoom(browser,sample);
   const escape=async()=>{await page.keyboard.press('Escape');await idle()};
@@ -76,6 +76,29 @@ async function exercise(sample,route) {
     const initial=await state();
     assert.deepEqual(initial.plan.stages.map(r=>r.caseRef).sort(),rows.map(r=>r.id).sort());
     assert(seen.includes('/fixed-pack.mjs')&&rows.every(r=>seen.includes('/'+r.binding.path)));
+    if(route==='accept') {
+      const test=acceptPath(sample,contact),{caseRef,path,offer,safe,send}=test;
+      if(initial.field.caseId!==caseRef) return false;
+      for(const id of path.slice(0,-3)) await step(id);
+      const asked=await state();
+      assert(asked.field.evidence.includes('fake')&&!asked.field.evidence.includes('safe')&&!asked.field.consentReceipt);
+      assert.equal(engine.v03View(asked).actions.find(a=>a.id===offer)?.enabled,false);
+      await step(safe);
+      const ready=await resume();
+      assert(engine.v03View(ready).actions.find(a=>a.id===offer)?.enabled);
+      await step(offer);
+      const agreed=await resume();
+      checkAcceptReceipt(agreed.field,test);
+      assert.deepEqual(engine.v03View(agreed).actions.map(a=>a.id),[send]);
+      await step(send);
+      const end=await resume();
+      assert.equal(end.phase,'between');
+      assert.equal(end.field.report.endingId,'accept');
+      assert.deepEqual(end.reports[0].returnAuthorization,{kind:'voluntary',consent:true,target:test.real,
+        basisRevision:agreed.field.revision});
+      console.log('Chrome',caseRef,route,contact?'contact then automatic':test.automatic?'automatic':'manual');
+      return true;
+    }
     for(const [i,{caseRef}] of initial.plan.stages.entries()) {
       if(i) {
         const bytes=await raw();
@@ -205,6 +228,9 @@ try {
   assert(await exercise(mirror,'onsite'));
   assert(await exercise(ordinary,'documented'));
   assert(await exercise(automatic,'onsite'));
+  for(const [sample,contact] of [[ordinary,false],[automatic,false],[automatic,true]]) {
+    while(!await exercise(sample,'accept',contact)) console.log('Retrying for the field with accept first');
+  }
   // Natural dice may exhaust the clock. Retry only from a new context.
   while(!await exercise(ordinary,'controlled')) console.log('Clock exhausted, starting a fresh room');
 } finally {await browser.close()}

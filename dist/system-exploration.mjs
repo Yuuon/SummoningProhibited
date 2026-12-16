@@ -265,8 +265,9 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   // proof into a successful zero-threshold verification.
   const noCheck=publicContact&&world.identityProof===undefined&&world.identitySources===undefined;
   const identityProof=noCheck?[]:comparisons?travellers[0]?.comparisons?.map(p=>p.result):world.identityProof;
-  const openedBySubject=s=>s.history?.some(({event})=>event.target===subject&&
-    (event.type==='opened'||event.type==='identified'&&event.opened===true))??false;
+  const subjectOpening=({event})=>event.target===subject&&
+    (event.type==='opened'||event.type==='identified'&&event.opened===true);
+  const openedBySubject=s=>s.history?.some(subjectOpening)??false;
   const positive=value=>nonnegative(value)&&value>0;
   const records=ids=>Array.isArray(ids)&&ids.every(id=>facts.has(id));
   const offers=index(negotiation.offers);
@@ -634,7 +635,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         event.variant===origin.variant&&event.facts?.includes(required.record));
       if(!revision||!s.evidence.includes(required.record)) return null;
       const isClaim=facts.get(required.record).kind==='claim';
-      const openedRevision=isClaim?1+s.history.findIndex(({event})=>event.type==='opened'&&event.target===required.target):0;
+      const openedRevision=isClaim&&required.target===subject?1+s.history.findIndex(subjectOpening):0;
       if(isClaim&&(!openedRevision||openedRevision>=revision)) return null;
       basis.push({...required,revision,...(isClaim?{openedRevision}:{})});
     }
