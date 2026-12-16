@@ -871,13 +871,6 @@ function actionGroupFromV03(a) {
   return 'inspect';
 }
 
-function formatSignedDelta(value) {
-  if (value == null || !Number.isFinite(Number(value))) return '--';
-  const n = Number(value);
-  if (n === 0) return '0';
-  return n > 0 ? `+${n}` : String(n);
-}
-
 function formatScoreNumber(value) {
   if (value == null || !Number.isFinite(Number(value))) return '--';
   return String(Number(value));
@@ -1157,12 +1150,21 @@ function normalizeTruthView(rawTruth) {
   };
 }
 
-function normalizeLocalConsequences(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  const relation = raw.relation != null && Number.isFinite(Number(raw.relation)) ? Number(raw.relation) : null;
-  const exposure = raw.exposure != null && Number.isFinite(Number(raw.exposure)) ? Number(raw.exposure) : null;
-  if (relation == null && exposure == null) return null;
-  return { relation, exposure };
+// Current and archived reports share the same public result. Keep the scoring
+// inputs on the engine snapshot only, including reasons for legacy grades.
+function projectReport(report) {
+  if (!report) return null;
+  const { breakdown, reasons, localConsequences, grade, score, ...facts } = report;
+  const totalScore = breakdown
+    ? (breakdown.total !== undefined ? breakdown.total : breakdown.totalScore ?? null)
+    : score ?? null;
+  return {
+    ...facts,
+    solutionLabel: report.solutionLabel || report.endingLabel || breakdown?.solutionLabel || breakdown?.solution || '已结案',
+    elapsed: breakdown?.elapsed ?? report.elapsed ?? null,
+    totalScore,
+    ...(totalScore == null && grade ? { grade } : {}),
+  };
 }
 
 function normalizeClosedReports(rawReports, publicTitles) {
@@ -1171,21 +1173,10 @@ function normalizeClosedReports(rawReports, publicTitles) {
     .filter(rep => rep && typeof rep === 'object')
     .map((rep, idx) => {
       const { evidence, summary } = normalizeEvidenceList(rep.evidence);
-      const b = rep.breakdown ?? null;
       return {
-        ...rep,
+        ...projectReport(rep),
         caseIndex: Number.isSafeInteger(rep.caseIndex) ? rep.caseIndex : idx,
         caseTitle: publicTitles?.[idx] || rep.title || rep.caseTitle || rep.caseId || `第 ${idx + 1} 案`,
-        solutionLabel:
-          rep.solutionLabel ||
-          rep.endingLabel ||
-          b?.solutionLabel ||
-          '已结案',
-        totalScore: b ? (b.total !== undefined ? b.total : b.totalScore ?? null) : rep.score ?? null,
-        baseScore: b?.baseScore ?? null,
-        timeAdjustment: b?.timeAdjustment ?? null,
-        elapsed: b?.elapsed ?? rep.elapsed ?? null,
-        parTime: b?.parTime ?? null,
         evidence,
         evidenceSummary: summary,
       };
@@ -1245,57 +1236,25 @@ export function canResumeV03FromHome(homeMode, viewModel, hasVerifiedSave = fals
 function buildSettlementModel(
   rawView,
   saveNamespace,
-  { box = null, normalizedActions = [], normalizedReports = [], lastTransition = null, campaignStatus = null, caseIndex = 0, totalCaseCount = null, supplyPoints = null, scoreTotal = null, truth = null, runNumber = null } = {}
+  { report = null, box = null, normalizedActions = [], normalizedReports = [], lastTransition = null, campaignStatus = null, caseIndex = 0, totalCaseCount = null, supplyPoints = null, scoreTotal = null, truth = null, runNumber = null } = {}
 ) {
-  const report = rawView?.report ?? null;
   const resultOnly = rawView?.resultOnly === true;
-  const b = report?.breakdown ?? null;
-  const elapsed = b?.elapsed ?? rawView?.elapsed ?? 0;
-  const parTime = b?.parTime !== undefined ? b.parTime : rawView?.parTime ?? null;
+  const elapsed = report?.elapsed ?? rawView?.elapsed ?? 0;
   const timeLimit = rawView?.timeLimit ?? null;
   const remaining = timeLimit != null ? Math.max(0, timeLimit - elapsed) : null;
   const passageExpired = rawView?.phase === 'failed' && rawView.confrontation?.passage && remaining === 0;
 
-  const solutionValue =
-    report?.solutionLabel ||
-    report?.endingLabel ||
-    b?.solutionLabel ||
-    (b?.baseTier === 'optimal' ? '优解档' : b?.baseTier === 'other' ? '常规档' : null) ||
-    report?.grade ||
-    (rawView?.phase === 'failed' ? '未结案' : '--');
-
-  const solutionSub = report?.grade ? `${report.grade} 级` : '';
-
-  const baseScoreVal = b ? b.baseScore : null;
-  const timeAdjVal = b ? b.timeAdjustment : null;
-  const totalVal = b ? (b.total !== undefined ? b.total : b.totalScore) : report?.score ?? null;
-
-  let timeAdjSub = '按实际耗时与基准核算';
-  if (parTime != null && Number.isFinite(Number(parTime))) {
-    const diff = elapsed - Number(parTime);
-    if (diff === 0) timeAdjSub = '实际耗时等于基准（调整 0）';
-    else if (diff < 0) timeAdjSub = `比基准快 ${Math.abs(diff)} 时`;
-    else timeAdjSub = `超出基准 ${diff} 时`;
+  const total = report?.totalScore ?? null;
+  const scoreColumns = [];
+  if (!resultOnly) {
+    scoreColumns.push({ id: 'solution', title: '解法', valueText: report?.solutionLabel ?? '未结案' });
   }
-
-  let deltaLabel = '无时间基准';
-  let comparisonState = 'none';
-  if (parTime != null && Number.isFinite(Number(parTime))) {
-    const diff = elapsed - Number(parTime);
-    if (diff === 0) {
-      deltaLabel = `实际耗时 ${elapsed} 时，基准 ${parTime} 时（差值 0）`;
-      comparisonState = 'on_par';
-    } else if (diff < 0) {
-      deltaLabel = `实际耗时 ${elapsed} 时，比基准快 ${parTime} 时（提前 ${Math.abs(diff)} 时）`;
-      comparisonState = 'faster';
-    } else {
-      deltaLabel = `实际耗时 ${elapsed} 时，超出基准 ${parTime} 时（延迟 ${diff} 时）`;
-      comparisonState = 'slower';
-    }
-  }
-  if (remaining != null) {
-    deltaLabel += ` · 剩余预算 ${remaining} 时`;
-  }
+  scoreColumns.push({
+    id: 'totalScore',
+    title: resultOnly || report?.grade ? '最终评价' : '总分',
+    numericValue: total,
+    valueText: report?.grade ? report.grade + ' 级' : formatScoreNumber(total),
+  });
 
   const transitionActions = normalizedActions.filter(a => a.v03Type === 'transition');
   const rawPreviews = Array.isArray(rawView?.transitionPreview) ? rawView.transitionPreview : [];
@@ -1340,7 +1299,6 @@ function buildSettlementModel(
     (rawView?.phase !== 'failed' && resolvedCampaignStatus !== 'resupply' && resolvedCampaignStatus !== 'finished' && transitionActions.length > 0);
   const isCampaignFinished =
     resolvedCampaignStatus === 'finished' && !isAwaitingTransition && !resultOnly;
-  const localConsequences = normalizeLocalConsequences(report?.localConsequences);
 
   const outcomeLines = [];
   const rawOutcome = report?.outcome;
@@ -1370,8 +1328,6 @@ function buildSettlementModel(
   return {
     report,
     ...(resultOnly ? {resultOnly:true} : {}),
-    breakdown: b,
-    localConsequences,
     caseIndex,
     totalCaseCount,
     runNumber,
@@ -1403,53 +1359,15 @@ function buildSettlementModel(
       summary: outcomeLines.join(' '),
       outcomeLines,
     },
-    scoreColumns: resultOnly ? [
-      {id:'totalScore',title:'最终评价',numericValue:totalVal,valueText:formatScoreNumber(totalVal)},
-    ] : [
-      {
-        id: 'solution',
-        title: '解法',
-        valueText: String(solutionValue),
-        subText: solutionSub,
-      },
-      {
-        id: 'baseScore',
-        title: '起评分',
-        numericValue: baseScoreVal ?? null,
-        valueText: formatScoreNumber(baseScoreVal),
-        subText: '按本案解法评定',
-      },
-      {
-        id: 'timeAdjustment',
-        title: '耗时调整',
-        numericValue: timeAdjVal ?? null,
-        valueText: formatSignedDelta(timeAdjVal),
-        subText: timeAdjSub,
-      },
-      {
-        id: 'totalScore',
-        title: '总分',
-        numericValue: totalVal ?? null,
-        valueText: totalVal === null && report?.grade && report.score === null ? report.grade+' 级' : formatScoreNumber(totalVal),
-        subText:
-          b?.cleverBonus ? `巧解加分 ${b.cleverBonus}` : '',
-      },
-    ],
+    scoreColumns,
     timeComparison: {
       elapsedTime: elapsed,
-      parTime: parTime != null && Number.isFinite(Number(parTime)) ? Number(parTime) : null,
       timeLimit,
       remainingTime: remaining,
       elapsedLabel:
         timeLimit != null
           ? `实际耗时：${elapsed} / 预算 ${timeLimit} 时`
           : `实际耗时：${elapsed} 时`,
-      parLabel:
-        parTime != null && Number.isFinite(Number(parTime))
-          ? `基准：${parTime} 时`
-          : '基准：未配置',
-      deltaLabel,
-      comparisonState,
     },
     transitionPreview: Array.isArray(rawView?.transitionPreview) ? rawView.transitionPreview : null,
     transitionOptions,
@@ -2057,12 +1975,12 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
     rawView?.timeLimit != null && Number.isFinite(Number(rawView.timeLimit))
       ? Number(rawView.timeLimit)
       : null;
+  const phase = rawView?.report ? 'complete' : rawView?.phase ?? 'explore';
   const parTime =
-    rawView?.parTime != null && Number.isFinite(Number(rawView.parTime))
+    phase === 'explore' && rawView?.parTime != null && Number.isFinite(Number(rawView.parTime))
       ? Number(rawView.parTime)
       : null;
   const remaining = timeLimit != null ? Math.max(0, timeLimit - elapsed) : null;
-  const phase = rawView?.report ? 'complete' : rawView?.phase ?? 'explore';
 
   const { evidence, summary: v03EvidenceSummary } = normalizeEvidenceList(rawView?.evidence);
   const normalizedReports = normalizeClosedReports(rawView?.reports, rawView?.publicReportTitles);
@@ -2131,6 +2049,7 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
       ? `第 ${caseIndex + 1}/${totalCaseCount}  ·  ${title}`
       : title;
 
+  const currentReport = projectReport(rawView?.report);
   return {
     isV03: true,
     rawV03: rawView,
@@ -2205,6 +2124,7 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
     settlement:
       phase === 'complete' || phase === 'failed' || rawView?.report
         ? buildSettlementModel(rawView, saveNamespace, {
+            report: currentReport,
             box,
             normalizedActions,
             normalizedReports,
@@ -2219,7 +2139,7 @@ export function adaptV03View(rawView, { saveNamespace = V03_EXPEDITION_WARY_KEY,
           })
         : null,
     reports: normalizedReports,
-    currentReport: rawView?.report ?? null,
+    currentReport,
     budget: rawView?.budget ?? 0,
     guard: rawView?.guard ?? null,
   };

@@ -1372,6 +1372,7 @@ test('settlement scene playback (initial + post-reload active rewatch) masks com
     '旧账短付二两',
     '仍拒认召唤责任',
     '结案评分明细',
+    '结案结果',
   ];
 
   const runRoute = (steps, settleId) => {
