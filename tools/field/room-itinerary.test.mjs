@@ -1,28 +1,134 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import config from '../../dist/run-config.json' with {type:'json'};
+import rules from '../../dist/run-pool-rules.json' with {type:'json'};
+import {previewConfig} from '../../dist/run-pool-preview.mjs';
 import {compileItinerary} from '../../dist/run-itinerary.mjs';
 import {createRoomEngine} from '../../dist/run-engine.mjs';
 import {roomSession} from '../../dist/run-session.mjs';
 import expedition from '../../dist/v04-expedition-case.mjs';
 import {desireAccountRuntimePack as deed} from '../../dist/v04-desire-account-runtime-case.mjs';
 import housing from '../../dist/v04-desire-justice-case.mjs';
+import {gauge,gaugeExchangePoints} from '../../dist/v04-reform-case.mjs';
 
 const packs = new Map([['war-field',expedition],['market-deed',deed],['market-housing',housing]]);
-const historical = {...config.itinerary,chaosChances:[0,0.08,0.16,0.24,0.32]};
-const compile = chaosChances => compileItinerary({...config.itinerary,chaosChances},new Set(packs.keys()));
+const regular=refs=>[...refs].map(caseRef=>({caseRef,weight:1}));
+const originalRoom={...rules,version:'room-field-1',exchangePoints:{},
+  cases:Object.fromEntries([...packs].map(([ref,p])=>[ref,{builtin:p.id+'='+p.profile}])),
+  itinerary:{regular:regular(packs.keys()),chaos:[],chaosChances:[0,0,.16,.24,.32],avoidConsecutiveChaos:true,replacements:[]}};
+const historical = {...originalRoom.itinerary,chaosChances:[0,0.08,0.16,0.24,0.32]};
+const compile = chaosChances => compileItinerary({...originalRoom.itinerary,chaosChances},new Set(packs.keys()));
+const plannerFor=room=>compileItinerary(room.itinerary,new Set(Object.keys(room.cases)),room.cases);
+function run(engine,state,actionId,args={},type='run') {
+  const result=engine.v03Dispatch(state,{type,actionId,args,revision:state.revision});
+  assert.ok(result.ok,result.reason?.text);
+  return result.state;
+}
+
+test('default room draws five distinct original scripts, with no free replacement', async t => {
+  assert.equal(config.version,'room-script-pool-1');
+  assert.deepEqual(config.itinerary,{...originalRoom.itinerary,mode:'script-pool',regular:regular(Object.keys(config.cases))});
+  assert.deepEqual(config.cases,{
+    'war-field':{builtin:'expedition=self-interested',scriptId:'war.r05',category:'standard'},
+    'market-deed':{builtin:'desire=self-interested',scriptId:'desire.r05',category:'abnormal'},
+    'market-housing':{builtin:'desire=justice',scriptId:'desire.r04',category:'abnormal'},
+    'reform-justice':{builtin:'reform=justice',scriptId:'reform.r04',category:'standard'},
+    'lost-justice':{builtin:'lost=justice',scriptId:'lost.r04',category:'abnormal'},
+  });
+  const {engine,fieldRound}=await roomSession();
+  assert.equal(fieldRound,false);
+  const cold=(await roomSession()).engine, planner=plannerFor(config), seen=new Set();
+  let seed;
+  t.mock.method(crypto,'getRandomValues',array=>array.fill(seed));
+  for (seed of [0,1,2,3,4,5,6,7,8,9,1216,0xffffffff]) {
+    const selected=run(engine,engine.createV03Run(),'select',{id:'camera-1'});
+    const state=run(engine,selected,'launch'), {plan,field}=state;
+    assert.equal(state.version,config.version);
+    assert.equal(state.bag[0].usesLeft,5);
+    assert.deepEqual(plan,planner.generate(seed));
+    assert.equal(plan.stages.length,5);
+    assert.equal(new Set(plan.stages.map(s=>config.cases[s.caseRef].scriptId)).size,5);
+    assert.equal(field.caseId+'='+field.profile,config.cases[plan.stages[0].caseRef].builtin);
+    seen.add(field.configId);
+    assert.deepEqual(cold.loadV03Save(JSON.stringify(state)),state);
+    assert.equal(cold.loadV03Save({...state,plan:{...plan,cursor:plan.cursor+1}}),null);
+    for (let i=1;i<5;i++) {
+      assert.equal(planner.enterNext(plan,i,[]),plan);
+      for (const category of ['standard','abnormal']) {
+        const refused=planner.replaceNext(plan,i,category,[]);
+        assert.equal(refused.reason.code,'noEligibleScript');
+        assert.equal(refused.plan,plan);
+      }
+    }
+  }
+  assert.equal(seen.size,5);
+});
+
+test('a real intermission keeps the reservation and uses the original gauge exchange', async t => {
+  const {engine}=await roomSession();
+  t.mock.method(crypto,'getRandomValues',array=>array.fill(1));
+  let state=run(engine,engine.createV03Run(),'launch');
+  const plan=structuredClone(state.plan);
+  for (const actionId of ['reform-copy','reform-witness','identify-works-eve','assist-repair']) {
+    const {type,args}=engine.v03View(state).actions.find(a=>a.id===actionId);
+    state=run(engine,state,actionId,args,type);
+  }
+  assert.equal(state.phase,'between');
+  assert.equal(engine.v03View(state).run.swap,undefined);
+  assert.equal(engine.v03Dispatch(state,{type:'run',actionId:'swap',args:{category:'standard'},revision:state.revision}).ok,false);
+  assert.ok(state.bag.some(i=>i.itemId===gauge.itemId));
+  const supply=run(engine,state,'resupply');
+  assert.equal(supply.points,gaugeExchangePoints+Math.floor(state.reports[0].breakdown.total/rules.scorePerSupplyPoint));
+  const next=run(engine,supply,'advance');
+  assert.deepEqual(next.plan,plan);
+  assert.deepEqual((await roomSession()).engine.loadV03Save(JSON.stringify(next)),next);
+});
+
+test('published admission rejects unregistered identities, modes and local rounds', async () => {
+  const short=structuredClone(config);
+  short.itinerary.regular.pop();
+  assert.throws(()=>plannerFor(short),/普通剧本池不足/);
+  const original=structuredClone(config);
+  for (const change of [
+    c=>c.version='room-field-1', c=>c.version='unknown', c=>c.version=previewConfig.version,
+    c=>delete c.itinerary.mode, c=>c.itinerary.regular.pop(),
+    c=>c.cases['market-housing'].builtin='desire=self-interested',
+    c=>c.cases['market-housing'].scriptId='desire.r05',
+    c=>c.cases['market-housing'].category='standard',
+    c=>c.cases['war-field'].catalog='timed-evacuation',
+  ]) {
+    try {
+      change(config);
+      await assert.rejects(roomSession(),/未知的房间配置/);
+    } finally { Object.assign(config,structuredClone(original)); }
+  }
+  try {
+    config.version='field-round-1-'+'0'.repeat(64);
+    await assert.rejects(roomSession(),/仅限本机/);
+  } finally { config.version=original.version; }
+  const {configId}=housing;
+  try {
+    housing.configId=deed.configId;
+    await assert.rejects(roomSession(),/案包身份与登记不符/);
+  } finally { housing.configId=configId; }
+});
+
+test('trial retains its own categories, itinerary and saves', async () => {
+  const trial=await roomSession({preview:true}), published=await roomSession();
+  assert.equal(trial.fieldRound,false);
+  assert.equal(trial.saveKey,published.saveKey+':script-pool-preview');
+  assert.deepEqual(Object.entries(previewConfig.cases).map(([ref,row])=>[ref,row.category]),[
+    ['expedition-self-interested','standard'],['desire-justice','standard'],['reform-justice','standard'],
+    ['lost-justice','abnormal'],['timed-evacuation','abnormal']]);
+  const state=run(trial.engine,trial.engine.createV03Run(),'launch');
+  assert.equal(state.version,'room-script-pool-preview-1');
+  assert.deepEqual(state.plan,plannerFor(previewConfig).generate(state.history[0].draw));
+  assert.deepEqual((await roomSession({preview:true})).engine.loadV03Save(JSON.stringify(state)),state);
+  assert.equal(published.engine.loadV03Save(state),null);
+  assert.equal(trial.engine.loadV03Save(published.engine.createV03Run()),null);
+});
 
 test('ordinary room accepts zero or a historical second chance, then requires a strict rise', () => {
-  assert.equal(config.itinerary.mode,undefined);
-  assert.deepEqual(config.itinerary.chaosChances,[0,0,0.16,0.24,0.32]);
-  assert.deepEqual(config.itinerary.chaos,[]);
-  assert.deepEqual(config.itinerary.replacements,[]);
-  assert.deepEqual(config.cases,{
-    'war-field':{builtin:'expedition=self-interested'},
-    'market-deed':{builtin:'desire=self-interested'},
-    'market-housing':{builtin:'desire=justice'},
-  });
-  assert.deepEqual(config.itinerary.regular,[...packs.keys()].map(caseRef=>({caseRef,weight:1})));
   for (const second of [0,0.08,0.159]) compile([0,second,0.16,0.24,0.32]);
   for (const bad of [[],[0.01,0.08],[0,0,0],[0,0.08,0.08],[0,0.08,0.07],
     [0,0,0.16,0.16],[0,0,0.16,0.24,0.23],[0,0,0.16,0.24,1],
@@ -58,8 +164,7 @@ test('empty pools keep the original per-stage draws, room identity and replayabl
   assert.equal(saveKey,'summoning-prototype-runtime:room');
   assert.equal(homeKey,saveKey+':home');
   assert.equal(fieldRound,false);
-  assert.equal(config.version,'room-field-1');
-  const old=createRoomEngine({...config,itinerary:historical},packs);
+  const old=createRoomEngine({...originalRoom,itinerary:historical},packs);
   const pending={...old.createV03Run(),selected:['camera-1'],revision:1,pendingSeed:1216,
     history:[{type:'run',actionId:'select',revision:0,args:{id:'camera-1'},draw:1216}]};
   let state=old.loadV03Save(JSON.stringify(pending));
@@ -79,4 +184,21 @@ test('empty pools keep the original per-stage draws, room identity and replayabl
     assert.deepEqual(old.loadV03Save(JSON.stringify(after.state)),state);
   }
   assert.equal(engine.loadV03Save({...state,plan:{...expected,cursor:expected.cursor+1}}),null);
+  assert.equal(engine.loadV03Save({...state,version:config.version}),null);
+  assert.equal(engine.loadV03Save({...state,version:'unknown'}),null);
+  const withdrawn=run(old,state,'withdraw');
+  // Exhaust the clock so home pins the next seed, unlike withdraw.
+  while (state.phase==='field') {
+    const {id,args,type}=old.v03View(state).actions.find(a=>a.enabled && a.type==='travel');
+    state=run(old,state,id,args,type);
+  }
+  for (const record of [withdrawn,run(old,state,'home')]) {
+    assert.deepEqual(engine.loadV03Save(record),record);
+    const fresh=run(engine,record,'launch');
+    assert.equal(fresh.version,config.version);
+    assert.deepEqual(fresh.plan,plannerFor(config).generate(record.pendingSeed??fresh.history.at(-1).draw));
+    assert.deepEqual(engine.loadV03Save(JSON.stringify(fresh)),fresh);
+    assert.equal(engine.loadV03Save({...fresh,legacyRevision:1}),null);
+    assert.equal(old.loadV03Save(fresh),null);
+  }
 });

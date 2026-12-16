@@ -58,6 +58,9 @@ export function createRoomEngine(config,packs,bindings=null,options) {
     throw new TypeError('现场房间配置与登记不符。');
   const inventory=shared?fieldInventory(packs,config.exchangePoints,tool,bindings):null;
   const planner = compileItinerary(config.itinerary,new Set(packs.keys()),config.cases);
+  const previous=!fieldRound && options?.previousRoom;
+  const previousPlanner=previous && compileItinerary(previous.itinerary,new Set(packs.keys()));
+  const plannerFor=s=>previous && s.version===previous.version ? previousPlanner : planner;
   const engines = new Map();
   const progressEvents = new Map();
   for (const [ref,pack] of packs) {
@@ -107,7 +110,7 @@ export function createRoomEngine(config,packs,bindings=null,options) {
     return false;
   }
   function upcoming(s) {
-    const index=s.index+1,plan=planner.enterNext(s.plan,index,[...s.progressFlags,...s.flags],s.departureFlags);
+    const index=s.index+1,plan=plannerFor(s).enterNext(s.plan,index,[...s.progressFlags,...s.flags],s.departureFlags);
     return {...s,index,plan};
   }
   function fitsDeparture(s,bag) {
@@ -240,7 +243,8 @@ export function createRoomEngine(config,packs,bindings=null,options) {
     const params=c.args??{};
     if (!params || typeof params!=='object' || Array.isArray(params)) return null;
     const adjust=tool&&['advance','resupply'].includes(c.actionId)&&Object.hasOwn(params,'transfer');
-    const oldLaunch=!fieldRound && replaying && c.actionId==='launch' && s.pendingSeed===undefined && c.draw===undefined;
+    const oldLaunch=!fieldRound && (!previous || s.version===previous.version) && replaying &&
+      c.actionId==='launch' && s.pendingSeed===undefined && c.draw===undefined;
     const keys=adjust?['transfer']:tool&&c.actionId==='swap'?['category','id']:
       ['select','upgrade','exchange','refund','store','retrieve'].includes(c.actionId)?['id']:oldLaunch?['seed']:[];
     if ((adjust&&!Array.isArray(params.transfer)) || !sameJSON(Object.keys(params).sort(),keys)) return null;
@@ -267,7 +271,7 @@ export function createRoomEngine(config,packs,bindings=null,options) {
         if (!natural(seed) || seed>0xffffffff) return null;
         const bag = tool?inventory.initial():packBox(s.selected.map(key=>issued(s,key)));
         const {pendingSeed,bureauHold,...departing}=s;
-        const entry=nextField({...departing,round:s.round+1,plan:planner.generate(seed,s.progressFlags),index:0,bag,health:null,departureFlags:[...s.progressFlags],flags:[],reports:[],points:0});
+        const entry=nextField({...departing,round:s.round+1,plan:plannerFor(s).generate(seed,s.progressFlags),index:0,bag,health:null,departureFlags:[...s.progressFlags],flags:[],reports:[],points:0});
         // A previously saved room may have a loadout but no draw yet. Pin that
         // first rejected draw once without starting the round or spending anything.
         if (!shared && c.draw!==undefined && entry.reason?.code==='arrivalBoxFull')
@@ -328,6 +332,13 @@ export function createRoomEngine(config,packs,bindings=null,options) {
     }
     return null;
   }
+  // The slot reuses a room record after home/withdraw. Keep an active
+  // departure (including its selected loadout) on the original planner.
+  function startRoom(s) {
+    if (!previous || s.version!==previous.version || s.phase!=='room' ||
+        (s.revision && !['home','withdraw'].includes(s.history.at(-1).actionId))) return s;
+    return {...s,version:config.version,...(s.revision ? {legacyRevision:s.revision} : {})};
+  }
   function apply(s,c,ledger=null,recordField=false) {
     const reject=reason=>({ok:false,state:s,reason:reason??{code:'unavailable',text:'当前不能执行这项操作。'}});
     // Shared rooms have no loadout arguments. Validate before drawing, and
@@ -340,7 +351,7 @@ export function createRoomEngine(config,packs,bindings=null,options) {
     if (ledger===null && draw) c={...c,draw:crypto.getRandomValues(new Uint32Array(1))[0]};
     if (shared && draw && c.draw===undefined) return reject();
     if (c?.draw!==undefined && (!draw || !natural(c.draw) || c.draw>0xffffffff)) return reject();
-    const result=reduce(s,c,ledger!==null,recordField);
+    const result=reduce(ledger ? s : startRoom(s),c,ledger!==null,recordField);
     if (!result?.state) return reject(result?.reason);
     const revision=s.revision+1;
     const history=ledger??s.history.slice();
@@ -353,11 +364,14 @@ export function createRoomEngine(config,packs,bindings=null,options) {
   }
   function replay(raw, until) {
     const saved=typeof raw==='string'?JSON.parse(raw):raw;
-    if (saved?.version!==config.version || !Array.isArray(saved.history) || saved.revision!==saved.history.length) return null;
+    const legacy=previous && saved?.version===previous.version;
+    if ((!legacy && saved?.version!==config.version) || !Array.isArray(saved.history) || saved.revision!==saved.history.length) return null;
     let state=createV03Run(),scene=null;
+    if (previous && (legacy || saved.legacyRevision!==undefined)) state.version=previous.version;
     const ledger=[];
     const fieldHistory=until==='field'?createFieldHistory():null;
     for (const command of saved.history) {
+      if (!legacy && state.revision===saved.legacyRevision) state=startRoom(state);
       const before=state;
       const result=apply(state,command,ledger,!!fieldHistory);
       if (!result.ok) return null;

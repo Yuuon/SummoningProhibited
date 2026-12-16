@@ -1,17 +1,34 @@
 {
-  "version": "room-field-1",
+  "version": "room-script-pool-1",
   "cases": {
     "war-field": {
-      "builtin": "expedition=self-interested"
+      "builtin": "expedition=self-interested",
+      "scriptId": "war.r05",
+      "category": "standard"
     },
     "market-deed": {
-      "builtin": "desire=self-interested"
+      "builtin": "desire=self-interested",
+      "scriptId": "desire.r05",
+      "category": "abnormal"
     },
     "market-housing": {
-      "builtin": "desire=justice"
+      "builtin": "desire=justice",
+      "scriptId": "desire.r04",
+      "category": "abnormal"
+    },
+    "reform-justice": {
+      "builtin": "reform=justice",
+      "scriptId": "reform.r04",
+      "category": "standard"
+    },
+    "lost-justice": {
+      "builtin": "lost=justice",
+      "scriptId": "lost.r04",
+      "category": "abnormal"
     }
   },
   "itinerary": {
+    "mode": "script-pool",
     "regular": [
       {
         "caseRef": "war-field",
@@ -23,6 +40,14 @@
       },
       {
         "caseRef": "market-housing",
+        "weight": 1
+      },
+      {
+        "caseRef": "reform-justice",
+        "weight": 1
+      },
+      {
+        "caseRef": "lost-justice",
         "weight": 1
       }
     ],
@@ -69,5 +94,7 @@
   "costLimit": 1,
   "scorePerCurrency": 25,
   "scorePerSupplyPoint": 40,
-  "exchangePoints": {}
+  "exchangePoints": {
+    "gauge": 1
+  }
 }
