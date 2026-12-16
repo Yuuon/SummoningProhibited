@@ -373,12 +373,13 @@ export function createRoomEngine(config,packs,bindings=null,options) {
     return sameJSON(saved,state)?{state,scene,fieldHistory}:null;
   }
   return {createV03Run,v03View,v03Dispatch(s,c) {
-    // Only the room ledger can prove that optional equipment arrived from
-    // another field. A matching inventory and bag alone cannot prove issue.
-    if(shared&&s.phase==='field'&&c?.type!=='run') {
+    // Only the room ledger can prove a carried item's origin or that a
+    // locally valid encounter belongs to this draw and command prefix.
+    if(fieldRound&&s.phase==='field'&&c?.type!=='run') {
       const {optionalGear}=localEngine(s);
-      if(optionalGear&&Object.hasOwn(s.field.inventory,optionalGear)&&
-         !s.field.history.some(h=>h.event.type==='equipped')&&!replay(s))
+      const carried=shared&&optionalGear&&Object.hasOwn(s.field.inventory,optionalGear)&&
+        !s.field.history.some(h=>h.event.type==='equipped');
+      if((carried||packs.get(caseRef(s)).world.fieldControl)&&!replay(s))
         return {ok:false,state:s,view:v03View(s),reason:{code:'unavailable',text:'现场记录无效。'}};
     }
     const result=apply(s,c);

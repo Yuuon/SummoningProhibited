@@ -135,7 +135,8 @@ function completionFlags({world,interactions},engine,events,rules) {
   const {negotiation,identityProof,identitySources}=world;
   const {identity,opening}=negotiation;
   const emits=facts=>new Set(events.filter(e=>(e.evidence??[]).every(id=>facts.has(id))).map(e=>e.flag));
-  const known=emits(new Set());
+  const siteFacts=world.fieldControl?world.returnSites[0].requires??[]:[];
+  const known=emits(new Set(siteFacts));
   const exactFlags=known=>({known,unknown:new Set()});
   if(events.every(e=>known.has(e.flag))) return [exactFlags(known)];
   const records=new Map(world.facts.map(f=>[f.id,f]));
@@ -166,7 +167,10 @@ function completionFlags({world,interactions},engine,events,rules) {
   const unknown=new Set();
   for(const {flag,evidence=[]} of events) {
     if(known.has(flag)) continue;
-    if(alternatives.length&&alternatives.every(a=>a.flags.has(flag))) known.add(flag);
+    // A refusal or a missing identity record need not prevent control.
+    // Only a real completion below can prove an optional combination.
+    if(world.fieldControl) unknown.add(flag);
+    else if(alternatives.length&&alternatives.every(a=>a.flags.has(flag))) known.add(flag);
     else if(!alternatives.length||alternatives.some(({offer})=>
       evidence.every(id=>id===offer.consent||!offer.excludes?.includes(id)))) unknown.add(flag);
   }
@@ -216,6 +220,13 @@ function completionFlags({world,interactions},engine,events,rules) {
         dispatch(view.actions.find(a=>a.type==='use'&&a.args.targetId===source.id&&
           a.args.instanceId===reading.instanceId))&&state.evidence.includes(id);
     }
+    if(!siteFacts.every(learn)) return;
+    if(!offer) {
+      if(!wanted.every(learn)||!reach(subject.at)||!step('engage:'+subject.id)) return;
+      while(state.control.active) if(!step('roll:'+subject.id)) return;
+      if(step('return:'+subject.id)&&state.phase==='complete') return new Set(state.evidence);
+      return;
+    }
     if(!proof.every(learn)||!(identity?.visibleWith??[]).every(learn)||!reach(subject.at)||
        !step('verify:'+subject.id)) return;
     const negotiate='negotiate:'+subject.id;
@@ -230,6 +241,12 @@ function completionFlags({world,interactions},engine,events,rules) {
   for(const {flags} of rules) if(flags.length>1)
     goals.push(events.filter(e=>flags.includes(e.flag)).flatMap(e=>e.evidence??[]));
   const outcomes=new Map();
+  function record(facts) {
+    if(!facts) return;
+    const flags=emits(facts);
+    outcomes.set(JSON.stringify([...flags].sort()),exactFlags(flags));
+  }
+  if(world.fieldControl) for(const goal of goals) record(witness(null,[],goal));
   for(const {offer,required,proofs} of alternatives) {
     const ids=[...proofs],tried=new Set();
     function check(extra,available) {
@@ -244,11 +261,7 @@ function completionFlags({world,interactions},engine,events,rules) {
       const proof=[...sources.values()],plan=JSON.stringify([proof,wanted]);
       if(tried.has(plan)) return;
       tried.add(plan);
-      const facts=witness(offer,proof,wanted);
-      if(facts) {
-        const flags=emits(facts);
-        outcomes.set(JSON.stringify([...flags].sort()),exactFlags(flags));
-      }
+      record(witness(offer,proof,wanted));
     }
     for(const goal of goals) check(goal,ids);
     // A fallback may need a different subset of independent sources.
@@ -269,15 +282,15 @@ function flagSupply(engine,world,interactions,carry) {
     for(const id of g?.without??[]) flags.add(id);
     if(g?.selected) focus=true;
   }
-  for(const g of interactions.topics??[]) {
+  for(const g of interactions?.topics??[]) {
     depend(g.visibleWhen);
     depend(g.requires);
   }
-  if(!flags.size) return {maskingItems};
+  if(!flags.size&&!world.fieldControl) return {maskingItems};
   let before;
   do {
     before=flags.size;
-    for(const a of interactions.actions) {
+    for(const a of interactions?.actions??[]) {
       const key=[a.verb,a.target,a.id].join(':');
       if(rules.has(key)||!a.outcomes.some(o=>o.set?.some(id=>flags.has(id))||o.clear?.some(id=>flags.has(id)))) continue;
       rules.add(key);
@@ -294,6 +307,7 @@ function flagSupply(engine,world,interactions,carry) {
   const system=[...flags].some(id=>!interactions.flags.includes(id));
   const subject=world.entities.find(e=>e.summoned).id;
   function relevant({id}) {
+    if(world.fieldControl&&/^(engage|return):/.test(id)) return id.endsWith(':'+subject);
     if(id.startsWith('focus:')) return focus||system;
     if(id.startsWith('verify:')) return id==='verify:'+subject;
     if(id.startsWith('attempt:')) return system||rules.has(id);
@@ -597,6 +611,7 @@ export function prepareFieldCase(pack,binding,inventory) {
       const {score,endingLabel,outcome,handoverSteps,notes}=report;
       if(!Number.isFinite(score)) throw new TypeError('现场结案缺少评分。');
       return {breakdown:{total:score,solution:endingLabel,elapsed},outcome,
+        ...(pack.world.fieldControl?{returnAuthorization:{...report.returnAuthorization}}:{}),
         ...(handoverSteps?{handoverSteps}:{}),...(notes?{notes}:{})};
     },
   };

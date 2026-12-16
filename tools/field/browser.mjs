@@ -9,13 +9,12 @@ import defaults from '../../dist/run-config.json' with {type:'json'};
 import catalog from '../../dist/cases/catalog.json' with {type:'json'};
 
 const [source,pw,chrome,previous]=process.argv.slice(2);
-assert(pw&&chrome,'Usage: node tools/field/browser.mjs CANDIDATE_DATA PLAYWRIGHT_MODULE CHROME [PREVIOUS_TREE]');
 const key='summoning-prohibited:single-run:1';
 const owner='summoning-prototype-runtime:room';
 
-async function exercise(browser,{data,engine,rows},reverse=false) {
-  const old=reverse&&previous?resolve(previous,'dist'):null;
-  const {page,debug,idle,enter,click,select,dismiss,seen,close,useCurrent}=await open(browser,data,old);
+export async function openFieldRoom(browser,{data,engine},old) {
+  const ui=await open(browser,data,old);
+  const {page,debug,idle,click,dismiss,useCurrent}=ui;
   const raw=()=>page.evaluate(key=>localStorage.getItem(key),key);
   const state=async()=>{
     const db=JSON.parse(await raw());
@@ -24,6 +23,24 @@ async function exercise(browser,{data,engine,rows},reverse=false) {
     assert.deepEqual(engine.loadV03Save(saved),saved);
     return saved;
   };
+  // The reverse run starts on the PR #8 assets. Switch at its first cold read.
+  async function resume() {
+    if(old) useCurrent();
+    const snapshot=await raw();
+    await page.reload({waitUntil:'networkidle'});
+    await idle();
+    const button=(await debug()).hits.find(h=>h.id==='preview-continue');
+    if(button) await click(button.id);
+    await dismiss();
+    assert.equal(await raw(),snapshot);
+    return state();
+  }
+  return {...ui,raw,state,resume};
+}
+
+async function exercise(browser,{data,engine,rows},reverse=false) {
+  const old=reverse&&previous?resolve(previous,'dist'):null;
+  const {page,debug,idle,enter,click,select,dismiss,seen,close,raw,state,resume}=await openFieldRoom(browser,{data,engine},old);
   try {
     await page.setViewportSize({width:1440,height:900});
     await enter();
@@ -34,18 +51,6 @@ async function exercise(browser,{data,engine,rows},reverse=false) {
     assert.deepEqual(initial.plan.stages.map(s=>s.caseRef).sort(),rows.map(r=>r.id).sort());
     assert(seen.includes('/fixed-pack.mjs'));
     for(const row of rows) assert(seen.includes('/'+row.binding.path));
-    // The reverse run starts on the PR #8 assets. Switch at its first cold read.
-    async function resume() {
-      if(old) useCurrent();
-      const snapshot=await raw();
-      await page.reload({waitUntil:'networkidle'});
-      await idle();
-      const button=(await debug()).hits.find(h=>h.id==='preview-continue');
-      if(button) await click(button.id);
-      await dismiss();
-      assert.equal(await raw(),snapshot);
-      await state();
-    }
     const view=async()=>engine.v03View(await state());
     const action=async id=>(await view()).actions.find(a=>a.id===id);
     async function step(id) {
@@ -352,16 +357,19 @@ async function legacy(browser,width,height,touch=false,timed=false) {
   } finally {await close()}
 }
 
-const sample=await build(source);
-const {chromium}=await import(pathToFileURL(resolve(pw)));
-const browser=await chromium.launch({executablePath:chrome,headless:true,timeout:0,
-  args:['--enable-unsafe-swiftshader','--disable-background-networking']});
-try {
-  await exerciseMenu(browser,sample);
-  if(previous) await previewEquipment(browser,sample,previous);
-  await legacy(browser,1440,900);
-  await legacy(browser,1280,600,true);
-  await legacy(browser,1440,900,false,true);
-  await exercise(browser,sample);
-  await exercise(browser,sample,true);
-} finally {await browser.close()}
+if(import.meta.main) {
+  assert(pw&&chrome,'Usage: node tools/field/browser.mjs CANDIDATE_DATA PLAYWRIGHT_MODULE CHROME [PREVIOUS_TREE]');
+  const sample=await build(source);
+  const {chromium}=await import(pathToFileURL(resolve(pw)));
+  const browser=await chromium.launch({executablePath:chrome,headless:true,timeout:0,
+    args:['--enable-unsafe-swiftshader','--disable-background-networking']});
+  try {
+    await exerciseMenu(browser,sample);
+    if(previous) await previewEquipment(browser,sample,previous);
+    await legacy(browser,1440,900);
+    await legacy(browser,1280,600,true);
+    await legacy(browser,1440,900,false,true);
+    await exercise(browser,sample);
+    await exercise(browser,sample,true);
+  } finally {await browser.close()}
+}

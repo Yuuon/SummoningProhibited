@@ -3,6 +3,7 @@ import {legacyScenePoints} from './v1-scene-points.mjs';
 import {gradeReport} from './v1-settlement.mjs';
 import {investigationWording as wording,selectionFeedback} from './v1-journal.mjs';
 import {createV03Engine} from './v03-engine.mjs';
+import {clockDiceRules} from './v03-dice-encounter.mjs';
 import {filedCheckpointField} from './v1-handoff-continuation.mjs';
 
 // The two openings share a source slot. Only the register and its transfer
@@ -29,8 +30,7 @@ const endings = [
     detail:'守卫已败退；此行动会让当地关系紧张。',adjust:{relation:-2,exposure:4},
     summary:'守卫退下后，你强制中止了召唤。弥娅脱离了拘束，当地把这次行动视为冲突。',notice:'强制终止已完成。'},
 ];
-const diceEncounter = {health:6,enemyHealth:4,hit:3,damage:2,counterHit:3,counterDamage:2,
-  recoveryCost:8,recoveryHealth:3,recoveryPlace:clock.start,roundNotice({attack,counter,outcome}) {
+const diceEncounter = {...clockDiceRules,recoveryPlace:clock.start,roundNotice({attack,counter,outcome}) {
     if (outcome === 'victory') return '你掷出 '+attack+'，守卫败退。可以正式终止召唤，也可以改变处理方式。';
     const note = '你掷出 '+attack+'，守卫掷出 '+counter+'。';
     if (outcome === 'exhausted') return note+' 你倒地，剩余行动时间耗尽。';

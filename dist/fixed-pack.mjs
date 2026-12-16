@@ -158,6 +158,7 @@ export const independentReviewReaderVersion = 'unified-35';
 export const pledgedReturnReaderVersion = 'unified-37';
 export const siteReturnReaderVersion = 'unified-39';
 export const allocationReturnReaderVersion = 'unified-42';
+export const fieldControlReaderVersion = 'unified-43';
 export const isHotspotReader = v => [hotspotHandoffReaderVersion,separateHandoffReaderVersion,
   releaseHandoffReaderVersion,contactHandoffReaderVersion].includes(v);
 export const isReviewedReader = v => v===reviewedHandoffReaderVersion||v===escortedReviewReaderVersion;
@@ -172,8 +173,10 @@ export const supportsReaderVersion = v => isHandoffReader(v)||isDisclosureReader
     preventionReaderVersion,stagedPreventionReaderVersion,fieldTrialReaderVersion,arrangementReaderVersion,continuityReaderVersion,
     custodyReaderVersion,conditionalSignatureReaderVersion,verifiedReliefReaderVersion,accountabilityReaderVersion,
     linkedSignatureReaderVersion,privateReviewReaderVersion,protectedReviewReaderVersion,subjectTestimonyReaderVersion,
-    independentReviewReaderVersion,pledgedReturnReaderVersion,siteReturnReaderVersion,allocationReturnReaderVersion].includes(v);
+    independentReviewReaderVersion,pledgedReturnReaderVersion,siteReturnReaderVersion,allocationReturnReaderVersion,
+    fieldControlReaderVersion].includes(v);
 export function readerVersionForPack({world}) {
+  if(Object.hasOwn(world,'fieldControl')) return fieldControlReaderVersion;
   const offers=world.negotiation?.offers,moves=world.fieldwork?.relocations;
   // These protocols also had inspection-only builds. Never fall through
   // to a generic undertaking, comparison or ordinary field reader.
@@ -332,7 +335,8 @@ export function createFixedPackLoader({manifest,readPack,sha256}) {
     const key = fixedBindingKey(binding);
     const path = paths.get(key);
     if (path === undefined) fail('pack-not-registered',`Fixed case binding is missing from the manifest: ${key}.`);
-    const scene=binding.readerVersion===scenePassageReaderVersion?'passage':
+    const scene=binding.readerVersion===fieldControlReaderVersion?'field control':
+      binding.readerVersion===scenePassageReaderVersion?'passage':
       binding.readerVersion===conditionalSignatureReaderVersion?'conditional signature':
       binding.readerVersion===linkedSignatureReaderVersion?'linked signatures':
       binding.readerVersion===offerBasisReaderVersion?'offer basis':
