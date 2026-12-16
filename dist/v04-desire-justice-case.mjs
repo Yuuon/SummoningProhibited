@@ -121,6 +121,8 @@ const witch = person('witch','魔女','clerk',.83,.69,'ask-witch');
 const keeper = person('keeper','值夜人','worker',.57,.72,'read-lodging-book','reserve-shelter','check-in-lodgers');
 const courier = person('courier','送件人','worker',.43,.64,'read-delivery-book');
 const clerk = person('lease-clerk','案吏','clerk',.74,.71,'read-head-lease','verify-surety','prepare-transfer','register-transfer');
+// Opted into by the published room only. The shared case stays unchanged.
+export const roomFieldControl = {participants:[writer,witch,keeper,courier,clerk].map(p=>p.id)};
 const hotspots = {
   [market.id]:[point('eaves','瓦檐旅舍方向','door',.17,.45,'market-lodging'),
     point('office-road','租务所方向','door',.77,.43,'market-rent-office'),

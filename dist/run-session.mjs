@@ -5,7 +5,7 @@ import {validateCatalogPack} from './v04-shared-runtime-sessions.mjs';
 import {sameJSON} from './v03-engine.mjs';
 import {fieldRoundConfig,isFieldRoundVersion,sha256} from './run-field-case.mjs';
 import expedition from './v04-expedition-case.mjs';
-import housing from './v04-desire-justice-case.mjs';
+import housing,{roomFieldControl} from './v04-desire-justice-case.mjs';
 import {desireAccountRuntimePack as deed} from './v04-desire-account-runtime-case.mjs';
 import {gauge,gaugeExchangePoints,reformPack} from './v04-reform-case.mjs';
 import lost from './v04-lost-case.mjs';
@@ -20,7 +20,7 @@ const published = [
   {ref:'market-deed',builtin:'desire=self-interested',scriptId:'desire.r05',category:'abnormal',
     pack:deed,configId:'desire-account-runtime-slice',version:'v04-desire-account-runtime-slice-6'},
   {ref:'market-housing',builtin:'desire=justice',scriptId:'desire.r04',category:'abnormal',
-    pack:housing,configId:'desire-justice-s1',version:'v04-desire-justice-s1'},
+    pack:housing,fieldControl:roomFieldControl,configId:'desire-justice-s1',version:'v04-desire-justice-s1'},
   {ref:'reform-justice',builtin:'reform=justice',scriptId:'reform.r04',category:'standard',
     pack:reformPack('justice'),configId:'reform-v04-justice',version:'v04-reform-s1'},
   {ref:'lost-justice',builtin:'lost=justice',scriptId:'lost.r04',category:'abnormal',
@@ -45,10 +45,10 @@ export function publishedRoomConfig() {
 function loadPublishedRoom(config) {
   if (!sameJSON(config,publishedRoomConfig())) throw new TypeError('未知的房间配置。');
   const packs=new Map();
-  for (const {ref,builtin,pack,configId,version} of published) {
+  for (const {ref,builtin,pack,configId,version,fieldControl} of published) {
     if (pack.id+'='+pack.profile!==builtin || pack.configId!==configId || pack.version!==version)
       throw new TypeError('房间案包身份与登记不符：'+ref);
-    packs.set(ref,pack);
+    packs.set(ref,fieldControl ? {...pack,fieldControl} : pack);
   }
   return createRoomEngine(config,packs,null,{previousRoom});
 }

@@ -4,6 +4,7 @@ import {createV03Engine,sameJSON} from './v03-engine.mjs';
 import {packings,validPlacements} from './v03-packing.mjs';
 import {inventoryManifest,transferInventory,validateExchangeItems} from './v03-campaign.mjs';
 import {compileItinerary,ordinaryCategories} from './run-itinerary.mjs';
+import {withRoomControl} from './run-field-control.mjs';
 import {checkStoryCapacity,fieldEvents,fieldInventory,isFieldRoundVersion,prepareFieldCase} from './run-field-case.mjs';
 
 const emptyBox = {items:[],tools:[],targets:[],endpoints:[],initial:[],discardable:[]};
@@ -29,7 +30,7 @@ function prepareCase(pack,config) {
   }
   return {
     ...engine,
-    carry:(field,previous)=>({bag:field.items,health:field.encounter?.health??previous.health}),
+    carry:(field,previous)=>({bag:field.items,health:field.control?.encounter.health??field.encounter?.health??previous.health}),
     report:field=>field.report,
     fits:(seed,carry)=>!!arrivalBox(engine.createV03Run(seed),carry),
     enter(seed,carry,health,stored) {
@@ -62,6 +63,7 @@ export function createRoomEngine(config,packs,bindings=null,options) {
   const previousPlanner=previous && compileItinerary(previous.itinerary,new Set(packs.keys()));
   const plannerFor=s=>previous && s.version===previous.version ? previousPlanner : planner;
   const engines = new Map();
+  const controlled = new Map();
   const progressEvents = new Map();
   for (const [ref,pack] of packs) {
     if (fieldRound) {
@@ -73,6 +75,7 @@ export function createRoomEngine(config,packs,bindings=null,options) {
       continue;
     }
     engines.set(ref,prepareCase(pack,config));
+    if (Object.hasOwn(pack,'fieldControl')) controlled.set(ref,withRoomControl(pack,engines.get(ref)));
     const events=config.cases[ref].events??[];
     if (!Array.isArray(events) || events.some(e=>!e || typeof e.flag!=='string' || !e.flag ||
         !['complete','action'].includes(e.on??'complete') || !['run','persistent'].includes(e.scope??'run') ||
@@ -90,7 +93,7 @@ export function createRoomEngine(config,packs,bindings=null,options) {
     throw new TypeError('房间整备配置无效。');
   const fee = (reports, divisor) => reports.reduce((sum,r)=>sum+Math.floor(Math.max(0,r.breakdown?.total??0)/divisor),0);
   const caseRef = s => s.plan.stages[s.index].caseRef;
-  const localEngine = s => engines.get(caseRef(s));
+  const localEngine = s => (s.version===config.version && controlled.get(caseRef(s))) || engines.get(caseRef(s));
   function createV03Run() {
     return {version:config.version,revision:0,phase:'room',wallet:0,levels:{},selected:[],round:0,
       plan:null,index:0,field:null,flags:[],reports:[],bag:[],points:0,lastSettlement:null,health:null,progressFlags:[],departureFlags:[],history:[]};
@@ -221,7 +224,7 @@ export function createRoomEngine(config,packs,bindings=null,options) {
     if (c?.revision!==s.revision) return null;
     if (c.type!=='run') {
       if (s.phase!=='field') return null;
-      const result = localEngine(s).v03Dispatch(s.field,{...c,revision:s.field.revision},{recordField,held:s.bag});
+      const result = localEngine(s).v03Dispatch(s.field,{...c,revision:s.field.revision},{recordField,held:s.bag,replaying});
       if (!result.ok) return {reason:result.reason};
       const field = result.state;
       let next = {...s,field,...localEngine(s).carry(field,s,result.layout)};
@@ -389,6 +392,8 @@ export function createRoomEngine(config,packs,bindings=null,options) {
   return {createV03Run,v03View,v03Dispatch(s,c) {
     // Only the room ledger can prove a carried item's origin or that a
     // locally valid encounter belongs to this draw and command prefix.
+    if(s.field && controlled.has(caseRef(s)) && !replay(s))
+      return {ok:false,state:s,reason:{code:'unavailable',text:'现场记录无效。'}};
     if(fieldRound&&s.phase==='field'&&c?.type!=='run') {
       const {optionalGear}=localEngine(s);
       const carried=shared&&optionalGear&&Object.hasOwn(s.field.inventory,optionalGear)&&

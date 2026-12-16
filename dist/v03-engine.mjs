@@ -41,6 +41,16 @@ export function sameJSON(left, right) {
     keys.every(key => own(right, key) && sameJSON(left[key], right[key]));
 }
 
+export function scoreFieldEnding(pack,a,elapsed) {
+  const policy = pack.scoringPolicy;
+  const baseScore = policy.base[a.ending];
+  const timeAdjustment = (pack.parTime - elapsed) * policy.pointsPerUnit;
+  return {caseId:pack.id, profile:pack.profile, endingId:a.legacyEndingId ?? a.id,...(a.outcome ? {outcome:{...a.outcome}} : {}),
+    ...(a.endingPresentation ? structuredClone(a.endingPresentation) : {}),
+    breakdown:{policy:policy.id, configId:pack.configId, solution:a.label, baseTier:a.ending,
+      baseScore, elapsed, parTime:pack.parTime, timeAdjustment, total:baseScore+timeAdjustment, cleverBonus:null}};
+}
+
 export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
   function index(rows) {
     const byId = new Map(rows.map(row => [row.id, row]));
@@ -460,14 +470,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
       report:s.report ? structuredClone(s.report) : null, transitionPreview:s.report ? [] : null};
   }
 
-  function score(a, elapsed) {
-    const baseScore = policy.base[a.ending];
-    const timeAdjustment = (pack.parTime - elapsed) * policy.pointsPerUnit;
-    return {caseId:pack.id, profile:pack.profile, endingId:a.legacyEndingId ?? a.id,...(a.outcome ? {outcome:{...a.outcome}} : {}),
-      ...(a.endingPresentation ? structuredClone(a.endingPresentation) : {}),
-      breakdown:{policy:policy.id, configId:pack.configId, solution:a.label, baseTier:a.ending,
-        baseScore, elapsed, parTime:pack.parTime, timeAdjustment, total:baseScore+timeAdjustment, cleverBonus:null}};
-  }
+  const score = (a,elapsed) => scoreFieldEnding(pack,a,elapsed);
 
   function execute(s, a, cost, delta, entry = a.id) {
     // Stage-one trial: spending the last unit exhausts the clock before effects or filing.
