@@ -1,5 +1,8 @@
 import {dice,initialDiceRng} from './seeded-dice.mjs';
 
+export const clockDiceRules=Object.freeze({health:6,enemyHealth:4,hit:3,damage:2,counterHit:3,counterDamage:2,
+  recoveryCost:8,recoveryHealth:3});
+
 export function createDiceEncounter(spec,places,timeLimit) {
   const positive = n => Number.isSafeInteger(n) && n > 0;
   if (![spec.health,spec.enemyHealth,spec.hit,spec.damage,spec.counterHit,spec.counterDamage,
