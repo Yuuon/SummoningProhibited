@@ -25,7 +25,7 @@ import {createFieldService} from './world-field-service.mjs';
 import {createFieldResolution,validateEntityEvidence} from './world-field-resolution.mjs';
 import {createReturnChannel} from './world-return-channel.mjs';
 import {createQuotedTransfer} from './world-quoted-transfer.mjs';
-import {verifiedFixedPack,fieldControlReaderVersion,scenePassageReaderVersion,offerBasisReaderVersion,isHotspotReader,isReviewedReader,isDisclosureReader,
+import {verifiedFixedPack,fieldControlReaderVersion,fieldConsentReaderVersion,scenePassageReaderVersion,offerBasisReaderVersion,isHotspotReader,isReviewedReader,isDisclosureReader,
   contractSettlementReaderVersion,initialAssociationReaderVersion,conditionalSignatureReaderVersion,linkedSignatureReaderVersion,
   witnessedCheckReaderVersion,preventionReaderVersion,stagedPreventionReaderVersion,continuityReaderVersion,custodyReaderVersion,
   protectedReviewReaderVersion,subjectTestimonyReaderVersion,pledgedReturnReaderVersion,siteReturnReaderVersion,allocationReturnReaderVersion,
@@ -149,7 +149,9 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     'publicCorrection','summoningSource','publicDisclosure','accountability','fieldTrial','continuityCheck','witnessedCustody',
     'privateReview','witnessProtection','protectedReview','subjectTestimony','allocation','fieldControl'])&&Array.isArray(world.returnSites));
   const hasControl=Object.hasOwn(world,'fieldControl');
-  requireWorld(hasControl===(fixedBinding?.readerVersion===fieldControlReaderVersion));
+  const publicContact=Object.hasOwn(world.negotiation??{},'publicOffers');
+  requireWorld(publicContact===(fixedBinding?.readerVersion===fieldConsentReaderVersion)&&
+    hasControl===(publicContact||fixedBinding?.readerVersion===fieldControlReaderVersion));
   const {localPassage,undertaking,localHandoff,obligations,transfer,relief,handoff,procedures,carriedReturn,localPublication}=world;
   const channel=world.returnChannel!==undefined;
   const scenePassage=localPassage?.completionTarget!==undefined;
@@ -246,7 +248,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const namedExits=allocation||protectedReview||linked||legacy||procedures||entityEvidence||channel||quoted||correction&&world.links.some(l=>l.hotspot!==undefined);
   if(guarded) requireWorld((fixedScene||fixedBinding?.readerVersion==='unified-1')&&pack.interactions===undefined);
   if(hasProtocol) requireWorld((!moving||conditional)&&protocols.length===1&&protocols[0]);
-  requireWorld(only(negotiation,['identity','offers','opening','openingCost','openingOnIdentity','materialChecks'])&&
+  requireWorld(only(negotiation,['identity','offers','opening','openingCost','openingOnIdentity','materialChecks','publicOffers'])&&
     (negotiation.openingOnIdentity===undefined||negotiation.openingOnIdentity===true&&
       negotiation.opening===undefined&&negotiation.openingCost===undefined));
   const places=index(pack.nodes), entities=index(world.entities), facts=index(world.facts);
@@ -259,12 +261,16 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const boundReadings=[...entities.values()].filter(entity=>entity.reading?.instanceId!==undefined);
   const sites=new Map(world.returnSites.map(site=>[site.at,site]));
   const subject=travellers[0]?.id;
-  const identityProof=comparisons?travellers[0]?.comparisons?.map(p=>p.result):world.identityProof;
+  // Omit both fields to declare no independent check. Never turn an empty
+  // proof into a successful zero-threshold verification.
+  const noCheck=publicContact&&world.identityProof===undefined&&world.identitySources===undefined;
+  const identityProof=noCheck?[]:comparisons?travellers[0]?.comparisons?.map(p=>p.result):world.identityProof;
   const openedBySubject=s=>s.history?.some(({event})=>event.target===subject&&
     (event.type==='opened'||event.type==='identified'&&event.opened===true))??false;
   const positive=value=>nonnegative(value)&&value>0;
   const records=ids=>Array.isArray(ids)&&ids.every(id=>facts.has(id));
   const offers=index(negotiation.offers);
+  const publicOffers=index(publicContact?negotiation.publicOffers:[]);
   const participants=ids=>ids===undefined||Array.isArray(ids)&&ids.length>0&&new Set(ids).size===ids.length&&
     ids.every(id=>person(entities.get(id)??{}));
   const fieldRule=entityRecords&&world.fieldwork===undefined?{topics:[]}:world.fieldwork;
@@ -272,14 +278,14 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     subject,openedBySubject,participants,atPlace,items,shared:!!inventory,world,moving,relocationBasis,point,key,links,quoted,channel,timeLimit:pack.timeLimit});
   const {present,canAttend}=fieldwork;
   const control=hasControl?createFieldControl(pack,{places,present,assert:requireWorld,only,participants,subject}):null;
-  const offerKnown=id=>offers.has(id)||quoted&&transfer.quotes.some(q=>q.id===id);
+  const offerKnown=id=>offers.has(id)||publicOffers.has(id)||quoted&&transfer.quotes.some(q=>q.id===id);
   const identitySite=negotiation?.identity;
   requireWorld(identitySite===undefined||only(identitySite,['at','visibleWith','present','cost'])&&canAttend(subject,identitySite.at)&&
     records(identitySite.visibleWith)&&participants(identitySite.present)&&(identitySite.cost===undefined||nonnegative(identitySite.cost)));
   const independent=ids=>new Set(ids.map(id=>facts.get(id).source)).size;
   const refusals=index(world.refusals??[]);
   const negotiationPlace=identitySite?.at??entities.get(subject)?.at;
-  const requiredActionIds=new Set([...offers.values()].flatMap(offer=>
+  const requiredActionIds=new Set([...offers.values(),...publicOffers.values()].flatMap(offer=>
     Array.isArray(offer.requiredActions)?offer.requiredActions.map(rule=>rule?.actionId):[]));
   if(guarded||requiredActionIds.size) requireWorld(fixedBinding?.contract==='system-exploration'&&
     fixedBinding.caseId===pack.id&&fixedBinding.configId===pack.configId&&fixedBinding.packVersion===pack.version);
@@ -305,8 +311,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         Array.isArray(evaluation.best.offers)&&evaluation.best.offers.length===offers.size&&
           new Set(evaluation.best.offers).size===offers.size&&evaluation.best.offers.every(offerKnown):
         offerKnown(evaluation.best.offer))));
-  requireWorld(travellers.length===1&&records(identityProof)&&positive(world.identitySources)&&
-    identityProof.every(id=>facts.get(id).identifies===subject)&&independent(identityProof)>=world.identitySources&&
+  requireWorld(travellers.length===1&&(noCheck||records(identityProof)&&positive(world.identitySources)&&
+    identityProof.every(id=>facts.get(id).identifies===subject)&&independent(identityProof)>=world.identitySources)&&
     sites.size===1&&sites.has(negotiationPlace)&&world.returnSites.length===1&&
     world.returnSites.every(site=>hasControl?
       only(site,['at','policy','requires'])&&site.policy==='voluntary-or-controlled'&&
@@ -316,7 +322,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       only(site,['at','policy'])&&site.policy==='voluntary')&&
     (negotiation.opening===undefined||facts.has(negotiation.opening))&&
     (negotiation.openingCost===undefined||positive(negotiation.openingCost))&&
-    (handoff||quoted||offers.size>0)&&[...offers.values()].every(o=>only(o,['id','requires','visibleWith','excludes','requiredActions','consent',
+    (handoff||quoted||offers.size>0||publicContact)&&[...offers.values()].every(o=>only(o,['id','requires','visibleWith','excludes','requiredActions','consent',
       ...(staged?['prevention']:[]),
       ...(relocationBasis?['basisAction',conditional?'undertaking':'present']:
         comparisonKind?[comparisonKind==='witness'?'witnessedCheck':'prevention']:
@@ -467,6 +473,14 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   const guardHistory=hasControl||guarded||fieldwork.guardedReads||fieldRule.topics.some(t=>t.requires?.some(id=>materialChecks.has(id)));
   const interactions=createFieldInteractions(pack.interactions,{assert:requireWorld,only,key,entities,places,facts,
     topics:fieldRule.topics,items:inventory??items,canAttend});
+  // Public approaches have their own IDs and cannot issue facts, impersonate
+  // an authored agreement or select an outcome by the hidden recipient.
+  if(publicContact) requireWorld(publicOffers.size>0&&[...publicOffers.values()].every(o=>
+    only(o,['id','label','resultLabel','requires','requiredActions','condition','present','excludes'])&&
+    !offers.has(o.id)&&!['controlled','voluntary'].includes(o.id)&&isText(o.label)&&isText(o.resultLabel)&&
+    records(o.requires)&&o.requires.every(id=>facts.get(id).kind==='fact')&&validRequiredActions(o)&&
+    participants(o.present)&&records(o.excludes??[])&&o.excludes!==null&&
+    (o.condition===undefined||interactions.validCondition(o.condition))));
 
   // Story nodes can select feedback but cannot issue commands or write facts.
   const nodes=story.nodes??[], endings=story.endings??[];
@@ -672,7 +686,15 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     }
     return {opened,recorded,revisions};
   }
+  // A public conversation belongs to the person actually approached. It
+  // never satisfies a topic's requiresOpened or issues an opening record.
+  const contacted=(s,id)=>id===subject&&openedBySubject(s)||s.history.some(({event})=>
+    event.target===id&&event.type==='contacted'&&event.at===s.position);
+  const approachable=(s,id)=>control.eligible.has(id)&&present(s,id)&&s.position===negotiationPlace&&
+    (s.verified??s.selected)===id&&s.people[id]!=='controlled'&&
+    !s.history.some(({event})=>event.type==='refused'&&event.target===id);
   const offerReady=(s,offer,receipts)=>localConditions(s,offer)&&hasFacts(s,offer.requires)&&
+    (!offer.condition||interactions.holds(s,offer.condition))&&
     (!offer.basisAction||fieldwork.basisRevision(s)>0)&&
     (!protocol||protocol.current(s,offer))&&
     (!receipts||offer.requires.every(id=>!materialChecks.has(id)||receipts.recorded.has(id)))&&
@@ -689,7 +711,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       const blocked=siteBlock(s);
       if(blocked||!s.consentReceipt) return blocked;
     }
-    const receipt=s.consentReceipt, offer=offers.get(receipt.offerId);
+    const receipt=s.consentReceipt, approach=publicOffers.get(receipt.offerId);
+    const offer=approach??offers.get(receipt.offerId);
     const entry=s.history[receipt.revision-1],event=entry?.event;
     if(quoted) return sites.has(s.position)&&s.verified===subject&&receipt.consent&&receipt.recipientId===subject&&
       receipt.revision===s.revision&&receipt.elapsed===s.elapsed&&s.people[subject]==='consented'&&
@@ -698,7 +721,8 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       receipt.revision===s.revision&&receipt.elapsed===s.elapsed&&receipt.evidenceId===handoff.placement&&
       receipt.offerId==='acknowledge:'+subject&&entry?.id===receipt.offerId&&event.type==='acknowledged'&&
       event.target===subject&&hasFacts(s,[handoff.placement,handoff.consent])?null:'尚无本人核交后的送还依据。';
-    if(!sites.has(s.position)||s.verified!==entity.id||!receipt.consent||receipt.recipientId!==entity.id||
+    const authorized=approach?approachable(s,entity.id)&&contacted(s,entity.id):s.verified===entity.id;
+    if(!sites.has(s.position)||!authorized||!receipt.consent||receipt.recipientId!==entity.id||
       !offer||event?.type!=='agreed'||event.offer!==offer.id||event.target!==entity.id||
       (protocol&&!protocol.authorized(s,receipt,event))||
       ((hasControl||guarded||materialChecks.size)&&(receipt.revision!==s.revision||receipt.elapsed!==s.elapsed||s.people[subject]!=='consented'||
@@ -737,7 +761,9 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       const tooLate=mustFinishBeforeLimit&&s.elapsed+cost>=pack.timeLimit;
       // A target-specific label or hint can disclose the answer before submission.
       const publicReturn=hasControl&&verb==='return'&&!s.consentReceipt;
-      const generic=publicReturn||Object.hasOwn(controlVerbs,verb)||verb==='verify'||verb==='compare'&&!parameters&&blocked;
+      const publicOffer=publicOffers.has(offer?.id);
+      const generic=publicReturn||publicOffer||publicContact&&!s.verified&&['focus','negotiate','attempt'].includes(verb)||
+        Object.hasOwn(controlVerbs,verb)||verb==='verify'||verb==='compare'&&!parameters&&blocked;
       const copy=!generic&&Object.hasOwn(labels,id)?labels[id]:null;
       const presentation=copy?.variants?.find(row=>context(s,row.when))??copy;
       picks.push({verb,id,type:spec.type??'interact',target,args,offer,topic,variant,discovery,interaction,procedure,procedureOption,
@@ -746,7 +772,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         ...(presentation?.detail||spec.detail?{detail:presentation?.detail??spec.detail}:{}),
         disabledReason:completed?{code:'alreadyDone',text:verb==='testDevice'?'该项检验已记录，可回顾。':procedure?'该项办理已记录。':'这段问话已记录，可回顾。'}:
           tooLate?{code:'insufficientTime',text:'剩余时间不足以完成这项操作。'}:
-            blocked?{code:publicReturn?'returnBlocked':'worldConditionRequired',text:offer||allocation||siteTrial||linked||escorted||materialReview||world.publicDisclosure?.method==='witnessed-statement'?
+            blocked?{code:publicReturn?'returnBlocked':publicOffer?'publicOfferBlocked':'worldConditionRequired',text:offer||allocation||siteTrial||linked||escorted||materialReview||world.publicDisclosure?.method==='witnessed-statement'?
               presentation?.evidenceRequired??blocked:blocked}:null,
         entry:verb==='closeInquiry'?'case':link?'map':'hotspot',fieldChoice:{category:category??spec.category,
           order:choiceOrder.indexOf(verb),node:visit,repeatable:repeatable??false,publicBlocked:verb==='return'},
@@ -819,7 +845,7 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     for(const pair of entity.comparisons??[]) add('compare',id,{variant:pair.material,category:'inspect',cost:1,
       parameters:{materialId:pair.material},completed:s.evidence.includes(pair.result),
       blocked:s.evidence.includes(pair.material)?null:'还缺用于当面核对的材料。'});
-    if(s.verified) return;
+    if(s.verified||noCheck) return;
     const proof=identityProof.filter(ref=>s.evidence.includes(ref));
     const ready=independent(proof)>=world.identitySources;
     const cost=identitySite?.cost??verbs.verify.cost;
@@ -840,13 +866,21 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
   function negotiationChoices(s,entity,add,hasPoint) {
     const {id}=entity;
     refusalChoices(s,id,add);
+    if(publicContact&&approachable(s,id)) {
+      if(!contacted(s,id)) {
+        if(!s.verified) add('negotiate',id,{cost:negotiation.openingCost,visit:'contact'});
+      } else for(const offer of publicOffers.values()) if(localConditions(s,offer)) {
+        const blocked=offerReady(s,offer)?siteBlock(s):'尚未满足这项交涉的现场条件。';
+        add('offer',id,{offer,label:offer.label,blocked,confirm:true});
+      }
+    }
     if(s.position!==negotiationPlace||identitySite&&
       (!hasFacts(s,identitySite.visibleWith)||!localConditions(s,identitySite))) return;
     // Use public capabilities here. Only the reducer can confirm a match.
     const point=fixedService?id===subject:procedures?hasPoint()||!!entity.comparisons:
       !(moving||escorted)||hasPoint()||fieldwork.independent(s,id);
     if(point) compareAndIdentify(s,entity,add);
-    if(quoted||id!==subject||s.verified!==id) return;
+    if(quoted||s.verified!==id||id!==subject||publicContact&&s.people[id]==='controlled') return;
     if(!negotiationStarted(s)) {
       add('negotiate',id,{cost:negotiation.openingCost});
       return;
@@ -1038,6 +1072,11 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         message=protocol.apply(s,next,event,learn,choice);
         break;
       case 'negotiate':
+        if(publicContact&&!s.verified) {
+          Object.assign(event,{type:'contacted',at:s.position});
+          message='已当面询问意愿，尚未取得同意。';
+          break;
+        }
         event.type='opened';
         message=negotiation.opening===undefined?'已听取本人的条件。':learn([negotiation.opening]);
         break;
@@ -1052,6 +1091,11 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         }
         break;
       case 'offer':
+        if(publicOffers.has(choice.offer.id)&&target!==subject) {
+          Object.assign(event,{type:'refused',at:s.position});
+          message='对方没有同意送还。';
+          break;
+        }
         event.type='agreed';
         event.offer=choice.offer.id;
         message=choice.offer.consent===undefined?'本人已接受方案并同意送还。':learn([choice.offer.consent]);
@@ -1080,7 +1124,9 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
         if(hasControl) event.basisRevision=(s.consentReceipt??control.receipt(s,target)).revision;
         if(!handoff&&s.consentReceipt) event.offer=s.consentReceipt.offerId;
         protocol?.depart?.(s,next,event);
-        const ending=endings.find(r=>storyMatches(s,event,r.when));
+        const approach=publicOffers.get(event.offer);
+        const ending=approach?{label:approach.resultLabel,result:'本人当面同意，已在现场执行送还。'}:
+          endings.find(r=>storyMatches(s,event,r.when));
         const ordinary=evaluation.ordinary+(evaluation.parTime-next.elapsed)*evaluation.timeWeight;
         const best=evaluation.best;
         const optimal=best?.basis===event.basis&&(handoff?hasFacts(s,best.facts):

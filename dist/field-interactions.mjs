@@ -101,5 +101,5 @@ export function createFieldInteractions(config,{assert,only,key,entities,places,
         blocked:holds(s,rule.requires)?null:'现场条件不足。'});
     }
   }
-  return {candidates,unresolved,followUp,validFlags,apply,holds,gates};
+  return {candidates,unresolved,followUp,validFlags,validCondition,apply,holds,gates};
 }

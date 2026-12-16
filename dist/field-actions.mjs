@@ -73,7 +73,8 @@ export function fieldOptions(target, actions, records, selectedItem) {
     const tool = action.v03Type === 'use' || action.v03Type === 'pairMatch';
     if (tool && !action.toolName && !action.itemId) continue;
     const category = fieldCategory(action);
-    if (action.disabled && action.disabledCode!=='returnBlocked' && (category === 'talk' || category === 'action')) {
+    if (action.disabled && action.disabledCode!=='returnBlocked' && action.disabledCode!=='publicOfferBlocked' &&
+        (category === 'talk' || category === 'action')) {
       options.push({
         key:JSON.stringify(['locked',options.length]),
         label:'条件不足',
