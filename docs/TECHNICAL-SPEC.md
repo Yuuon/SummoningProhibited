@@ -1,6 +1,6 @@
 # 默认五关房间工程规格
 
-本文说明正式房间如何登记内置案包、执行现场动作、核验送还并重演存档。当前只有欲望 R04 和迷途 R04 在这个入口启用了自愿与制伏两条路径。
+本文说明正式房间如何登记内置案包、执行现场动作、核验送还并重演存档。欲望 R04 和迷途 R04 启用了自愿与制伏两条送还路径。欲望 R05 可交手，送还仍须完成见证交易。
 
 ## 依据与职责
 
@@ -11,7 +11,7 @@
 | `AGENTS.md`「项目开发入口」 | 规定开工前读哪些规格、怎样处理冲突和授权边界。 |
 | `docs/SPEC.md` 第 1–4 节、第 6 节 | 规定出征、调查与送还、时间与评价、信息边界、内容交付和验收。第 7–8 节记录当时的进度与范围。 |
 | 人工维护的权威剧情稿 | 决定节点、人物、台词和分支。按明确批准的版本单向接入，语义缺失或冲突交回作者确认，不从运行数据回写。 |
-| 本文 | 记录本树的接口、适用条件、已授权的两案实现和复验依据。局部实现与样本分数不扩展为全项目规则。 |
+| 本文 | 记录本树的接口、适用条件、已授权的实现和复验依据。局部实现与样本分数不扩展为全项目规则。 |
 
 沿用[整轮播放合同](run-framework.md)「抽取与替换」「房间、关内执行与账目」的分层，以及[案件编写接口](CASE-AUTHORING.md)「当前可用字段」「v0.4 现场同意与单独送还」的证据与交涉约定。旧文中的池规模、入口和确认行为只作历史参考。
 
@@ -19,23 +19,31 @@
 
 1. [runtime-entries.mjs](../dist/runtime-entries.mjs) 的 `roomEntry` 指向默认「自己的房间」。[run-session.mjs](../dist/run-session.mjs) 的 `loadPublishedRoom` 将 [run-config.json](../dist/run-config.json) 与 `publishedRoomConfig()` 整体比较，再核对每个案包的 `id + '=' + profile` 是否匹配 `builtin`，并核对 `configId` 和 `version`。不符即拒载。仅登记单案目录不会入池。
 2. 当前版本 `room-script-pool-1` 按 `published` 顺序登记征战 R05、欲望 R05、欲望 R04、改革 R04、迷途 R04。[run-itinerary.mjs](../dist/run-itinerary.mjs) 的 `compileScriptPool` 按 `scriptId` 去重预抽五关。前两关混沌概率为零，当前混沌池和替换表均为空。
-3. [欲望 R04](../dist/v04-desire-justice-case.mjs) 与[迷途 R04](../dist/v04-lost-case.mjs) 分别导出 `roomFieldControl`。仅在 `market-housing`、`lost-justice` 的正式登记行将它作为顶层 `fieldControl` 合入案包副本。[run-engine.mjs](../dist/run-engine.mjs) 的 `createRoomEngine`、`localEngine` 为当前版本选用 `withRoomControl`。其余三案、独立单案、旧预览和历史房间不会自动启用。固定绑定案包的 `world.fieldControl` 另走现场加载路径。
+3. [欲望 R05](../dist/v04-desire-account-runtime-case.mjs)、[欲望 R04](../dist/v04-desire-justice-case.mjs) 与[迷途 R04](../dist/v04-lost-case.mjs) 分别导出 `roomFieldControl`。仅在 `market-deed`、`market-housing`、`lost-justice` 的正式登记行将它作为顶层 `fieldControl` 合入案包副本。[run-engine.mjs](../dist/run-engine.mjs) 的 `createRoomEngine`、`localEngine` 为当前版本选用 `withRoomControl`。其余两案、独立单案、旧预览和历史房间不会自动启用。固定绑定案包的 `world.fieldControl` 另走现场加载路径。
 
-[run-field-control.mjs](../dist/run-field-control.mjs) 的 `withRoomControl` 只接受已有 `fieldNegotiation` 的静态人物案包。接入前核对以下约束。
+[run-field-control.mjs](../dist/run-field-control.mjs) 的 `withRoomControl` 沿用 `v03-base-time` 或 `v04-base-time` 的原档位和时间参数，不支持独立 `diceEncounter` 或送还 `passage`。执行器不按人名或案号分支。两个 R04 案包使用 `fieldNegotiation`，只接静态人物，约束如下。
 
 - 房间顶层 `fieldControl` 必填 `participants`，另可声明一条 `preparation`。`participants` 恰好列出所有 `mode` 为 `visible` 且有 `dialogue` 的人物热点 ID，每人一次。人物 ID 须为非空字符串，跨地点唯一，也不能与同地其他热点共用。显示名、立绘和说话者名不能代替 ID。
 - 人物位于非终点节点，热点至少绑定一个同地且 `target` 指向本人的原动作。`returnRule.targetId` 等于 `identityRule.suspectId`，本人位于 `returnRule.position`。原动作和边不得占用生成的 `engage:<id>`、`roll:<id>`、`return:<id>`。
-- 不支持动态 `actors`、独立 `diceEncounter` 或送还 `passage`。沿用 `v03-base-time` 或 `v04-base-time` 的 `scoringPolicy` 及原有档位、时间参数。超出约束先评审共用能力，执行器不按人名或案号分支。
+
+### 欲望 R05 的现场人物与见证交易
+
+`fieldOffers.witnessedExchange` 案使用 `participants` 和 `bindings`。每条 `{id, at, hotspot}` 把同一人的 ID 绑定到一个地点的既有可见交互点。每次开战和掷骰都从原视图重新取热点，演员还须在 `actorPresent` 筛出的 `sceneActors` 中。命令 `engage:<id>`、`roll:<id>` 的参数须完全匹配 `{targetId, at, hotspotId}`，连同修订号一起复核。回顾按当时地点和热点归档。
+
+- 持契人 `hero` 须取得 `clerk-lead` 才在集市出现。集市 `hero` 与随行到中介所的 `accompanying-hero` 共用一份交手进度。沿用原显隐和称谓，交手不核身。
+- 公秤员绑定集市 `scale`，魔女只绑定住处 `witch`。应邀到秤前的魔女没有独立交互点，不从对白背景补点。柜员 `clerk` 和医棚值班人 `medic` 各用本地原热点。
+- 失利只将玩家送回起点，演员位置沿用原动作的 `actorPositions`。胜利凭据固定在原地点和修订号，`people[id]` 的制伏记录阻止换地点再战。调查、随行、议价照常。没有 `return:<id>`，战果不产生见证、原契转移、同意或报告。
+- 原交割仍须核身、本人持契、双方到场和公秤员见证。交割后只保留手动 `return-hero`，参数仍为 `{targetId}`。[原交易门禁](../dist/v04-confrontation.mjs) 核验交割历史、原契归属、同意和本人在场。报告沿用原格式。旧档无需迁移，交手命令没有旧格式豁免。
 
 ## 动作、事实与显示
 
 从 `v03View` 取得当前动作，按房间 `revision` 提交 `{revision, type, actionId, args}`。房间核对修订号后用关内修订号派发。[v03-engine.mjs](../dist/v03-engine.mjs) 的 `inspect`、`v03Dispatch`、`execute` 复核位置、参数、条件和消耗。成功后按 `grant` 等声明更新 `field.evidence`。`claim` 保留说法，核身只认 `identityRule.proof` 中非派生的 `fact`，按 `source` 去重并满足配置的来源组。
 
-房间 `reduce` 在关内未失败时匹配 `cases[ref].events`。默认结案触发，`on` 为 `action` 时匹配指定成功动作，可再要求已有 `evidence`。`flag` 默认去重写入本轮 `flags`，`scope` 为 `persistent` 时写入长期 `progressFlags`。出发时将长期旗标快照存入 `departureFlags`。当前两案未配置交手剧情旗标。提交落盘后从新状态重新投影热点、动作和案卷。
+房间 `reduce` 在关内未失败时匹配 `cases[ref].events`。默认结案触发，`on` 为 `action` 时匹配指定成功动作，可再要求已有 `evidence`。`flag` 默认去重写入本轮 `flags`，`scope` 为 `persistent` 时写入长期 `progressFlags`。出发时将长期旗标快照存入 `departureFlags`。当前三案未配置交手剧情旗标。提交落盘后从新状态重新投影热点、动作和案卷。
 
 | 动作层级 | 当前投影与提交边界 |
 | --- | --- |
-| 不列出 | 不在场、阶段不符或 `visibleIf` 未满足时省去相应动作。普通对白尚未开放时，已登记且在场的人物仍可交手，原对白条件不变。 |
+| 不列出 | 不在场、阶段不符或 `visibleIf` 未满足时省去相应动作。两个 R04 案包的普通对白尚未开放时，已登记且在场的人物仍可交手，原对白条件不变。 |
 | 可见禁用 | `enabled` 为假，`disabledReason` 只说明当前缺项。没有凭据或地点不符时禁用制伏送还，不提前标出正确对象。 |
 | 可执行 | `enabled` 为真才允许提交。引擎仍复核实时状态和目标。同地其他人也可获得相同操作，错人到提交送还时才拒绝。 |
 
@@ -49,7 +57,7 @@
 
 交手沿用原确认、玩家体力、骰流和计分规则，仍须实际掷骰获胜并手动送还。入住不产生 `lost-consent`，自愿路线仍须向本人执行 `show-handoff`。
 
-## 两种凭据，一次现场送还
+## 欲望 R04 与迷途 R04 的两种送还凭据
 
 两案保留原核身与自愿流程，另允许未核身时尝试制伏。两路都必须在时限内、正确地点，对在场的正确本人单独提交送还。核身、同意、胜利和评分都不会自动结案。
 
@@ -74,7 +82,9 @@
 
 ## 复验
 
-在默认房间只固定首抽种子，使用实际动作和自然骰序，不注入身份、胜负或凭据。下表为已验样本，数字和内部断言仅供工程复核。
+在默认房间只固定首抽种子，使用实际动作和自然骰序，不注入身份、胜负或凭据。数字和内部断言仅供工程复核。
+
+欲望 R05 用 `node --test tools/field/room-dynamic.test.mjs` [单独复验](../tools/field/room-dynamic.test.mjs)。依次执行 `market-broker → ask-clerk → read-ledger → broker-market → show-contract → market-broker`，从随行热点开战。首抽 12 两掷获胜。首抽 49 四掷失利，累计用时 18，玩家在集市、持契人留在中介所。再走 `market-broker`，对方余 2，重开后一掷 6 获胜。两条路线继续核账、核身、交割二两并手动送还，分别用时 21、33，得 78、54 分。
 
 | 样本 | 操作与观察 |
 | --- | --- |

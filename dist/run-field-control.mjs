@@ -2,36 +2,61 @@ import {controlVerbs,createFieldControl} from './world-field-control.mjs';
 import {fieldChoiceKey} from './field-actions.mjs';
 import {sameJSON,scoreFieldEnding} from './v03-engine.mjs';
 
-// Static, visible people in a negotiated builtin. The room ledger replays
-// the entire field, including its arrival inventory and the original draw.
+// The room ledger replays the entire field, including its arrival inventory
+// and the original draw. A witnessed exchange owns its own return gate.
 export function withRoomControl(pack,base) {
   const assert=ok=>{if(!ok) throw new TypeError('无效的现场制伏配置。')};
-  const site=pack.fieldNegotiation?.returnRule;
-  const subject=pack.identityRule?.suspectId;
-  const policy=pack.scoringPolicy;
-  assert(site && site.targetId===subject && !site.passage && !pack.diceEncounter &&
-    !pack.actors?.length && ['v03-base-time','v04-base-time'].includes(policy.id) &&
-    Number.isSafeInteger(policy.base?.other) && Number.isSafeInteger(policy.pointsPerUnit));
-  const places=new Map(pack.nodes.map(n=>[n.id,n]));
-  const people=new Map(),commands=new Map();
-  const authored=new Set([...pack.actions,...pack.edges].map(a=>a.id));
-  for(const [at,points] of Object.entries(pack.hotspots)) for(const p of points) {
-    if(p.mode!=='visible'||!p.dialogue) continue;
-    assert(places.has(at) && !places.get(at).terminal && typeof p.id==='string' && p.id &&
-      !people.has(p.id) && points.filter(q=>q.id===p.id).length===1 &&
-      pack.actions.some(a=>a.at===at && a.target===p.id && p.actions.includes(a.id)));
-    people.set(p.id,at);
-    for(const verb of [...Object.keys(controlVerbs),'return']) {
-      const id=verb+':'+p.id;
-      assert(!authored.has(id));
-      commands.set(id,verb);
-    }
-  }
-  assert(people.get(subject)===site.position);
-  const present=(s,id)=>people.get(id)===s.position;
   const only=(row,keys)=>row && typeof row==='object' && !Array.isArray(row) &&
     Object.keys(row).length===keys.length && keys.every(key=>Object.hasOwn(row,key));
-  const {preparation,...rule}=pack.fieldControl;
+  const exchange=pack.fieldOffers?.witnessedExchange;
+  const site=(exchange??pack.fieldNegotiation)?.returnRule;
+  const subject=pack.identityRule?.suspectId;
+  const policy=pack.scoringPolicy;
+  const actors=new Set(pack.actors?.map(a=>a.id));
+  assert(site && site.targetId===subject && !site.passage && !pack.diceEncounter &&
+    (exchange ? !pack.fieldNegotiation && actors.has(subject) : !actors.size) &&
+    ['v03-base-time','v04-base-time'].includes(policy.id) &&
+    Number.isSafeInteger(policy.base?.other) && Number.isSafeInteger(policy.pointsPerUnit));
+  const places=new Map(pack.nodes.map(n=>[n.id,n]));
+  const people=new Set(),commands=new Map(),pointsAt=new Map();
+  const authored=new Set([...pack.actions,...pack.edges].map(a=>a.id));
+  const {bindings,preparation,...rule}=pack.fieldControl;
+  function bind(id,at,hotspot) {
+    const points=pointsAt.get(at)??new Map();
+    assert(places.has(at) && !places.get(at).terminal && typeof id==='string' && id &&
+      !points.has(hotspot) && ![...points.values()].includes(id) && (!people.has(id)||actors.has(id)));
+    const matches=pack.hotspots[at].filter(p=>p.id===hotspot);
+    assert(matches.length===1 && matches[0].mode==='visible');
+    const actions=pack.actions.filter(a=>a.at===at && a.target===hotspot && matches[0].actions.includes(a.id));
+    assert(actions.length);
+    if(exchange) {
+      // A held-object interaction and the witness's shared counter can
+      // have a different point ID. Neither makes a second participant.
+      const owner=at===site.position && hotspot===pack.fieldOffers.target ? exchange.witnessId : hotspot;
+      assert(actions.some(a=>!a.negotiation && (a.visibleIfHolding?.actorId??a.visibleWhen?.actorPresent??owner)===id));
+    }
+    points.set(hotspot,id);
+    pointsAt.set(at,points);
+    people.add(id);
+  }
+  if(exchange) {
+    assert(only(pack.fieldControl,['participants','bindings']) && Array.isArray(bindings));
+    for(const binding of bindings) {
+      assert(only(binding,['id','at','hotspot']));
+      bind(binding.id,binding.at,binding.hotspot);
+    }
+  } else {
+    assert(!Object.hasOwn(pack.fieldControl,'bindings'));
+    for(const [at,points] of Object.entries(pack.hotspots)) for(const p of points)
+      if(p.mode==='visible' && p.dialogue) bind(p.id,at,p.id);
+  }
+  assert(pointsAt.get(site.position)?.get(subject)===subject);
+  for(const id of people) for(const verb of [...Object.keys(controlVerbs),'return']) {
+    const command=verb+':'+id;
+    assert(!authored.has(command));
+    if(!exchange||verb!=='return') commands.set(command,verb);
+  }
+  const present=(s,id)=>actors.has(id) ? s.sceneActors.some(a=>a.id===id) : pointsAt.get(s.position)?.get(id)===id;
   if(Object.hasOwn(pack.fieldControl,'preparation')) {
     assert(only(preparation,['targetId','actionId','factId','enemyHealth']));
     const {targetId,actionId,factId}=preparation;
@@ -40,7 +65,7 @@ export function withRoomControl(pack,base) {
       !action.repeat && !action.identify && !action.negotiation && !action.ending &&
       action.grant===factId && pack.evidence.some(e=>e.id===factId && e.kind==='fact'));
   }
-  const control=createFieldControl(pack,{rule,preparation,places,present,assert,subject,only,
+  const control=createFieldControl(pack,{rule,preparation,places,present,assert,subject,only,controlledReturn:!exchange,
     participants:ids=>Array.isArray(ids)&&ids.length===people.size&&new Set(ids).size===ids.length&&ids.every(id=>people.has(id))});
 
   // Keep pre-existing room saves byte-compatible until the first encounter.
@@ -60,28 +85,34 @@ export function withRoomControl(pack,base) {
     }
     if(state.notice) view.notice=state.notice;
     if(state.phase!=='explore'||state.elapsed>=pack.timeLimit) return view;
-    const consent=state.confrontation.receipt;
-    if(consent) {
+    const {receipt,exchange:traded}=state.confrontation;
+    if(receipt||traded) {
       const action=view.actions.find(a=>a.id===site.actionId);
       if(action) {
         action.fieldReturn=true;
-        action.args.basisRevision=consent.revision;
+        if(receipt) action.args.basisRevision=receipt.revision;
       }
       return view;
     }
+    // Only use the live base projection for actors. Never persist sceneActors
+    // or restore a point omitted by the original visibility/holding rules.
     const s=ready(state),active=s.control.active;
+    const scene=exchange?{...s,sceneActors:view.sceneActors}:s;
+    const points=pointsAt.get(s.position);
     if(active) view.actions=[];
     // The base view omits people whose ordinary dialogue is still locked.
-    for(const {confirmedLabel,...p} of pack.hotspots[s.position]) {
+    if(!exchange) for(const {confirmedLabel,...p} of pack.hotspots[s.position]) {
       if(control.eligible.has(p.id)&&present(s,p.id)&&!view.hotspots.some(h=>h.id===p.id))
         view.hotspots.push({...p,label:s.confirmed&&confirmedLabel?confirmedLabel:p.label,actions:[]});
     }
     for(const point of view.hotspots) {
       if(active) point.actions=[];
-      if(!control.eligible.has(point.id)||!present(s,point.id)||active&&active!==point.id) continue;
+      const person=points?.get(point.id);
+      if(!person||active&&active!==person) continue;
       function add(verb,target,{label,blocked,repeatable=false,preparationRevision}) {
         const spec=controlVerbs[verb],id=verb+':'+target;
         const args=preparationRevision?{targetId:target,preparationRevision}:{targetId:target};
+        if(exchange) Object.assign(args,{at:s.position,hotspotId:point.id});
         point.actions.push(id);
         view.actions.push({...spec,id,type:'interact',entry:'hotspot',target,args,
           label:label??spec.label,cost:spec?.cost??0,enabled:!blocked,
@@ -89,10 +120,10 @@ export function withRoomControl(pack,base) {
           ...(spec?{fieldConfirmation:true}:{fieldReturn:true}),
           fieldChoice:{category:'action',order:authored.size+Number(!spec),node:null,repeatable}});
       }
-      control.candidates(s,point.id,add);
-      if(!active) {
-        const proof=control.receipt(s,point.id);
-        add('return',point.id,{label:proof?'现场送还（已制伏）':'现场送还',
+      control.candidates(scene,person,add);
+      if(!exchange&&!active) {
+        const proof=control.receipt(s,person);
+        add('return',person,{label:proof?'现场送还（已制伏）':'现场送还',
           blocked:!proof?'须先取得本人同意或制伏此人。':s.position!==site.position?'当前地点不允许送还。':null});
       }
     }
@@ -106,7 +137,7 @@ export function withRoomControl(pack,base) {
     if(state.phase!=='explore'||state.elapsed>=pack.timeLimit||command.revision!==state.revision) return reject();
     if(!verb) {
       if(state.control?.active) return reject();
-      const returning=command.actionId===site.actionId;
+      const returning=!exchange && command.actionId===site.actionId;
       const receipt=state.confrontation.receipt;
       // Historical voluntary commands had just targetId. Their original
       // report must still compare exactly during replay.
@@ -127,7 +158,7 @@ export function withRoomControl(pack,base) {
     if(!choice||command.type!==choice.type) return reject();
     // Old saves recorded only the target, even after completing preparation.
     const prepared=verb==='engage' && choice.args.preparationRevision!==undefined;
-    if(prepared&&!only(command,['revision','type','actionId','args'])) return reject();
+    if((exchange||prepared)&&!only(command,['revision','type','actionId','args'])) return reject();
     const legacyEngage=prepared && options.replaying && command.args?.preparationRevision===undefined;
     const args=legacyEngage?{targetId:choice.target}:choice.args;
     if(!sameJSON(args,command.args)) return reject();
@@ -155,10 +186,11 @@ export function withRoomControl(pack,base) {
         returnAuthorization:{target,kind:event.basis,consent:false,basisRevision:proof.revision}};
     } else next.notice=control.apply(s,next,event,verb,legacyEngage);
     const result={ok:true,state:next,message:next.notice};
+    const hotspot=args.hotspotId??target;
     if(options.recordField && next.phase!=='failed') result.fieldRecord={
       key:fieldChoiceKey(choice),revision:next.revision,action:{id,label,fieldChoice},
-      position:s.position,positionLabel:places.get(s.position).label,targetId:target,
-      targetLabel:view.hotspots.find(p=>p.id===target).label,scene:null,feedback:[next.notice],acquired:[]};
+      position:s.position,positionLabel:places.get(s.position).label,targetId:hotspot,
+      targetLabel:view.hotspots.find(p=>p.id===hotspot).label,scene:null,feedback:[next.notice],acquired:[]};
     return result;
   }
   return {...base,v03View,v03Dispatch};
