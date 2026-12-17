@@ -224,7 +224,8 @@ export function createRoomEngine(config,packs,bindings=null,options) {
     if (c?.revision!==s.revision) return null;
     if (c.type!=='run') {
       if (s.phase!=='field') return null;
-      const result = localEngine(s).v03Dispatch(s.field,{...c,revision:s.field.revision},{recordField,held:s.bag,replaying});
+      const result = localEngine(s).v03Dispatch(s.field,{...c,revision:s.field.revision},
+        {recordField,held:s.bag,health:s.health,replaying});
       if (!result.ok) return {reason:result.reason};
       const field = result.state;
       let next = {...s,field,...localEngine(s).carry(field,s,result.layout)};

@@ -1,0 +1,75 @@
+# 默认五关房间工程规格
+
+本文说明正式房间如何登记内置案包、执行现场动作、核验送还并重演存档。当前只有欲望 R04 和迷途 R04 在这个入口启用了自愿与制伏两条路径。
+
+## 依据与职责
+
+本树没有 `AGENTS.md` 和 `docs/SPEC.md`。下表前两项均以 `docs/project-spec-v03` 的固定提交 `161ec5022fe11dc7acb4ec2c697259bbf907ba13` 为准。
+
+| 资料 | 职责 |
+| --- | --- |
+| `AGENTS.md`「项目开发入口」 | 规定开工前读哪些规格、怎样处理冲突和授权边界。 |
+| `docs/SPEC.md` 第 1–4 节、第 6 节 | 规定出征、调查与送还、时间与评价、信息边界、内容交付和验收。第 7–8 节记录当时的进度与范围。 |
+| 人工维护的权威剧情稿 | 决定节点、人物、台词和分支。按明确批准的版本单向接入，语义缺失或冲突交回作者确认，不从运行数据回写。 |
+| 本文 | 记录本树的接口、适用条件、已授权的两案实现和复验依据。局部实现与样本分数不扩展为全项目规则。 |
+
+沿用[整轮播放合同](run-framework.md)「抽取与替换」「房间、关内执行与账目」的分层，以及[案件编写接口](CASE-AUTHORING.md)「当前可用字段」「v0.4 现场同意与单独送还」的证据与交涉约定。旧文中的池规模、入口和确认行为只作历史参考。
+
+## 生产登记与适用条件
+
+1. [runtime-entries.mjs](../dist/runtime-entries.mjs) 的 `roomEntry` 指向默认「自己的房间」。[run-session.mjs](../dist/run-session.mjs) 的 `loadPublishedRoom` 将 [run-config.json](../dist/run-config.json) 与 `publishedRoomConfig()` 整体比较，再核对每个案包的 `id + '=' + profile` 是否匹配 `builtin`，并核对 `configId` 和 `version`。不符即拒载。仅登记单案目录不会入池。
+2. 当前版本 `room-script-pool-1` 按 `published` 顺序登记征战 R05、欲望 R05、欲望 R04、改革 R04、迷途 R04。[run-itinerary.mjs](../dist/run-itinerary.mjs) 的 `compileScriptPool` 按 `scriptId` 去重预抽五关。前两关混沌概率为零，当前混沌池和替换表均为空。
+3. [欲望 R04](../dist/v04-desire-justice-case.mjs) 与[迷途 R04](../dist/v04-lost-case.mjs) 分别导出 `roomFieldControl`。仅在 `market-housing`、`lost-justice` 的正式登记行将它作为顶层 `fieldControl` 合入案包副本。[run-engine.mjs](../dist/run-engine.mjs) 的 `createRoomEngine`、`localEngine` 为当前版本选用 `withRoomControl`。其余三案、独立单案、旧预览和历史房间不会自动启用。固定绑定案包的 `world.fieldControl` 另走现场加载路径。
+
+[run-field-control.mjs](../dist/run-field-control.mjs) 的 `withRoomControl` 只接受已有 `fieldNegotiation` 的静态人物案包。接入前核对以下约束。
+
+- `fieldControl` 只含 `participants`，恰好列出所有 `mode` 为 `visible` 且有 `dialogue` 的人物热点 ID，每人一次。人物 ID 须为非空字符串，跨地点唯一，也不能与同地其他热点共用。显示名、立绘和说话者名不能代替 ID。
+- 人物位于非终点节点，热点至少绑定一个同地且 `target` 指向本人的原动作。`returnRule.targetId` 等于 `identityRule.suspectId`，本人位于 `returnRule.position`。原动作和边不得占用生成的 `engage:<id>`、`roll:<id>`、`return:<id>`。
+- 不支持动态 `actors`、独立 `diceEncounter` 或送还 `passage`。沿用 `v03-base-time` 或 `v04-base-time` 的 `scoringPolicy` 及原有档位、时间参数。超出约束先评审共用能力，执行器不按人名或案号分支。
+
+## 动作、事实与显示
+
+从 `v03View` 取得当前动作，按房间 `revision` 提交 `{revision, type, actionId, args}`。房间核对修订号后用关内修订号派发。[v03-engine.mjs](../dist/v03-engine.mjs) 的 `inspect`、`v03Dispatch`、`execute` 复核位置、参数、条件和消耗。成功后按 `grant` 等声明更新 `field.evidence`。`claim` 保留说法，核身只认 `identityRule.proof` 中非派生的 `fact`，按 `source` 去重并满足配置的来源组。
+
+房间 `reduce` 在关内未失败时匹配 `cases[ref].events`。默认结案触发，`on` 为 `action` 时匹配指定成功动作，可再要求已有 `evidence`。`flag` 默认去重写入本轮 `flags`，`scope` 为 `persistent` 时写入长期 `progressFlags`。出发时将长期旗标快照存入 `departureFlags`。当前两案未配置交手剧情旗标。提交落盘后从新状态重新投影热点、动作和案卷。
+
+| 动作层级 | 当前投影与提交边界 |
+| --- | --- |
+| 不列出 | 不在场、阶段不符或 `visibleIf` 未满足时省去相应动作。普通对白尚未开放时，已登记且在场的人物仍可交手，原对白条件不变。 |
+| 可见禁用 | `enabled` 为假，`disabledReason` 只说明当前缺项。没有凭据或地点不符时禁用制伏送还，不提前标出正确对象。 |
+| 可执行 | `enabled` 为真才允许提交。引擎仍复核实时状态和目标。同地其他人也可获得相同操作，错人到提交送还时才拒绝。 |
+
+现场只反馈已发生的动作、掷骰、耗时与当前可用信息。灰项和提示不得泄露隐藏答案、性格、未来关序或旗标。[app.mjs](../dist/app.mjs) 的 `drawRunPanel` 从已完成的 `reports` 展示实际结果、已有交接记录、耗时和总分。内部的 `plan`、随机状态、凭据修订号、评分基准与分项不作玩家提示，也不把整份原始视图直接展示。
+
+## 两种凭据，一次现场送还
+
+两案保留原核身与自愿流程，另允许未核身时尝试制伏。两路都必须在时限内、正确地点，对在场的正确本人单独提交送还。核身、同意、胜利和评分都不会自动结案。
+
+| 路径 | 可重演的依据 | 手动提交与报告 |
+| --- | --- | --- |
+| 自愿 | [v04-confrontation.mjs](../dist/v04-confrontation.mjs) 的 `createFieldNegotiation` 在核身、开谈并完成相应 `agree` 后写入 `confrontation.receipt`。`inspectReturnGate` 核对 `consent`、`recipientId`、时间和地点。 | 同意后只开放 `returnRule.actionId`。新命令带 `targetId`，`args.basisRevision` 必须等于 `receipt.revision`。沿用协议档位、原结果和交接步骤。 |
+| 制伏 | [world-field-control.mjs](../dist/world-field-control.mjs) 的 `createFieldControl` 在胜利后将 `people[id]` 置为 `controlled`，向 `control.receipts` 写入 `{target, at, revision}`。`receipt` 核对在场与制伏状态，回查 `field.history[revision-1].event` 的同人同地 `rolled` 胜利记录。 | `return:<id>` 的参数只有 `targetId`，由引擎取胜利修订号。按原 `other` 档结算，不补发核身、同意、向导安置或接应事实，不合成交接步骤、引语或回联。 |
+
+[app.mjs](../dist/app.mjs) 的 `fieldConfirmationMode` 读取当前动作的 `fieldConfirmation` 和 `fieldReturn`。交手期间只开放该人的掷骰。取消确认或回顾不派发动作，已提交的消耗不会因关闭界面撤销。过期修订、错参、无凭据和重复送还均不推进。失利按[既有骰制](../dist/v03-dice-encounter.mjs) 扣恢复时间、回起点并保留各对手进度，不发胜利凭据。动作或恢复耗尽时间时只记录一次失败，不发该步成功效果和本关报告。
+
+成功送还才写 `field.report` 并追加到房间 `reports`，进入关间或末关结算。新报告的 `returnAuthorization` 保存 `target` 和 `basisRevision`，用 `kind` 区分 `voluntary` 与 `controlled`。只有自愿路径的 `consent` 为真。`scoreFieldEnding` 按原策略计分，得分不参与资格判断。
+
+## 存档、重演与跨关体力
+
+[runtime-slot-entry.mjs](../dist/runtime-slot-entry.mjs) 以 `summoning-prohibited:single-run:1` 保存各入口共用的单活跃档。房间的逻辑标识是 `summoning-prototype-runtime:room`。当 `active.key` 等于这个标识时，房间从 `active.rawSave` 读取整轮进度。否则只查本入口的 `records[key]`，不借用其他入口的活跃进度。
+
+[v03-storage.mjs](../dist/v03-storage.mjs) 的 `createV03SlotCoordinator` 在槽锁内校验来源快照和修订号，冲突或写入失败不发布新进度。房间 `replay` 从初态按已记录的抽签和完整命令历史重建，用 `sameJSON` 比较整个快照。受控案派发前也重演。失配拒读并保留原槽。只有重演旧自愿命令时才兼容缺少 `basisRevision` 的原格式，保持旧报告原样。
+
+`prepareCase` 返回的 `carry` 优先取现场交手体力，其次取原遭遇体力，否则沿用房间 `health`。直行保留余量，`resupply` 将其置为 `null`。新关重置关内时钟。首次交手前，进场和普通调查不写 `control`、`people`，查看动作仅作临时投影。首次提交交手时，`ready` 用本关种子初始化，取经房间重演核验的体力与初始上限的较小值，`null` 取满值。后续沿用本关交手状态。
+
+## 复验
+
+在默认房间只固定首抽种子，使用实际动作和自然骰序，不注入身份、胜负或凭据。下表为已验样本，数字和内部断言仅供工程复核。
+
+| 样本 | 操作与观察 |
+| --- | --- |
+| Chrome，种子 4，迷途 R04 制伏 | 零线索交手，三回合获胜后仍在现场，另行送还。用时 3，98 分，无同意或向导安置。刷新续玩并进入下一关。 |
+| Chrome，种子 4，迷途 R04 自愿 | 完成双比对、核身、实际安置与核交回联，取得同意后另行送还。用时 17，90 分。刷新续玩并进入下一关。 |
+| 父版 `0a63271a9b28e50fb31ed82c5ccb38100f1dd19e`，种子 92 | 欲望 R04 两次掷骰获胜，余 4/6，手动送还。分别直行、回补再出发，在迷途 R04 保存。只加登记的对照版直行拒读、回补可读。修复后两档原样读回，首次交手依次为 4/6、6/6。 |
+
+短回归用 `node --test tools/field/room-control.test.mjs`。[专项测试](../tools/field/room-control.test.mjs) 用仅登记欲望的房间动态生成旧样本，另查旁人、失利、超时、篡改拒绝及两路报告。本文不覆盖完整战斗、全案接入、价格平衡或部署。

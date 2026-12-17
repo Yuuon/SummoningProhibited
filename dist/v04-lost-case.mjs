@@ -75,6 +75,7 @@ const person = (id,label,kind,u,v) => ({...spot(id,label,kind,u,v,...actions.fil
 const writer = {...person(traveler,'画图的陌生人','clerk',.66,.69),confirmedLabel:'误入者'};
 const helper = person(guide,'受助向导','worker',.43,.69);
 const attendant = person(keeper,'值守员','official',.74,.64);
+export const roomFieldControl = {participants:[traveler,guide,keeper]};
 const hotspots = {
   [square.id]:[spot('arch-road','界门道口方向','door',.16,.43,'square-arch'),
     spot('station-road','接应站方向','door',.82,.4,'square-station'),

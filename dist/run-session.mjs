@@ -8,7 +8,7 @@ import expedition from './v04-expedition-case.mjs';
 import housing,{roomFieldControl} from './v04-desire-justice-case.mjs';
 import {desireAccountRuntimePack as deed} from './v04-desire-account-runtime-case.mjs';
 import {gauge,gaugeExchangePoints,reformPack} from './v04-reform-case.mjs';
-import lost from './v04-lost-case.mjs';
+import lost,{roomFieldControl as lostControl} from './v04-lost-case.mjs';
 import {createRoomEngine} from './run-engine.mjs';
 import {createV03SlotCoordinator} from './v03-storage.mjs';
 
@@ -24,7 +24,7 @@ const published = [
   {ref:'reform-justice',builtin:'reform=justice',scriptId:'reform.r04',category:'standard',
     pack:reformPack('justice'),configId:'reform-v04-justice',version:'v04-reform-s1'},
   {ref:'lost-justice',builtin:'lost=justice',scriptId:'lost.r04',category:'abnormal',
-    pack:lost,configId:'lost-justice-s1',version:'v04-lost-justice-s1'},
+    pack:lost,fieldControl:lostControl,configId:'lost-justice-s1',version:'v04-lost-justice-s1'},
 ];
 
 // Historical draws must not follow changes to the published order or chances.

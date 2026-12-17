@@ -34,13 +34,12 @@ export function withRoomControl(pack,base) {
     participants:ids=>Array.isArray(ids)&&ids.length===people.size&&new Set(ids).size===ids.length&&ids.every(id=>people.has(id))});
 
   // Keep pre-existing room saves byte-compatible until the first encounter.
-  const ready=s=>s.control?s:{...s,...control.initial(s.seed),people:{}};
-  function enter(seed,bag,health,stored) {
-    const arrived=base.enter(seed,bag,health,stored);
-    if(!arrived||health===null) return arrived;
-    const state=ready(arrived),dice=state.control.encounter;
-    dice.health=Math.min(health,dice.health);
-    return state;
+  function ready(s,health=null) {
+    if(s.control) return s;
+    const initial=control.initial(s.seed);
+    const dice=initial.control.encounter;
+    if(health!==null) dice.health=Math.min(health,dice.health);
+    return {...s,...initial,people:{}};
   }
   function v03View(state) {
     const view=base.v03View(state);
@@ -62,6 +61,11 @@ export function withRoomControl(pack,base) {
     }
     const s=ready(state),active=s.control.active;
     if(active) view.actions=[];
+    // The base view omits people whose ordinary dialogue is still locked.
+    for(const {confirmedLabel,...p} of pack.hotspots[s.position]) {
+      if(control.eligible.has(p.id)&&present(s,p.id)&&!view.hotspots.some(h=>h.id===p.id))
+        view.hotspots.push({...p,label:s.confirmed&&confirmedLabel?confirmedLabel:p.label,actions:[]});
+    }
     for(const point of view.hotspots) {
       if(active) point.actions=[];
       if(!control.eligible.has(point.id)||!present(s,point.id)||active&&active!==point.id) continue;
@@ -111,7 +115,7 @@ export function withRoomControl(pack,base) {
     const view=v03View(state),choice=view.actions.find(a=>a.id===command.actionId);
     if(!choice||command.type!==choice.type||!sameJSON(choice.args,command.args)) return reject();
     if(!choice.enabled) return reject(choice.disabledReason.code,choice.disabledReason.text);
-    const s=ready(state),{id,label,target,args,fieldChoice}=choice;
+    const s=ready(state,options.health),{id,label,target,args,fieldChoice}=choice;
     const event={target,at:s.position};
     const next={...s,revision:s.revision+1,elapsed:Math.min(pack.timeLimit,s.elapsed+choice.cost),
       history:[...s.history,{id,args,event}]};
@@ -140,5 +144,5 @@ export function withRoomControl(pack,base) {
       targetLabel:view.hotspots.find(p=>p.id===target).label,scene:null,feedback:[next.notice],acquired:[]};
     return result;
   }
-  return {...base,enter,v03View,v03Dispatch};
+  return {...base,v03View,v03Dispatch};
 }

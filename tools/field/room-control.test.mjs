@@ -1,25 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {roomSession} from '../../dist/run-session.mjs';
+import {createRoomEngine} from '../../dist/run-engine.mjs';
+import config from '../../dist/run-config.json' with {type:'json'};
+import expedition from '../../dist/v04-expedition-case.mjs';
+import {desireAccountRuntimePack as deed} from '../../dist/v04-desire-account-runtime-case.mjs';
+import housing,{roomFieldControl} from '../../dist/v04-desire-justice-case.mjs';
+import {reformPack} from '../../dist/v04-reform-case.mjs';
+import lost,{roomFieldControl as lostControl} from '../../dist/v04-lost-case.mjs';
 
 const {engine}=await roomSession(), cold=(await roomSession()).engine;
 const writer='petition-writer', other='witch', send='return:'+writer;
 const view=s=>engine.v03View(s);
-const action=(s,id)=>view(s).actions.find(a=>a.id===id);
-function step(s,id) {
-  const a=['launch','advance'].includes(id)?{type:'run',args:{},enabled:true}:action(s,id);
+const action=(s,id,source=engine)=>source.v03View(s).actions.find(a=>a.id===id);
+function play(source,s,id) {
+  const a=['launch','advance','resupply'].includes(id)?{type:'run',args:{},enabled:true}:action(s,id,source);
   assert(a?.enabled,id);
-  const r=engine.v03Dispatch(s,{revision:s.revision,actionId:id,type:a.type,args:a.args});
+  const r=source.v03Dispatch(s,{revision:s.revision,actionId:id,type:a.type,args:a.args});
   assert(r.ok,id+' '+(r.reason?.text??''));
-  const saved=cold.loadV03Save(JSON.stringify(r.state));
+  const saved=(source===engine?cold:source).loadV03Save(JSON.stringify(r.state));
   assert.deepEqual(saved,r.state,id);
   return saved;
 }
-function launch(t,seed) {
+const step=play.bind(null,engine);
+function launch(t,seed,ref='market-housing',source=engine) {
   // Only the room draw is fixed. All field rolls come from the drawn case seed.
   t.mock.method(crypto,'getRandomValues',a=>a.fill(seed),{times:1});
-  const s=step(engine.createV03Run(),'launch');
-  assert.equal(s.plan.stages[0].caseRef,'market-housing');
+  const s=play(source,source.createV03Run(),'launch');
+  assert.equal(s.plan.stages[0].caseRef,ref);
   return s;
 }
 function reject(s,actionId=send,targetId=writer,revision=s.revision) {
@@ -138,4 +146,103 @@ for(const transfer of [false,true]) test('voluntary · '+(transfer?'transfer':'s
   assert.equal(report.breakdown.total,transfer?88:70);
   assert(report.handoverSteps.length&&report.outcome.quote);
   assert.deepEqual(step(done,'advance').reports,[report]);
+});
+
+const traveler='lost-traveler', returnTraveler='return:'+traveler, voluntary='return-lost-traveler';
+test('room registration covers exactly the visible people and leaves the standalone pack untouched',()=>{
+  const people=Object.values(lost.hotspots).flat().filter(p=>p.mode==='visible'&&p.dialogue);
+  assert.deepEqual(lostControl.participants.toSorted(),people.map(p=>p.id).sort());
+  assert(!Object.hasOwn(lost,'fieldControl'));
+});
+
+test('92 · pre-registration saves carry damage only on direct departure',t=>{
+  // Reproduce the parent room with control registered only for housing.
+  const parent=createRoomEngine(config,new Map([
+    ['war-field',expedition],['market-deed',deed],['market-housing',{...housing,fieldControl:roomFieldControl}],
+    ['reform-justice',reformPack('justice')],['lost-justice',lost],
+  ]));
+  const old=play.bind(null,parent);
+  const between=['engage:'+writer,'roll:'+writer,'roll:'+writer,send].reduce(old,launch(t,92,'market-housing',parent));
+  assert.equal(between.health,4);
+  assert.equal(between.reports[0].breakdown.total,104);
+  assert.deepEqual(cold.loadV03Save(JSON.stringify(between)),between);
+  for(const supply of [false,true]) {
+    const arrival=old(supply?old(between,'resupply'):between,'advance');
+    assert.equal(arrival.plan.stages[1].caseRef,'lost-justice');
+    assert.equal(arrival.health,supply?null:4);
+    assert(!parent.v03View(arrival).actions.some(a=>a.fieldConfirmation));
+    const saved=cold.loadV03Save(JSON.stringify(arrival));
+    assert.deepEqual(saved,arrival);
+    const read=step(saved,'read-route-notice');
+    assert.deepEqual(read,old(arrival,'read-route-notice'));
+    assert(!('control' in read.field)&&!('people' in read.field));
+    const fake={...read,health:6};
+    assert.equal(cold.loadV03Save(fake),null);
+    reject(fake,'engage:'+traveler,traveler);
+    const engaged=step(read,'engage:'+traveler);
+    assert.equal(engaged.field.control.encounter.health,supply?6:4);
+    const won=step(step(engaged,'roll:'+traveler),'roll:'+traveler);
+    assert.equal(won.health,supply?4:2);
+    assert.deepEqual(step(won,returnTraveler).reports[0],between.reports[0]);
+  }
+});
+
+test('4 · every person present can engage, only a local victory permits manual return',t=>{
+  const start=launch(t,4,'lost-justice');
+  assert.equal(reject(start,returnTraveler,traveler),'returnBlocked');
+  const station=step(step(start,'read-route-notice'),'square-station');
+  assert(!action(station,'reserve-bunk')&&!action(station,'receive-guide'));
+  const guide=fight(station,'lost-guide');
+  for(const [id,other] of [['lost-guide',guide],['station-keeper',fight(station,'station-keeper')]]) {
+    assert(view(station).hotspots.some(p=>p.id===id&&p.actions.includes('engage:'+id)));
+    assert.equal(other.field.people[id],'controlled');
+    assert.equal(reject(other,'return:'+id,id),'returnBlocked');
+    assert.deepEqual(other.field.evidence,['route-notice']);
+    assert.equal(reject(step(other,'station-square'),returnTraveler,traveler),'returnBlocked');
+  }
+  const recovered=fight(guide,'station-keeper');
+  assert.equal(recovered.field.control.encounter.lastRoll.outcome,'recovered');
+  assert.equal(recovered.field.position,lost.start);
+  assert.deepEqual(recovered.field.control.receipts,guide.field.control.receipts);
+  assert.equal(reject(recovered,returnTraveler,traveler),'returnBlocked');
+  const won=fight(start,traveler);
+  assert.equal(won.phase,'field');
+  assert(!won.field.report&&!won.reports.length&&!won.field.confirmed&&!won.field.confrontation.receipt);
+  assert.deepEqual(won.field.evidence,[]);
+  assert(action(won,returnTraveler).requiresConfirmation);
+  reject(won,voluntary,traveler);
+  const done=step(won,returnTraveler),[report]=done.reports;
+  assert.equal(done.phase,'between');
+  assert.deepEqual(report.returnAuthorization,{target:traveler,kind:'controlled',consent:false,basisRevision:4});
+  assert.equal(report.breakdown.baseTier,'other');
+  assert.equal(report.breakdown.total,98);
+  assert(!report.handoverSteps&&!report.outcome.quote&&!done.field.confirmed&&!done.field.confrontation.receipt);
+  assert.deepEqual(done.field.evidence,[]);
+  assert.doesNotMatch(JSON.stringify([report,view(done).description]),/同意|核实|向导|安置|接应|交接/);
+  reject(done,returnTraveler,traveler);
+});
+
+test('4 · the original investigation, handoff and consent still earn the voluntary ending',t=>{
+  const agreed=['read-route-notice','square-arch','inspect-arrival-fold','arch-square','square-station',
+    'hear-guide','station-square','match-sole','match-cloth','confirm-traveler','hear-handoff',
+    'square-station','reserve-bunk','receive-guide','station-square','show-handoff'].reduce(step,launch(t,4,'lost-justice'));
+  assert(agreed.field.confirmed&&agreed.field.confrontation.receipt.consent&&!agreed.field.control);
+  assert.deepEqual(view(agreed).actions.map(a=>a.id),[voluntary]);
+  reject(agreed,returnTraveler,traveler);
+  const [report]=step(agreed,voluntary).reports;
+  assert.deepEqual(report.returnAuthorization,{target:traveler,kind:'voluntary',consent:true,basisRevision:16});
+  assert.equal(report.breakdown.baseTier,'optimal');
+  assert.equal(report.breakdown.total,90);
+  assert(report.outcome.quote&&report.handoverSteps.some(s=>s.includes('向导入住')));
+});
+
+test('4 · deadline on the third roll grants no victory or return',t=>{
+  let s=step(launch(t,4,'lost-justice'),'read-route-notice');
+  while(s.field.elapsed<view(s).timeLimit-3) s=step(step(s,'square-arch'),'arch-square');
+  const expired=fight(s,traveler);
+  assert.equal(expired.field.phase,'failed');
+  assert.equal(expired.field.history.at(-1).event.type,'exhausted');
+  assert.deepEqual(expired.field.control.receipts,[]);
+  assert(!expired.reports.length);
+  reject(expired,returnTraveler,traveler);
 });
