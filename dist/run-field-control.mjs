@@ -1,13 +1,65 @@
 import {controlVerbs,createFieldControl} from './world-field-control.mjs';
+import {derivedEvidenceSource} from './evidence-origin.mjs';
 import {fieldChoiceKey} from './field-actions.mjs';
 import {sameJSON,scoreFieldEnding} from './v03-engine.mjs';
 
+const only=(row,keys)=>row && typeof row==='object' && !Array.isArray(row) &&
+  Object.keys(row).length===keys.length && keys.every(key=>Object.hasOwn(row,key));
+
+// Only the current room has both the complete command ledger and these roll events.
+export function compileRoomScoring(config,ref,pack) {
+  const policy=pack.scoringPolicy;
+  const check=ok=>{if(!ok) throw new TypeError('无效的房间评分配置：'+ref)};
+  if(policy?.id!=='room-events-v1') {
+    check(!policy || !['timePolicy','optimalScore','combatPenalty','adjustments'].some(k=>Object.hasOwn(policy,k)));
+    return null;
+  }
+  check(only(policy,['id','caseRef','configId','packVersion','timePolicy','optimalScore','combatPenalty','adjustments']) &&
+    config.version==='room-script-pool-1' && config.itinerary.mode==='script-pool' && !config.itinerary.challenge &&
+    [ref,pack.configId,pack.version].every(key=>typeof key==='string' && key) &&
+    policy.caseRef===ref && policy.configId===pack.configId && policy.packVersion===pack.version &&
+    config.cases[ref]?.builtin===pack.id+'='+pack.profile && pack.fieldNegotiation &&
+    Object.hasOwn(pack,'fieldControl') &&
+    (only(pack.fieldControl,['participants']) || only(pack.fieldControl,['participants','preparation'])));
+  const {id,timePolicy,optimalScore,combatPenalty,adjustments}=policy;
+  const integer=Number.isSafeInteger;
+  check(only(timePolicy,['id','base','pointsPerUnit']) && only(timePolicy.base,['optimal','other']) &&
+    ['v03-base-time','v04-base-time'].includes(timePolicy.id) && integer(timePolicy.base.other) &&
+    integer(timePolicy.base.optimal) && integer(timePolicy.pointsPerUnit) && timePolicy.pointsPerUnit>=0 &&
+    integer(optimalScore) && integer(combatPenalty) && combatPenalty>=0 && Array.isArray(adjustments));
+  const interactions=pack.actions.filter(a=>(a.type??'interact')==='interact' && !a.repeat &&
+    !a.identify && !a.negotiation && !a.ending);
+  const actions=new Map(),facts=new Map();
+  let bound=Math.abs(timePolicy.base.other)+Math.max(pack.parTime,pack.timeLimit)*timePolicy.pointsPerUnit+combatPenalty;
+  for(const row of adjustments) {
+    const byAction=only(row,['actionId','points']);
+    check((byAction || only(row,['factId','points'])) && integer(row.points));
+    const key=byAction?row.actionId:row.factId, entries=byAction?actions:facts;
+    check(typeof key==='string' && key && !entries.has(key));
+    if(byAction) check(interactions.some(a=>a.id===key));
+    else check(pack.evidence.some(e=>e.id===key && e.kind==='fact' && derivedEvidenceSource(e)===null) &&
+      interactions.some(a=>a.grant && (a.grant===key || a.alsoGrant?.includes(key))));
+    entries.set(key,row.points);
+    bound+=Math.abs(row.points);
+  }
+  check(integer(bound));
+
+  // The return gate has already selected the agreement tier (or controlled 'other').
+  // Read only this field's replayed effects. No counters or score inputs in commands.
+  function score({report:{breakdown:b},history,evidence}) {
+    if(b.baseTier==='optimal') return {...b,policy:id,baseScore:optimalScore,timeAdjustment:0,total:optimalScore};
+    let eventAdjustment=history.some(h=>h.event?.type==='rolled') ? -combatPenalty : 0;
+    for(const [key,points] of actions) if(history.some(h=>(h.id??h)===key)) eventAdjustment+=points;
+    for(const [key,points] of facts) if(evidence.includes(key)) eventAdjustment+=points;
+    return {...b,policy:id,eventAdjustment,total:b.total+eventAdjustment};
+  }
+  return {timePolicy:structuredClone(timePolicy),score};
+}
+
 // The room ledger replays the entire field, including its arrival inventory
 // and the original draw. A witnessed exchange owns its own return gate.
-export function withRoomControl(pack,base) {
+export function withRoomControl(pack,base,scoring) {
   const assert=ok=>{if(!ok) throw new TypeError('无效的现场制伏配置。')};
-  const only=(row,keys)=>row && typeof row==='object' && !Array.isArray(row) &&
-    Object.keys(row).length===keys.length && keys.every(key=>Object.hasOwn(row,key));
   const exchange=pack.fieldOffers?.witnessedExchange;
   const site=(exchange??pack.fieldNegotiation)?.returnRule;
   const subject=pack.identityRule?.suspectId;
@@ -131,7 +183,7 @@ export function withRoomControl(pack,base) {
     return view;
   }
 
-  function v03Dispatch(state,command,options) {
+  function dispatch(state,command,options) {
     const reject=(code='unavailable',text='此处当前没有这项操作。')=>({ok:false,state,reason:{code,text}});
     const verb=commands.get(command.actionId);
     if(state.phase!=='explore'||state.elapsed>=pack.timeLimit||command.revision!==state.revision) return reject();
@@ -193,5 +245,10 @@ export function withRoomControl(pack,base) {
       targetLabel:view.hotspots.find(p=>p.id===hotspot).label,scene:null,feedback:[next.notice],acquired:[]};
     return result;
   }
-  return {...base,v03View,v03Dispatch};
+  return {...base,v03View,v03Dispatch(state,command,options) {
+    const result=dispatch(state,command,options);
+    if(scoring && result.ok && result.state.phase==='complete')
+      result.state.report.breakdown=scoring.score(result.state);
+    return result;
+  }};
 }
