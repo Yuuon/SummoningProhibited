@@ -4,7 +4,7 @@ import {createV03Engine,sameJSON} from './v03-engine.mjs';
 import {packings,validPlacements} from './v03-packing.mjs';
 import {inventoryManifest,transferInventory,validateExchangeItems} from './v03-campaign.mjs';
 import {compileItinerary,ordinaryCategories} from './run-itinerary.mjs';
-import {withRoomControl} from './run-field-control.mjs';
+import {compileRoomScoring,withRoomControl} from './run-field-control.mjs';
 import {checkStoryCapacity,fieldEvents,fieldInventory,isFieldRoundVersion,prepareFieldCase} from './run-field-case.mjs';
 
 const emptyBox = {items:[],tools:[],targets:[],endpoints:[],initial:[],discardable:[]};
@@ -66,6 +66,7 @@ export function createRoomEngine(config,packs,bindings=null,options) {
   const controlled = new Map();
   const progressEvents = new Map();
   for (const [ref,pack] of packs) {
+    const scoring=compileRoomScoring(config,ref,pack);
     if (fieldRound) {
       const row=config.cases[ref];
       if (row.catalog!==ref || pack.id!==ref || (!tool&&Object.hasOwn(row,'events')))
@@ -74,8 +75,10 @@ export function createRoomEngine(config,packs,bindings=null,options) {
       progressEvents.set(ref,tool?fieldEvents(row,pack.world,config.itinerary.challenge):[]);
       continue;
     }
-    engines.set(ref,prepareCase(pack,config));
-    if (Object.hasOwn(pack,'fieldControl')) controlled.set(ref,withRoomControl(pack,engines.get(ref)));
+    // Preserve the time policy for legacy rooms and the original agreement tier checks.
+    const local=scoring ? {...pack,scoringPolicy:scoring.timePolicy} : pack;
+    engines.set(ref,prepareCase(local,config));
+    if (Object.hasOwn(local,'fieldControl')) controlled.set(ref,withRoomControl(local,engines.get(ref),scoring));
     const events=config.cases[ref].events??[];
     if (!Array.isArray(events) || events.some(e=>!e || typeof e.flag!=='string' || !e.flag ||
         !['complete','action'].includes(e.on??'complete') || !['run','persistent'].includes(e.scope??'run') ||

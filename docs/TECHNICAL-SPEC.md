@@ -70,11 +70,27 @@
 
 成功送还才写 `field.report` 并追加到房间 `reports`，进入关间或末关结算。新报告的 `returnAuthorization` 保存 `target` 和 `basisRevision`，用 `kind` 区分 `voluntary` 与 `controlled`。只有自愿路径的 `consent` 为真。`scoreFieldEnding` 按原策略计分，得分不参与资格判断。
 
+## 可选评分试配
+
+正式默认仍用原策略。仅在临时副本试配欲望 R04。在仓库根目录运行下列命令取得[试配数据](../tools/field/room-scoring-sample.mjs)，在 `dist/run-session.mjs` 的正式登记行把 `pack:housing,` 换成 `pack:{...housing,scoringPolicy:<试配 JSON>},`，保留 `fieldControl`。权重未定，样本仅供验规则。试配副本只走正式房间，使用独立存档。
+
+```sh
+node --input-type=module -e "import {scoringPolicy} from './tools/field/room-scoring-sample.mjs'; console.log(JSON.stringify(scoringPolicy))"
+```
+
+`createRoomEngine` 调用 [compileRoomScoring](../dist/run-field-control.mjs) 校验 `scoringPolicy`。新策略 `id` 为 `room-events-v1`，`caseRef`、`configId`、`packVersion` 必须匹配登记和案包。仅支持 `room-script-pool-1` 非挑战剧本池的静态 `fieldNegotiation`。房间 `fieldControl` 必填 `participants`，可同时声明 `preparation`，准备条件仍由原 `withRoomControl` 路径校验。错案、错模式、混用策略、未知字段、无效引用或数值在构建时拒绝。
+
+- `timePolicy` 保留原案的时间策略，供原协议档位校验、普通解计时和历史房间使用。自愿与制伏都在实际送还成功后、报告入账前共用一次评分。协议档位为 `optimal` 时直接取独立的安全整数 `optimalScore`，不计时间或事件调整，不要求分数高于普通解。实际耗时、体力、凭据与交接结果照实保留。
+- 普通解含制伏。原时间分加上 `eventAdjustment`。本关成功执行过至少一次 `event.type === 'rolled'` 才减一次非负安全整数 `combatPenalty`，不限对象或胜负。查看、取消、仅开战和无效命令都不算。耗尽时限的失败不出报告。
+- `adjustments` 每项为 `{actionId,points}` 或 `{factId,points}`。仅引用本案一次性普通互动或其 `grant`、`alsoGrant` 发放的直接 `fact`。[derivedEvidenceSource](../dist/evidence-origin.mjs) 必须返回 `null`，排除 `derivedFrom`、`photoOf`、`copiedFrom` 三种派生来源。按关内执行历史或已得证据各计一次，`points` 为有符号安全整数，同类引用不得重复。说法不能作事实，移动、核身、交涉和生成的交手命令不能作普通互动。显眼程度、当地关系暂无获批映射，样本留空。界面和兑换规则不变。
+
 ## 存档、重演与跨关体力
 
 [runtime-slot-entry.mjs](../dist/runtime-slot-entry.mjs) 以 `summoning-prohibited:single-run:1` 保存各入口共用的单活跃档。房间的逻辑标识是 `summoning-prototype-runtime:room`。当 `active.key` 等于这个标识时，房间从 `active.rawSave` 读取整轮进度。否则只查本入口的 `records[key]`，不借用其他入口的活跃进度。
 
 [v03-storage.mjs](../dist/v03-storage.mjs) 的 `createV03SlotCoordinator` 在槽锁内校验来源快照和修订号，冲突或写入失败不发布新进度。房间 `replay` 从初态按已记录的抽签和完整命令历史重建，用 `sameJSON` 比较整个快照。受控案派发前也重演。失配拒读并保留原槽。只有重演旧自愿命令时才兼容缺少 `basisRevision` 的原格式，保持旧报告原样。
+
+试配不改版本号。评分仅由重演重建，命令不携带分值。同版切换策略或权重时，结案前且此前账目一致的档可续，送还按当前配置计分。若已结案的报告、补给或收益等导致整档重演不一致，则拒读，不迁移。即使总分相同，报告中的策略标识变化也会导致报告失配。
 
 仅实际触发准备的 `engage:<id>` 在 `args.targetId` 外带 `preparationRevision`，由引擎按准备动作在关内历史中的位置从 1 起算。实时提交须与当前动作完全匹配。仅重演时兼容参数恰为 `{targetId}` 的旧开战命令，按原体力和原命令重建，仍比较完整快照。旧档尚未开战时，续玩按新规则派发。
 
@@ -83,6 +99,8 @@
 ## 复验
 
 在默认房间只固定首抽种子，使用实际动作和自然骰序，不注入身份、胜负或凭据。数字和内部断言仅供工程复核。
+
+评分用 `node --test tools/field/room-scoring.test.mjs` [单独复验](../tools/field/room-scoring.test.mjs)。种子 21 读申诉后，往返旅舍与交手魔女（6 对 3、5 胜）再走同一过渡安顿，均用时 21，样本分别得 66、59。交手后转接用时 22，仍得 90。直接制伏本人并送还用时 2，得 97。种子 11 失利后过渡安顿用时 30，得 41。专项另用临时互动、事实引用及较低的独立分值验证契约，不赋予剧情含义。
 
 欲望 R05 用 `node --test tools/field/room-dynamic.test.mjs` [单独复验](../tools/field/room-dynamic.test.mjs)。依次执行 `market-broker → ask-clerk → read-ledger → broker-market → show-contract → market-broker`，从随行热点开战。首抽 12 两掷获胜。首抽 49 四掷失利，累计用时 18，玩家在集市、持契人留在中介所。再走 `market-broker`，对方余 2，重开后一掷 6 获胜。两条路线继续核账、核身、交割二两并手动送还，分别用时 21、33，得 78、54 分。
 
