@@ -29,8 +29,18 @@ export function withRoomControl(pack,base) {
   }
   assert(people.get(subject)===site.position);
   const present=(s,id)=>people.get(id)===s.position;
-  const control=createFieldControl(pack,{rule:pack.fieldControl,places,present,assert,subject,
-    only:(rule,keys)=>rule && sameJSON(Object.keys(rule),keys),
+  const only=(row,keys)=>row && typeof row==='object' && !Array.isArray(row) &&
+    Object.keys(row).length===keys.length && keys.every(key=>Object.hasOwn(row,key));
+  const {preparation,...rule}=pack.fieldControl;
+  if(Object.hasOwn(pack.fieldControl,'preparation')) {
+    assert(only(preparation,['targetId','actionId','factId','enemyHealth']));
+    const {targetId,actionId,factId}=preparation;
+    const action=pack.actions.find(a=>a.id===actionId);
+    assert(targetId===subject && action && (action.type??'interact')==='interact' &&
+      !action.repeat && !action.identify && !action.negotiation && !action.ending &&
+      action.grant===factId && pack.evidence.some(e=>e.id===factId && e.kind==='fact'));
+  }
+  const control=createFieldControl(pack,{rule,preparation,places,present,assert,subject,only,
     participants:ids=>Array.isArray(ids)&&ids.length===people.size&&new Set(ids).size===ids.length&&ids.every(id=>people.has(id))});
 
   // Keep pre-existing room saves byte-compatible until the first encounter.
@@ -69,10 +79,11 @@ export function withRoomControl(pack,base) {
     for(const point of view.hotspots) {
       if(active) point.actions=[];
       if(!control.eligible.has(point.id)||!present(s,point.id)||active&&active!==point.id) continue;
-      function add(verb,target,{label,blocked,repeatable=false}) {
+      function add(verb,target,{label,blocked,repeatable=false,preparationRevision}) {
         const spec=controlVerbs[verb],id=verb+':'+target;
+        const args=preparationRevision?{targetId:target,preparationRevision}:{targetId:target};
         point.actions.push(id);
-        view.actions.push({...spec,id,type:'interact',entry:'hotspot',target,args:{targetId:target},
+        view.actions.push({...spec,id,type:'interact',entry:'hotspot',target,args,
           label:label??spec.label,cost:spec?.cost??0,enabled:!blocked,
           disabledReason:blocked?{code:'returnBlocked',text:blocked}:null,requiresConfirmation:true,
           ...(spec?{fieldConfirmation:true}:{fieldReturn:true}),
@@ -113,9 +124,15 @@ export function withRoomControl(pack,base) {
       return result;
     }
     const view=v03View(state),choice=view.actions.find(a=>a.id===command.actionId);
-    if(!choice||command.type!==choice.type||!sameJSON(choice.args,command.args)) return reject();
+    if(!choice||command.type!==choice.type) return reject();
+    // Old saves recorded only the target, even after completing preparation.
+    const prepared=verb==='engage' && choice.args.preparationRevision!==undefined;
+    if(prepared&&!only(command,['revision','type','actionId','args'])) return reject();
+    const legacyEngage=prepared && options.replaying && command.args?.preparationRevision===undefined;
+    const args=legacyEngage?{targetId:choice.target}:choice.args;
+    if(!sameJSON(args,command.args)) return reject();
     if(!choice.enabled) return reject(choice.disabledReason.code,choice.disabledReason.text);
-    const s=ready(state,options.health),{id,label,target,args,fieldChoice}=choice;
+    const s=ready(state,options.health),{id,label,target,fieldChoice}=choice;
     const event={target,at:s.position};
     const next={...s,revision:s.revision+1,elapsed:Math.min(pack.timeLimit,s.elapsed+choice.cost),
       history:[...s.history,{id,args,event}]};
@@ -136,7 +153,7 @@ export function withRoomControl(pack,base) {
       next.report={...scoreFieldEnding(pack,{id:'controlled',label,ending:'other'},next.elapsed),
         endingLabel:label,outcome:{result:next.notice},
         returnAuthorization:{target,kind:event.basis,consent:false,basisRevision:proof.revision}};
-    } else next.notice=control.apply(s,next,event,verb);
+    } else next.notice=control.apply(s,next,event,verb,legacyEngage);
     const result={ok:true,state:next,message:next.notice};
     if(options.recordField && next.phase!=='failed') result.fieldRecord={
       key:fieldChoiceKey(choice),revision:next.revision,action:{id,label,fieldChoice},
