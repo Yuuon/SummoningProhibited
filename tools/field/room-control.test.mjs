@@ -149,18 +149,26 @@ for(const transfer of [false,true]) test('voluntary · '+(transfer?'transfer':'s
 });
 
 const traveler='lost-traveler', returnTraveler='return:'+traveler, voluntary='return-lost-traveler';
+const engage='engage:'+traveler, roll='roll:'+traveler;
+const identify=['read-route-notice','square-arch','inspect-arrival-fold','arch-square','square-station',
+  'hear-guide','station-square','match-sole','match-cloth','confirm-traveler'];
+const reserve=['hear-handoff','square-station','reserve-bunk'];
+const prepare=[...identify,...reserve,'receive-guide','station-square'];
 test('room registration covers exactly the visible people and leaves the standalone pack untouched',()=>{
   const people=Object.values(lost.hotspots).flat().filter(p=>p.mode==='visible'&&p.dialogue);
   assert.deepEqual(lostControl.participants.toSorted(),people.map(p=>p.id).sort());
   assert(!Object.hasOwn(lost,'fieldControl'));
 });
 
-test('92 · pre-registration saves carry damage only on direct departure',t=>{
-  // Reproduce the parent room with control registered only for housing.
-  const parent=createRoomEngine(config,new Map([
+function roomWithLost(pack) {
+  return createRoomEngine(config,new Map([
     ['war-field',expedition],['market-deed',deed],['market-housing',{...housing,fieldControl:roomFieldControl}],
-    ['reform-justice',reformPack('justice')],['lost-justice',lost],
+    ['reform-justice',reformPack('justice')],['lost-justice',pack],
   ]));
+}
+
+test('92 · pre-registration saves carry damage only on direct departure',t=>{
+  const parent=roomWithLost(lost);
   const old=play.bind(null,parent);
   const between=['engage:'+writer,'roll:'+writer,'roll:'+writer,send].reduce(old,launch(t,92,'market-housing',parent));
   assert.equal(between.health,4);
@@ -223,9 +231,7 @@ test('4 · every person present can engage, only a local victory permits manual 
 });
 
 test('4 · the original investigation, handoff and consent still earn the voluntary ending',t=>{
-  const agreed=['read-route-notice','square-arch','inspect-arrival-fold','arch-square','square-station',
-    'hear-guide','station-square','match-sole','match-cloth','confirm-traveler','hear-handoff',
-    'square-station','reserve-bunk','receive-guide','station-square','show-handoff'].reduce(step,launch(t,4,'lost-justice'));
+  const agreed=[...prepare,'show-handoff'].reduce(step,launch(t,4,'lost-justice'));
   assert(agreed.field.confirmed&&agreed.field.confrontation.receipt.consent&&!agreed.field.control);
   assert.deepEqual(view(agreed).actions.map(a=>a.id),[voluntary]);
   reject(agreed,returnTraveler,traveler);
@@ -245,4 +251,124 @@ test('4 · deadline on the third roll grants no victory or return',t=>{
   assert.deepEqual(expired.field.control.receipts,[]);
   assert(!expired.reports.length);
   reject(expired,returnTraveler,traveler);
+});
+
+test('preparation binds the subject to an authored action, its own fact and a lower whole hit count',()=>{
+  const invalid=change=>assert.throws(()=>roomWithLost({...lost,fieldControl:{...lostControl,
+    preparation:{...lostControl.preparation,...change}}}),/无效的现场制伏配置/);
+  invalid({targetId:'lost-guide'});
+  invalid({actionId:'station-square'});
+  invalid({actionId:'reserve-bunk'});
+  invalid({factId:'bunk-reserved'});
+  invalid({actionId:'hear-guide',factId:'guide-witness'});
+  invalid({actionId:'show-handoff',factId:'lost-consent'});
+  invalid({health:2});
+  for(const enemyHealth of [0,1,3,4,'2']) invalid({enemyHealth});
+});
+
+test('4 · only completed reception changes the first opening, still requiring rolls and manual return',t=>{
+  const start=launch(t,4,'lost-justice'), identified=identify.reduce(step,start);
+  const reserved=reserve.reduce(step,identified), received=step(reserved,'receive-guide');
+  const before=step(received,'station-square'), plain={targetId:traveler};
+  for(const s of [start,identified,step(reserved,'station-square')]) {
+    assert.deepEqual(action(s,engage).args,plain);
+    assert.equal(step(s,engage).field.control.encounter.enemyHealth,4);
+  }
+  for(const id of ['lost-guide','station-keeper']) {
+    assert.deepEqual(action(received,'engage:'+id).args,{targetId:id});
+    assert.equal(step(received,'engage:'+id).field.control.encounter.enemyHealth,4);
+  }
+  const afterGuide=fight(reserved,'lost-guide');
+  const delayed=step(step(afterGuide,'receive-guide'),'station-square');
+  assert.equal(action(delayed,engage).args.preparationRevision,afterGuide.field.revision+1);
+  const second=step(delayed,engage);
+  assert.deepEqual(second.field.control.encounter,{...afterGuide.field.control.encounter,
+    enemyHealth:2,starts:2,lastRoll:null});
+  const args={...plain,preparationRevision:received.field.revision};
+  assert.deepEqual(action(before,engage),{...action(start,engage),args});
+  assert(!before.field.control&&before.field.confirmed&&before.field.evidence.includes('guide-sheltered'));
+  assert(!before.field.history.includes('show-handoff')&&!before.field.evidence.includes('lost-consent'));
+  assert(action(before,'show-handoff').enabled&&!before.field.confrontation.receipt);
+  for(const mutate of [f=>f.history.splice(-2,1),f=>f.evidence.pop(),f=>f.confirmed=false]) {
+    const fake=structuredClone(before);
+    mutate(fake.field);
+    assert.deepEqual(action(fake,engage).args,plain);
+    assert.equal(cold.loadV03Save(fake),null);
+    reject(fake,engage,traveler);
+  }
+  const command={revision:before.revision,type:'interact',actionId:engage,args};
+  for(const bad of [plain,{...args,preparationRevision:13},{...args,enemyHealth:0},{...args,targetId:'lost-guide'}])
+    assert(!engine.v03Dispatch(before,{...command,args:bad}).ok);
+  assert(!engine.v03Dispatch(before,{...command,replaying:true,args:plain}).ok);
+  const revisited=step(step(before,'square-station'),'station-square');
+  assert.deepEqual(action(revisited,engage).args,args);
+  assert(!engine.v03Dispatch(revisited,command).ok);
+  const opened=step(before,engage);
+  assert(!engine.v03Dispatch(opened,command).ok);
+  reject(opened,engage,traveler);
+  assert.deepEqual(opened.field.control.encounter,{...step(start,engage).field.control.encounter,enemyHealth:2});
+  assert.equal(opened.field.elapsed,before.field.elapsed);
+  const miss=step(opened,roll);
+  assert.deepEqual(miss.field.control.encounter.lastRoll,{attack:1,counter:4,outcome:'exchange'});
+  assert.equal(miss.field.control.encounter.enemyHealth,2);
+  reject(miss,returnTraveler,traveler);
+  const won=step(miss,roll);
+  assert.deepEqual(won.field.control.encounter.lastRoll,{attack:5,counter:null,outcome:'victory'});
+  assert.equal(won.health,4);
+  assert(!won.field.confrontation.receipt&&!won.field.report&&!won.reports.length);
+  assert.deepEqual(won.field.evidence,before.field.evidence);
+  reject(won,engage,traveler);
+  reject(won,voluntary,traveler);
+  const done=step(won,returnTraveler), [report]=done.reports;
+  assert.deepEqual(report.returnAuthorization,{target:traveler,kind:'controlled',consent:false,basisRevision:18});
+  assert.equal(report.breakdown.elapsed,18);
+  assert.equal(report.breakdown.total,68);
+  const next=step(done,'advance');
+  assert(!next.field.control&&!next.field.evidence.includes('guide-sheltered'));
+  assert.equal(next.health,4);
+});
+
+test('4 · finishing the handoff after recovery cannot prepare a rematch',t=>{
+  const station=['read-route-notice','square-station'].reduce(step,launch(t,4,'lost-justice'));
+  const recovered=fight(step(fight(station,'lost-guide'),'station-square'),traveler);
+  assert.equal(recovered.field.control.encounter.lastRoll.outcome,'recovered');
+  assert.equal(recovered.field.control.remaining[traveler],2);
+  const late=prepare.slice(1).reduce(step,recovered);
+  assert.deepEqual(action(late,engage).args,{targetId:traveler});
+  const retry=step(late,engage);
+  assert.deepEqual(retry.field.control.encounter,{...recovered.field.control.encounter,starts:3,lastRoll:null});
+});
+
+test('4 · exact old opening replays through filing, a pre-fight save uses the new rule live',t=>{
+  const parent=roomWithLost({...lost,fieldControl:{participants:lostControl.participants}});
+  const old=play.bind(null,parent);
+  const before=prepare.reduce(old,launch(t,4,'lost-justice',parent));
+  const read=s=>cold.loadV03Save(JSON.stringify(s));
+  assert.deepEqual(read(before),before);
+  const fresh=step(read(before),engage), original=old(before,engage);
+  assert.equal(fresh.field.control.encounter.enemyHealth,2);
+  assert.equal(original.field.control.encounter.enemyHealth,4);
+  let s=original;
+  for(const id of [roll,roll,roll,returnTraveler]) {
+    assert.deepEqual(read(s),s);
+    const continued=step(read(s),id);
+    s=old(s,id);
+    assert.deepEqual(continued,s);
+  }
+  assert.deepEqual(read(s),s);
+  assert.equal(s.reports[0].breakdown.total,66);
+  for(const [source,mutate] of [
+    [fresh,x=>delete x.history.at(-1).args.preparationRevision],
+    [fresh,x=>x.history.at(-1).args.preparationRevision--],
+    [fresh,x=>x.history.at(-1).extra=true],
+    [fresh,x=>x.field.control.encounter.enemyHealth=4],
+    [original,x=>x.history.at(-1).args.preparationRevision=14],
+    [original,x=>x.history.at(-1).args.extra=true],
+    [original,x=>x.history.at(-1).extra=true],
+    [s,x=>x.reports[0].breakdown.total++],
+  ]) {
+    const fake=structuredClone(source);
+    mutate(fake);
+    assert.equal(read(fake),null);
+  }
 });

@@ -8,9 +8,14 @@ export const controlVerbs={
 
 // The player and random stream belong to this field. Each opponent keeps
 // their own progress across recovery, including the revision of a victory.
-export function createFieldControl(pack,{places,present,assert,only,participants,subject,rule=pack.world.fieldControl}) {
+export function createFieldControl(pack,{places,present,assert,only,participants,subject,rule=pack.world.fieldControl,preparation}) {
   assert(only(rule,['participants'])&&participants(rule.participants)&&rule.participants?.includes(subject));
   const eligible=new Set(rule.participants);
+  if(preparation) {
+    const {enemyHealth}=preparation;
+    assert(Number.isSafeInteger(enemyHealth)&&enemyHealth>0&&enemyHealth<clockDiceRules.enemyHealth&&
+      enemyHealth%clockDiceRules.damage===0);
+  }
   const dice=createDiceEncounter({...clockDiceRules,recoveryPlace:pack.start,
     roundNotice({attack,counter,outcome}) {
       const note='你掷出 '+attack+(counter===null?'。':'，对方掷出 '+counter+'。');
@@ -28,20 +33,29 @@ export function createFieldControl(pack,{places,present,assert,only,participants
     return proof&&proof.at===s.position&&present(s,id)&&s.people[id]==='controlled'&&
       event?.type==='rolled'&&event.target===id&&event.at===proof.at&&event.outcome==='victory'?proof:null;
   }
+  function preparationRevision(s,id) {
+    if(!preparation||id!==preparation.targetId||!s.confirmed||Object.hasOwn(s.control.remaining,id)||
+      !s.evidence.includes(preparation.factId)) return 0;
+    return s.history.findIndex(entry=>(entry.id??entry)===preparation.actionId)+1;
+  }
   function candidates(s,id,add) {
     if(!eligible.has(id)||!present(s,id)) return;
     const {active,encounter}=s.control;
     if(active===id) {
       add('roll',id,{repeatable:true,confirm:true,
         label:'掷骰交手（体力 '+encounter.health+'，对方 '+encounter.enemyHealth+'）'});
-    } else if(!receipt(s,id)) add('engage',id,{repeatable:true,confirm:true});
+    } else if(!receipt(s,id)) {
+      add('engage',id,{repeatable:true,confirm:true,preparationRevision:preparationRevision(s,id)});
+    }
   }
-  function apply(s,next,event,verb) {
+  function apply(s,next,event,verb,legacyEngage=false) {
     const {target}=event,control=s.control;
     const turn={encounter:control.encounter,elapsed:next.elapsed,position:s.position,phase:'combat'};
     event.at=s.position;
     if(verb==='engage') {
-      const enemyHealth=Object.hasOwn(control.remaining,target)?control.remaining[target]:clockDiceRules.enemyHealth;
+      const prepared=!legacyEngage&&preparationRevision(s,target);
+      const enemyHealth=Object.hasOwn(control.remaining,target)?control.remaining[target]:
+        prepared?preparation.enemyHealth:clockDiceRules.enemyHealth;
       turn.encounter={...turn.encounter,enemyHealth};
       dice.apply(turn,'enter');
       next.control={...control,active:target,encounter:turn.encounter};
