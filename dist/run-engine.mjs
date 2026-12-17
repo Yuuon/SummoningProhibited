@@ -48,9 +48,11 @@ function prepareCase(pack,config) {
 }
 export function createRoomEngine(config,packs,bindings=null,options) {
   const fieldRound=bindings!==null;
+  const mixed=options?.publishedBindings;
   const shared=fieldRound && config.inventoryMode==='shared-field';
   const tool=config.swapTool;
-  if ((Object.hasOwn(config,'inventoryMode') && !shared) || (Object.hasOwn(config,'swapTool')&&(!shared||!tool)) ||
+  if ((mixed && (fieldRound||config.version!=='room-script-pool-1'||options.previousRoom||!options.manifestHash)) ||
+      (Object.hasOwn(config,'inventoryMode') && !shared) || (Object.hasOwn(config,'swapTool')&&(!shared||!tool)) ||
       fieldRound!==isFieldRoundVersion(config.version))
     throw new TypeError('不支持的房间配置。');
   if (fieldRound && (bindings.size!==packs.size || Object.keys(config.cases).length!==packs.size ||
@@ -67,6 +69,14 @@ export function createRoomEngine(config,packs,bindings=null,options) {
   const progressEvents = new Map();
   for (const [ref,pack] of packs) {
     const scoring=compileRoomScoring(config,ref,pack);
+    if(mixed?.has(ref)) {
+      const binding=mixed.get(ref);
+      if(ref!==pack.id||!sameJSON(config.cases[ref].binding,binding))
+        throw new TypeError('房间现场案包与登记不符。');
+      engines.set(ref,prepareFieldCase(pack,binding,null,true));
+      progressEvents.set(ref,[]);
+      continue;
+    }
     if (fieldRound) {
       const row=config.cases[ref];
       if (row.catalog!==ref || pack.id!==ref || (!tool&&Object.hasOwn(row,'events')))
@@ -98,7 +108,7 @@ export function createRoomEngine(config,packs,bindings=null,options) {
   const caseRef = s => s.plan.stages[s.index].caseRef;
   const localEngine = s => (s.version===config.version && controlled.get(caseRef(s))) || engines.get(caseRef(s));
   function createV03Run() {
-    return {version:config.version,revision:0,phase:'room',wallet:0,levels:{},selected:[],round:0,
+    return {version:config.version,...(mixed?{manifestHash:options.manifestHash}:{}),revision:0,phase:'room',wallet:0,levels:{},selected:[],round:0,
       plan:null,index:0,field:null,flags:[],reports:[],bag:[],points:0,lastSettlement:null,health:null,progressFlags:[],departureFlags:[],history:[]};
   }
   function issued(s,id) {
@@ -178,11 +188,13 @@ export function createRoomEngine(config,packs,bindings=null,options) {
       refundable:exchangedHere(s,row.id),canStore:!fits && s.bag.some(i=>i.instanceId===row.id && i.origin==='bureau')}));
   }
   function v03View(s) {
-    const child = s.field ? localEngine(s).v03View(s.field,shared?s.bag:undefined) : {};
+    const fixedField=s.field&&mixed?.has(caseRef(s));
+    const child = s.field ? localEngine(s).v03View(s.field,shared||fixedField?s.bag:undefined) : {};
     const controls = {phase:s.phase,stage:s.index+1,count:config.itinerary.chaosChances.length,
       wallet:s.wallet,points:s.points,round:s.round,loadoutCost:s.selected.reduce((v,id)=>v+gear.get(id).cost,0),
       limit:config.costLimit,equipment:equipment(s),reports:s.reports,lastSettlement:s.lastSettlement,
       earned:fee(s.reports,config.scorePerCurrency),failed:s.field?.phase==='failed',bag:s.bag};
+    if(fixedField) controls.fixedField=true;
     if (tool&&['between','supply'].includes(s.phase)) {
       // This list is independent of the upcoming draw and private flags.
       controls.capacity=supplies(s).filter(storable).map(item=>({...item,stored:!s.bag.includes(item)}));
@@ -250,7 +262,7 @@ export function createRoomEngine(config,packs,bindings=null,options) {
     const params=c.args??{};
     if (!params || typeof params!=='object' || Array.isArray(params)) return null;
     const adjust=tool&&['advance','resupply'].includes(c.actionId)&&Object.hasOwn(params,'transfer');
-    const oldLaunch=!fieldRound && (!previous || s.version===previous.version) && replaying &&
+    const oldLaunch=!fieldRound && s.version!=='room-script-pool-1' && (!previous || s.version===previous.version) && replaying &&
       c.actionId==='launch' && s.pendingSeed===undefined && c.draw===undefined;
     const keys=adjust?['transfer']:tool&&c.actionId==='swap'?['category','id']:
       ['select','upgrade','exchange','refund','store','retrieve'].includes(c.actionId)?['id']:oldLaunch?['seed']:[];
@@ -348,17 +360,19 @@ export function createRoomEngine(config,packs,bindings=null,options) {
   }
   function apply(s,c,ledger=null,recordField=false) {
     const reject=reason=>({ok:false,state:s,reason:reason??{code:'unavailable',text:'当前不能执行这项操作。'}});
+    if(mixed&&(!c||Object.keys(c).some(k=>!['type','actionId','revision','args','draw'].includes(k)))) return reject();
     // Shared rooms have no loadout arguments. Validate before drawing, and
     // only accept a recorded draw when replaying the corresponding command.
     if (shared && c?.type==='run' && c.args!==undefined && !sameJSON(c.args,{})) {
       if (!tool || !c.args || !['swap','advance','resupply'].includes(c.actionId)) return reject();
     }
     const draw=needsDraw(s,c);
-    if (shared && ledger===null && c?.draw!==undefined) return reject();
+    if ((shared||mixed) && ledger===null && c?.draw!==undefined) return reject();
     if (ledger===null && draw) c={...c,draw:crypto.getRandomValues(new Uint32Array(1))[0]};
-    if (shared && draw && c.draw===undefined) return reject();
+    if ((shared||mixed) && draw && c.draw===undefined) return reject();
     if (c?.draw!==undefined && (!draw || !natural(c.draw) || c.draw>0xffffffff)) return reject();
-    const result=reduce(ledger ? s : startRoom(s),c,ledger!==null,recordField);
+    // Mixed rooms have no legacy command formats or preflight exemptions.
+    const result=reduce(ledger ? s : startRoom(s),c,ledger!==null&&!mixed,recordField);
     if (!result?.state) return reject(result?.reason);
     const revision=s.revision+1;
     const history=ledger??s.history.slice();
@@ -384,7 +398,7 @@ export function createRoomEngine(config,packs,bindings=null,options) {
       if (!result.ok) return null;
       state=result.state;
       const currentStage=state.round===saved.round && state.index===saved.index;
-      if (until===state.revision && (!fieldRound || (currentStage && saved.field))) scene=result.scene??null;
+      if (until===state.revision && (!(fieldRound||mixed) || (currentStage && saved.field))) scene=result.scene??null;
       if (fieldHistory && currentStage) {
         forgetRemovedEvidenceDialogue(fieldHistory.evidence,before.field?.evidence,state.field?.evidence);
         collectEvidenceDialogue(fieldHistory.evidence,result.scene);
@@ -396,7 +410,7 @@ export function createRoomEngine(config,packs,bindings=null,options) {
   return {createV03Run,v03View,v03Dispatch(s,c) {
     // Only the room ledger can prove a carried item's origin or that a
     // locally valid encounter belongs to this draw and command prefix.
-    if(s.field && controlled.has(caseRef(s)) && !replay(s))
+    if((mixed || s.field && controlled.has(caseRef(s))) && !replay(s))
       return {ok:false,state:s,reason:{code:'unavailable',text:'现场记录无效。'}};
     if(fieldRound&&s.phase==='field'&&c?.type!=='run') {
       const {optionalGear}=localEngine(s);

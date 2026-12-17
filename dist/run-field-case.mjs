@@ -1,4 +1,5 @@
 import {createSystemExploration} from './system-exploration.mjs';
+import {fieldConsentReaderVersion} from './fixed-pack.mjs';
 import {validPlacements} from './v03-packing.mjs';
 import {fieldExchangePoints} from './field-inventory.mjs';
 export {fieldInventory} from './field-inventory.mjs';
@@ -546,15 +547,22 @@ function checkPrefixes(itinerary,engines,events,{last,strict,supply=false}) {
     '现场调度容量安全性尚未证实，入池前须复核。',{cause:firstReview});
 }
 
-export function prepareFieldCase(pack,binding,inventory) {
+export function prepareFieldCase(pack,binding,inventory,roomCarry=false) {
   if(!pack.world||Object.hasOwn(pack,'actions')||binding?.contract!=='system-exploration'||
      binding.caseId!==pack.id||binding.configId!==pack.configId||binding.packVersion!==pack.version)
     throw new TypeError('整轮现场绑定不符。');
-  const engine=createSystemExploration(pack,{fixedBinding:binding,inventory});
+  // In the published room the bag stays with the parent. Only static
+  // consent fields without any local item protocol can use this bridge.
+  if(roomCarry&&(inventory||binding.readerVersion!==fieldConsentReaderVersion||
+     !sameJSON(pack.world.inventory,[])||!sameJSON(pack.world.fieldwork,{topics:[]})||
+     !sameJSON(pack.world.negotiation?.offers,[])||!sameJSON(pack.world.facts,[])))
+    throw new TypeError('房间仅支持无物品的静态现场案包。');
+  const engine=createSystemExploration(pack,{fixedBinding:binding,inventory,roomCarry});
   const optionalGear=pack.world.fieldwork?.gear?.item;
   const equipment=!!(pack.world.returnChannel||optionalGear);
   function v03View(field,held) {
     const view=engine.v03View(field);
+    if(roomCarry) return {...view,box:{...view.box,items:held}};
     if(equipment&&!inventory.matches(held,field.inventory)) return {...view,actions:[],hotspots:[],box:{...view.box,items:[]}};
     return inventory?inventory.view(held,view):view;
   }
@@ -583,6 +591,7 @@ export function prepareFieldCase(pack,binding,inventory) {
       for(const id of guard?.items??[]) required.add(id);
   }
   function enter(seed,bag,health,stored=[]) {
+    if(roomCarry) return validPlacements(bag,bag)?engine.createV03Run(seed,health):null;
     if(health!==null||(!inventory&&(bag.length||stored.length))||!validPlacements(bag,bag)) return null;
     if(equipment&&(!inventory.matches(bag,Object.fromEntries(bag.map(i=>[i.instanceId,i.usesLeft])))||
        stored.some(i=>i.instanceId===optionalGear))) return null;
@@ -608,7 +617,9 @@ export function prepareFieldCase(pack,binding,inventory) {
       return !!inventory.bag({inventory:{...starters,...carried}});
     },
     fits:(seed,bag,stored)=>!!enter(seed,bag,null,stored),
-    carry:(field,previous,layout)=>({bag:inventory?inventory.bag(field,previous.bag,layout):[],health:null}),
+    carry:(field,previous,layout)=>roomCarry?
+      {bag:previous.bag,health:field.control.encounter.starts?field.control.encounter.health:previous.health}:
+      {bag:inventory?inventory.bag(field,previous.bag,layout):[],health:null},
     report({report,elapsed}) {
       const {score,endingLabel,outcome,handoverSteps,notes}=report;
       if(!Number.isFinite(score)) throw new TypeError('现场结案缺少评分。');

@@ -138,7 +138,7 @@ function index(rows) {
 }
 
 // Voluntary return always requires an independent, in-person agreement.
-export function createSystemExploration(definition,{fixedBinding,inventory}={}) {
+export function createSystemExploration(definition,{fixedBinding,inventory,roomCarry=false}={}) {
   const pack=structuredClone(definition);
   const {world,evaluation,story={}}=pack;
   requireWorld(only(pack,['id','configId','version','title','publicTitle','profile','regionId','start','settlement',
@@ -606,12 +606,19 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
       only(row,['key','when'])&&isText(row.key)&&validContext(row.when)))&&
     [...facts.keys()].every(id=>Array.isArray(investigation.investigationCards?.[id]?.keywords)));
 
-  function createV03Run(seed=0) {
+  function createV03Run(seed=0,entryHealth=null) {
     seed=Number.isFinite(seed)?seed>>>0:0;
+    const initial=control?.initial(seed);
+    if(roomCarry&&entryHealth!==null) {
+      const dice=initial.control.encounter;
+      requireWorld(positive(entryHealth)&&entryHealth<=dice.health);
+      dice.health=entryHealth;
+      initial.entryHealth=entryHealth;
+    }
     return {caseId:pack.id,configId:pack.configId,version:pack.version,profile:pack.profile,
       seed,revision:0,phase:'explore',elapsed:0,position:pack.start,
       visited:[pack.start],selected:null,verified:null,evidence:[],people:{},passages:{},
-      ...control?.initial(seed),
+      ...initial,
       ...protocol?.initial(),
       consentReceipt:null,...(world.fieldwork?{
         actorPositions:(protocol?.positions??(x=>x))(Object.fromEntries([...entities.values()].filter(person).map(e=>[e.id,e.at]))),
@@ -1303,7 +1310,9 @@ export function createSystemExploration(definition,{fixedBinding,inventory}={}) 
     const input=checked.value;
     if(input?.version!==pack.version||input?.configId!==pack.configId||
       !nonnegative(input.seed)||!Array.isArray(input.history)||input.history.length>pack.timeLimit*(hasControl?2:1)+maxChecks+Number(!!fieldwork.gear)) return null;
-    let state=createV03Run(input.seed), scene=null;
+    // The outer room ledger proves the arrival balance. Only live checks
+    // inside that room can use it, never the standalone save reader.
+    let state=createV03Run(input.seed,live&&roomCarry?input.entryHealth:null), scene=null;
     // The room owns entry supplies. Undo only this field's successful uses
     // to recover a carried tool's starting balance. Replay checks every use
     // below and must still earn all local pickups.

@@ -1,0 +1,50 @@
+{
+  "version": "room-manifest-1",
+  "cases": [
+    {
+      "ref": "war-field",
+      "builtin": "expedition=self-interested",
+      "scriptId": "war.r05",
+      "category": "standard",
+      "weight": 1,
+      "configId": "expedition-self-interested-s1",
+      "version": "v04-expedition-s1"
+    },
+    {
+      "ref": "market-deed",
+      "builtin": "desire=self-interested",
+      "scriptId": "desire.r05",
+      "category": "abnormal",
+      "weight": 1,
+      "configId": "desire-account-runtime-slice",
+      "version": "v04-desire-account-runtime-slice-6"
+    },
+    {
+      "ref": "market-housing",
+      "builtin": "desire=justice",
+      "scriptId": "desire.r04",
+      "category": "abnormal",
+      "weight": 1,
+      "configId": "desire-justice-s1",
+      "version": "v04-desire-justice-s1"
+    },
+    {
+      "ref": "reform-justice",
+      "builtin": "reform=justice",
+      "scriptId": "reform.r04",
+      "category": "standard",
+      "weight": 1,
+      "configId": "reform-v04-justice",
+      "version": "v04-reform-s1"
+    },
+    {
+      "ref": "lost-justice",
+      "builtin": "lost=justice",
+      "scriptId": "lost.r04",
+      "category": "abnormal",
+      "weight": 1,
+      "configId": "lost-justice-s1",
+      "version": "v04-lost-justice-s1"
+    }
+  ]
+}

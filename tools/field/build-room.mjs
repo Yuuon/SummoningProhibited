@@ -1,0 +1,28 @@
+import {cp,mkdir,readFile,writeFile} from 'node:fs/promises';
+import {basename,join,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {compileSource} from './compile-source.mjs';
+import manifest from '../../dist/room-manifest.json' with {type:'json'};
+import {publishedRoomConfig,resolvePublishedProviders} from '../../dist/run-session.mjs';
+
+// Write an isolated static root. Never replace a distribution or a catalog row.
+export async function buildRoom(draft,destination) {
+  const {row,bytes}=compileSource(draft);
+  const source={...manifest,cases:[...manifest.cases,{ref:row.id,...row.round,binding:row.binding}]};
+  const config=publishedRoomConfig(source);
+  resolvePublishedProviders(source,config);
+  const root=resolve(destination);
+  await mkdir(root);
+  await cp(fileURLToPath(new URL('../../dist/',import.meta.url)),root,{
+    recursive:true,filter:path=>!basename(path).startsWith('._'),
+  });
+  await writeFile(join(root,row.binding.path),bytes,{flag:'wx'});
+  for(const [name,data] of [['room-manifest',source],['run-config',config]])
+    await writeFile(join(root,name+'.json'),JSON.stringify(data,null,2)+'\n');
+}
+
+if(process.argv[1]===fileURLToPath(import.meta.url)) {
+  const [input,destination]=process.argv.slice(2);
+  if(!input||!destination) throw new Error('用法：node tools/field/build-room.mjs 稿件.json 新目录');
+  await buildRoom(JSON.parse(await readFile(input,'utf8')),destination);
+}

@@ -2176,7 +2176,7 @@ function paint(now) {
         viewportCssScale,
         sceneOverlayOwnsLeftPortrait:(sceneActive||dialog?.kind==='field-choices')&&!portraitGuard,
       },activeRadialTarget?null:bind,now);
-      if(entry?.fieldRound&&!dialog&&!activeRadialTarget&&last.phase==='explore') {
+      if((entry?.fieldRound||last.run?.fixedField)&&!dialog&&!activeRadialTarget&&last.phase==='explore') {
         const exit=last.actions.find(a=>a.entry==='case');
         const info=last.rawV03.blockedResolution??(last.rawV03.focused?'调查对象 · '+last.rawV03.focused.label:'');
         if(info) {
@@ -3214,9 +3214,10 @@ function submitRun(actionId,args,current,approval) {
     saveOverview=activeSlot.current();
     v03HasVerifiedSave=true;
     v03Status='ready'; saveAvailable=true; homeMode=null;
+    const fixedTransition=entry.fieldRound||last.run?.fixedField||res.rawView.run.fixedField;
     last=adaptContractView(res.rawView);
     item=null; hudHidden=false;
-    if((actionId==='launch'||(entry.fieldRound&&['advance','swap'].includes(actionId))) && state.phase==='field') {
+    if((actionId==='launch'||(fixedTransition&&['advance','swap'].includes(actionId))) && state.phase==='field') {
       sessionScenes.clear();
       sessionExchangeRevisions.clear();
     }

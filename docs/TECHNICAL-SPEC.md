@@ -17,9 +17,29 @@
 
 ## 生产登记与适用条件
 
-1. [runtime-entries.mjs](../dist/runtime-entries.mjs) 的 `roomEntry` 指向默认「自己的房间」。[run-session.mjs](../dist/run-session.mjs) 的 `loadPublishedRoom` 将 [run-config.json](../dist/run-config.json) 与 `publishedRoomConfig()` 整体比较，再核对每个案包的 `id + '=' + profile` 是否匹配 `builtin`，并核对 `configId` 和 `version`。不符即拒载。仅登记单案目录不会入池。
-2. 当前版本 `room-script-pool-1` 按 `published` 顺序登记征战 R05、欲望 R05、欲望 R04、改革 R04、迷途 R04。[run-itinerary.mjs](../dist/run-itinerary.mjs) 的 `compileScriptPool` 按 `scriptId` 去重预抽五关。前两关混沌概率为零，当前混沌池和替换表均为空。
-3. [欲望 R05](../dist/v04-desire-account-runtime-case.mjs)、[欲望 R04](../dist/v04-desire-justice-case.mjs) 与[迷途 R04](../dist/v04-lost-case.mjs) 分别导出 `roomFieldControl`。仅在 `market-deed`、`market-housing`、`lost-justice` 的正式登记行将它作为顶层 `fieldControl` 合入案包副本。[run-engine.mjs](../dist/run-engine.mjs) 的 `createRoomEngine`、`localEngine` 为当前版本选用 `withRoomControl`。其余两案、独立单案、旧预览和历史房间不会自动启用。固定绑定案包的 `world.fieldControl` 另走现场加载路径。
+[自己的房间](../dist/runtime-entries.mjs) 走 [roomSession → loadPublishedRoom](../dist/run-session.mjs)。[room-manifest.json](../dist/room-manifest.json) 的版本为 `room-manifest-1`，`cases` 数组顺序就是普通池顺序。[publishedRoomConfig](../dist/room-manifest.mjs) 按清单和既有房间规则生成预期配置，与 [run-config.json](../dist/run-config.json) 整体比对。单案目录、旧试玩和本机 `field-round` 登记各自独立。
+
+默认 `room-script-pool-1` 依次登记征战 R05、欲望 R05、欲望 R04、改革 R04、迷途 R04，权重均为 1。[compileScriptPool](../dist/run-itinerary.mjs) 按 `scriptId` 无放回预抽五关。前两关混沌概率为零，混沌池和替换表为空。
+
+每行必填唯一的 `ref`、唯一的 `scriptId`、普通类别 `category`（`standard` 或 `abnormal`）和正安全整数 `weight`。另选下列一种来源。未知字段、重复来源、重复 `configId` 和不匹配的版本均拒载。
+
+| 来源 | 清单附加字段及核对方式 |
+| --- | --- |
+| 内置模块 | `builtin`、`configId`、`version`。仅由静态导入的提供者按实际 `id + '=' + profile` 匹配，核对配置、版本和 0.4 动作合同。清单不能指定 JS 路径或覆盖执行器。 |
+| 固定 JSON | `binding` 取自 [bind](../tools/field/build.mjs)，`caseId` 等于 `ref`，路径限定为 `cases/<ref>.json`，不得占用单案目录或已有登记。[固定加载器](../dist/fixed-pack.mjs) 核验原始字节 SHA-256、案号、配置、版本和实际读者。仅接 `system-exploration` 的 `unified-44` 静态无物品协议，使用 `publicOffers`、`world.fieldControl`，无案内物品、事实、调查主题或普通提议。 |
+
+[欲望 R05](../dist/v04-desire-account-runtime-case.mjs)、[欲望 R04](../dist/v04-desire-justice-case.mjs) 与[迷途 R04](../dist/v04-lost-case.mjs) 分别导出 `roomFieldControl`。正式房间将它作为顶层 `fieldControl` 合入案包副本，由 [createRoomEngine](../dist/run-engine.mjs) 为当前版本选用 `withRoomControl`。其余两案、独立单案、旧试玩和历史房间不会自动启用。
+
+混合清单仍使用普通房间整备、直行、补给与结算。固定案由 [prepareFieldCase](../dist/run-field-case.mjs) 执行。房间保管背包，现场只投影原格位和余量。关内重演沿用入场体力，整轮重演核实其来源和交手后的余量。混合档另存清单摘要 `manifestHash`，更换清单后使用新档。
+
+**隔离验证。** 仓库根目录运行以下命令，目标目录须尚不存在。[构建脚本](../tools/field/build-room.mjs) 复制静态目录，追加 `{ref:row.id,...row.round,binding:row.binding}`，重生成副本的 `run-config.json` 并按绑定原样写入编译字节。无需修改单案目录或 JS。用独立端口服务副本根目录，从无参数的 `/` 进入自己的房间。《六月飞霜》仅供机制验证，默认清单不含此案。
+
+```sh
+node tools/field/build-room.mjs tools/field/cold-store.source.json outputs-room-chrome
+node --test tools/field/room-manifest.test.mjs
+```
+
+### 内置案现场控制
 
 [run-field-control.mjs](../dist/run-field-control.mjs) 的 `withRoomControl` 沿用 `v03-base-time` 或 `v04-base-time` 的原档位和时间参数，不支持独立 `diceEncounter` 或送还 `passage`。执行器不按人名或案号分支。两个 R04 案包使用 `fieldNegotiation`，只接静态人物，约束如下。
 
@@ -72,7 +92,7 @@
 
 ## 可选评分试配
 
-正式默认仍用原策略。仅在临时副本试配欲望 R04。在仓库根目录运行下列命令取得[试配数据](../tools/field/room-scoring-sample.mjs)，在 `dist/run-session.mjs` 的正式登记行把 `pack:housing,` 换成 `pack:{...housing,scoringPolicy:<试配 JSON>},`，保留 `fieldControl`。权重未定，样本仅供验规则。试配副本只走正式房间，使用独立存档。
+正式默认仍用原策略。仅在临时副本试配欲望 R04。在仓库根目录运行下列命令取得[试配数据](../tools/field/room-scoring-sample.mjs)，在 `dist/run-session.mjs` 的内置提供者注册处把 `register(housing,roomFieldControl)` 换成 `register({...housing,scoringPolicy:<试配 JSON>},roomFieldControl)`。权重未定，样本仅供验规则。试配副本只走正式房间，使用独立存档。
 
 ```sh
 node --input-type=module -e "import {scoringPolicy} from './tools/field/room-scoring-sample.mjs'; console.log(JSON.stringify(scoringPolicy))"
