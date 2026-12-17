@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {compileTopicInteractions} from './topic-interactions.mjs';
 import {sha256,json,digest} from './producer.mjs';
-import {createFixedPackLoader,readerVersionForPack,isReviewedReader} from '../../dist/fixed-pack.mjs';
+import {createFixedPackLoader,readerVersionForPack,isReviewedReader,roomActionReader} from '../../dist/fixed-pack.mjs';
 import {fieldRoundConfig} from '../../dist/run-field-case.mjs';
 import {createRoomEngine} from '../../dist/run-engine.mjs';
 import defaults from '../../dist/run-config.json' with {type:'json'};
@@ -42,7 +42,8 @@ const pins=[
 ];
 const fixture=async file=>JSON.parse(await readFile(new URL('fixtures/'+file+'.json',import.meta.url)));
 export function bind(pack,map) {
-  const readerVersion=readerVersionForPack(pack);
+  const actions=pack.contractVersion==='0.4' && Array.isArray(pack.actions) && !Object.hasOwn(pack,'world');
+  const readerVersion=actions?roomActionReader:readerVersionForPack(pack);
   if(isReviewedReader(readerVersion)) {
     const {actionId,sourceAction}=pack.world.localHandoff.reviewBasis?.completion??{};
     const action=map?.actions?.[actionId],path=map?.localHandoff?.reviewBasis?.completion;
@@ -51,7 +52,7 @@ export function bind(pack,map) {
       throw new TypeError('Review completion does not match the source action and path.');
   }
   const packSha256=digest(pack);
-  return {contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
+  return {contract:actions?pack.contractVersion:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
     packSha256,readerVersion,bundleSha256:digest({packSha256,sourceMap:map}),
     path:casePath(pack.id)};
 }

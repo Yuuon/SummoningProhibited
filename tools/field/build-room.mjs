@@ -7,8 +7,15 @@ import {publishedRoomConfig,resolvePublishedProviders} from '../../dist/run-sess
 
 // Write an isolated static root. Never replace a distribution or a catalog row.
 export async function buildRoom(draft,destination) {
-  const {row,bytes}=compileSource(draft);
-  const source={...manifest,cases:[...manifest.cases,{ref:row.id,...row.round,binding:row.binding}]};
+  const {row,bytes,sourceMap}=compileSource(draft);
+  const cases=[...manifest.cases];
+  if(row.replace) {
+    const index=cases.findIndex(c=>c.ref===row.replace && c.builtin && c.scriptId===sourceMap.row);
+    if(index<0) throw new TypeError('没有对应的内置登记。');
+    const {scriptId,category,weight}=cases[index];
+    cases[index]={ref:row.id,scriptId,category,weight,binding:row.binding};
+  } else cases.push({ref:row.id,...row.round,binding:row.binding});
+  const source={...manifest,cases};
   const config=publishedRoomConfig(source);
   resolvePublishedProviders(source,config);
   const root=resolve(destination);

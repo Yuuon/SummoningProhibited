@@ -1,7 +1,7 @@
 import manifest from './room-manifest.json' with {type:'json'};
 import catalog from './cases/catalog.json' with {type:'json'};
 import rules from './run-pool-rules.json' with {type:'json'};
-import {fieldConsentReaderVersion,readFixedBinding,record} from './fixed-pack.mjs';
+import {fieldConsentReaderVersion,readFixedBinding,record,roomActionBinding} from './fixed-pack.mjs';
 import {compileItinerary} from './run-itinerary.mjs';
 import {gauge,gaugeExchangePoints} from './v04-reform-case.mjs';
 
@@ -45,7 +45,7 @@ export function publishedRoomConfig(source=manifest) {
     }
     requireRow(exact(row,[...base,'binding']));
     const fixed=readFixedBinding(binding);
-    requireRow(fixed.contract==='system-exploration'&&fixed.readerVersion===fieldConsentReaderVersion&&
+    requireRow((roomActionBinding(fixed)||fixed.contract==='system-exploration'&&fixed.readerVersion===fieldConsentReaderVersion)&&
       !Object.hasOwn(binding,'supplies')&&fixed.caseId===ref&&binding.path==='cases/'+ref+'.json'&&token(fixed.packVersion));
     unique(paths,binding.path);
     unique(configs,fixed.configId);

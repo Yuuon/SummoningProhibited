@@ -175,7 +175,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
       rules,places,identity:pack.identityRule,tiers:policy.base,timeLimit:pack.timeLimit,actors,actorPresent});
   const passageAction = (pack.fieldNegotiation?.returnRule ??
     pack.fieldOffers?.witnessedExchange?.returnRule)?.passage?.openActionId;
-  const presentation = prepareInvestigation(pack);
+  const presentation = prepareInvestigation(pack,{validCondition,matches});
   const actionOrder = new Map(rules.map((rule, order) => [rule.id,order]));
   const confrontation = pack.confrontation;
   const variants = confrontation?.descriptionVariants;
