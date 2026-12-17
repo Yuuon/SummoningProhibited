@@ -8,7 +8,8 @@ export const controlVerbs={
 
 // The player and random stream belong to this field. Each opponent keeps
 // their own progress across recovery, including the revision of a victory.
-export function createFieldControl(pack,{places,present,assert,only,participants,subject,rule=pack.world.fieldControl,preparation}) {
+export function createFieldControl(pack,{places,present,assert,only,participants,subject,rule=pack.world.fieldControl,preparation,
+  controlledReturn=true}) {
   assert(only(rule,['participants'])&&participants(rule.participants)&&rule.participants?.includes(subject));
   const eligible=new Set(rule.participants);
   if(preparation) {
@@ -19,7 +20,7 @@ export function createFieldControl(pack,{places,present,assert,only,participants
   const dice=createDiceEncounter({...clockDiceRules,recoveryPlace:pack.start,
     roundNotice({attack,counter,outcome}) {
       const note='你掷出 '+attack+(counter===null?'。':'，对方掷出 '+counter+'。');
-      if(outcome==='victory') return note+'已制伏此人，可选择现场送还。';
+      if(outcome==='victory') return note+(controlledReturn?'已制伏此人，可选择现场送还。':'已制伏此人。交手不代表本人同意。');
       if(outcome==='recovered') return note+'交手失利，消耗 '+clockDiceRules.recoveryCost+' 行动时间后在起点恢复。';
       if(outcome==='exhausted') return note+'交手失利，行动时间已耗尽。';
       return note;
@@ -44,9 +45,11 @@ export function createFieldControl(pack,{places,present,assert,only,participants
     if(active===id) {
       add('roll',id,{repeatable:true,confirm:true,
         label:'掷骰交手（体力 '+encounter.health+'，对方 '+encounter.enemyHealth+'）'});
-    } else if(!receipt(s,id)) {
-      add('engage',id,{repeatable:true,confirm:true,preparationRevision:preparationRevision(s,id)});
+      return;
     }
+    // A travelling opponent stays defeated even away from the victory site.
+    if(controlledReturn ? receipt(s,id) : s.people[id]==='controlled') return;
+    add('engage',id,{repeatable:true,confirm:true,preparationRevision:preparationRevision(s,id)});
   }
   function apply(s,next,event,verb,legacyEngage=false) {
     const {target}=event,control=s.control;

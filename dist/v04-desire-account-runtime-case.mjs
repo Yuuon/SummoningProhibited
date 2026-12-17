@@ -196,6 +196,20 @@ const investigation = {
   showLanePrompts:true,
 };
 
+// Only the published room opts in. The same person can have different
+// interaction points, and a dialogue backdrop alone is not a field target.
+export const roomFieldControl = {
+  participants:[holder,merchant,witness,'clerk','medic'],
+  bindings:[
+    {id:holder,at:market,hotspot:holder},
+    {id:holder,at:counter,hotspot:'accompanying-hero'},
+    {id:merchant,at:merchant,hotspot:merchant},
+    {id:witness,at:market,hotspot:scale},
+    {id:'clerk',at:counter,hotspot:'clerk'},
+    {id:'medic',at:clinic,hotspot:'medic'},
+  ],
+};
+
 export const desireAccountRuntimePack = {
   id:base.caseId,profile:base.profile,title:base.title,publicTitle:'欲望',regionId:'desire-market',
   version:'v04-desire-account-runtime-slice-6',configId:'desire-account-runtime-slice',
