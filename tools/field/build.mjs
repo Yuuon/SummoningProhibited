@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readdirSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {compileTopicInteractions} from './topic-interactions.mjs';
@@ -8,6 +9,30 @@ import {fieldRoundConfig} from '../../dist/run-field-case.mjs';
 import {createRoomEngine} from '../../dist/run-engine.mjs';
 import defaults from '../../dist/run-config.json' with {type:'json'};
 import catalog from '../../dist/cases/catalog.json' with {type:'json'};
+
+const catalogPath='cases/catalog.json',configPath='run-config.json';
+const casePath=id=>'cases/'+id+'.json';
+
+// A room pack must not shadow a shipped file or duplicate a catalog ID:
+// catalogEntriesFor drops both entries when a standalone ID is repeated.
+export function checkRegistration(rows) {
+  const paths=new Set([catalogPath,configPath]);
+  for(const file of readdirSync(new URL('../../dist/cases/',import.meta.url))) paths.add('cases/'+file);
+  for(const {id,binding} of catalog) {
+    paths.add(casePath(id));
+    if(binding) {
+      paths.add(casePath(binding.caseId));
+      paths.add(binding.path);
+    }
+  }
+  for(const {id,binding} of rows) {
+    if(typeof id!=='string'||!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)||
+       binding?.caseId!==id||binding.path!==casePath(id))
+      throw new TypeError('现场案包登记与路径不符：'+id);
+    if(paths.has(binding.path)) throw new TypeError('现场案包登记冲突：'+binding.path);
+    paths.add(binding.path);
+  }
+}
 
 // Inputs are the two original producer outputs and maps from 349f641.
 // Never write to the distribution or register a standalone case.
@@ -28,7 +53,7 @@ export function bind(pack,map) {
   const packSha256=digest(pack);
   return {contract:'system-exploration',caseId:pack.id,configId:pack.configId,packVersion:pack.version,
     packSha256,readerVersion,bundleSha256:digest({packSha256,sourceMap:map}),
-    path:'cases/'+pack.id+'.json'};
+    path:casePath(pack.id)};
 }
 
 async function compilePinned(source) {
@@ -71,6 +96,7 @@ export async function registerIsolatedPreview(rows,data) {
 }
 
 async function assemble(rows,data,mode) {
+  checkRegistration(rows);
   const packs=new Map();
   const config=await fieldRoundConfig(rows,defaults);
   const load=createFixedPackLoader({manifest:rows.map(r=>r.binding),sha256,readPack:path=>data.get('/'+path)});
@@ -80,7 +106,7 @@ async function assemble(rows,data,mode) {
     requireCapacityProof:mode!=='isolated-preview',
   });
   const configFile=JSON.stringify(config),catalogFile=JSON.stringify([...catalog,...rows]);
-  data.set('/run-config.json',configFile);
-  data.set('/cases/catalog.json',catalogFile);
+  data.set('/'+configPath,configFile);
+  data.set('/'+catalogPath,catalogFile);
   return {config,data,rows:active,packs,engine};
 }

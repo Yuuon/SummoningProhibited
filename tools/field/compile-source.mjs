@@ -1,4 +1,4 @@
-import {bind} from './build.mjs';
+import {bind,checkRegistration} from './build.mjs';
 import {digest,json} from './producer.mjs';
 import {eventTypes} from '../../dist/field-interactions.mjs';
 
@@ -106,5 +106,6 @@ export function compileSource(draft) {
     publicOffers:{[offer.id]:'送还.同意所需'}};
   const binding=bind(pack,sourceMap);
   const row={id,localPreview:true,roundOnly:true,binding,round:{scriptId:id,category:'standard',weight:1}};
+  checkRegistration([row]);
   return {pack,sourceMap,row,bytes:Buffer.from(json(pack))};
 }

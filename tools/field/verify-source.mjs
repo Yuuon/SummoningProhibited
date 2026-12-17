@@ -3,9 +3,10 @@ import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {buildV03Command} from '../../dist/v03-adapter.mjs';
+import {catalogEntriesFor} from '../../dist/runtime-entries.mjs';
 import {validateCatalogPack} from '../../dist/v04-shared-runtime-sessions.mjs';
 import {digest} from './producer.mjs';
-import {bind,build} from './build.mjs';
+import {bind,build,register} from './build.mjs';
 import {compileSource} from './compile-source.mjs';
 import draft from './cold-store.source.json' with {type:'json'};
 
@@ -61,6 +62,49 @@ async function launch(t,source=draft) {
 }
 
 if(process.argv[1]===fileURLToPath(import.meta.url)) {
+  const catalogPath='/cases/catalog.json',oldPath='/cases/timed-evacuation.json';
+  const shipped=path=>readFile(new URL('../../dist'+path,import.meta.url));
+  const catalog=JSON.parse(await shipped(catalogPath)),oldPack=await shipped(oldPath);
+  async function rejectRegistration(id,path) {
+    const {rows,data}=await sourceRoom();
+    data.set(oldPath,Buffer.from(oldPack));
+    const before=new Map([...data].map(([k,v])=>[k,Buffer.isBuffer(v)?Buffer.from(v):v]));
+    const [row,partner]=rows;
+    const bad={...row,id,binding:{...row.binding,caseId:id,path}};
+    for(const submit of [build,({rows,data})=>register(rows,data)]) {
+      await assert.rejects(submit({rows:[bad,partner],data}),/现场案包登记/);
+      assert.deepEqual(data,before);
+    }
+  }
+
+  test('catalog 不得占用目录输出，直接登记也拒绝错路径和重复路径',async()=>{
+    assert.throws(()=>compileSource({...draft,编号:'catalog'}),/登记冲突/);
+    await rejectRegistration('catalog','cases/catalog.json');
+    await rejectRegistration(draft.编号,'cases/other.json');
+    const [,partner]=(await sourceRoom()).rows;
+    await rejectRegistration(draft.编号,partner.binding.path);
+    await rejectRegistration(partner.id,partner.binding.path);
+  });
+
+  test('timed-evacuation 不得覆盖旧案或挤掉单案路由',async()=>{
+    assert.throws(()=>compileSource({...draft,编号:'timed-evacuation'}),/登记冲突/);
+    await rejectRegistration('timed-evacuation',oldPath.slice(1));
+    assert.deepEqual(JSON.parse(await shipped(catalogPath)),catalog);
+    assert.deepEqual(await shipped(oldPath),oldPack);
+  });
+
+  test('新编号可重复登记，保留旧目录、单案入口和案包字节',async()=>{
+    const {rows,data}=await sourceRoom({...draft,编号:'frost-test'});
+    assert(!data.has(oldPath));
+    data.set(oldPath,Buffer.from(oldPack));
+    assert.equal((await register(rows,data)).data,data);
+    const merged=JSON.parse(data.get(catalogPath));
+    assert.deepEqual(merged,[...catalog,...rows]);
+    assert.deepEqual(catalogEntriesFor(merged),catalogEntriesFor(catalog));
+    assert.deepEqual(data.get(oldPath),oldPack);
+    assert.equal(JSON.parse(data.get('/cases/frost-test.json')).id,'frost-test');
+  });
+
   test('独立原稿、规范 JSON 与绑定',async()=>{
     const {row,bytes,pack,sourceMap}=compileSource(draft);
     assert.deepEqual(JSON.parse(bytes),pack);
