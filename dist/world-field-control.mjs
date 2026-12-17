@@ -8,8 +8,7 @@ export const controlVerbs={
 
 // The player and random stream belong to this field. Each opponent keeps
 // their own progress across recovery, including the revision of a victory.
-export function createFieldControl(pack,{places,present,assert,only,participants,subject}) {
-  const rule=pack.world.fieldControl;
+export function createFieldControl(pack,{places,present,assert,only,participants,subject,rule=pack.world.fieldControl}) {
   assert(only(rule,['participants'])&&participants(rule.participants)&&rule.participants?.includes(subject));
   const eligible=new Set(rule.participants);
   const dice=createDiceEncounter({...clockDiceRules,recoveryPlace:pack.start,
