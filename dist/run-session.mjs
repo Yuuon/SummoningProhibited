@@ -1,7 +1,7 @@
 import publishedConfig from './run-config.json' with {type:'json'};
 import manifest from './room-manifest.json' with {type:'json'};
 import {publishedRoomConfig} from './room-manifest.mjs';
-import {createFixedPackLoader} from './fixed-pack.mjs';
+import {createFixedPackLoader,roomActionBinding} from './fixed-pack.mjs';
 import rules from './run-pool-rules.json' with {type:'json'};
 import {localRoomRows,readCatalogPack} from './runtime-entries.mjs';
 import {validateCatalogPack} from './v04-shared-runtime-sessions.mjs';
@@ -51,10 +51,12 @@ async function readPack(path) {
 export function resolvePublishedProviders(source,expected) {
   const providers=builtinProviders(),packs=new Map(),bindings=new Map();
   const ids=new Set([...providers.values()].map(({pack})=>pack.id));
+  const configs=new Set([...providers.values()].map(({pack})=>pack.configId));
   for(const {ref,builtin,configId,version} of source.cases) {
     const {binding}=expected.cases[ref];
     if(binding) {
-      if(ids.has(ref)) throw new TypeError('房间案包身份冲突：'+ref);
+      if(ids.has(ref)||roomActionBinding(binding)&&configs.has(binding.configId))
+        throw new TypeError('房间案包身份冲突：'+ref);
       bindings.set(ref,binding);
       continue;
     }
@@ -76,7 +78,7 @@ async function loadPublishedRoom(config) {
     return createRoomEngine(expected,packs,null,historical?{previousRoom}:undefined);
   }
   const manifestHash=await sha256(new TextEncoder().encode(JSON.stringify(manifest)));
-  const load=createFixedPackLoader({manifest:[...bindings.values()],sha256,readPack});
+  const load=createFixedPackLoader({manifest:[...bindings.values()],sha256,readPack,room:true});
   for(const [ref,binding] of bindings) {
     const {pack}=await load(binding);
     validateCatalogPack(pack);

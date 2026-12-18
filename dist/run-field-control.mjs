@@ -6,6 +6,34 @@ import {sameJSON,scoreFieldEnding} from './v03-engine.mjs';
 const only=(row,keys)=>row && typeof row==='object' && !Array.isArray(row) &&
   Object.keys(row).length===keys.length && keys.every(key=>Object.hasOwn(row,key));
 
+// Fixed JSON may use the same witnessed 0.4 contract as builtins.
+// createV03Engine and withRoomControl validate the rules and actor bindings.
+export function validateRoomActions(pack) {
+  const {fieldOffers,actions,identityRule,sourceMap}=pack;
+  const exchange=fieldOffers?.witnessedExchange;
+  if (!only(pack,['id','configId','version','contractVersion','profile','title','publicTitle','regionId',
+      'start','settlement','timeLimit','parTime','scoringPolicy','nodes','edges','hotspots','inventory','evidence',
+      'actors','identityRule','fieldControl','actions','fieldOffers','investigation','sourceMap']) ||
+      pack.contractVersion!=='0.4' || pack.scoringPolicy?.id!=='v04-base-time' ||
+      !only(sourceMap,['row','source']) || !only(sourceMap.source,['id','version','purpose','sha256']) ||
+      sourceMap.source.id!==pack.id || sourceMap.source.version!==pack.version ||
+      !pack.fieldControl || !pack.investigation?.investigationSpeakers ||
+      exchange?.reporting?.configId!==pack.configId || !Array.isArray(actions) ||
+      !actions.some(a=>a.identify && a.target===identityRule.suspectId) ||
+      !actions.some(a=>a.negotiation==='return' && a.id===exchange.returnRule?.actionId) ||
+      actions.some(a=>a.ending || a.negotiation && a.alsoGrant || Object.hasOwn(a,'requires') && !Array.isArray(a.requires)) ||
+      pack.evidence.some(e=>identityRule.proof.includes(e.id) && derivedEvidenceSource(e)!==null))
+    throw new TypeError('房间动作案包无效。');
+  for (const offer of fieldOffers.offers) {
+    if (!offer.exchange) continue;
+    const {actionId,tier}=offer.exchange;
+    const action=actions.find(a=>a.id===actionId);
+    if (!action || action.amount!==offer.amount || action.tier!==tier ||
+        (Object.hasOwn(action,'unit') && action.unit!==offer.unit))
+      throw new TypeError('交割动作与报价不符：'+actionId);
+  }
+}
+
 // Only the current room has both the complete command ledger and these roll events.
 export function compileRoomScoring(config,ref,pack) {
   const policy=pack.scoringPolicy;

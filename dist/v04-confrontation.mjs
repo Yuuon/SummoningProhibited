@@ -112,6 +112,28 @@ export function createFieldNegotiation(config, {rules,places,identity,tiers,time
   return {initial:() => ({opened:false,receipt:null}),visible,gate,record,project,report,recordPassage:passage?.record};
 }
 
+// JSON copy uses only the values already computed by witnessedReport. Omit
+// a whole fragment when its account evidence is missing.
+function prepareReporting(copy) {
+  if (!copy?.digits) return copy;
+  const {digits,endingLabel,solutionLabel,result,resultVariants=[]}=copy;
+  const valid=s=>typeof s==='string' && !!s.trim();
+  const invalid=()=>{throw new TypeError('Invalid report text');};
+  if (!Array.isArray(digits) || digits.length!==10 || !digits.every(valid) ||
+      ![endingLabel,solutionLabel].every(s=>valid(s)&&s.includes('{paid}')) ||
+      !Array.isArray(resultVariants)) invalid();
+  function render(parts) {
+    if (!Array.isArray(parts) || !parts.length || parts.some(s=>!valid(s) ||
+        /[{}]/.test(s.replace(/\{(paid|terms|previous|total|shortfall)\}/g,'')))) invalid();
+    const fragments=parts.map(text=>({text,keys:[...text.matchAll(/\{(\w+)\}/g)].map(m=>m[1])}));
+    return values=>fragments.filter(f=>f.keys.every(key=>values[key]!=null))
+      .map(f=>f.text.replace(/\{(\w+)\}/g,(_,key)=>values[key])).join('');
+  }
+  return {...copy,formatMoney:({amount,unit})=>(digits[amount]??String(amount))+unit,
+    endingLabel:paid=>endingLabel.replaceAll('{paid}',paid),solutionLabel:paid=>solutionLabel.replaceAll('{paid}',paid),
+    result:render(result),resultVariants:resultVariants.map(v=>({...v,result:render(v.result)}))};
+}
+
 function witnessedReport(state, score, offer, copy, matches) {
   const {exchange} = state.confrontation;
   const knownMoney = fact => fact && state.evidence.includes(fact.evidenceId) ? fact : null;
@@ -170,6 +192,7 @@ export function createFieldOfferNegotiation(config, {
   const executable = offers.filter(offer => offer.exchange);
   const byExchangeAction = new Map(executable.map(offer => [offer.exchange.actionId,offer]));
   const returnRule = witnessedExchange?.returnRule;
+  const reporting = prepareReporting(witnessedExchange?.reporting);
   const handoff = returnRule && rules.find(action => action.id === returnRule.actionId);
   const roles = new Map([[convene,'convene'],
     ...offers.map(offer => [offer.actionId,offer.stage === 'offered' ? 'offer' : 'agree']),
@@ -187,7 +210,7 @@ export function createFieldOfferNegotiation(config, {
 
   if (Boolean(executable.length) !== Boolean(witnessedExchange)) invalid();
   if (witnessedExchange) {
-    const {transfer,witnessId,returnReasons,evidence,reporting} = witnessedExchange;
+    const {transfer,witnessId,returnReasons,evidence} = witnessedExchange;
     if (!transfer || transfer.fromId === transfer.toId ||
         !parties.includes(transfer.fromId) || !parties.includes(transfer.toId) ||
         !actors.has(witnessId) || parties.includes(witnessId) ||
@@ -298,7 +321,7 @@ export function createFieldOfferNegotiation(config, {
   return {
     initial:() => ({offerId:null,convened:false,...(witnessedExchange ? {exchange:null} : {})}),
     visible,blocked,effects,project,evidence,gate,recordPassage:passage?.record,
-    report:(state,score) => witnessedReport(state,score,byOffer.get(state.confrontation.offerId),witnessedExchange.reporting,matches),
+    report:(state,score) => witnessedReport(state,score,byOffer.get(state.confrontation.offerId),reporting,matches),
     requiresConfirmation:action => action.requiresConfirmation === true,
     leave:state => ({...state.confrontation,convened:false}),
   };

@@ -26,17 +26,27 @@
 | 来源 | 清单附加字段及核对方式 |
 | --- | --- |
 | 内置模块 | `builtin`、`configId`、`version`。仅由静态导入的提供者按实际 `id + '=' + profile` 匹配，核对配置、版本和 0.4 动作合同。清单不能指定 JS 路径或覆盖执行器。 |
-| 固定 JSON | `binding` 取自 [bind](../tools/field/build.mjs)，`caseId` 等于 `ref`，路径限定为 `cases/<ref>.json`，不得占用单案目录或已有登记。[固定加载器](../dist/fixed-pack.mjs) 核验原始字节 SHA-256、案号、配置、版本和实际读者。仅接 `system-exploration` 的 `unified-44` 静态无物品协议，使用 `publicOffers`、`world.fieldControl`，无案内物品、事实、调查主题或普通提议。 |
+| 固定 JSON | `binding` 取自 [bind](../tools/field/build.mjs)，`caseId` 等于 `ref`，路径限定为 `cases/<ref>.json`，不得占用单案目录或已有登记。[固定加载器](../dist/fixed-pack.mjs) 核验原始字节 SHA-256、案号、配置、版本和实际读者。支持下列两种合同。 |
 
 [欲望 R05](../dist/v04-desire-account-runtime-case.mjs)、[欲望 R04](../dist/v04-desire-justice-case.mjs) 与[迷途 R04](../dist/v04-lost-case.mjs) 分别导出 `roomFieldControl`。正式房间将它作为顶层 `fieldControl` 合入案包副本，由 [createRoomEngine](../dist/run-engine.mjs) 为当前版本选用 `withRoomControl`。其余两案、独立单案、旧试玩和历史房间不会自动启用。
 
-混合清单仍使用普通房间整备、直行、补给与结算。固定案由 [prepareFieldCase](../dist/run-field-case.mjs) 执行。房间保管背包，现场只投影原格位和余量。关内重演沿用入场体力，整轮重演核实其来源和交手后的余量。混合档另存清单摘要 `manifestHash`，更换清单后使用新档。
+混合清单仍使用普通房间整备、直行、补给与结算。混合档另存清单摘要 `manifestHash`，更换清单后使用新档。
 
-**隔离验证。** 仓库根目录运行以下命令，目标目录须尚不存在。[构建脚本](../tools/field/build-room.mjs) 复制静态目录，追加 `{ref:row.id,...row.round,binding:row.binding}`，重生成副本的 `run-config.json` 并按绑定原样写入编译字节。无需修改单案目录或 JS。用独立端口服务副本根目录，从无参数的 `/` 进入自己的房间。《六月飞霜》仅供机制验证，默认清单不含此案。
+- `system-exploration` 仅接 `unified-44` 静态无物品协议，使用 `publicOffers`、`world.fieldControl`，无案内物品、事实、调查主题或普通提议。[prepareFieldCase](../dist/run-field-case.mjs) 只投影房间背包的原格位和余量。关内重演沿用入场体力，整轮重演核实其来源和交手后的余量。
+- `0.4` 见证交易 JSON 使用 `v03-engine`，经 `prepareCase` 和 `withRoomControl` 执行。编译和加载共用 [validateRoomActions](../dist/run-field-control.mjs)，按 `offer.exchange.actionId` 查找交割动作。动作的 `amount`、`tier` 须分别与 `offer.amount`、`offer.exchange.tier` 一致，动作若声明 `unit` 也须与报价一致。
+
+**隔离验证。** 仓库根目录运行以下命令，目标目录须尚不存在。[构建脚本](../tools/field/build-room.mjs) 复制静态目录，重生成副本的 `run-config.json` 并按绑定原样写入编译字节。无需修改单案目录或 JS。用独立端口服务副本根目录，从无参数的 `/` 进入自己的房间。《六月飞霜》仅供机制验证，构建时追加到副本清单，默认清单不含此案。
 
 ```sh
 node tools/field/build-room.mjs tools/field/cold-store.source.json outputs-room-chrome
 node --test tools/field/room-manifest.test.mjs
+```
+
+欲望 R05 副本直接使用[完整 JSON 源稿](../tools/field/market-deed.source.json)。构建脚本只在隔离目录替换 `market-deed` 这一行，保持原剧本 ID、类别、权重和位置。首抽种子为 12。条件对照只给源稿 `actions` 中的 `settle-one` 增加 `"requires": ["ledger-read"]`，重编到另一新目录。
+
+```sh
+node tools/field/build-room.mjs tools/field/market-deed.source.json outputs-room-contract
+node --test tools/field/room-contract.test.mjs
 ```
 
 ### 内置案现场控制

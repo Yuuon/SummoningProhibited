@@ -1,6 +1,8 @@
 import {bind,checkRegistration} from './build.mjs';
 import {digest,json} from './producer.mjs';
 import {eventTypes} from '../../dist/field-interactions.mjs';
+import {createV03Engine} from '../../dist/v03-engine.mjs';
+import {validateRoomActions,withRoomControl} from '../../dist/run-field-control.mjs';
 
 function check(ok,path) {
   if(!ok) throw new TypeError('源稿无效：'+path);
@@ -14,9 +16,28 @@ const text=s=>typeof s==='string' && s.trim()===s && s.length>0;
 const key=s=>text(s) && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(s) && !Object.hasOwn(Object.prototype,s);
 const positive=n=>Number.isSafeInteger(n) && n>0;
 
+function compileActions(draft) {
+  fields(draft,'用途 编号 稿版 替换 scriptId contractVersion scene actors roomFieldControl identityRule actions fieldOffers investigation','根字段');
+  const {用途:purpose,编号:id,稿版:version,替换:replace,scriptId,scene,roomFieldControl:fieldControl,...rules}=structuredClone(draft);
+  check(purpose==='隔离机制测试' && key(id) && text(version) && text(scriptId) && key(replace) && replace!==id,'稿本信息');
+  fields(scene,'profile title publicTitle regionId start settlement timeLimit parTime scoringPolicy nodes edges hotspots evidence inventory','scene');
+  const sourceMap={row:scriptId,source:{id,version,purpose,sha256:digest(draft)}};
+  const configId=id+'-local';
+  const pack={id,configId,version,...scene,...rules,fieldControl,sourceMap};
+  const reporting=pack.fieldOffers?.witnessedExchange?.reporting;
+  check(reporting && !Object.hasOwn(reporting,'configId'),'reporting');
+  reporting.configId=configId;
+  validateRoomActions(pack);
+  withRoomControl(pack,createV03Engine(pack));
+  const row={id,replace,binding:bind(pack,sourceMap)};
+  checkRegistration([row]);
+  return {pack,sourceMap,row,bytes:Buffer.from(json(pack))};
+}
+
 // One static site per entity, two-way paths, one flag per investigation.
 // Input is a parsed JSON manuscript. Digest the same canonical form as bind().
 export function compileSource(draft) {
+  if(draft?.contractVersion==='0.4') return compileActions(draft);
   fields(draft,'用途 编号 稿版 题名 时限 起点 地点 通路 人物 缘由 召唤者 被召唤者 物件 旗标 调查 送还','根字段');
   const {编号:id,稿版:version,题名:title,时限:timeLimit,起点:start,被召唤者:subject,送还:end,旗标:flags}=draft;
   check(draft.用途==='隔离机制测试' && key(id) && text(version) && text(title) && positive(timeLimit),'稿本信息');

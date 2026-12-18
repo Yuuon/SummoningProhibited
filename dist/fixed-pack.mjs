@@ -1,6 +1,8 @@
 import {offlineChannel,readSupplies} from './field-sources.mjs';
 const fields = ['contract','caseId','configId','packVersion','packSha256','readerVersion','bundleSha256'];
 export const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+export const roomActionReader = 'v03-engine';
+export const roomActionBinding = b => b.contract==='0.4' && b.readerVersion===roomActionReader;
 const text = value => typeof value === 'string' && Boolean(value.trim());
 const hash = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 
@@ -320,7 +322,7 @@ export const verifiedEquipment=(pack,binding)=>binding?.readerVersion===readerVe
 
 // Apply the same manifest, byte, identity and reader checks before either
 // a standalone consumer or the room constructs its own field session.
-export function createFixedPackLoader({manifest,readPack,sha256}) {
+export function createFixedPackLoader({manifest,readPack,sha256,room=false}) {
   if (!Array.isArray(manifest) || typeof readPack !== 'function' || typeof sha256 !== 'function') {
     fail('invalid-manifest','Expected a fixed case manifest and a raw pack reader.');
   }
@@ -333,11 +335,13 @@ export function createFixedPackLoader({manifest,readPack,sha256}) {
 
   return async reference=>{
     const binding=readFixedBinding(reference);
-    if (binding.contract !== 'system-exploration' || !supportsReaderVersion(binding.readerVersion)) fail('unsupported-reader',`Unsupported reader ${binding.contract} ${binding.readerVersion}.`);
+    const actions=room && roomActionBinding(binding);
+    if (!actions && (binding.contract !== 'system-exploration' || !supportsReaderVersion(binding.readerVersion)))
+      fail('unsupported-reader',`Unsupported reader ${binding.contract} ${binding.readerVersion}.`);
     const key = fixedBindingKey(binding);
     const path = paths.get(key);
     if (path === undefined) fail('pack-not-registered',`Fixed case binding is missing from the manifest: ${key}.`);
-    const scene=binding.readerVersion===fieldConsentReaderVersion?'field consent':
+    const scene=actions?'room actions':binding.readerVersion===fieldConsentReaderVersion?'field consent':
       binding.readerVersion===fieldControlReaderVersion?'field control':
       binding.readerVersion===scenePassageReaderVersion?'passage':
       binding.readerVersion===conditionalSignatureReaderVersion?'conditional signature':
@@ -384,18 +388,28 @@ export function createFixedPackLoader({manifest,readPack,sha256}) {
     } catch (error) {
       fail('invalid-pack-json',`Invalid fixed case JSON at ${path}.`,error);
     }
-    if (!record(pack) || !record(pack.world) || Object.hasOwn(pack,'actions')) {
+    if (!record(pack) || (actions
+        ? pack.contractVersion!==binding.contract || !Array.isArray(pack.actions) || Object.hasOwn(pack,'world') || Object.hasOwn(reference,'supplies')
+        : !record(pack.world) || Object.hasOwn(pack,'actions'))) {
       fail('pack-contract-mismatch',`Pack at ${path} does not implement ${binding.contract}.`);
     }
     checkIdentity(binding,{caseId:pack.id,configId:pack.configId,version:pack.version},'pack');
-    if (binding.readerVersion !== readerVersionForPack(pack)) fail('pack-reader-mismatch','The reader version does not match the fixed pack capability.');
-    const {world}=pack,gear=world.fieldwork?.gear,quoted=world.transfer?.immediate===true;
-    if(binding.supplies||quoted||gear!==undefined) {
-      if(!quoted||world.returnChannel!==undefined||binding.supplies?.length!==1||
-         gear?.item!==binding.supplies[0].instanceId)
-        fail('invalid-binding','Fixed supply does not match the equipment protocol.');
+    if(actions) {
+      // The producer embeds the canonical source map in the checked bytes.
+      const bundle={packSha256:actualHash,sourceMap:pack.sourceMap};
+      if(!hash(pack.sourceMap?.source?.sha256) ||
+          await sha256(new TextEncoder().encode(JSON.stringify(bundle,null,2)+'\n'))!==binding.bundleSha256)
+        fail('invalid-binding','Room bundle does not match the source map.');
+    } else {
+      if (binding.readerVersion !== readerVersionForPack(pack)) fail('pack-reader-mismatch','The reader version does not match the fixed pack capability.');
+      const {world}=pack,gear=world.fieldwork?.gear,quoted=world.transfer?.immediate===true;
+      if(binding.supplies||quoted||gear!==undefined) {
+        if(!quoted||world.returnChannel!==undefined||binding.supplies?.length!==1||
+           gear?.item!==binding.supplies[0].instanceId)
+          fail('invalid-binding','Fixed supply does not match the equipment protocol.');
+      }
     }
-    if(binding.supplies||offlineChannel(world)||scene) {
+    if(scene||binding.supplies||offlineChannel(pack.world)) {
       if(path!=='cases/'+pack.id+'.json') fail('invalid-manifest',`Fixed ${scene??'equipment'} pack path is invalid.`);
       checkedPacks.set(pack,{key,path,contents:JSON.stringify(pack)});
     }

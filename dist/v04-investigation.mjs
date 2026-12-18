@@ -1,21 +1,21 @@
 // Resolve authored beats once, before a new slot can accept its first command.
-export function prepareInvestigation(pack) {
+export function prepareInvestigation(pack,{validCondition,matches}={}) {
   const data=pack.investigation;
   if (!data?.investigationSpeakers) {
     if (data?.investigationBeats && Object.keys(data.investigationBeats).length &&
         typeof data.investigationSpeakerLabel!=='function') throw new TypeError('案包缺少对白说话者表。');
     return data;
   }
-  const scripts=Object.create(null);
-  for (const [actionId,script] of Object.entries(data.investigationBeats ?? {})) {
+  function scriptFor(actionId,script) {
     const action=pack.actions.find(a=>a.id===actionId) ?? pack.edges.find(e=>e.id===actionId);
     if (!action || !Array.isArray(script) || !script.length) throw new TypeError('对白动作无效：'+actionId);
-    scripts[actionId]=script.map(([id,text,override])=>{
+    return script.map(([id,text,override])=>{
       const speaker=Object.hasOwn(data.investigationSpeakers,id) && data.investigationSpeakers[id];
       const mode=override ?? speaker?.mode ?? 'speech';
       const role=speaker?.role ?? 'field';
       const anchorId=speaker?.anchorId;
       if (!speaker || typeof speaker.label!=='string' || !speaker.label.trim() ||
+          (speaker.confirmedLabel!==undefined && !speaker.confirmedLabel?.trim()) ||
           typeof text!=='string' || !text.trim() || !['speech','thought'].includes(mode) ||
           !['field','player'].includes(role)) throw new TypeError('对白说话者或类型无效：'+id);
       if (anchorId!==undefined && !pack.hotspots[action.at ?? action.from]?.some(p=>p.id===anchorId)) {
@@ -24,7 +24,19 @@ export function prepareInvestigation(pack) {
       return {speakerId:id,speakerLabel:speaker.label,mode,role,text,...(anchorId ? {anchorId} : {})};
     });
   }
-  return {...data,declaredBeats:scripts};
+  const scripts=Object.create(null);
+  for (const [id,beats] of Object.entries(data.investigationBeats ?? {})) scripts[id]=scriptFor(id,beats);
+  const variants=Object.create(null);
+  for (const [id,{when,after=false,beats}] of Object.entries(data.investigationBeatVariants ?? {})) {
+    if (!validCondition(when) || typeof after!=='boolean') throw new TypeError('对白条件无效：'+id);
+    variants[id]={when:(a,b)=>matches(after?b:a,when),beats:scriptFor(id,beats)};
+  }
+  const conditions=data.investigationConditions??[];
+  for (const {key,at,when} of conditions) {
+    if (!key || !pack.nodes.some(n=>n.id===at) || !validCondition(when)) throw new TypeError('调查条件无效');
+  }
+  return {...data,declaredBeats:scripts,investigationBeatVariants:variants,
+    investigationConditions:s=>conditions.filter(c=>c.at===s.position&&matches(s,c.when)).map(c=>c.key)};
 }
 
 export function investigationScene(before, after, actionId, data, extraAcquisitions = []) {
@@ -32,17 +44,24 @@ export function investigationScene(before, after, actionId, data, extraAcquisiti
   const {investigationBackdrops,investigationBeats,investigationBeatVariants,
     investigationFeedback,investigationSpeakerLabel,investigationThoughtSpeaker} = data;
   const variant = investigationBeatVariants?.[actionId];
-  const declared = data.declaredBeats?.[actionId];
-  const script = variant?.when(before,after) ? variant.beats : investigationBeats?.[actionId];
-  if (!declared && !script) return null;
-  const beats = declared ? structuredClone(declared) : script.map(([speakerId,text,mode]) => ({
+  const script = variant?.when(before,after) ? variant.beats : (data.declaredBeats ?? investigationBeats)?.[actionId];
+  if (!script) return null;
+  const beats = data.declaredBeats ? structuredClone(script) : script.map(([speakerId,text,mode]) => ({
     mode:mode ?? (speakerId === investigationThoughtSpeaker ? 'thought' : 'speech'), speakerId,
     speakerLabel:investigationSpeakerLabel(speakerId,before), text,
   }));
   const source = investigationBackdrops?.[actionId];
-  const backdrop = typeof source === 'function' ? source(before,after) : source;
+  const backdrop = structuredClone(typeof source === 'function' ? source(before,after) : source);
+  if (data.declaredBeats) {
+    if (before.confirmed) for (const beat of beats)
+      beat.speakerLabel=data.investigationSpeakers[beat.speakerId].confirmedLabel??beat.speakerLabel;
+    for (const point of backdrop?.hotspots??[]) {
+      if (before.confirmed && point.confirmedLabel) point.label=point.confirmedLabel;
+      delete point.confirmedLabel;
+    }
+  }
   const scene = {version:1, revision:after.revision, actionId, beats, feedback:investigationFeedback?.(before,after,actionId) ?? [],
-    ...(backdrop ? {backdrop:structuredClone(backdrop)} : {})};
+    ...(backdrop ? {backdrop} : {})};
   const acquired = [...after.evidence.filter(id => !before.evidence.includes(id)),...extraAcquisitions];
   return associateEvidenceDialogue(scene,acquired,data.evidenceDialogueCuts?.[actionId]);
 }

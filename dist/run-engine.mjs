@@ -4,7 +4,8 @@ import {createV03Engine,sameJSON} from './v03-engine.mjs';
 import {packings,validPlacements} from './v03-packing.mjs';
 import {inventoryManifest,transferInventory,validateExchangeItems} from './v03-campaign.mjs';
 import {compileItinerary,ordinaryCategories} from './run-itinerary.mjs';
-import {compileRoomScoring,withRoomControl} from './run-field-control.mjs';
+import {compileRoomScoring,validateRoomActions,withRoomControl} from './run-field-control.mjs';
+import {roomActionBinding,verifiedFixedPack} from './fixed-pack.mjs';
 import {checkStoryCapacity,fieldEvents,fieldInventory,isFieldRoundVersion,prepareFieldCase} from './run-field-case.mjs';
 
 const emptyBox = {items:[],tools:[],targets:[],endpoints:[],initial:[],discardable:[]};
@@ -69,13 +70,18 @@ export function createRoomEngine(config,packs,bindings=null,options) {
   const progressEvents = new Map();
   for (const [ref,pack] of packs) {
     const scoring=compileRoomScoring(config,ref,pack);
-    if(mixed?.has(ref)) {
-      const binding=mixed.get(ref);
-      if(ref!==pack.id||!sameJSON(config.cases[ref].binding,binding))
+    if(mixed?.has(ref)||config.cases[ref]?.binding) {
+      const binding=mixed?.get(ref);
+      if(!binding||ref!==pack.id||!sameJSON(config.cases[ref].binding,binding))
         throw new TypeError('房间现场案包与登记不符。');
-      engines.set(ref,prepareFieldCase(pack,binding,null,true));
-      progressEvents.set(ref,[]);
-      continue;
+      if(!roomActionBinding(binding)) {
+        engines.set(ref,prepareFieldCase(pack,binding,null,true));
+        progressEvents.set(ref,[]);
+        continue;
+      }
+      if(!verifiedFixedPack(pack,binding)||pack.sourceMap.row!==config.cases[ref].scriptId)
+        throw new TypeError('房间案包与剧本登记不符。');
+      validateRoomActions(pack);
     }
     if (fieldRound) {
       const row=config.cases[ref];
@@ -188,7 +194,7 @@ export function createRoomEngine(config,packs,bindings=null,options) {
       refundable:exchangedHere(s,row.id),canStore:!fits && s.bag.some(i=>i.instanceId===row.id && i.origin==='bureau')}));
   }
   function v03View(s) {
-    const fixedField=s.field&&mixed?.has(caseRef(s));
+    const fixedField=s.field&&mixed?.get(caseRef(s))?.contract==='system-exploration';
     const child = s.field ? localEngine(s).v03View(s.field,shared||fixedField?s.bag:undefined) : {};
     const controls = {phase:s.phase,stage:s.index+1,count:config.itinerary.chaosChances.length,
       wallet:s.wallet,points:s.points,round:s.round,loadoutCost:s.selected.reduce((v,id)=>v+gear.get(id).cost,0),
