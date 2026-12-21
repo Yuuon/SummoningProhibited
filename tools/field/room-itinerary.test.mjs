@@ -202,3 +202,57 @@ test('empty pools keep the original per-stage draws, room identity and replayabl
     assert.equal(old.loadV03Save(fresh),null);
   }
 });
+
+// Real published actions, no fabricated inventory, endings or receipts.
+test('直行携物到通关，预览和归局使用同一份兑换规则，中途已交不再兑',async t=>{
+  const {engine}=await roomSession(),cold=(await roomSession()).engine;
+  t.mock.method(crypto,'getRandomValues',array=>array.fill(21));
+  function play(s,ids) {
+    for(const id of ids.split(' ')) {
+      const action=engine.v03View(s).actions.find(a=>a.id===id);
+      assert.ok(action?.enabled,id);
+      s=run(engine,s,id,action.args,action.type);
+    }
+    return s;
+  }
+  const ready=run(engine,engine.createV03Run(),'select',{id:'camera-1'});
+  const first=play(run(engine,ready,'launch'),'read-petitions market-lodging read-lodging-book read-arrears-notice lodging-market market-rent-office read-delivery-book rent-office-market match-hand match-clip confirm-identity hear-protection market-lodging reserve-shelter check-in-lodgers lodging-market show-shelter-receipt return-writer');
+  const second=play(run(engine,first,'advance'),'market-broker ask-clerk read-ledger shoot-ledger broker-market compare-archive read-wrist market-clinic check-clinic clinic-market confirm-identity show-contract invite-parties hear-offer settle-one return-hero');
+  const third=play(run(engine,second,'advance'),'reform-copy reform-witness identify-works-eve assist-repair');
+  assert.equal(third.bag.find(i=>i.origin==='bureau').usesLeft,4);
+  const supplied=run(engine,third,'resupply');
+  assert.equal(supplied.points,gaugeExchangePoints+Math.floor(third.reports[2].breakdown.total/rules.scorePerSupplyPoint));
+  assert.equal(supplied.bag[0].usesLeft,5);
+  for(const start of [third,supplied]) {
+    const fourth=play(run(engine,start,'advance'),'read-route-notice square-arch inspect-arrival-fold arch-square square-station hear-guide station-square match-sole match-cloth confirm-traveler hear-handoff square-station reserve-bunk receive-guide station-square show-handoff return-lost-traveler');
+    const end=play(run(engine,fourth,'advance'),'hear-war-rumor station-barracks read-royal-pledge barracks-post ask-medic ask-registrar post-warehouse match-wrist match-notch confirm-identity hear-compensation argue-terms return-guest');
+    const before=structuredClone(end);
+    const {returnPreview,sharedInventory}=engine.v03View(end).run;
+    assert.equal(sharedInventory,undefined);
+    assert.deepEqual(end,before);
+    assert.ok(returnPreview,'缺少通关归局预览');
+    assert.deepEqual(returnPreview.exchange.map(row=>row.itemId),start===third?[gauge.itemId]:[]);
+    assert.equal(returnPreview.supplyPoints,start===third?gaugeExchangePoints:0);
+    assert.equal(returnPreview.refills[0].from,start===third?4:5);
+    assert.equal(returnPreview.refills[0].to,5);
+    const home=run(engine,end,'home'), loaded=cold.loadV03Save(JSON.stringify(home));
+    assert.deepEqual(loaded,home);
+    assert.deepEqual(cold.v03View(loaded).run.lastSettlement.returnReceipt,returnPreview);
+    assert.equal(home.lastSettlement.supplyPoints,end.points+returnPreview.supplyPoints);
+    assert.equal(home.points,home.lastSettlement.supplyPoints);
+    assert.equal(home.wallet,end.reports.reduce((n,r)=>n+Math.floor(r.breakdown.total/rules.scorePerCurrency),0));
+    assert(!engine.v03Dispatch(home,{type:'run',actionId:'home',args:{},revision:home.revision}).ok);
+    const next=run(engine,home,'launch');
+    assert.equal(next.points,0);
+    assert.deepEqual(next.bag.map(i=>i.usesLeft),[5]);
+    assert.deepEqual(cold.loadV03Save(JSON.stringify(next)),next);
+  }
+  let failed=play(run(engine,third,'advance'),'read-route-notice');
+  while(failed.phase==='field') failed=play(failed,failed.field.position==='lost-square'?'square-arch':'arch-square');
+  assert.equal(failed.field.phase,'failed');
+  assert.equal(engine.v03View(failed).run.returnPreview,undefined);
+  const home=run(engine,failed,'home');
+  assert.equal(home.lastSettlement.returnReceipt,undefined);
+  assert.equal(home.points,0);
+  assert.deepEqual(cold.loadV03Save(JSON.stringify(home)),home);
+});

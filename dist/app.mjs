@@ -3247,21 +3247,27 @@ function drawRunPanel(current) {
   const control=(id,label,left,top,act,disabled=false,width=265)=>
     button(RECT(x+left,y+top,width,46),label,'run-'+id,act,{disabled});
   const send=(id,args={})=>submitRun(id,args,current);
-  function drawReturn(manifest,top,preview) {
+  function describeReturn(manifest,preview) {
     const {keep,exchange,refills,supplyPoints}=manifest;
     const title=(room||settled?'通关归局':'中途补给')+(preview?'预览':'收据');
     const bonus=run.reportPoints==null?'':'　结案补给 +'+run.reportPoints;
-    const total=preview?run.points+supplyPoints+(run.reportPoints??0):run.points;
-    const summary=title+'　物品兑换 +'+supplyPoints+bonus+'　本轮共 '+total+' 补给点';
+    const total=preview?run.points+supplyPoints+(run.reportPoints??0):
+      room?run.lastSettlement.supplyPoints:run.points;
+    const summary=title+'　物品兑换 +'+supplyPoints+bonus+(room?'　上轮共 ':'　本轮共 ')+total+' 补给点';
     const details=[
       '交回异界物　'+(exchange.map(i=>i.label+' +'+i.points+' 点').join('、')||'无'),
       '保留支给　'+(keep.map(i=>i.label).join('、')||'无'),
       '补满次数　'+(refills.map(i=>i.label+' '+i.from+'→'+i.to).join('、')||'无'),
     ].join('\n');
+    const show=()=>change({kind:'recent-clue-full',title,
+      text:summary+'\n'+details,scrollY:0,returnDialog:current,returnLabel:'返回'});
+    return {summary,details,show};
+  }
+  function drawReturn(manifest,top,preview) {
+    const {summary,details,show}=describeReturn(manifest,preview);
     para(summary,x,y+top,w,18,COLORS.brass);
     r.text(details,x,y+top+30,tOptions(17,COLORS.cream,500,{maxWidth:w,lineHeight:24,maxLines:3}));
-    control('return-details','查看完整清单',0,top+108,()=>change({kind:'recent-clue-full',title,
-      text:summary+'\n'+details,scrollY:0,returnDialog:current,returnLabel:'返回'}));
+    control('return-details','查看完整清单',0,top+108,show);
     para('补给点仅限本轮，不计入局外货币。',x+285,y+top+118,w-285,17);
   }
   function returnControls(id,label) {
@@ -3337,7 +3343,10 @@ function drawRunPanel(current) {
     if(page>0) control('prev','上一页',0,297,()=>change({...current,page:page-1}),false,160);
     if((page+1)*3<run.equipment.length) control('next','下一页',180,297,()=>change({...current,page:page+1}),false,160);
     // Do not put departure under the just-committed return confirmation.
-    const departureLeft=run.sharedInventory&&(supply||run.lastSettlement?.returnReceipt)?285:0;
+    const settledReceipt=room && run.lastSettlement?.round===run.round && run.lastSettlement.returnReceipt;
+    if(settledReceipt && !run.sharedInventory)
+      control('return-details','查看上轮归局收据',285,280,describeReturn(settledReceipt,false).show);
+    const departureLeft=settledReceipt||(supply&&run.sharedInventory)?285:0;
     control(room?'launch':'advance',room?(entry.poolPreview?'出发':'开始新一轮'):'整备完毕，出发',departureLeft,364,
       ()=>send(room?'launch':'advance'));
     if(room && run.lastSettlement?.reports.length) control('last-report','查看上轮结案记录',0,280,()=>{
