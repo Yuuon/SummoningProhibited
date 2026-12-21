@@ -109,9 +109,7 @@ function objectVisualBounds(bounds, obj) {
 function isObjectRenderedInFrame(obj, target, view) {
   if (!obj) return false;
   if (obj.mode === 'hidden' || (obj.mode === 'tool' && !target)) return false;
-  // Seed-specific clues are drawn only in the layout that offers their actions.
-  if ((obj.liveOnly || ['register-board', 'register-desk', 'transfer-note'].includes(obj.id)) &&
-      !(view.actions ?? []).some(a => obj.actions.includes(a.id))) return false;
+  if (obj.liveOnly === true && !(view.actions ?? []).some(a => obj.actions.includes(a.id))) return false;
   return true;
 }
 
@@ -128,7 +126,7 @@ function buildRenderedObjectEntry(obj, target, playBounds) {
     mode: obj.mode ?? 'visible',
     rendered: true,
     spriteKind: obj.kind ?? null,
-    isCharacter: character || obj.dialogue === true || Boolean(obj.portraitKind),
+    isCharacter: character || obj.dialogue === true || (typeof obj.portraitKind === 'string' && !!obj.portraitKind.trim()),
     ...(obj.speakerId ? {speakerId: obj.speakerId} : {}),
     ...(obj.stageGroup ? {stageGroup: obj.stageGroup} : {}),
     ...(obj.protectGroup ? {protectGroup: obj.protectGroup} : {}),

@@ -9,12 +9,12 @@ export const legacyScenePoints = {
     object('magistrate', '执政官', '灰金刺绣罩衣。他正在向围观者解释召唤的来由。', 'official', .24, .73, ['talk-official', 'press']),
     object('miya', '弥娅', '临时钟匠，袖口还沾着修钟用的铜粉。', 'worker', .48, .76, ['talk-miya', 'compare-miya', 'ideal', 'compromise', 'forced']),
     object('ino', '伊诺', '城中抄写员，佩着写有「异客」的胸牌。', 'clerk', .74, .73, ['talk-ino', 'compare-ino']),
-    object('register-board', '公示架', '一册登记簿摊开在公示架上。', 'notice', .64, .43, ['inspect-register']),
+    {...object('register-board', '公示架', '一册登记簿摊开在公示架上。', 'notice', .64, .43, ['inspect-register']), liveOnly:true},
   ],
   office: [
     object('square-door', '返回广场', '顺原路回到钟楼广场。', 'door', .12, .51, ['go-square']),
-    object('register-desk', '登记簿', '文书房里的卷册记录着当班和召唤。', 'book', .48, .68, ['inspect-register']),
-    object('transfer-note', '交接便条', '桌上摊着一张交接用的纸条。', 'book', .48, .68, ['inspect-note']),
+    {...object('register-desk', '登记簿', '文书房里的卷册记录着当班和召唤。', 'book', .48, .68, ['inspect-register']), liveOnly:true},
+    {...object('transfer-note', '交接便条', '桌上摊着一张交接用的纸条。', 'book', .48, .68, ['inspect-note']), liveOnly:true},
     object('copper-key', '铜纹钥', '翻过案边，发现了落在阴影里的铜纹钥。', null, .76, .67, ['take-key'], 'hidden'),
   ],
   tower: [
