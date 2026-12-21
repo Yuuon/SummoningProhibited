@@ -36,8 +36,8 @@ const sceneRules = {
   },
   'hear-offer':{requiresConfirmation:false,publicHints:{invalidArgs}},
   'agree-price':{publicHints:{invalidArgs}},
-  'settle-one':{requiresConfirmation:true,publicHints:{invalidArgs}},
-  'settle-two':{requiresConfirmation:true,publicHints:{invalidArgs}},
+  'settle-one':{fieldConfirmation:true,requiresConfirmation:true,publicHints:{invalidArgs}},
+  'settle-two':{fieldConfirmation:true,requiresConfirmation:true,publicHints:{invalidArgs}},
   [authored.returnRule.actionId]:{publicHints:{invalidArgs}},
   'equip-camera':{
     visibleWhen:{beforeInvestigation:true},
