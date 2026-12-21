@@ -2,6 +2,7 @@ import {cp,mkdir,readFile,writeFile} from 'node:fs/promises';
 import {basename,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {compileSource} from './compile-source.mjs';
+import {sourceLocation} from './source-location.mjs';
 import manifest from '../../dist/room-manifest.json' with {type:'json'};
 import {publishedRoomConfig,resolvePublishedProviders} from '../../dist/run-session.mjs';
 
@@ -31,5 +32,12 @@ export async function buildRoom(draft,destination) {
 if(process.argv[1]===fileURLToPath(import.meta.url)) {
   const [input,destination]=process.argv.slice(2);
   if(!input||!destination) throw new Error('用法：node tools/field/build-room.mjs 稿件.json 新目录');
-  await buildRoom(JSON.parse(await readFile(input,'utf8')),destination);
+  const text=await readFile(input,'utf8');
+  try {
+    await buildRoom(JSON.parse(text),destination);
+  } catch(error) {
+    if(!error.sourcePath) throw error;
+    console.error(sourceLocation(input,text,error.sourcePath)+' · '+error.message);
+    process.exitCode=1;
+  }
 }
