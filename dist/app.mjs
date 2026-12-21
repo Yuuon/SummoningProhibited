@@ -699,9 +699,9 @@ function selectFieldAction(target, action, returnRadial=null, returnDialog=null,
 }
 const transitionMode=action=>action.v03Args?.mode??action.target??null;
 function fieldConfirmationMode(action) {
-  if(!entry?.room || !action) return null;
+  if(!action) return null;
   // These flags belong to the live field command, not the legacy confirmation bit.
-  const raw=last.rawV03.actions.find(a=>a.id===action.id);
+  const raw=last?.rawV03?.actions?.find(a=>a.id===action.id);
   return raw?.fieldReturn?'field-return':raw?.fieldConfirmation?'field-action':null;
 }
 function confirmationMode(action) {
