@@ -51,6 +51,9 @@ export function createRoomEngine(config,packs,bindings=null,options) {
   const fieldRound=bindings!==null;
   const mixed=options?.publishedBindings;
   const shared=fieldRound && config.inventoryMode==='shared-field';
+  // A room that carries items between cases settles them on a successful return,
+  // independently of how it equips the next departure.
+  const carriesInventory=!fieldRound || shared;
   const tool=config.swapTool;
   if ((mixed && (fieldRound||config.version!=='room-script-pool-1'||options.previousRoom||!options.manifestHash)) ||
       (Object.hasOwn(config,'inventoryMode') && !shared) || (Object.hasOwn(config,'swapTool')&&(!shared||!tool)) ||
@@ -144,6 +147,10 @@ export function createRoomEngine(config,packs,bindings=null,options) {
   function manifestFor(s,mode) {
     return inventoryManifest(shared?supplies(s):s.bag,mode,config.exchangePoints);
   }
+  function finalReceipt(s) {
+    if (!carriesInventory || s.phase!=='settlement' || s.field.phase!=='complete') return null;
+    return inventoryManifest(supplies(s),'finalReturn',config.exchangePoints);
+  }
   function returnedItems(s,manifest) {
     return {bag:transferInventory(s.bag,manifest),
       ...(shared&&s.bureauHold?{bureauHold:transferInventory(s.bureauHold,manifest)}:{})};
@@ -210,10 +217,11 @@ export function createRoomEngine(config,packs,bindings=null,options) {
     if (shared) {
       controls.sharedInventory=true;
       if (s.phase==='between' || s.phase==='supply') controls.reportPoints=fee(s.reports.slice(-1),config.scorePerSupplyPoint);
-      if (s.phase==='between' || (s.phase==='settlement' && !controls.failed))
-        controls.returnPreview=manifestFor(s,s.phase==='between'?'resupply':'finalReturn');
+      if (s.phase==='between') controls.returnPreview=manifestFor(s,'resupply');
       if (s.phase==='supply') controls.returnReceipt=s.returnReceipt;
     }
+    const receipt=finalReceipt(s);
+    if (receipt) controls.returnPreview=receipt;
     return {...child,revision:s.revision,run:controls};
   }
   function nextField(s) {
@@ -304,7 +312,7 @@ export function createRoomEngine(config,packs,bindings=null,options) {
         return entry;
       }
     }
-    if ((!fieldRound || shared) && s.phase==='between' && c.actionId==='resupply') {
+    if (carriesInventory && s.phase==='between' && c.actionId==='resupply') {
       const manifest=manifestFor(s,'resupply');
       const returned={...s,...returnedItems(s,manifest)};
       const next=adjust?rearrange(returned,params.transfer):returned;
@@ -347,9 +355,10 @@ export function createRoomEngine(config,packs,bindings=null,options) {
       const earned=fee(s.reports,config.scorePerCurrency);
       const {bureauHold,...roomState}=s;
       const finished=s.field.phase==='complete';
-      const receipt=shared && finished ? manifestFor(s,'finalReturn') : null;
+      const receipt=finalReceipt(s);
       const points=receipt?s.points+receipt.supplyPoints:0;
-      const items=receipt?returnedItems(s,receipt):{bag:[]};
+      // Loadout rooms reissue selected gear at launch. Only persistent bags survive home.
+      const items=shared && receipt?returnedItems(s,receipt):{bag:[]};
       return ok({...roomState,...items,phase:'room',wallet:s.wallet+earned,plan:null,field:null,index:0,
         points,flags:[],departureFlags:[],reports:[],
         lastSettlement:{round:s.round,finished,reports:s.reports,earned,

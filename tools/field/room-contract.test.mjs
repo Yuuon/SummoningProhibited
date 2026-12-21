@@ -176,3 +176,35 @@ test('拒绝无效源稿、冲突登记及与字节不符的绑定',async t=>{
     await assert.rejects(open,{code});
   }
 });
+
+// Same engine and room adapter, different authored action and policy.
+// Keep the old bit set on the payment as a regression control.
+test('现场确认仅读显式声明，不按操作名、分类或旧确认位推断',async t=>{
+  const renamed='local-review';
+  const sample=JSON.parse(JSON.stringify(draft).replaceAll('"read-ledger"','"'+renamed+'"'));
+  const inspect=sample.actions.find(a=>a.id===renamed);
+  inspect.category='inspect';
+  const payment=sample.actions.find(a=>a.id==='settle-one');
+  assert.equal(payment.requiresConfirmation,true);
+  t.mock.method(crypto,'getRandomValues',a=>a.fill(12));
+  for(const [confirm,protectPayment] of [[false,true],[true,true],[true,false]]) {
+    inspect.fieldConfirmation=confirm;
+    if(!protectPayment) delete payment.fieldConfirmation;
+    const {engine,cold}=await isolated(t,sample);
+    const step=play(engine,cold);
+    const at=(s,id)=>adaptV03View(engine.v03View(s)).actions.find(a=>a.id===id);
+    const start=step(engine.createV03Run(),'launch','market-broker');
+    const check=at(start,renamed);
+    assert.equal(check.fieldChoice.category,'inspect');
+    assert.equal(!!check.fieldConfirmation,confirm);
+    assert(!at(start,'ask-clerk').fieldConfirmation);
+    const ready=step(start,renamed,'ask-clerk','broker-market',...identify,'show-contract','invite-parties','hear-offer');
+    assert.equal(!!at(ready,'settle-one').fieldConfirmation,protectPayment);
+    const paid=step(ready,'settle-one');
+    assert.equal(paid.field.confrontation.exchange.amount,1);
+    assert(at(paid,send).fieldReturn);
+    reject(engine,paid,'settle-one');
+  }
+  inspect.fieldConfirmation='true';
+  assert.throws(()=>compileSource(sample),/fieldConfirmation/);
+});

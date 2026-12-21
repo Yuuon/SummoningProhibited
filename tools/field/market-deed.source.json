@@ -248,12 +248,12 @@
     },
     {
       "id": "settle-one", "at": "market", "target": "scale", "label": "当面交割 · 另付一两", "tier": "other", "amount": 1,
-      "negotiation": "exchange", "detail": "魔女愿再付一两赎签名，勇者答应收到一两现银后了结余款。", "cost": 1, "requiresConfirmation": true,
+      "negotiation": "exchange", "detail": "魔女愿再付一两赎签名，勇者答应收到一两现银后了结余款。", "cost": 1, "fieldConfirmation": true, "requiresConfirmation": true,
       "publicHints": {"invalidArgs": "请使用当前动作所列的目标与核验记录。"}
     },
     {
       "id": "settle-two", "at": "market", "target": "scale", "label": "当面交割 · 另付二两", "tier": "optimal", "amount": 2,
-      "negotiation": "exchange", "detail": "双方同意按已核旧账另付二两，由勇者在公秤亲自收银。", "cost": 1, "requiresConfirmation": true,
+      "negotiation": "exchange", "detail": "双方同意按已核旧账另付二两，由勇者在公秤亲自收银。", "cost": 1, "fieldConfirmation": true, "requiresConfirmation": true,
       "publicHints": {"invalidArgs": "请使用当前动作所列的目标与核验记录。"}
     },
     {"id": "ask-witch", "at": "witch", "target": "witch", "label": "追问结款依据", "grant": "witch-claim", "cost": 1},

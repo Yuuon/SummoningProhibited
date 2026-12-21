@@ -171,7 +171,11 @@ test('12 · broker victory stays local, ordinary investigation and witnessed tra
   assert(!point(invited,'witch')&&!action(invited,'engage:witch'));
   const offer=step(invited,'hear-offer');
   noReturn(offer);
-  const traded=step(step(offer,'agree-price'),'settle-two');
+  assert(action(offer,'settle-one').fieldConfirmation);
+  assert(!action(offer,'agree-price').fieldConfirmation);
+  const agreed=step(offer,'agree-price');
+  assert(action(agreed,'settle-two').fieldConfirmation);
+  const traded=step(agreed,'settle-two');
   assert.deepEqual(view(traded).actions.map(a=>a.id),[send]);
   assert.deepEqual(commandAt(traded,'hero',send).args,{targetId:'hero'});
   assert(traded.field.confrontation.exchange.consent&&view(traded).evidence.some(e=>e.id==='scale-exchange'));

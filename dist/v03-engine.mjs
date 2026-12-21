@@ -201,6 +201,12 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     }
   }
   for (const a of rules) {
+    // Only commands submitted directly from a field choice can opt in.
+    // Pickers and case-file submissions have separate argument/confirmation flows.
+    if (own(a,'fieldConfirmation') && (typeof a.fieldConfirmation!=='boolean' ||
+        !['interact','travel'].includes(a.type) || a.entry==='case-file')) {
+      throw new TypeError('Invalid fieldConfirmation: '+a.id);
+    }
     if (a.requireTarget && !pack.hotspots[a.at]?.some(p => p.id === a.target && p.actions.includes(a.id))) {
       throw new TypeError('Missing action target: '+a.id);
     }
@@ -403,6 +409,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
       ...(a.group ? {group:a.group} : {}),
       disabledReason:blocked, args:itemAction.args ?? args,
       ...(requiresConfirmation ? {requiresConfirmation:true} : {}),
+      ...(a.fieldConfirmation===true ? {fieldConfirmation:true} : {}),
       ...(a.map === false ? {map:false} : {}),
       ...(a.entry ? {entry:a.entry} : {}),
       ...(a.discoveryHint ? {discoveryHint:a.discoveryHint} : {}),
