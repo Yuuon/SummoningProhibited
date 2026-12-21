@@ -3,6 +3,10 @@ import {digest,json} from './producer.mjs';
 import {eventTypes} from '../../dist/field-interactions.mjs';
 import {createV03Engine} from '../../dist/v03-engine.mjs';
 import {validateRoomActions,withRoomControl} from '../../dist/run-field-control.mjs';
+import {exitKinds,propKinds,characterKinds} from '../../dist/hotspot-kinds.mjs';
+import {sourceMember} from './source-location.mjs';
+
+const hotspotKinds=[...exitKinds,...propKinds,...characterKinds];
 
 function check(ok,path) {
   if(!ok) throw new TypeError('源稿无效：'+path);
@@ -16,11 +20,38 @@ const text=s=>typeof s==='string' && s.trim()===s && s.length>0;
 const key=s=>text(s) && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(s) && !Object.hasOwn(Object.prototype,s);
 const positive=n=>Number.isSafeInteger(n) && n>0;
 
+// Validate only newly authored 0.4 points. A portrait or a line of dialogue
+// cannot classify the underlying field object. Legacy packs bypass this step.
+function validateHotspotKinds(draft) {
+  function checkPoints(points,path,scene) {
+    if(!Array.isArray(points)) throw Object.assign(new TypeError('源稿「'+draft.编号+'」 · '+scene+' · '+path+' 应为热点数组'),{sourcePath:path});
+    for(const [i,point] of points.entries()) {
+      if(hotspotKinds.includes(point?.kind)) continue;
+      const node=path+'['+i+']';
+      const missing=!point || !Object.hasOwn(point,'kind');
+      const reason=missing?'缺少 kind，请在热点对象内明确填写类型':'无效类型 '+JSON.stringify(point.kind);
+      throw Object.assign(new TypeError('Invalid kind: 源稿「'+draft.编号+'」 · '+scene+
+        ' · 热点「'+(point?.id??'#'+i)+'」 · '+node+'.kind · '+reason+'。可选值 '+hotspotKinds.join('、')),
+        {sourcePath:missing?node:node+'.kind'});
+    }
+  }
+  for(const [at,points] of Object.entries(draft.scene.hotspots??{})) {
+    checkPoints(points,'scene.hotspots.'+sourceMember(at),'场景「'+at+'」');
+  }
+  for(const [id,backdrop] of Object.entries(draft.investigation?.investigationBackdrops??{})) {
+    if(!backdrop || !Object.hasOwn(backdrop,'hotspots')) continue;
+    const at=draft.actions?.find?.(a=>a?.id===id)?.at ?? draft.scene.edges?.find?.(e=>e?.id===id)?.from;
+    checkPoints(backdrop.hotspots,'investigation.investigationBackdrops.'+sourceMember(id)+'.hotspots',
+      (at?'场景「'+at+'」 · ':'')+'回放「'+id+'」');
+  }
+}
+
 function compileActions(draft) {
   fields(draft,'用途 编号 稿版 替换 scriptId contractVersion scene actors roomFieldControl identityRule actions fieldOffers investigation','根字段');
   const {用途:purpose,编号:id,稿版:version,替换:replace,scriptId,scene,roomFieldControl:fieldControl,...rules}=structuredClone(draft);
   check(purpose==='隔离机制测试' && key(id) && text(version) && text(scriptId) && key(replace) && replace!==id,'稿本信息');
   fields(scene,'profile title publicTitle regionId start settlement timeLimit parTime scoringPolicy nodes edges hotspots evidence inventory','scene');
+  validateHotspotKinds(draft);
   const sourceMap={row:scriptId,source:{id,version,purpose,sha256:digest(draft)}};
   const configId=id+'-local';
   const pack={id,configId,version,...scene,...rules,fieldControl,sourceMap};

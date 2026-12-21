@@ -16,6 +16,7 @@
  */
 
 import {lineBreakUnits} from './webgl.mjs';
+import {exitKinds,propKinds,characterKinds} from './hotspot-kinds.mjs';
 
 const P = Object.freeze({
   bg: '#1c1a26',
@@ -1515,29 +1516,6 @@ export function replayScenePlayer(player, nowMs = 0, { typewriter = player?.type
 // 3. Scene Overlay Pure Geometry & WebGL Renderer
 // ============================================================================
 
-const PROP_HOTSPOT_KINDS = new Set([
-  'door',
-  'notice',
-  'book',
-  'folder',
-  'plinth',
-  'crate',
-  'scale',
-  'balance',
-  'ledger',
-  'item',
-  'prop',
-]);
-const CHARACTER_HOTSPOT_KINDS = new Set([
-  'official',
-  'worker',
-  'clerk',
-  'guard',
-  'npc',
-  'character',
-  'person',
-]);
-
 function hotspotVisualRect(h) {
   let x1 = h.x;
   let y1 = h.y;
@@ -1556,7 +1534,7 @@ function hotspotVisualRect(h) {
 
 function isExitHotspot(h) {
   if (!h) return true;
-  if (h.spriteKind === 'door' || h.kind === 'door' || h.spriteKind === 'exit' || h.kind === 'exit') return true;
+  if (exitKinds.includes(h.spriteKind) || exitKinds.includes(h.kind)) return true;
   if (Array.isArray(h.actions) && h.actions.length > 0 && h.actions.every(a => a?.v03Type === 'travel')) return true;
   return false;
 }
@@ -1566,9 +1544,9 @@ export function isCharacterHotspot(h) {
   if (h.rendered === false || h.mode === 'hidden') return false;
   if (isExitHotspot(h)) return false;
   const k = h.spriteKind ?? h.kind ?? null;
-  if (k && PROP_HOTSPOT_KINDS.has(k)) return false;
+  if (k && propKinds.includes(k)) return false;
   // Identity is matched only after a visible character is established.
-  return CHARACTER_HOTSPOT_KINDS.has(k) || h.isCharacter === true || h.dialogue === true ||
+  return characterKinds.includes(k) || h.isCharacter === true || h.dialogue === true ||
     (typeof h.portraitKind === 'string' && h.portraitKind.trim() !== '');
 }
 
