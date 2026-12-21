@@ -154,6 +154,17 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
     (!own(condition,'beforeInvestigation') || typeof condition.beforeInvestigation === 'boolean') &&
     [condition.requires,condition.excludes].every(ids => ids === undefined || validEvidenceRefs(ids));
   const hasText = value => typeof value === 'string' && !!value.trim();
+  function validatePoint(point, source) {
+    for (const name of ['kind','portraitKind']) {
+      if (point[name] != null && !hasText(point[name])) throw new TypeError('Invalid '+name+': '+source+'/'+point.id);
+    }
+    for (const name of ['dialogue','liveOnly']) {
+      if (own(point,name) && typeof point[name] !== 'boolean') throw new TypeError('Invalid '+name+': '+source+'/'+point.id);
+    }
+  }
+  for (const [id,backdrop] of Object.entries(pack.investigation?.investigationBackdrops ?? {})) {
+    for (const point of backdrop?.hotspots ?? []) validatePoint(point,id);
+  }
   const validRequirement = message => message.requirement === undefined || hasText(message.requirement);
   if (pack.fieldNotices && (!hasText(pack.intro) || !hasText(pack.fieldNotices.expired))) {
     throw new TypeError('Invalid field notices');
@@ -199,6 +210,7 @@ export function createV03Engine(pack, previousEngine, restoreCheckpoint) {
         at.get(place.id).some(a => !points.some(p => p.actions.includes(a.id)))) {
       throw new TypeError('Invalid scene bindings: ' + place.id);
     }
+    for (const point of points) validatePoint(point,place.id);
   }
   for (const a of rules) {
     // Only commands submitted directly from a field choice can opt in.

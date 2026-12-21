@@ -37,6 +37,11 @@ async function check(browser,{single,dist,data,id,confirm}) {
       assert.equal((await debug()).confirmMode,mode);
       await click('confirm-ok');
     }
+    if(dist && actionId==='ask-clerk') {
+      const scene=(await debug()).scenePlayer;
+      assert.equal(scene.speakerId,'ledger-door');
+      assert.equal(scene.anchor?.hotspotId,scene.speakerId);
+    }
     await dismiss();
     assert.equal((await saved()).revision,revision+1,actionId);
   }
@@ -85,7 +90,9 @@ const browser=await chromium.launch({executablePath:chrome,headless:true,timeout
   args:['--enable-unsafe-swiftshader','--disable-background-networking']});
 try {
   const id='local-review';
-  const source=JSON.parse(JSON.stringify(draft).replaceAll('"read-ledger"','"'+id+'"'));
+  // Keep the declared sprite type, but use an identity that looks like a prop and an exit.
+  const source=JSON.parse(JSON.stringify(draft).replaceAll('"read-ledger"','"'+id+'"').replaceAll('"clerk"','"ledger-door"'),
+    (key,value)=>['kind','portraitKind'].includes(key)&&value==='ledger-door'?'clerk':value);
   const action=source.actions.find(a=>a.id===id);
   action.category='inspect';
   action.requiresConfirmation=true;

@@ -1523,6 +1523,7 @@ const PROP_HOTSPOT_KINDS = new Set([
   'plinth',
   'crate',
   'scale',
+  'balance',
   'ledger',
   'item',
   'prop',
@@ -1555,9 +1556,8 @@ function hotspotVisualRect(h) {
 
 function isExitHotspot(h) {
   if (!h) return true;
-  if (h.spriteKind === 'door' || h.kind === 'door') return true;
+  if (h.spriteKind === 'door' || h.kind === 'door' || h.spriteKind === 'exit' || h.kind === 'exit') return true;
   if (Array.isArray(h.actions) && h.actions.length > 0 && h.actions.every(a => a?.v03Type === 'travel')) return true;
-  if (typeof h.id === 'string' && /(^road$|-road$|-door$|^playback-exit-)/.test(h.id)) return true;
   return false;
 }
 
@@ -1567,14 +1567,9 @@ export function isCharacterHotspot(h) {
   if (isExitHotspot(h)) return false;
   const k = h.spriteKind ?? h.kind ?? null;
   if (k && PROP_HOTSPOT_KINDS.has(k)) return false;
-  if (h.isCharacter === true || h.dialogue === true || Boolean(h.portraitKind)) return true;
-  if (k && CHARACTER_HOTSPOT_KINDS.has(k)) return true;
-  // Unit tests sometimes omit `kind`/`dialogue` on synthetic NPC fixtures when id matches a character
-  // and no prop kind is set; reject explicit prop ids cleanly.
-  if (!k && typeof h.id === 'string' && !/^(scale|ledger|register|contract|kit|table|desk|board|sign|crate|door)/.test(h.id)) {
-    return true;
-  }
-  return false;
+  // Identity is matched only after a visible character is established.
+  return CHARACTER_HOTSPOT_KINDS.has(k) || h.isCharacter === true || h.dialogue === true ||
+    (typeof h.portraitKind === 'string' && h.portraitKind.trim() !== '');
 }
 
 function unionRects(rects) {

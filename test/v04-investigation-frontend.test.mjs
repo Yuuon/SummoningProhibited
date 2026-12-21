@@ -285,10 +285,10 @@ test('pixel NPC overhead speech bubbles anchor to NPC sprite, clamp cleanly at a
 
   // Extreme corner hotspots must still keep bubble + feedback + controls strictly inside canvas
   const extremeSpots = [
-    [{ id: 'clerk', label: '中介所柜员', x: 4, y: 6, w: 60, h: 90 }],
-    [{ id: 'clerk', label: '中介所柜员', x: 1370, y: 10, w: 60, h: 90 }],
-    [{ id: 'clerk', label: '中介所柜员', x: 8, y: 710, w: 60, h: 90 }],
-    [{ id: 'clerk', label: '中介所柜员', x: 1368, y: 710, w: 60, h: 90 }],
+    [{ id: 'clerk', label: '中介所柜员', kind: 'clerk', x: 4, y: 6, w: 60, h: 90 }],
+    [{ id: 'clerk', label: '中介所柜员', kind: 'clerk', x: 1370, y: 10, w: 60, h: 90 }],
+    [{ id: 'clerk', label: '中介所柜员', kind: 'clerk', x: 8, y: 710, w: 60, h: 90 }],
+    [{ id: 'clerk', label: '中介所柜员', kind: 'clerk', x: 1368, y: 710, w: 60, h: 90 }],
     [], // missing hotspot fallback
   ];
   for (const world of extremeSpots) {
@@ -866,7 +866,7 @@ test('narrow-screen Scene Playback Bubbles (portrait-dialogue, thought, overhead
       const player = createScenePlayer(scene, { nowMs: 0, typewriter: false });
       const rec = makeRecorder();
       const drawn = drawV04SceneOverlay(rec.r, player, vp.bounds, {}, rec.hit, 0, {
-        worldHotspots: [{ id: 'clerk', label: '中介所柜员', x: vp.bounds.w - 30, y: 20, w: 40, h: 60 }],
+        worldHotspots: [{ id: 'clerk', label: '中介所柜员', kind: 'clerk', x: vp.bounds.w - 30, y: 20, w: 40, h: 60 }],
         typewriter: false,
       });
       assert.equal(drawn.layout.mode, 'narrow');
@@ -1180,7 +1180,7 @@ test('S2 clinic-first reverse identity flow, board target selection (desktop + n
   assert.equal(recSnap0.beat.speakerLabel, '值班人');
   assert.equal(recSnap0.presentationStyle, 'overhead-speech');
   const medicAnchor = findSpeakerAnchor(
-    [{ id: 'medic', label: '当班施救人与簿册', x: 700, y: 400, w: 78, h: 116, actions: ['inspect-clinic-record'] }],
+    [{ id: 'medic', label: '当班施救人与簿册', kind: 'clerk', x: 700, y: 400, w: 78, h: 116, actions: ['inspect-clinic-record'] }],
     recSnap0.beat,
     'inspect-clinic-record'
   );
